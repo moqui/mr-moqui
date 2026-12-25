@@ -132,18 +132,41 @@ fn a_saved_sign_in_is_for_a_known_browsers_site_or_the_app_itself() {
         None
     ))
     .is_err());
-    // an app (its web view's domain ignored) is saved as itself, by its signature
+    // an app's own form is saved for the app, by its signature
     let app = format!("androidapp://com.example.app#sha256={APP}");
     assert_eq!(
-        save_uri(&request("com.example.app", APP, Some("bank.example"), Some("https"))).as_deref(),
+        save_uri(&request("com.example.app", APP, None, None)).as_deref(),
         Ok(app.as_str())
     );
-    // a package that says it is Chrome, not signed as Chrome, is an app of its own
-    let imposter = format!("androidapp://com.android.chrome#sha256={APP}");
-    assert_eq!(
-        save_uri(&request("com.android.chrome", APP, Some("bank.example"), None)).as_deref(),
-        Ok(imposter.as_str())
-    );
+    // a page in an app that is no known browser (one that says it is Chrome too): not saved for the app
+    for package in ["com.example.browser", "com.android.chrome"] {
+        let refused = save_uri(&request(package, APP, Some("bank.example"), Some("https"))).unwrap_err();
+        assert!(
+            refused.starts_with("Not saved.") && refused.ends_with("in your vault instead."),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn only_an_apps_own_form_adds_the_app_to_a_sign_in() {
+    let request = |package: &str, certificate: &str, domain: Option<&str>, web: Option<bool>| {
+        Request::of(&json!({ "package": package, "certificates": [certificate], "webDomain": domain, "web": web }))
+            .unwrap()
+    };
+    assert_eq!(request("com.example.app", APP, None, None).not_the_apps(), None);
+    assert_eq!(request("com.example.app", APP, None, Some(false)).not_the_apps(), None);
+    // a web page, its site named or not; and a known browser with nothing said of its page
+    for of_a_page in [
+        request("com.example.browser", APP, Some("bank.example"), None),
+        request("com.example.browser", APP, None, Some(true)),
+        request("com.android.chrome", CHROME, None, None),
+    ] {
+        assert!(
+            of_a_page.not_added().is_some_and(|why| why.contains("your vault")),
+            "{of_a_page:?}"
+        );
+    }
 }
 
 #[test]

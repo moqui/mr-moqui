@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.telecom.TelecomManager
 import android.util.Log
+import java.lang.ref.WeakReference
 
 /**
  * Asking for the default phone app's role ([SimRole.request]), translucent over the app: the app's dialog first, which
@@ -19,12 +20,23 @@ import android.util.Log
  */
 class SimRoleActivity : Activity() {
     private var done = false
+    /** Android's own question (the role's, or the permissions') is up: its answer comes to this activity made again. */
+    private var asking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ObscuredTouches.refuse(window.decorView)
-        if (savedInstanceState != null) return
+        // the same question made again by Android (a rotation, the dark theme) takes no one's place
+        if (savedInstanceState == null) shown?.get()?.replaced()
+        shown = WeakReference(this)
+        asking = savedInstanceState?.getBoolean(ASKING) == true
+        if (asking) return
         if (SimRole.held(this)) askPermissions() else explain()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKING, asking)
     }
 
     /** The app's dialog: Continue asks Android for the role, anything else cancels. */
@@ -56,6 +68,7 @@ class SimRoleActivity : Activity() {
             return
         }
         try {
+            asking = true
             startActivityForResult(intent, ASK_ROLE)
         } catch (err: Exception) {
             Log.w(TAG, "Android's role dialog did not open: ${err.message}")
@@ -72,12 +85,23 @@ class SimRoleActivity : Activity() {
     /** The role's permissions not granted with it, asked now that the person chose the app. */
     private fun askPermissions() {
         val missing = SimRole.missing(this)
-        if (missing.isEmpty()) finishWith(SimRole.HELD) else requestPermissions(missing.toTypedArray(), ASK_PERMISSIONS)
+        if (missing.isEmpty()) {
+            finishWith(SimRole.HELD)
+            return
+        }
+        asking = true
+        requestPermissions(missing.toTypedArray(), ASK_PERMISSIONS)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == ASK_PERMISSIONS) finishWith(SimRole.HELD)
+    }
+
+    /** A new question is asked: this one goes, and says nothing. */
+    private fun replaced() {
+        done = true
+        finish()
     }
 
     private fun finishWith(state: String) {
@@ -97,7 +121,10 @@ class SimRoleActivity : Activity() {
     }
 
     companion object {
+        /** The question that shows. */
+        private var shown: WeakReference<SimRoleActivity>? = null
         private const val TAG = "moqui-phone"
+        private const val ASKING = "asking"
         private const val ASK_ROLE = 7301
         private const val ASK_PERMISSIONS = 7302
     }

@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Telephony
+import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
 
 /**
@@ -23,12 +24,17 @@ import kotlin.concurrent.thread
  */
 class SimRoleActivity : Activity() {
     private var answered = false
+    /** Android's own question (the role's, or the permissions') is up: its answer comes to this activity made again. */
+    private var asking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ObscuredTouches.refuse(window.decorView)
-        // recreated while Android's dialog was up: its answer comes to onActivityResult
-        if (savedInstanceState != null) return
+        // the same question made again by Android (a rotation, the dark theme) takes no one's place
+        if (savedInstanceState == null) shown?.get()?.replaced()
+        shown = WeakReference(this)
+        asking = savedInstanceState?.getBoolean(ASKING) == true
+        if (asking) return
         if (SimRole.held(this)) {
             askMissing()
             return
@@ -45,6 +51,7 @@ class SimRoleActivity : Activity() {
                             .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName)
                     }
                     try {
+                        asking = true
                         startActivityForResult(ask, ASK_ROLE)
                     } catch (err: Exception) {
                         answer("refused")
@@ -53,6 +60,11 @@ class SimRoleActivity : Activity() {
                 .setNegativeButton(R.string.sim_sms_role_cancel) { _, _ -> answer("cancelled") }
                 .setOnCancelListener { answer("cancelled") },
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKING, asking)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -77,6 +89,7 @@ class SimRoleActivity : Activity() {
             answer("held")
             return
         }
+        asking = true
         requestPermissions(missing.toTypedArray(), ASK_PERMISSIONS)
     }
 
@@ -91,6 +104,12 @@ class SimRoleActivity : Activity() {
         super.onDestroy()
     }
 
+    /** A new question is asked: this one goes, and says nothing. */
+    private fun replaced() {
+        answered = true
+        finish()
+    }
+
     /** The answer to Rust, once, and the activity gone. */
     private fun answer(state: String) {
         if (answered) return
@@ -103,6 +122,9 @@ class SimRoleActivity : Activity() {
     }
 
     private companion object {
+        /** The question that shows. */
+        var shown: WeakReference<SimRoleActivity>? = null
+        const val ASKING = "asking"
         const val ASK_ROLE = 1
         const val ASK_PERMISSIONS = 2
     }

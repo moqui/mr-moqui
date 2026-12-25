@@ -1036,6 +1036,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       &custom_protocol_scheme,
       scheme_registry.clone(),
       main_thread,
+      pending.runtime_specific_attributes.request_filter.clone(),
       on_initialized,
     );
     if request_context.is_none() {
@@ -1364,7 +1365,8 @@ pub struct CefWebviewAttributes {
   /// script (Tauri's own, with its invoke key, among them), no IPC handler and no `window.ipc` in any frame, none of
   /// the app's URI schemes, no drag-drop bridge, and a certificate error cancels its request.
   pub web_content: bool,
-  /// MR Moqui patch: every request of the webview's frames goes past this first ([`WebRequestFilter`]).
+  /// MR Moqui patch: every request of the webview's frames, and of its profile's service workers, goes past this first
+  /// ([`WebRequestFilter`]).
   pub request_filter: Option<Arc<WebRequestFilter>>,
   /// MR Moqui patch: the application's hooks of a web content browser ([`crate::WebContentHooks`]): keys before the
   /// page, find results, permission requests with their origin, HTTP authentication.

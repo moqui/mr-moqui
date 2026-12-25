@@ -3102,11 +3102,12 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md): an app
             that cannot reach this server by its public name connects to one of its local addresses with the ALPN
             moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
-            /qapps/clientConfig (server.features.lan: the pin and these addresses). The browser has no part. Read when the
-            HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
+            /qapps/clientConfig (server.features.lan: the pins of the nodes behind this name, which an app keeps as last
+            listed, each for 30 days after it was last named, and these addresses). The browser has no part. Read when
+            the HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
-                path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
+                path: true (the link key's certificate for moqui-lan/1, the pins and addresses in the client config) or
                 false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="discovery" type="switch" default="dev"><xs:annotation><xs:documentation>The DNS-SD
                 responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev

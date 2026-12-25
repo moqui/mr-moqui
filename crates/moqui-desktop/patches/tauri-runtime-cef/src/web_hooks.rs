@@ -16,6 +16,37 @@ use std::sync::{Arc, Mutex};
 use cef::*;
 use tauri_runtime::webview::PermissionKind;
 
+std::thread_local! {
+  static USER_GESTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the navigation or new window the application's handler is deciding now comes of a gesture of the user in the
+/// page, as CEF says; called from that handler (`false` outside one).
+pub fn by_user_gesture() -> bool {
+  USER_GESTURE.with(std::cell::Cell::get)
+}
+
+/// `decide` with `gesture` held for [`by_user_gesture`] while the application's handler runs.
+pub(crate) fn deciding_by<R>(gesture: bool, decide: impl FnOnce() -> R) -> R {
+  let held = USER_GESTURE.with(|slot| slot.replace(gesture));
+  let answer = decide();
+  USER_GESTURE.with(|slot| slot.set(held));
+  answer
+}
+
+#[cfg(test)]
+mod gesture_tests {
+  use super::{by_user_gesture, deciding_by};
+
+  #[test]
+  fn the_gesture_is_held_while_the_handler_decides_and_only_then() {
+    assert!(!by_user_gesture());
+    let seen = deciding_by(true, || (deciding_by(false, by_user_gesture), by_user_gesture()));
+    assert_eq!(seen, (false, true));
+    assert!(!by_user_gesture());
+  }
+}
+
 /// A key of a web content browser, before its page sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WebKey {

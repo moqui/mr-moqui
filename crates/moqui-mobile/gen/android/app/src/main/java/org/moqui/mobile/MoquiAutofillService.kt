@@ -76,7 +76,7 @@ class MoquiAutofillService : AutofillService() {
         }
         val ids = listOfNotNull(found.username, found.password).toTypedArray()
         if (ids.isNotEmpty()) {
-            val requestJson = AutofillFields.requestJson(pkg, certificates, found.site)
+            val requestJson = AutofillFields.requestJson(pkg, certificates, found.site, found.web)
             val intent = Intent(this, AutofillActivity::class.java)
                 .putExtra(AutofillActivity.EXTRA_REQUEST, requestJson)
                 .putExtra(AutofillActivity.EXTRA_USERNAME_ID, found.username)
@@ -136,7 +136,7 @@ class MoquiAutofillService : AutofillService() {
         }
         val token = AutofillSave.hold(picked)
         val intent = Intent(this, AutofillActivity::class.java)
-            .putExtra(AutofillActivity.EXTRA_REQUEST, AutofillFields.requestJson(pkg, certificates, picked.site))
+            .putExtra(AutofillActivity.EXTRA_REQUEST, AutofillFields.requestJson(pkg, certificates, picked.site, picked.web))
             .putExtra(AutofillActivity.EXTRA_SAVE, token)
         val sender = PendingIntent.getActivity(
             this, token.hashCode(), intent,
@@ -232,6 +232,7 @@ object AutofillFields {
         val password: AutofillId?,
         val newPassword: AutofillId?,
         val site: AutofillRules.Site?,
+        val web: Boolean,
     )
 
     /** The fields to fill: those of the site in focus alone ([AutofillRules.inFocus]). */
@@ -240,7 +241,7 @@ object AutofillFields {
         fun first(kind: String) = fields.firstOrNull { it.kind == kind }?.value
         return Found(
             first(AutofillRules.USERNAME), first(AutofillRules.PASSWORD), first(AutofillRules.NEW_PASSWORD),
-            fields.firstOrNull()?.site,
+            fields.firstOrNull()?.site, fields.any { it.web },
         )
     }
 
@@ -248,12 +249,16 @@ object AutofillFields {
     fun values(structure: AssistStructure): List<AutofillRules.Field<CharSequence?>> =
         fields(structure) { node -> node.autofillValue?.takeIf { it.isText }?.textValue }
 
-    /** The request Rust reads (src/autofill.rs `Request::of`): the package, its certificates, a browser's site. */
-    fun requestJson(pkg: String, certificates: List<String>, site: AutofillRules.Site?): String = JSONObject()
+    /**
+     * The request Rust reads (src/autofill.rs `Request::of`): the package, its certificates, a browser's site, and
+     * whether the form is a web page's.
+     */
+    fun requestJson(pkg: String, certificates: List<String>, site: AutofillRules.Site?, web: Boolean): String = JSONObject()
         .put("package", pkg)
         .put("certificates", JSONArray(certificates))
         .put("webDomain", site?.domain ?: JSONObject.NULL)
         .put("webScheme", site?.scheme ?: JSONObject.NULL)
+        .put("web", web)
         .toString()
 
     /**
@@ -265,7 +270,7 @@ object AutofillFields {
         fun node(view: AssistStructure.ViewNode, above: AutofillRules.Site?) {
             val site = AutofillRules.site(view.webDomain, view.webScheme) ?: above
             if (view.autofillType == View.AUTOFILL_TYPE_TEXT) {
-                kindOf(view)?.let { kind -> out.add(AutofillRules.Field(kind, site, view.isFocused, value(view))) }
+                kindOf(view)?.let { kind -> out.add(AutofillRules.Field(kind, site, view.isFocused, value(view), view.htmlInfo != null)) }
             }
             for (i in 0 until view.childCount) node(view.getChildAt(i), site)
         }

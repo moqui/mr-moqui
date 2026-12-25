@@ -265,8 +265,8 @@ impl Connection {
 }
 
 /// The sign-ins for an app's request (§3.12): for a known browser that names its site, the items for that site
-/// ([`super::sign_in`]), of the scheme it says; where it says none, those of the https site, each marked `insecure`, so
-/// the picker says that the connection is not known before the person picks one; else the items for the app itself. The site is that of the page or frame whose fields
+/// ([`super::sign_in`]), of the scheme it says; where it says none, those of the https site, and the picker says that
+/// the connection is not known before the person picks one ([`Connection::Unknown`]); else the items for the app itself. The site is that of the page or frame whose fields
 /// the request fills, and no other's (`AutofillRules.kt` `inFocus`), so it is the top document and the frame here.
 pub fn for_request(
     package: &str,
@@ -283,11 +283,7 @@ pub fn for_request(
                 Connection::Https | Connection::Unknown => "https",
             };
             let url = format!("{scheme}://{domain}/");
-            let mut found = super::sign_in(&url, &url, items);
-            for candidate in &mut found {
-                candidate.insecure |= connection == Connection::Unknown;
-            }
-            found
+            super::sign_in(&url, &url, items)
         }
         None => for_app(package, certificates, items),
     }

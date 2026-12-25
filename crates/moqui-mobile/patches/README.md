@@ -38,6 +38,12 @@ Only the main frame can invoke the app's commands.
   longer fails on a camera that returns no data. A cancelled capture's file goes at once; one handed to the page stays
   until the next webview's chrome client starts, which empties the folder, since the WebView reads it only when the
   page reads or uploads it (SEC-CLI-89, SEC-CLI-110).
+- `src/android/kotlin/RustWebChromeClient.kt` and `WryActivity.kt`: a file another app answers a page's file field with
+  (the picker's, or a camera app's own in place of the capture file) goes to the page only when the app says so
+  (`takesPicked`, `MainActivity.kt`), since the WebView reads it with the app's rights; the app's own capture file goes
+  as it is. The app takes what it takes from a share (`ShareRules.refused`), and from Android's picker a work
+  profile's file too; it is told once (`pickedRefused`) when some of a pick were left out.
+- `src/android/binding.rs`: an answer's `Content-Type` that is no text is an empty one, as its other headers are.
 - `src/android/kotlin/RustWebChromeClient.kt`: the camera, the microphone and the location go to the app's own origins
   only (`isPageOrigin`), so a frame of another origin in a server page is refused whatever the page delegates to it,
   and of the resources a page asks for only the camera and the microphone are granted, not protected media or MIDI
@@ -60,6 +66,10 @@ Only the main frame can invoke the app's commands.
   camera or the microphone is open, and answers one just refused itself (`MainActivity.kt`).
 - `src/android/main_pipe.rs`: a `GetUrl` answer to a caller that stopped waiting is dropped. wry unwrapped the send,
   so a URL asked from the main thread (it times out, then the main thread answers) aborted the app.
+
+These limits are Android's only: the app's own origins for the initialization scripts and the IPC, the main frame alone,
+and who gets the camera, the microphone and the location. wry's iOS side (`src/wkwebview`) is as published, so they are
+to be made there too before the app is built for iOS.
 
 `./moq android dev` and `build` stop when `cargo tree -i wry` shows a wry that is not this copy (cargo builds a wry the
 patch no longer matches from crates.io with only a warning), so a Tauri update cannot drop the patch unseen.

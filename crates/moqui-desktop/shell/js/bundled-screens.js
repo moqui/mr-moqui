@@ -1269,6 +1269,7 @@ const unsentItems = (found) => {
 module.exports = {
     name: 'DesktopShell',
     props: { state: Object, config: Object, shellData: Object, offline: Boolean, chatPath: String, commsPath: String },
+    emits: ['reconnected'],
     provide() {
         // the screen shown, as m-qapps-root provides it: the comms screen's path and query, else the bundled ChatPanel's (its
         // path is the server's, so its requests go to the comms app's Chat transitions)
@@ -1288,7 +1289,7 @@ module.exports = {
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
             userId: this.config.userId, username: this.config.username,
-            notificationClient: null, socketState: null,
+            notificationClient: null, socketState: null, socketDropped: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
             shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
             chatPanel: moqui.bundledComponent(this.chatPath),
@@ -1404,6 +1405,16 @@ module.exports = {
             const status = this.meshStatus || {};
             if (status.connected) return t('Connected') + (status.radioName ? ': ' + status.radioName : '');
             return t('Not connected') + (status.lastError ? ': ' + status.lastError : '');
+        },
+        // the radio's contacts were not read, so who sent a message is not known and it is left out; none once they were
+        meshContactsText() {
+            return fill(t('The radio did not give its contacts ({why}), so a message to it was left out: disconnect the radio, connect it again, and ask for the message once more.'),
+                { why: (this.meshStatus || {}).contactsError });
+        },
+        // two of the radio's contacts could have sent a message (their keys begin alike), so it was left out
+        meshSharedText() {
+            return fill(t('A message was left out at {when}, as two of the radio\'s contacts could have sent it: remove the one you do not need from the radio, in the app you set the radio up with.'),
+                { when: this.when((this.meshStatus || {}).sharedPrefixMs) });
         },
         meshLinkedText() {
             const status = this.meshStatus || {};
@@ -1736,7 +1747,11 @@ module.exports = {
         // screen shown reads again itself). With a start screen there is no panel to read again: the server's start page
         // held back opens instead (startOnline), the one way it opens once the server answers.
         socketState(state) {
+            if (state === 'closed') this.socketDropped = true;
             if (state !== 'open') return;
+            // the server may have other settings since (shell.js asks for them again)
+            if (this.socketDropped) this.$emit('reconnected');
+            this.socketDropped = false;
             if (this.startPath) this.startOnline();
             else if (this.offline && !this.view) location.reload();
         },
@@ -3798,8 +3813,34 @@ module.exports = {
                                             _: 1
                                           }))
                                         : _createCommentVNode("", true),
-                                      (_ctx.meshDownText)
+                                      (_ctx.meshStatus.contactsError)
                                         ? (_openBlock(), _createBlock(_component_q_item, { key: 3 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-contacts" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshContactsText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshStatus.sharedPrefixMs)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 4 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-shared" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshSharedText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshDownText)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 5 }, {
                                             default: _withCtx(() => [
                                               _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-down" }, {
                                                 default: _withCtx(() => [
@@ -3936,7 +3977,7 @@ module.exports = {
                                     ? (_openBlock(), _createElementBlock("div", {
                                         key: 0,
                                         class: "text-caption text-warning m-shell-lan-unpinned"
-                                      }, _toDisplayString(_ctx.t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')), 1))
+                                      }, _toDisplayString(_ctx.t('Not used now: the app learns the server\'s key the next time it reaches it by its name.')), 1))
                                     : _createCommentVNode("", true)
                                 ]),
                                 _: 1

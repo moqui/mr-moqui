@@ -176,6 +176,7 @@ pub fn run() {
             // a boot waiting on the person for the node's seal ends
             app.state::<node::unlock::Unlock>().cancel();
             os::exit();
+            browser::keep_visits(app);
             client::stop(app);
             let node = moqui_lib::sync::lock(&app.state::<NodeState>().node).take();
             if let Some(node) = node {
@@ -204,9 +205,11 @@ pub fn run() {
 /// web tab not in front) is hidden everywhere.
 ///
 /// Chromium's own requests to Google (plans/archive/Security-Review.md SEC-CLI-123): Safe Browsing is off, as its list updates
-/// are a standing request for windows whose links and downloads go to the system browser and the host, which check
-/// them there. The component updater stays on: it keeps the certificate revocation set and the Certificate
-/// Transparency log list current. Spell checking stays on, which fetches a language's dictionary the first time.
+/// are a standing request for the app's own windows, which show its servers' pages and send other links to the system
+/// browser. The web tabs and their downloads are so not checked against it, which the guide says (docs/ui/Desktop-Client.md
+/// "Web tabs"), and links open in the system browser unless the user chooses otherwise. The component updater stays on:
+/// it keeps the certificate revocation set and the Certificate Transparency log list current. Spell checking stays on,
+/// which fetches a language's dictionary the first time.
 fn cef() -> tauri_runtime_cef::Cef {
     let cef = tauri_runtime_cef::Cef::default()
         .autoplay(tauri_runtime_cef::AutoplayPolicy::NoUserGestureRequired)

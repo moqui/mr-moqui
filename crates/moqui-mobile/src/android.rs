@@ -586,6 +586,22 @@ pub(crate) fn location_start(share: &str) -> Result<String, String> {
     })
 }
 
+/// A share sent from this phone that the person extended here (`LocationShare.extendedHere`, the share's JSON as its
+/// server says it now): whether its new end was taken with no question.
+pub(crate) fn location_extended(share: &str) -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.LocationShare"))?;
+        let share = env.new_string(share)?;
+        env.call_static_method(
+            &class,
+            jni_str!("extendedHere"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+            &[JValue::Object(app), JValue::Object(&share)],
+        )?
+        .z()
+    })
+}
+
 /// A share of `account` no longer sent from this phone (`LocationShare.stop`): the page stopped it.
 pub(crate) fn location_stop(account: &str, share_id: &str) -> Result<(), String> {
     with_context(|env, app| {
@@ -831,16 +847,18 @@ pub(crate) fn media_session(action: &str, json: &str) -> Result<(), String> {
     })
 }
 
-/// Open the sign-in screen of a known site (SiteSignIn.kt); it answers by `Native.siteSignInDone`.
-pub(crate) fn site_sign_in(site: &str) -> Result<(), String> {
+/// Open the sign-in screen of a known site (SiteSignIn.kt), which says that `server` gets the session; it answers by
+/// `Native.siteSignInDone`.
+pub(crate) fn site_sign_in(site: &str, server: &str) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.SiteSignIn"))?;
         let site = env.new_string(site)?;
+        let server = env.new_string(server)?;
         env.call_static_method(
             &class,
             jni_str!("start"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
-            &[JValue::Object(app), JValue::Object(&site)],
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&site), JValue::Object(&server)],
         )?;
         Ok(())
     })

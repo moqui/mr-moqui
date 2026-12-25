@@ -84,6 +84,7 @@
     "allow-contacts-sync-disable",
     "allow-location-allow",
     "allow-location-share-start",
+    "allow-location-share-extended",
     "allow-location-share-stop",
     "allow-location-share-status",
     "allow-web-request",

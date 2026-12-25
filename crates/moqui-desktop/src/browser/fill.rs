@@ -15,7 +15,8 @@
 //! Fill in a web tab (plans/archive/Autofill-Tools.md §3.4, §3.6): on the user's act in the chrome (its key button, or the
 //! fill key), the host finds the sign-in fields of the tab in front, in an isolated world of each frame of the page's
 //! own site, so the page's scripts neither see nor change what is done there; it reads the top document's and the
-//! frame's origins from Chromium (`Page.getFrameTree`), never from the page; the picker lists the host session's
+//! frame's addresses from Chromium (`Page.getFrameTree`), never from the page, and a frame whose document is not of its
+//! address' origin ([`own_origin`], a sandboxed one) is left out; the picker lists the host session's
 //! items that match ([`moqui_client::vault::host`], `moqui_vault::fill`). At the fill it reads the frame again and
 //! fills only the document it checked (its frame id and loader id): each value is set in the isolated world by the
 //! script that finds its field ([`PUT_SCRIPT`]), never typed at whatever has the focus. A vault others hold records the
@@ -53,14 +54,51 @@ const TEXT_CODES: &str = "moqui/fill/codes";
 
 /// Finds the fields in an isolated world of a frame and keeps them there (its globals are not the page's): the
 /// password (current, not new), the username (by its token, else the text field before the password in its form,
-/// else an email field), and a one-time-code field. Only visible, enabled, writable fields. Answers what it found
-/// and whether the frame has the focus.
+/// else an email field), and a one-time-code field. Only visible, enabled, writable fields; of a profile or payment
+/// form those the person can see alone (`drawn`: not transparent, clipped away, off the page, or under something else),
+/// as each is filled without being asked for by itself. Answers what it found, whether the frame has the focus, and the
+/// document's origin, read in this world, where the page changes nothing (`null` for a sandboxed document's).
 pub(crate) const FIND_SCRIPT: &str = r#"(() => {
   const PROFILE = ["name", "given-name", "family-name", "organization", "email", "tel", "street-address", "address-line1",
     "address-line2", "address-level2", "address-level1", "postal-code", "country", "country-name", "cc-name", "cc-type",
     "cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc"];
   const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !el.disabled && !el.readOnly; };
+  const drawn = (el) => {
+    const own = el.getBoundingClientRect();
+    // what of its box can be seen, once what holds it is scrolled, and what of it is seen now
+    const seen = { left: own.left, right: own.right, top: own.top, bottom: own.bottom }, now = Object.assign({}, seen);
+    let opacity = 1;
+    for (let at = el; at && at !== document.documentElement; at = at.parentElement) {
+      const s = getComputedStyle(at);
+      opacity *= Number(s.opacity);
+      if ((s.clip !== "auto" && /absolute|fixed/.test(s.position)) || /^(inset\((50|100)%|circle\(0)/.test(s.clipPath)) return false;
+      if (at === el || at === document.body) continue;
+      const box = at.getBoundingClientRect();
+      for (const [near, far, overflow, scrolled] of [["left", "right", s.overflowX, at.scrollLeft], ["top", "bottom", s.overflowY, at.scrollTop]]) {
+        if (overflow === "visible") continue;
+        now[near] = Math.max(now[near], box[near]); now[far] = Math.min(now[far], box[far]);
+        if (overflow === "auto" || overflow === "scroll") {
+          if (s.direction !== "rtl" && seen[far] - box[near] + scrolled <= 0) return false;
+          seen[near] = box[near]; seen[far] = box[far];
+        } else {
+          seen[near] = Math.max(seen[near], box[near]); seen[far] = Math.min(seen[far], box[far]);
+        }
+      }
+    }
+    if (opacity < 0.1 || seen.right - seen.left < 3 || seen.bottom - seen.top < 3) return false;
+    const page = document.scrollingElement || document.documentElement;
+    const rtl = getComputedStyle(page).direction === "rtl";
+    const x = seen.right + scrollX, y = seen.bottom + scrollY;
+    if (y <= 0 || (!rtl && x <= 0) || seen.top + scrollY >= page.scrollHeight || (!rtl && seen.left + scrollX >= page.scrollWidth)) return false;
+    // what is at its place now, where the window shows it: the field, its label, or a see-through text laid over it
+    const clear = (hit) => { const s = getComputedStyle(hit); return s.backgroundImage === "none" && /^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor); };
+    const hits = [0.5, 0.2, 0.8].map((part) => [own.left + own.width * part, own.top + own.height / 2])
+      .filter(([px, py]) => px >= Math.max(0, now.left) && py >= Math.max(0, now.top) && px < Math.min(innerWidth, now.right) && py < Math.min(innerHeight, now.bottom))
+      .map(([px, py]) => document.elementFromPoint(px, py));
+    return !hits.length || hits.some((hit) => hit && (hit === el || (hit !== el.parentElement && el.parentElement.contains(hit) && clear(hit))
+      || Array.from(el.labels || []).some((label) => label.contains(hit))));
+  };
   const tokens = (el) => String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
   const inputs = Array.from(document.querySelectorAll("input")).filter(shown);
   const pass = inputs.find((el) => el.type === "password" && tokens(el).includes("current-password"))
@@ -76,13 +114,14 @@ pub(crate) const FIND_SCRIPT: &str = r#"(() => {
   const otp = inputs.find((el) => tokens(el).includes("one-time-code")) || null;
   // a profile or payment form's fields, each by the token that names it (the first of each)
   const named = {};
-  for (const el of Array.from(document.querySelectorAll("input, select")).filter(shown)) {
+  for (const el of Array.from(document.querySelectorAll("input, select")).filter(shown).filter(drawn)) {
     for (const token of tokens(el)) if (PROFILE.includes(token) && !named[token]) named[token] = el;
   }
   // a new password and its confirmation (a sign-up or a change): the generator's
   const fresh = inputs.filter((el) => el.type === "password" && tokens(el).includes("new-password"));
   window.__moquiFill = { user, pass, otp, named, fresh };
-  return { user: !!user, pass: !!pass, otp: !!otp, focused: document.hasFocus(), tokens: Object.keys(named), fresh: fresh.length };
+  return { user: !!user, pass: !!pass, otp: !!otp, focused: document.hasFocus(), tokens: Object.keys(named), fresh: fresh.length,
+    origin: self.origin };
 })()"#;
 
 /// Which field of the scanned document a value goes into.
@@ -207,6 +246,8 @@ pub(crate) struct Found {
     pub(crate) tokens: Vec<String>,
     /// How many new-password fields it has (§3.6, the generator).
     pub(crate) fresh: usize,
+    /// The document's own origin ([`own_origin`]).
+    pub(crate) origin: String,
 }
 
 impl Found {
@@ -217,6 +258,7 @@ impl Found {
             pass: flag("pass"),
             otp: flag("otp"),
             focused: flag("focused"),
+            origin: value["origin"].as_str().unwrap_or("").to_string(),
             fresh: value["fresh"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -249,6 +291,7 @@ impl Found {
                 .filter(|token| token.starts_with("cc-"))
                 .collect(),
             focused: self.focused,
+            origin: self.origin,
         }
     }
 
@@ -277,6 +320,13 @@ pub(crate) fn pick(scanned: &[(usize, Found)]) -> Option<usize> {
 pub(crate) fn origin_of(url: &str) -> Option<String> {
     let parsed = tauri::Url::parse(url).ok()?;
     matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
+}
+
+/// Whether a document at `url` is of that address' origin: `origin` is its own as Chromium gives it in an isolated
+/// world (`self.origin`), which is `null` for a document in a sandbox without `allow-same-origin` (what others wrote,
+/// served from a site's own host), so nothing kept for the site goes into it.
+pub(crate) fn own_origin(url: &str, origin: &str) -> bool {
+    origin_of(url).is_some_and(|of_url| of_url == origin)
 }
 
 /// A scan the picker fills from: the tab, the frame and its document, the isolated world that holds the fields.
@@ -559,6 +609,9 @@ pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
         match frame_devtools.evaluate(context, FIND_SCRIPT) {
             Ok(found) => {
                 let mut found = Found::from_json(&found);
+                if !own_origin(&frame.url, &found.origin) {
+                    continue;
+                }
                 if cross_site {
                     found = found.card_only();
                 }
@@ -609,12 +662,15 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     let vaults = host.vaults();
     let status = vaults.host_status(&host.account);
     let site = origin_of(&scan.frame.url);
+    // both https: a card fills nothing else, and the picker says so of the rest
+    let secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
     // a one-time-code field: the codes of the user's recent texts beside it, as with the vault locked (§3.7)
     let text_codes = if scan.found.otp { text_codes(app) } else { Vec::new() };
     if status["open"] != json!(true) {
         // a contact of the apps fills with the vault locked (§3.8)
         return Ok(json!({ "found": true, "scan": id, "locked": true, "site": site,
-                          "fields": { "tokens": scan.found.tokens, "otp": scan.found.otp }, "textCodes": text_codes }));
+                          "fields": { "tokens": scan.found.tokens, "otp": scan.found.otp }, "cardSecure": secure,
+                          "textCodes": text_codes }));
     }
     let matches: Vec<Value> = vaults
         .host_matches(&host.account, &scan.top_url, &scan.frame.url)
@@ -651,7 +707,6 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     } else {
         Vec::new()
     };
-    let card_secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
     // a card's frame of another site (a payment provider's): both sites named, and the user asked (§3.4)
     let card_frame = (!moqui_client::vault::host::same_site(&scan.top_url, &scan.frame.url)).then(|| {
         let origin = |url: &str| origin_of(url).unwrap_or_default();
@@ -671,7 +726,7 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
         json!({ "found": true, "scan": id, "locked": false, "site": site, "fields": {
                  "user": scan.found.user, "pass": scan.found.pass, "otp": scan.found.otp, "tokens": scan.found.tokens,
                  "fresh": scan.found.fresh },
-               "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": card_secure,
+               "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": secure,
                "vaults": open_vaults, "textCodes": text_codes, "cardFrame": card_frame }),
     )
 }

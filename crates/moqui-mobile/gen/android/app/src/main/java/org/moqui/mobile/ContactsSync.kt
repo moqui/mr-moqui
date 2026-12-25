@@ -3,6 +3,8 @@
 package org.moqui.mobile
 
 import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentProviderClient
@@ -29,6 +31,7 @@ import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -181,6 +184,8 @@ object ContactsSync {
         prefs(app).edit()
             .remove("lastSync.$accountId").remove("lastTry.$accountId").remove("error.$accountId")
             .remove("message.$accountId").remove("period.$accountId").remove("notSynced.$accountId")
+            .remove("held.$accountId").remove("deletesApproved.$accountId").remove("deletesUndone.$accountId")
+            .remove("deletesSent.$accountId")
             .apply()
         try {
             val account = accountOf(app, accountId) ?: return
@@ -257,6 +262,52 @@ object ContactsSync {
         } catch (err: Exception) {
             Log.w(TAG, "The contacts were not synced as the app came to the front: ${err.message}")
         }
+    }
+
+    /** The question of [askHeld] that is open. */
+    private var heldQuestion: WeakReference<AlertDialog>? = null
+
+    /**
+     * Many contacts deleted at once on the phone are not deleted on the server by themselves (Rust's `Plan.held`, kept
+     * by the last sync): as the app comes to the front ([MainActivity.onResume]) the person says to delete them there
+     * too or to bring them back, and a sync does it. Left without an answer, it is asked again the next time.
+     */
+    fun askHeld(activity: Activity) {
+        if (heldQuestion?.get()?.isShowing == true) return
+        val app = activity.applicationContext
+        try {
+            val manager = AccountManager.get(app)
+            for (account in manager.getAccountsByType(accountType(app))) {
+                val accountId = manager.getUserData(account, USER_ACCOUNT_ID) ?: continue
+                val held = ContactsRules.idsOf(prefs(app).getString("held.$accountId", null))
+                if (held.isEmpty()) continue
+                val dialog = ObscuredTouches.show(
+                    AlertDialog.Builder(activity)
+                        .setTitle(R.string.ask_contacts_deleted_title)
+                        .setMessage(activity.getString(R.string.ask_contacts_deleted, held.size, account.name))
+                        .setPositiveButton(R.string.ask_contacts_deleted_send) { _, _ -> decideHeld(app, account, accountId, held, "deletesApproved") }
+                        .setNegativeButton(R.string.ask_contacts_deleted_undo) { _, _ -> decideHeld(app, account, accountId, held, "deletesUndone") }
+                ) { created -> LocationShare.guardWindow(created) }
+                LocationShare.guardSend(dialog)
+                heldQuestion = WeakReference(dialog)
+                return
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "The contacts deleted on the phone were not asked about: ${err.message}")
+        }
+    }
+
+    /**
+     * The person's word on the deletions [held], those asked about alone: kept as [decision] for the sync it asks for.
+     * Delete on the server is said of the day's deletions, which are no longer counted; Bring them back leaves the count.
+     */
+    private fun decideHeld(context: Context, account: Account, accountId: String, held: List<Long>, decision: String) {
+        val prefs = prefs(context)
+        val ids = ContactsRules.idsOf(prefs.getString("$decision.$accountId", null)).toSet() + held
+        val edit = prefs.edit().putString("$decision.$accountId", ContactsRules.idsText(ids)).remove("held.$accountId")
+        if (decision == "deletesApproved") edit.remove("deletesSent.$accountId")
+        edit.apply()
+        requestSync(account, manual = true)
     }
 
     /** A sync now: expedited, and `manual` (the sync just turned on) even with Android's auto-sync off. */
@@ -350,6 +401,17 @@ object ContactsSync {
             result.databaseError = true
             return
         }
+        // the person's word on the deletions a sync held ([askHeld])
+        val approved = prefs(app).getString("deletesApproved.$accountId", null)
+        val undone = prefs(app).getString("deletesUndone.$accountId", null)
+        local.json.put("deletesApproved", JSONArray(ContactsRules.idsOf(approved)))
+            .put("deletesUndone", JSONArray(ContactsRules.idsOf(undone)))
+        // what went over the last day with no question counts with what goes now
+        val now = System.currentTimeMillis()
+        val sent = ContactsRules.deletedOf(prefs(app).getString("deletesSent.$accountId", null), now)
+        val byBook = JSONObject()
+        for ((book, list) in sent.groupBy { it.book }) byBook.put(book, list.sumOf { it.count })
+        local.json.put("deletesSent", byBook)
         val answer = try {
             JSONObject(Native.contactsSync(Native.dataDir(app), accountId, local.json.toString()) ?: "{}")
         } catch (err: Exception) {
@@ -373,10 +435,33 @@ object ContactsSync {
             result.stats.numParseExceptions++
             return
         }
+        val more = plan.optJSONObject("deletesSent") ?: JSONObject()
+        // read again: the person may have answered for them meanwhile ([decideHeld])
+        val before = ContactsRules.deletedOf(prefs(app).getString("deletesSent.$accountId", null), now)
+        val lately = before + more.keys().asSequence().map { ContactsRules.Deleted(now, more.optInt(it), it) }
+        prefs(app).edit().putString("deletesSent.$accountId", ContactsRules.deletedText(lately)).apply()
         val failed = apply(account, provider, local, plan, result)
         val stats = plan.optJSONObject("stats") ?: JSONObject()
+        val held = longs(plan.optJSONArray("held"))
         Log.i(TAG, "The contacts of $accountId synced: $stats" + if (failed > 0) ", $failed writes failed" else "")
-        record(app, accountId, null, null, stats.optInt("failed", 0) + failed)
+        keepHeld(app, accountId, held, stats.optInt("failed", 0) + failed == 0, approved, undone)
+        record(app, accountId, null, null, stats.optInt("failed", 0) + failed + held.size)
+    }
+
+    /**
+     * After a sync: the deletions it [held], asked about as the app is next in front, and the person's word it was given
+     * ([approved], [undone]) forgotten once it went through ([done]), but not a word given since.
+     */
+    private fun keepHeld(context: Context, accountId: String, held: List<Long>, done: Boolean, approved: String?, undone: String?) {
+        val prefs = prefs(context)
+        val edit = prefs.edit()
+        // decided while this sync ran: the sync the answer asked for does it, so it is not asked again
+        val decided = prefs.getString("deletesApproved.$accountId", null) != approved ||
+            prefs.getString("deletesUndone.$accountId", null) != undone
+        if (held.isEmpty() || decided) edit.remove("held.$accountId")
+        else edit.putString("held.$accountId", ContactsRules.idsText(held))
+        if (done && !decided) edit.remove("deletesApproved.$accountId").remove("deletesUndone.$accountId")
+        edit.apply()
     }
 
     /** The account's groups and raw contacts, with the data rows and photos of the dirty ones. */

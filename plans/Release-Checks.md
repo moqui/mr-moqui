@@ -74,7 +74,9 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   user picks the tray item or the account menu's Updates; on by default (D7), with the tray's switch and the Updates
   dialog's. A newer release is a notification once, and the tray's "MR Moqui <version> is available…" (the account
   menu's Updates on the phone) opens its release page; with an update feed, the feed is then asked and the tray's
-  "Install update …" is as before. The `security` mark of a release needs the notice feed (§2.1), not built.
+  "Install update …" is as before, but in an app installed from a `.deb` or `.rpm`, which opens the release page (to
+  check on Linux at a release: the tray of a `.deb` or `.rpm` build with a feed says "is available…" and never "Install
+  update"; the AppImage's installs). The `security` mark of a release needs the notice feed (§2.1), not built.
 - **Said exactly.** The tray's "About updates…" and [Privacy](../docs/Privacy.md) describe the check in full, for
   those who look into such things:
   - the feed's URL or URLs, written out as this build has them (`MOQUI_DESKTOP_UPDATER_ENDPOINT`), with the request

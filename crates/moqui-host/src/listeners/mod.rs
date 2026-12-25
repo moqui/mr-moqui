@@ -324,6 +324,10 @@ pub(crate) trait Running<P>: Send {
     /// Its state for the startup report row: `On` with the protocol and the bound address.
     fn state(&self) -> State;
     fn address(&self) -> Option<SocketAddr>;
+    /// Every address it takes TCP connections on: [`Running::address`], unless it has more, or takes none over TCP.
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        self.address().into_iter().collect()
+    }
     /// Take new in-place settings; new connections use them.
     fn apply(&mut self, _in_place: &P) {}
     /// Begin to stop: no new connections, and the connections end as `how` says. Never waits out the grace.
@@ -420,9 +424,13 @@ pub(crate) const fn xmpp_s2s_name() -> &'static str {
 
 /// The address each listener of a factory's registry is bound to now, by its row's name, as the registry last published
 /// it: what `Server::address`, `https_address` and `listener_address` read, since a listener binds again, stops and
-/// starts while the server runs (plans/archive/Runtime-Config.md §8.3). A factory extension.
+/// starts while the server runs (plans/archive/Runtime-Config.md §8.3); and every address each takes TCP connections on
+/// (`Server::tcp_ports`). A factory extension.
 #[derive(Default)]
-pub(crate) struct Addresses(Mutex<std::collections::HashMap<&'static str, SocketAddr>>);
+pub(crate) struct Addresses(
+    Mutex<std::collections::HashMap<&'static str, SocketAddr>>,
+    Mutex<std::collections::HashMap<&'static str, Vec<SocketAddr>>>,
+);
 
 impl Addresses {
     /// The address `name` is bound to now, when it runs.
@@ -430,7 +438,16 @@ impl Addresses {
         lock(&self.0).get(name).copied()
     }
 
-    fn set(&self, name: &'static str, address: Option<SocketAddr>) {
+    /// The TCP ports of every listener that runs, each once.
+    pub(crate) fn tcp_ports(&self) -> Vec<u16> {
+        let mut ports: Vec<u16> = lock(&self.1).values().flatten().map(SocketAddr::port).collect();
+        ports.sort_unstable();
+        ports.dedup();
+        ports
+    }
+
+    fn set(&self, name: &'static str, address: Option<SocketAddr>, tcp: Vec<SocketAddr>) {
+        lock(&self.1).insert(name, tcp);
         let mut addresses = lock(&self.0);
         match address {
             Some(address) => addresses.insert(name, address),
@@ -977,7 +994,7 @@ impl Inner {
         };
         self.factory
             .extension(|_| Addresses::default())
-            .set(entry.name(), published.address);
+            .set(entry.name(), published.address, entry.tcp_addresses());
         if let Some(slot) = lock(&self.published).get_mut(index) {
             *slot = published;
         }

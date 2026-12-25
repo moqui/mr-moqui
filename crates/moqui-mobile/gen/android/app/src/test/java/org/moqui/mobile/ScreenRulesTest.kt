@@ -19,6 +19,21 @@ class ScreenRulesTest {
     }
 
     @Test
+    fun aConsentStartsOnlyTheShareThatIsStillWanted() {
+        var number = 7L
+        val asks = ScreenRules.Asks { number++ }
+        assertFalse("none asked, as in a new process", asks.wanted(7L))
+        val first = asks.begin()
+        assertTrue(asks.wanted(first))
+        // the call ended, or the page's wait was over, while the dialog was up
+        asks.stop()
+        assertFalse(asks.wanted(first))
+        val second = asks.begin()
+        assertTrue(asks.wanted(second))
+        assertFalse("the dialog of the ask before", asks.wanted(first))
+    }
+
+    @Test
     fun aRotationIsANewSize() {
         val portrait = ScreenRules.captureSize(1080, 2400)
         assertTrue(ScreenRules.resized(portrait, 2400, 1080))

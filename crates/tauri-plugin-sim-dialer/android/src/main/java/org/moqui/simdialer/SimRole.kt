@@ -4,6 +4,7 @@ package org.moqui.simdialer
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -38,8 +39,13 @@ object SimRole {
         Manifest.permission.READ_PHONE_STATE,
     )
 
-    @Volatile private var waiting: CountDownLatch? = null
-    @Volatile private var answer = CANCELLED
+    /** A question that waits for the person. */
+    private class Asked {
+        val latch = CountDownLatch(1)
+        @Volatile var answer = CANCELLED
+    }
+
+    private var waiting: Asked? = null
 
     /** Whether the app is the default phone app: the role (Android 10+), else Telecom's default dialer. */
     fun held(context: Context): Boolean = try {
@@ -66,32 +72,52 @@ object SimRole {
 
     /**
      * Ask for the role ([SimRoleActivity]) and wait for the person's answer: `held`, `refused` or `cancelled`. Held
-     * with every permission already: `held` at once. One request at a time. Not on the main thread.
+     * with every permission already: `held` at once. One request at a time: a new one takes the place of one that still
+     * waits, which is `cancelled`, as its question may be out of the person's sight. Not on the main thread.
      */
     @JvmStatic
     fun request(context: Context): String {
         val app = context.applicationContext
         if (held(app) && missing(app).isEmpty()) return HELD
-        val latch = CountDownLatch(1)
+        val asked = Asked()
         synchronized(this) {
-            if (waiting != null) return CANCELLED
-            waiting = latch
-            answer = CANCELLED
+            waiting?.latch?.countDown()
+            waiting = asked
         }
         try {
-            app.startActivity(Intent(app, SimRoleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            latch.await(WAIT_MINUTES, TimeUnit.MINUTES)
+            openOver(app, Intent(app, SimRoleActivity::class.java))
+            asked.latch.await(WAIT_MINUTES, TimeUnit.MINUTES)
         } catch (err: Exception) {
             Log.w(TAG, "The role was not asked: ${err.message}")
         } finally {
-            synchronized(this) { waiting = null }
+            synchronized(this) { if (waiting === asked) waiting = null }
         }
-        return answer
+        return asked.answer
     }
 
-    /** [SimRoleActivity] ended with [state]. */
+    /** [SimRoleActivity] ended with [state]; one whose place a new question took says nothing. */
+    @Synchronized
     fun answered(state: String) {
-        answer = state
-        waiting?.countDown()
+        waiting?.answer = state
+        waiting?.latch?.countDown()
+    }
+
+    /**
+     * Open [intent]'s screen over the app's own, in its task (so a switch to another app and back finds it), or in a task
+     * of its own when the app shows none.
+     */
+    private fun openOver(context: Context, intent: Intent) {
+        val main = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component
+        try {
+            val task = context.getSystemService(ActivityManager::class.java)?.appTasks
+                ?.firstOrNull { main != null && it.taskInfo?.baseActivity == main }
+            if (task != null) {
+                task.startActivity(context, intent, null)
+                return
+            }
+        } catch (err: IllegalArgumentException) {
+            // the task went meanwhile
+        }
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

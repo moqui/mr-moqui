@@ -307,7 +307,7 @@ object DownloadQuestion {
         )
         return when (said) {
             AppQuestion.Said.YES -> "yes"
-            AppQuestion.Said.NO -> "no"
+            AppQuestion.Said.NO, AppQuestion.Said.NONE -> "no"
             AppQuestion.Said.NOT_SHOWN -> "notAsked"
         }
     }

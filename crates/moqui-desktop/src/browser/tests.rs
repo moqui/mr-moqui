@@ -36,7 +36,7 @@ fn url(text: &str) -> Url {
 /// §3.2 rule 3: a web tab reaches none of the app's origins, and not the node's loopback port, by any request.
 #[test]
 fn a_web_tab_reaches_none_of_the_app_s_origins() {
-    let node = Some(18080);
+    let node = [18080, 8443];
     for (text, allowed) in [
         ("https://example.com/a?b#c", true),
         ("http://example.com/", true),
@@ -59,16 +59,23 @@ fn a_web_tab_reaches_none_of_the_app_s_origins() {
         ("ws://127.0.0.1:18080/notws", false),
         ("http://127.0.0.2:18080/", false),
         ("http://[::1]:18080/", false),
+        ("https://localhost:8443/qapps", false),
+        ("http://[::ffff:127.0.0.1]:18080/", false),
+        ("http://0.0.0.0:18080/", false),
+        ("http://[::]:18080/", false),
+        // the same port of another computer
+        ("https://shop.example:8443/", true),
+        ("http://192.168.1.10:18080/", true),
         // other schemes
         ("file:///etc/passwd", false),
         ("chrome://settings", false),
         ("devtools://devtools/inspector.html", false),
         ("about:settings", false),
     ] {
-        assert_eq!(request_allowed(&url(text), node), allowed, "{text}");
+        assert_eq!(request_allowed(&url(text), &node), allowed, "{text}");
     }
-    // the node in process has no port: loopback is the developer's own
-    assert!(request_allowed(&url("http://127.0.0.1:18080/"), None));
+    // the node in process with no listener on: loopback is the developer's own
+    assert!(request_allowed(&url("http://127.0.0.1:18080/"), &[]));
 }
 
 /// A tab's main frame goes to the web; mail, phone and SIP links go to the app; anything else nowhere.
@@ -86,7 +93,7 @@ fn a_tab_goes_to_the_web_and_hands_mail_and_phone_links_to_the_app() {
         ("javascript:alert(1)", TabGoes::Nowhere),
         ("data:text/html,<p>x</p>", TabGoes::Nowhere),
     ] {
-        assert_eq!(tab_goes(&url(text), Some(18080)), goes, "{text}");
+        assert_eq!(tab_goes(&url(text), &[18080]), goes, "{text}");
     }
 }
 
@@ -219,8 +226,28 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
     };
     store::save_settings(&dir, &off);
     assert_eq!(store::settings(&dir), off);
-    store::record_visit(&dir, "web-node", "https://a.example/", "Alpha", 5);
-    store::record_visit(&dir, "web-node", "https://b.example/", "Beta", 6);
+    let mut waiting = Vec::new();
+    for (tab, profile, address, title, at) in [
+        ("web-1", "web-node", "https://a.example/", "a.example", 5),
+        ("web-2", "web-client", "https://c.example/", "Gamma", 5),
+        ("web-1", "web-node", "https://a.example/", "Alpha", 6),
+        ("web-1", "web-node", "https://b.example/", "Beta", 7),
+    ] {
+        store::note_visit(
+            &mut waiting,
+            store::Visit {
+                tab: tab.to_string(),
+                profile: profile.to_string(),
+                url: address.to_string(),
+                title: title.to_string(),
+                at,
+            },
+        );
+    }
+    assert_eq!(waiting.len(), 3, "a page's title is not a visit of its own");
+    store::record_visits(&dir, waiting);
+    assert_eq!(store::history(&dir, "web-node", "", 10).len(), 2);
+    assert_eq!(store::history(&dir, "web-client", "", 10)[0]["title"], json!("Gamma"));
     assert_eq!(store::history(&dir, "web-node", "alp", 10).len(), 1);
     assert_eq!(store::history(&dir, "web-node", "", 1).len(), 1);
     assert!(
@@ -337,6 +364,7 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
         focused,
         tokens: Vec::new(),
         fresh: 0,
+        origin: String::new(),
     };
     assert_eq!(fill::pick(&[]), None);
     assert_eq!(fill::pick(&[(0, found(false, false, true))]), None, "no field");
@@ -363,6 +391,21 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     assert_eq!(fill::origin_of("about:blank"), None);
     assert_eq!(fill::origin_of("file:///x.html"), None);
 
+    // a frame is a site's when its document is, as Chromium says: not a sandboxed one, nor one of no address
+    assert!(fill::own_origin(
+        "https://auth.shop.example/frame",
+        "https://auth.shop.example"
+    ));
+    assert!(fill::own_origin("http://192.168.1.1:8080/a", "http://192.168.1.1:8080"));
+    for (address, origin) in [
+        ("https://shop.example/user-content/1", "null"),
+        ("https://shop.example/", ""),
+        ("https://shop.example/", "https://auth.shop.example"),
+        ("about:srcdoc", "https://shop.example"),
+    ] {
+        assert!(!fill::own_origin(address, origin), "{address} {origin}");
+    }
+
     // the value and the field's name are JSON text in the script, and the field is found in the script that sets it
     let script = fill::put_script(fill::Field::Kept("pass"), "a \"quoted\" value");
     assert!(script.contains(r#"const field = () => f["pass"];"#), "{script}");
@@ -370,6 +413,7 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     // the find script keeps its fields in the isolated world and answers only what it found
     assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp, named, fresh }"));
     assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
+    assert!(fill::FIND_SCRIPT.contains(".filter(shown).filter(drawn)"));
 }
 
 /// §3.10: a link keeps the page's title (its marks escaped) and address; a page named is `SPACE/path`, else today's
@@ -606,6 +650,7 @@ fn a_frame_of_another_site_is_read_for_a_card_alone() {
         pass: true,
         otp: true,
         focused: true,
+        origin: "https://pay.example".to_string(),
         tokens: vec![
             "email".to_string(),
             "cc-number".to_string(),

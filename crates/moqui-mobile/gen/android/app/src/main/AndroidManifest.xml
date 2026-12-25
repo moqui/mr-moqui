@@ -132,7 +132,10 @@
 
     <!-- No backup, to the cloud or to another device: the app's private files hold each account's store (its mail and
         chat) and the sealed device keys, whose Keystore key would not come along anyway. -->
+    <!-- taskAffinity empty: the task of an activity that names none is the app's own, which no other app's activity joins
+        or starts by naming it; the libraries' activities too (the phone APK's). -->
     <application
+        android:taskAffinity=""
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

@@ -213,6 +213,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_share,
             crate::browser::chrome::browser_assist,
             crate::browser::chrome::browser_passkey,
+            crate::browser::chrome::browser_link,
             crate::browser::chrome::browser_fill_add_site,
             crate::browser::chrome::browser_fill_unlock,
             crate::browser::chrome::browser_fill_profile,

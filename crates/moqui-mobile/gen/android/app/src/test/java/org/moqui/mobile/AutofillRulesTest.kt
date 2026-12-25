@@ -5,7 +5,9 @@ package org.moqui.mobile
 import android.text.InputType
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutofillRulesTest {
@@ -54,6 +56,12 @@ class AutofillRulesTest {
         ))!!
         assertEquals("ann", change.username)
         assertArrayEquals("new one".toCharArray(), change.password)
+
+        // a sign-in typed in a web page says so, its site named or not
+        assertFalse(signIn.web)
+        val page = AutofillRules.pick(listOf(listOf(
+            AutofillRules.Field<CharSequence?>(AutofillRules.PASSWORD, null, true, "x", web = true))))!!
+        assertTrue(page.web)
 
         val noUser = AutofillRules.pick(listOf(listOf(field(AutofillRules.PASSWORD, "x"))))!!
         assertEquals("", noUser.username)

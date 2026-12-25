@@ -198,6 +198,22 @@ pub enum Pdu {
     Other(u8),
 }
 
+impl Pdu {
+    /// Its type by name, for the log: what is in it (numbers, text) never goes there.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self {
+            Pdu::SendReq(_) => "m-send-req".to_string(),
+            Pdu::SendConf(_) => "m-send-conf".to_string(),
+            Pdu::Notification(_) => "m-notification-ind".to_string(),
+            Pdu::RetrieveConf(_) => "m-retrieve-conf".to_string(),
+            Pdu::DeliveryInd(_) => "m-delivery-ind".to_string(),
+            Pdu::ReadOrigInd(_) => "m-read-orig-ind".to_string(),
+            Pdu::Other(code) => format!("type {code}"),
+        }
+    }
+}
+
 /// A file of a message to send (a picture, a video, a contact card).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {

@@ -187,6 +187,13 @@ pub(crate) fn ring_account(dir: &Path, push_id: &str) -> Option<String> {
     calls::ring_account(&load_record(dir), push_id, &keyed)
 }
 
+/// How far the clock of `account`'s server was ahead of this phone's at its last answer (`Native.clockOffset`).
+pub(crate) fn clock_offset(dir: &Path, account: &str) -> Option<i64> {
+    let core = core_in(dir).ok()?;
+    let offset = moqui_lib::sync::lock(core.accounts()).get(account)?.clock_offset_ms;
+    offset
+}
+
 /// The native call tells the shell's call screen something (`Native.callTell`: audio, pip, hold).
 pub(crate) fn tell_page(what: &str, json: &str) {
     match (calls::tell_script(what, json), host()) {
@@ -1598,6 +1605,24 @@ mod entries {
                 Some(account) => env.new_string(account),
                 None => Ok(JString::default()),
             }
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.clockOffset(dataDir, account)`: milliseconds, or `Long.MIN_VALUE` when it is not known.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_clockOffset<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        account: JString<'caller>,
+    ) -> jlong {
+        env.with_env(|env| -> Result<jlong, jni::errors::Error> {
+            // an error is no offset either, where the default would be one of 0
+            let (Ok(dir), Ok(account)) = (data_dir.try_to_string(env), account.try_to_string(env)) else {
+                return Ok(jlong::MIN);
+            };
+            Ok(super::clock_offset(&client_dir(&dir), &account).unwrap_or(jlong::MIN))
         })
         .resolve::<LogErrorAndDefault>()
     }

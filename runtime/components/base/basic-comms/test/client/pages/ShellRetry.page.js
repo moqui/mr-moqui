@@ -13,7 +13,7 @@ const until = async (check, what, ms) => {
 };
 
 // ---- the server, as the host passes it on: down answers each settings request with that status ----
-const server = { down: 0, asks: 0 };
+const server = { down: 0, asks: 0, lan: false };
 const config = () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
     calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws" });
 const answers = {
@@ -21,7 +21,7 @@ const answers = {
     "/shellData": () => ({ apps: [{ name: "Kept", path: "/apps/kept", label: "Kept app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({})
 };
-const plainHeaders = { get: () => null };
+const plainHeaders = { get: (name) => (name === "X-Moqui-Path" && server.lan ? "lan" : null) };
 // the shell's first retry after 20 ms (1 s in the app), then 40, 80, ...
 window.moquiShellRetryMs = 20;
 moqui.request = (url) => {
@@ -101,6 +101,67 @@ test("a server that does not answer (502) with settings kept: the shell opens of
     server.down = 0;
     await until(() => server.asks >= 3, "asks once more", 3000);
     assert.equal(rootShown(), root, "the same shell: the open screen is not lost");
+});
+
+test("a shell left open asks for the settings again once, a while after its socket opens after breaks", async () => {
+    server.down = 0;
+    window.moquiShellSettingsWaitMs = 200;
+    const random = Math.random;
+    try {
+        await start();
+        const root = await until(rootShown, "the shell");
+        server.asks = 0;
+        Math.random = () => 0.5;
+        const socket = async (state) => { root.socketState = state; await Vue.nextTick(); };
+        await socket("open");
+        for (let i = 0; i < 3; i++) { await socket("closed"); await socket("open"); }
+        assert.equal(server.asks, 0, "not at once");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.equal(server.asks, 1, "one ask for the three breaks, none for the socket's first opening");
+        assert.equal(rootShown(), root, "the same shell");
+    } finally { delete window.moquiShellSettingsWaitMs; Math.random = random; }
+});
+
+test("a shell left open asks for the settings a day after the server's name answered them, sooner while only a local address does", async () => {
+    window.moquiShellSettingsAgeMs = 300;
+    const now = Date.now;
+    let clock = 0;
+    // the timers of this shell, which ends with the test
+    const timers = [];
+    const setTimer = window.setInterval;
+    window.setInterval = (...given) => { const id = setTimer(...given); timers.push(id); return id; };
+    try {
+        // the time stands still here, so by it no day goes by
+        const at = now();
+        Date.now = () => at + clock;
+        await start();
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        for (let i = 0; i < 200 && !rootShown(); i++) await wait(20);
+        const root = rootShown();
+        assert.ok(root, "the shell");
+        server.asks = 0;
+        await wait(700);
+        assert.equal(server.asks, 0, "answered less than a day ago");
+        clock = 300;
+        await wait(700);
+        assert.equal(server.asks, 1, "a day later, once");
+        server.lan = true;
+        clock = 600;
+        await wait(1000);
+        assert.ok(server.asks >= 3, "asked again until the server's name answers: " + server.asks);
+        server.lan = false;
+        await wait(400);
+        server.asks = 0;
+        await wait(700);
+        assert.equal(server.asks, 0, "and then no more");
+        assert.equal(rootShown(), root, "the same shell");
+    } finally {
+        window.setInterval = setTimer;
+        timers.forEach((id) => clearInterval(id));
+        delete window.moquiShellSettingsAgeMs;
+        Date.now = now;
+        server.lan = false;
+    }
 });
 
 test("the server refuses the key (401 or 403): the sign-in, with why", async () => {
