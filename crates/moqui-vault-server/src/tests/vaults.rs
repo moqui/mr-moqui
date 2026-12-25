@@ -568,7 +568,7 @@ fn a_use_is_recorded_for_a_vault_others_share_and_never_for_ones_own() {
 #[test]
 fn how_much_a_person_keeps_is_limited_by_the_conf() {
     let (ctx, facade) = super::setup_with(
-        r#"<moqui-conf><vault max-vaults="2" max-items="2" max-revisions="2" max-megabytes="1" max-unfiled-deliveries="1"/></moqui-conf>"#,
+        r#"<moqui-conf><vault max-vaults="2" max-items="2" max-revisions="2" keep-revision-days="0" max-megabytes="1" max-unfiled-deliveries="1"/></moqui-conf>"#,
     );
     let _guard = ctx.enter();
     let alice = Client::new(&facade, "alice");
@@ -629,7 +629,17 @@ fn how_much_a_person_keeps_is_limited_by_the_conf() {
         row.update(&facade).unwrap();
     });
     update(5, 1).unwrap();
-    let over = update(6, 4).unwrap_err();
+    // a new revision that does not fit lets the item's own oldest ones go first; the count of items does not matter to it
+    update(6, 3).unwrap();
+    let kept = || {
+        alice
+            .call("list#VaultItemHistory", json!({ "vaultItemId": items[0] }))
+            .unwrap()["historyList"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    assert_eq!(kept(), 1);
+    let over = update(7, 5).unwrap_err();
     assert!(over.contains("Your vaults hold 1 MB"), "{over}");
     super::strong_login("alice", 0);
     super::call("delete#VaultItem", json!({ "vaultItemId": items[1] })).unwrap();
@@ -639,4 +649,70 @@ fn how_much_a_person_keeps_is_limited_by_the_conf() {
             .map_or(0, Vec::len),
         2
     );
+}
+
+/// An earlier revision stays for `vault@keep-revision-days`, past the number of them kept else, so nobody writes an
+/// earlier value away; past four times the number a write waits, but for the one a removed member calls for.
+#[test]
+fn a_recent_earlier_revision_is_not_written_away() {
+    let (ctx, facade) =
+        super::setup_with(r#"<moqui-conf><vault max-revisions="1" keep-revision-days="30"/></moqui-conf>"#);
+    let _guard = ctx.enter();
+    let alice = Client::new(&facade, "alice");
+    let (vault_id, item_id) = (new_id("vault"), new_id("item"));
+    alice
+        .call(
+            "create#Vault",
+            json!({ "vaultId": vault_id, "vaultKindEnumId": "VkPersonal", "lockEnumId": "VlSingleSecret",
+                    "secretKindEnumId": "VsGenerated", "secretWrap": { "sealed": "00" } }),
+        )
+        .unwrap();
+    alice
+        .call(
+            "create#VaultItem",
+            json!({ "vaultId": vault_id, "vaultItemId": item_id, "keyVersion": 1, "wrappedItemKey": "aa", "bodyCipher": "bb" }),
+        )
+        .unwrap();
+    let update = |revision: i64, new_item_key: bool| {
+        alice.call(
+            "update#VaultItem",
+            json!({ "vaultItemId": item_id, "expectedRevision": revision, "keyVersion": 1, "wrappedItemKey": "aa",
+                    "bodyCipher": "bb", "newItemKey": new_item_key }),
+        )
+    };
+    for revision in 1..=4 {
+        update(revision, false).unwrap();
+    }
+    let refused = update(5, false).unwrap_err();
+    assert!(refused.contains("changed 4 times in the last 30 days"), "{refused}");
+    // the item's key is of a version before the vault's, as after a removal
+    let set = |entity: &str, name: &str, given: Value| {
+        sys(|| {
+            let rows = facade
+                .find(entity)
+                .unwrap()
+                .eq("vaultItemId", Value::string(&item_id))
+                .list()
+                .unwrap();
+            for row in rows.iter() {
+                let mut row = row.clone();
+                row.set(name, given.clone());
+                row.update(&facade).unwrap();
+            }
+        });
+    };
+    set("moqui.security.vault.VaultItem", "itemKeyVersion", Value::I64(0));
+    update(5, true).unwrap();
+    // once they are old enough the number kept holds again
+    let old = moqui_core::user::now_millis() - 31 * 24 * 60 * 60 * 1000;
+    set(
+        "moqui.security.vault.VaultItemHistory",
+        "changedDate",
+        moqui_core::user::stamp_value(old),
+    );
+    update(6, false).unwrap();
+    let kept = alice
+        .call("list#VaultItemHistory", json!({ "vaultItemId": item_id }))
+        .unwrap();
+    assert_eq!(kept["historyList"].as_array().map_or(0, Vec::len), 1);
 }

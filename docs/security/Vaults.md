@@ -46,12 +46,17 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
 - **How much a person keeps.** The `vault` conf element limits it, each 0 for no limit: `max-vaults` (100) personal
   vaults one person owns, `max-items` (5,000) items in those and `max-megabytes` (100) of the sealed items with their
   earlier revisions, whoever wrote them; `max-revisions` (50) earlier revisions of an item of any vault, the oldest
-  deleted first; `max-unfiled-deliveries` (20) values of one sender that wait unfiled with one recipient;
+  deleted first, but none replaced within `keep-revision-days` (30), so that nobody who may write an item writes its
+  earlier values away at once (up to four times as many stay then, and a further write is refused until the oldest is
+  that old); `max-unfiled-deliveries` (20) values of one sender that wait unfiled with one recipient;
   `max-waiting-leases` (20) leases one person asked for that wait for an approval, in all vaults, a deploy's and a
   rotation's too, machine access not counted. Above a limit
-  a write that adds is refused and says what to delete; what is stored can be read and deleted. An operational vault
-  counts for nobody, since `VAULT_ADMIN` makes it. When a vault's owner is removed from it, it counts for the manager
-  who removed them.
+  a write that adds is refused and says what to delete; what is stored can be read and deleted. A new revision over the
+  megabytes first lets the item's own oldest ones go (past `keep-revision-days`), and the first write of an item after a
+  member was removed, a deposit taken in and a rotation's new value are refused by none of these. An operational vault
+  counts for nobody, since `VAULT_ADMIN` makes it. When a vault's owner is removed from it, or gets a role below
+  manage, it is and counts for the manager who did it, also when that takes them above a limit: the change is not
+  refused, their next new item is.
 - **Events.** Every change writes a `VaultEvent` row in its own transaction: a vault made or deleted, a wrapped key
   fetched, a personal key set up, replaced or rewrapped, a member added or removed, a rotation and its acks, an item
   made, changed or deleted, a delivery sent or filed. A vault's members read its events; anyone reads their own.

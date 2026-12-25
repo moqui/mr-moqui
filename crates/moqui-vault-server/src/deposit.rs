@@ -505,7 +505,7 @@ pub fn promote_revision(
             )));
         }
         let actor = moqui_core::user::current_user_id().ok().flatten();
-        crate::items::keep_history(facade, &row, actor.as_deref())?;
+        crate::items::keep_history(facade, &row, actor.as_deref(), crate::limits::Write::Needed)?;
         let next = expected + 1;
         row.set("depositOrigin", Value::Null);
         for name in ["itemKeyWrapEnumId", "wrappedItemKey", "depositSignature"] {

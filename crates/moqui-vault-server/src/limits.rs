@@ -17,17 +17,19 @@
 //!
 //! - A personal vault, its items and their earlier revisions count for the vault's owner, whoever wrote them. An
 //!   operational vault counts for nobody: `VAULT_ADMIN` makes it, and only its managers and the server write it.
+//! - A new revision of an item first makes room by the item's own oldest ones; what a removal or a rotation waits for is
+//!   never refused ([`Write`]).
 //! - Only a write that adds is refused, after it is made and so with its transaction rolled back. What is stored stays
 //!   readable and removable when a limit is lowered.
 //! - Writes of one owner at the same moment may each pass before they see each other: the limit is passed by those few,
 //!   and the next write is refused. No lock is held for it.
 
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
 use crate::common::{
-    fail, field, find, int_field, now_millis, DELIVERY, ITEM_HISTORY, LEASE, OPERATIONAL, PERSONAL, VAULT,
+    fail, field, find, int_field, now_millis, DELIVERY, ITEM, ITEM_HISTORY, LEASE, OPERATIONAL, PERSONAL, VAULT,
 };
 
 const OWNER_ITEMS: &str = "moqui.security.vault.VaultOwnerItems";
@@ -68,10 +70,22 @@ fn total(facade: &EntityFacade, view: &str, owner: &str, name: &str) -> Result<i
         .map_or(0, |row| int_field(&row, name)))
 }
 
-/// After an item of `vault` is written by `me`: refuses when its owner's personal vaults now hold more items than
-/// `vault@max-items`, or more than `vault@max-megabytes` of sealed items and earlier revisions.
-pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str) -> Result<(), LibError> {
-    if field(vault, "vaultKindEnumId") == OPERATIONAL {
+/// What an item write asks room for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Write<'a> {
+    New,
+    /// A new revision of the item: its oldest earlier revisions past `vault@keep-revision-days` make room for it.
+    Revision(&'a str),
+    /// A write the vault's safety waits for: the first after a member was removed, which gives the item a key the
+    /// removed one never had, or a rotation's value its source has already. Refused by no limit.
+    Needed,
+}
+
+/// After an item of `vault` is written by `me`: refuses a new one when its owner's personal vaults now hold more items than
+/// `vault@max-items`, and a new one or a new revision when they hold more than `vault@max-megabytes` of sealed items and
+/// earlier revisions, once the item's oldest ones went.
+pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str, write: Write) -> Result<(), LibError> {
+    if field(vault, "vaultKindEnumId") == OPERATIONAL || write == Write::Needed {
         return Ok(());
     }
     let owner = field(vault, "ownerUserId");
@@ -83,44 +97,126 @@ pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str) 
             "delete some of this vault, or ask its owner to make room",
         )
     };
-    if let Some(most) = limit("max-items", 5000) {
+    if let Some(most) = limit("max-items", 5000).filter(|_| write == Write::New) {
         if total(facade, OWNER_ITEMS, &owner, "itemCount")? > most {
             return Err(fail(format!(
                 "{whose} hold {most} items, the most one person keeps here: {who}"
             )));
         }
     }
-    if let Some(most) = limit("max-megabytes", 100) {
-        let bytes = total(facade, OWNER_ITEMS, &owner, "totalBytes")?.saturating_add(total(
-            facade,
-            OWNER_HISTORY,
-            &owner,
-            "totalBytes",
-        )?);
-        if bytes > most.saturating_mul(MEGABYTE) {
-            return Err(fail(format!(
-                "{whose} hold {most} MB of items and their earlier versions, the most one person keeps here: {who} (an \
-                 item's earlier versions go with it)"
-            )));
+    let Some(most) = limit("max-megabytes", 100) else {
+        return Ok(());
+    };
+    size_bodies(facade, &owner)?;
+    let bytes = total(facade, OWNER_ITEMS, &owner, "totalBytes")?.saturating_add(total(
+        facade,
+        OWNER_HISTORY,
+        &owner,
+        "totalBytes",
+    )?);
+    let mut over = bytes.saturating_sub(most.saturating_mul(MEGABYTE));
+    if let Write::Revision(item_id) = write {
+        if over > 0 {
+            for row in earlier_revisions(facade, item_id)?.iter().rev() {
+                if over <= 0 || !past_keep_days(row) {
+                    break;
+                }
+                over = over.saturating_sub(int_field(row, "bodyBytes"));
+                row.delete(facade)?;
+            }
+        }
+    }
+    if over > 0 {
+        return Err(fail(format!(
+            "{whose} hold {most} MB of items and their earlier versions, the most one person keeps here: {who} (an \
+             item's earlier versions go with it)"
+        )));
+    }
+    Ok(())
+}
+
+/// Gives the rows of an owner's personal vaults that have no `bodyBytes` their body's own length, once each, so that the
+/// totals hold them.
+fn size_bodies(facade: &EntityFacade, owner: &str) -> Result<(), LibError> {
+    let vaults = find(facade, VAULT)?
+        .eq("ownerUserId", Value::string(owner))
+        .eq("vaultKindEnumId", Value::string(PERSONAL))
+        .select_field("vaultId")
+        .list()?;
+    let ids: Vec<Value> = vaults
+        .iter()
+        .map(|vault| Value::string(field(vault, "vaultId")))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for (entity, key) in [(ITEM, "vaultItemId"), (ITEM_HISTORY, "vaultItemId,revision")] {
+        let rows = find(facade, entity)?
+            .condition(Condition::is_in("vaultId", ids.clone()))
+            .eq("bodyBytes", Value::Null)
+            .select_field(&format!("{key},bodyCipher"))
+            .list()?;
+        for row in rows.iter() {
+            let mut row = row.clone();
+            let body = field(&row, "bodyCipher");
+            crate::items::set_body(&mut row, body);
+            row.update(facade)?;
         }
     }
     Ok(())
 }
 
+/// An item's earlier revisions, newest first, without their bodies.
+fn earlier_revisions(facade: &EntityFacade, item_id: &str) -> Result<Vec<EntityValue>, LibError> {
+    Ok(find(facade, ITEM_HISTORY)?
+        .eq("vaultItemId", Value::string(item_id))
+        .select_field("vaultItemId,revision,changedDate,bodyBytes")
+        .order_by("revision", true)
+        .list()?
+        .into_values())
+}
+
+/// The days an earlier revision stays whatever the other limits say (`vault@keep-revision-days`).
+fn keep_days() -> i64 {
+    limit("keep-revision-days", 30).unwrap_or(0)
+}
+
+/// Whether an earlier revision was replaced longer ago than `vault@keep-revision-days`, so that it may go.
+fn past_keep_days(row: &EntityValue) -> bool {
+    let replaced = row
+        .get("changedDate")
+        .and_then(moqui_core::user::value_millis)
+        .unwrap_or(0);
+    replaced <= now_millis().saturating_sub(keep_days().saturating_mul(24 * 60 * 60 * 1000))
+}
+
+/// How many times `vault@max-revisions` an item keeps while none of them is old enough to go.
+const REVISIONS_IN_KEEP_DAYS: i64 = 4;
+
 /// Before an item's current revision is kept as history: deletes the oldest kept ones, so that at most
-/// `vault@max-revisions` stay with it. Any vault's, an operational one too.
-pub(crate) fn trim_history(facade: &EntityFacade, item_id: &str) -> Result<(), LibError> {
+/// `vault@max-revisions` stay with it, but none replaced within `vault@keep-revision-days`, so nobody writes an earlier
+/// value out of it at once. A write that would keep more than four times the number so is refused, unless it is
+/// [`Write::Needed`]. Any vault's, an operational one too.
+pub(crate) fn trim_history(facade: &EntityFacade, item_id: &str, write: Write) -> Result<(), LibError> {
     let Some(most) = limit("max-revisions", 50) else {
         return Ok(());
     };
-    let kept = find(facade, ITEM_HISTORY)?
-        .eq("vaultItemId", Value::string(item_id))
-        .select_field("vaultItemId,revision")
-        .order_by("revision", true)
-        .list()?;
-    let stay = usize::try_from(most - 1).unwrap_or(usize::MAX);
-    for row in kept.iter().skip(stay) {
+    let earlier = earlier_revisions(facade, item_id)?;
+    let mut stay = i64::try_from(earlier.len()).unwrap_or(i64::MAX);
+    for row in earlier.iter().rev() {
+        if stay < most || !past_keep_days(row) {
+            break;
+        }
         row.delete(facade)?;
+        stay -= 1;
+    }
+    let more = most.saturating_mul(REVISIONS_IN_KEEP_DAYS);
+    if stay >= more && write != Write::Needed {
+        return Err(fail(format!(
+            "The item was changed {stay} times in the last {} days, and each earlier version is kept that long: change it \
+             again later, or make a new item of it",
+            keep_days()
+        )));
     }
     Ok(())
 }

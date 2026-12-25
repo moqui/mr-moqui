@@ -34,6 +34,7 @@ use crate::common::{
     ITEM_PENDING, MAX_WRAP_HEX, OPERATIONAL,
 };
 use crate::events::{self, Event};
+use crate::limits::Write;
 
 /// The largest sealed body, in hex characters: the vault crate's 64 KiB item, padded and sealed, with room to spare.
 const MAX_BODY_HEX: usize = 2 * (64 * 1024 + 1024);
@@ -166,7 +167,7 @@ fn create_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     row.set("lastModifiedByUserId", Value::string(&me));
     row.set("rotatedDate", now());
     row.create(facade)?;
-    crate::limits::check_items(facade, &vault, &me)?;
+    crate::limits::check_items(facade, &vault, &me, Write::New)?;
     bump_revision(facade, &mut vault)?;
     events::write(
         facade,
@@ -221,11 +222,17 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
             return Err(fail(format!("The binding {binding} is taken in this vault")));
         }
     }
-    keep_history(facade, &row, Some(&me))?;
+    let made_at = int_field(&row, "itemKeyVersion");
+    // the first write after a member was removed always goes through: it takes the item from what they knew
+    let write = if made_at < key_version {
+        Write::Needed
+    } else {
+        Write::Revision(&item_id)
+    };
+    keep_history(facade, &row, Some(&me), write)?;
     // decision (c) of §9: an item key made before the vault's current key version (a rotation rewraps item keys, it does
     // not make new ones) is replaced at the item's first write after it
     let new_item_key = crate::common::flag(params, "newItemKey").unwrap_or(false);
-    let made_at = int_field(&row, "itemKeyVersion");
     // an operational item's key is one the server made for a deposit, or may have opened under a lease
     if operational && !new_item_key {
         return Err(fail(
@@ -261,7 +268,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
         row.set("rotatedDate", now());
     }
     row.update(facade)?;
-    crate::limits::check_items(facade, &vault, &me)?;
+    crate::limits::check_items(facade, &vault, &me, write)?;
     let mut stale = std::collections::BTreeSet::new();
     if new_item_key {
         let access = find(facade, crate::common::MACHINE_ACCESS)?
@@ -527,10 +534,15 @@ fn set_vault_item_rotation(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("rotationDays", days.map_or(Value::Null, Value::I64))]))
 }
 
-/// Keeps an item's revision as it is now in `VaultItemHistory`, with its wrapped key and body as they were, and at most
-/// `vault@max-revisions` of them: the oldest goes.
-pub(crate) fn keep_history(facade: &EntityFacade, row: &EntityValue, by: Option<&str>) -> Result<(), LibError> {
-    crate::limits::trim_history(facade, &field(row, "vaultItemId"))?;
+/// Keeps an item's revision as it is now in `VaultItemHistory`, with its wrapped key and body as they were, and
+/// the oldest ones past the limits go ([`crate::limits::trim_history`]).
+pub(crate) fn keep_history(
+    facade: &EntityFacade,
+    row: &EntityValue,
+    by: Option<&str>,
+    write: Write,
+) -> Result<(), LibError> {
+    crate::limits::trim_history(facade, &field(row, "vaultItemId"), write)?;
     let mut history = facade.make_value(ITEM_HISTORY)?;
     for name in [
         "vaultItemId",
@@ -600,7 +612,7 @@ fn take_vault_deposit(params: &Params, facade: &EntityFacade) -> Out {
     let wrapped = required(params, "wrappedItemKey")?;
     check_hex("wrappedItemKey", &wrapped, MAX_WRAP_HEX)?;
     let origin = origin_told(&text(params, "origin"));
-    keep_history(facade, &row, Some(&me))?;
+    keep_history(facade, &row, Some(&me), Write::Needed)?;
     row.set("itemKeyWrapEnumId", Value::string("VwVault"));
     row.set("wrappedItemKey", Value::string(wrapped));
     row.set("depositSignature", Value::Null);
