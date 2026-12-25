@@ -547,8 +547,9 @@ the engine starts it, it:
 2. checks the commit out with the system `git` (`git init`, a shallow `fetch` of the commit with the token as a
    bearer header given in git's environment, `checkout --detach`), into `src` in the working directory;
 3. restores each cache whose key is stored;
-4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own,
-   until it ends or its time limit; a step past its time is killed with what it started;
+4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own
+   (on Windows a job object, which also holds what leaves the group), until it ends or its time limit; what it left
+   running ends with it, and a step past its time is killed with what it started;
 5. sends the log lines as they are written, in batches, at least once a second;
 6. uploads the reports and the artifacts, also of a failed job, and for a trusted job that succeeded the caches that
    were not there;

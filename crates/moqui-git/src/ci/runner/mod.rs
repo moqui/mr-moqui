@@ -30,6 +30,11 @@ use sha2::{Digest, Sha256};
 pub mod archive;
 pub mod collect;
 pub mod http;
+#[cfg(windows)]
+mod job_object;
+
+#[cfg(windows)]
+use job_object::StepProcesses;
 
 /// How the runner reaches the server. `path` is relative to the job's endpoints (`job`, `log`, `steps/1`, ...).
 pub trait Transport {
@@ -454,14 +459,31 @@ pub fn find(workspace: &Path, pattern: &str) -> Matches {
     }
 }
 
-/// End a step's process and what it started: the process group on Unix, the process elsewhere.
-fn kill(child: &mut std::process::Child) {
-    end_group(child.id());
+/// End a step's process and what it started: the process group on Unix, the job object on Windows.
+fn kill(child: &mut std::process::Child, processes: &StepProcesses) {
+    processes.end();
     let _ = child.kill();
 }
 
-/// Kill what is left of a step's process group (on Unix): a step that ended may have left a process running in the
-/// background, which would see the next step's or the next job's environment.
+/// The process group of a step, by the id of the shell that leads it.
+#[cfg(not(windows))]
+struct StepProcesses(u32);
+
+#[cfg(not(windows))]
+impl StepProcesses {
+    fn of(child: &mut std::process::Child) -> Self {
+        Self(child.id())
+    }
+
+    /// Kill what is left of the group: a step that ended may have left a process running in the background, which would
+    /// see the next step's or the next job's environment.
+    fn end(&self) {
+        end_group(self.0);
+    }
+}
+
+/// Kill the process group that `leader` leads (on Unix).
+#[cfg(not(windows))]
 fn end_group(leader: u32) {
     #[cfg(unix)]
     {
@@ -521,7 +543,8 @@ fn started_within(listing: &str, within_seconds: u64, keep: &[u32]) -> Vec<u32> 
 /// (`moqui ci-run poll`): those started since the job began (`job_seconds` ago), in a group of their own or not, so
 /// they do not see the next job (docs/interfaces/Pipelines.md, "Registered runners"); never the runner, the processes
 /// it runs under, or one started before the job (a `tee` the runner's output goes through). Never as root: with a
-/// `step_user` the processes of that user, which the runner (root) can end. How many were killed.
+/// `step_user` the processes of that user, which the runner (root) can end. How many were killed. None on Windows, where
+/// each step's job object ends all it started.
 pub fn end_leftovers(job_seconds: u64, step_user: Option<&StepUser>) -> usize {
     #[cfg(unix)]
     {
@@ -644,6 +667,7 @@ fn run_step(
     let mut child = spawn
         .spawn()
         .map_err(|err| Stop::Error(format!("the shell {} did not start: {err}", options.shell)))?;
+    let processes = StepProcesses::of(&mut child);
     // bounded, so a step that prints faster than the log is sent waits on its pipe (SEC-GIT-201)
     let (tx, rx) = mpsc::sync_channel::<String>(LINES_WAITING);
     let mut readers = Vec::new();
@@ -675,7 +699,7 @@ fn run_step(
                 if stopped.is_none() {
                     if let Err(stop) = log.line(Some(seq), &line) {
                         stopped = Some(stop);
-                        kill(&mut child);
+                        kill(&mut child, &processes);
                     }
                 }
             }
@@ -687,12 +711,12 @@ fn run_step(
             last_flush = Instant::now();
             if let Err(stop) = log.flush() {
                 stopped = Some(stop);
-                kill(&mut child);
+                kill(&mut child, &processes);
             }
         }
         if !timed_out && Instant::now() >= deadline {
             timed_out = true;
-            kill(&mut child);
+            kill(&mut child, &processes);
         }
         if timed_out || stopped.is_some() {
             let ended_at = *ended_at.get_or_insert_with(Instant::now);
@@ -709,9 +733,9 @@ fn run_step(
             let _ = reader.join();
         }
     }
-    // what the step left in its group goes with it: before the step's process is waited for, while its id (the
+    // what the step left running goes with it: before the step's process is waited for, while its id (the
     // group's) cannot be another's, so no group that took a reused id is killed
-    end_group(child.id());
+    processes.end();
     let status = child.wait().ok();
     if let Some(stop) = stopped {
         return Err(stop);
