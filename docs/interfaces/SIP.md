@@ -733,6 +733,9 @@ gate.
 - **Caller ID is authorized per user.** A user presents only a number granted to them (`PhoneNumberUser`).
 - **Limits.**
   - Concurrent phone calls: 20 in all, 2 per user.
+  - Where the calls that come in on trunks go is decided for as many at once as a quarter of the request workers
+    (`tools@request-pool-max`, at least 2); the others wait their turn while their callers do. The calls of one paired
+    node have half of those places, and those of all paired nodes leave one.
   - Calls a day: 100 per user, 1,000 in all.
   - Each is a `VoicePolicy` value, and a user's own setting can lower its own, never raise it.
   - A user's calls count the numbers they forward to, add to a call or transfer a call to.

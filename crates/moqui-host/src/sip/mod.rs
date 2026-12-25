@@ -1986,18 +1986,23 @@ impl Engine {
         let places = Arc::clone(&self.routing.places);
         self.routing.begin_call();
         tokio::spawn(async move {
-            let _place = places.acquire_owned().await;
+            // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
+            let owner = if links {
+                let _place = places.to_ask().await;
+                if call.reply.is_closed() {
+                    let _ = commands.send(Command::IncomingGone);
+                    return;
+                }
+                owners::number_route(&factory, &to, by_trunk, dedicated).await
+            } else {
+                by_trunk
+            };
+            let _place = places.of(&owner).await;
             // a caller who hung up, or was refused, while the call waited: nobody is asked or rung
             if call.reply.is_closed() {
                 let _ = commands.send(Command::IncomingGone);
                 return;
             }
-            // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
-            let owner = if links {
-                owners::number_route(&factory, &to, by_trunk, dedicated).await
-            } else {
-                by_trunk
-            };
             // the number's trunk check applies only when the trunk is its owner's: a call routed by number on the other
             // side's trunk carries none, as that side's trunk id means nothing in the owner's database
             if let Some(trunk) = owners::trunk_of(&owner, &call.trunk_id) {
