@@ -35,7 +35,7 @@ use moqui_vault::keys::Key32;
 use zeroize::Zeroizing;
 
 use super::file::{self, PreviousKeys};
-use super::{keyring, secrets, Keeper};
+use super::{keyring, origin, secrets, Keeper};
 use crate::context::{Error, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 
@@ -207,7 +207,7 @@ pub(super) fn settle_among(
         });
     }
     // rows under a newer root key's keys are not this seal's to move or to mark
-    keyring::refuse_another_root(&keeper.keyring()?.roots, facade)?;
+    origin::check(keeper, facade)?;
     let since = match since {
         Some(since) => since,
         None => {

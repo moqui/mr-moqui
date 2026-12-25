@@ -473,6 +473,7 @@ fn open_embedded(
         pg_stat_statements: conf.preload_pg_stat_statements,
         settings: conf.embedded_settings.clone(),
         passwords,
+        command: false,
     };
     let (cluster, driver) = EmbeddedCluster::start_with(cluster_dir, &options)?;
     let db = EntityDb {

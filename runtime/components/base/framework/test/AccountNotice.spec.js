@@ -965,6 +965,32 @@ feature("a program's sign-in with no visit ends nobody's wait, and an attempt wh
     }
 })
 
+// With server-stats@visit-enabled false a sign-in's rows name its session by a key and nothing of the client (user/login.rs)
+feature("where the server keeps no visits, a sign-in with a second factor is not told as an unfinished one, another session's is", {
+    when() {
+        const at = fields => {
+            call("create#" + HISTORY, {userId: ANN, fromDate: Date.now(), successfulLogin: "N", ...fields})
+            settled()
+        }
+        const [mine, other] = ["session:" + "a1".repeat(16), "session:" + "b2".repeat(16)]
+        const asked = {resultEnumId: "UlrCodeAsked", clientIpAddress: "203.0.113.77", clientUserAgent: "Mozilla/5.0 (X11; Linux) Firefox/140.0"}
+        const after = sessionKey => {
+            clean()
+            at({...asked, sessionKey: mine})
+            const waited = list(NOTICE, {userId: ANN}).length
+            at({successfulLogin: "Y", sessionKey})
+            pass(11 * MINUTE)
+            return {waited, mails: mailed()}
+        }
+        return {own: after(mine), others: after(other)}
+    },
+    then({own, others}) {
+        own.waited == 1 && own.mails == []
+        others.waited == 1
+        subjects(others.mails) == ["Your password was used, but the sign-in was not finished"]
+    }
+})
+
 feature("a lock says whether the wrong attempts came from outside or from a session of the account, each at once", {
     when() {
         clean()
@@ -994,7 +1020,8 @@ feature("a changed provider link and an assistant's connection are told, a provi
     when() {
         clean()
         const out = {}
-        make("moqui.security.sso.AuthFlow", {authFlowId: P + "FLOW", description: "Harbour identity"})
+        // nobody signs in by it here, and it stays: an enabled one more changes who can sign in for the specs after this one
+        make("moqui.security.sso.AuthFlow", {authFlowId: P + "FLOW", description: "Harbour identity", disabled: "Y"})
         update(ACCOUNT, {userId: ANN}, {externalUserId: "ann-1", externalAuthFlowId: P + "FLOW"})
         out.linked = mailed()
         pass(16 * MINUTE)

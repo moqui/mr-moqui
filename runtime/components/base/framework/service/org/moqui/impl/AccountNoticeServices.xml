@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="visitId"/>
+            <parameter name="sessionKey"/>
             <parameter name="successfulLogin"/>
             <parameter name="resultEnumId"/>
             <parameter name="failedBefore" type="Integer"/>
@@ -34,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="clientUserAgent"/>
         </in-parameters>
         <out-parameters><parameter name="noted" type="Boolean"/></out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('noteSignIn', {userId, visitId, successfulLogin, resultEnumId, failedBefore, signedInSession, clientIpAddress, clientUserAgent}))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('noteSignIn', {userId, visitId, sessionKey, successfulLogin, resultEnumId, failedBefore, signedInSession, clientIpAddress, clientUserAgent}))</script></actions>
     </service>
     <!-- hemp: framework:process/SignInUser -->
     <service verb="note" noun="Change" authenticate="anonymous-all" transaction="ignore" allow-remote="false">

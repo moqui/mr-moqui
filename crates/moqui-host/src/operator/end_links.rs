@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{framework_thread, BootOptions, ExecutionContextFactory, Executor};
 use moqui_core::entity::datasource::DatasourceKind;
-use moqui_core::entity::DdlConf;
+use moqui_core::entity::{DdlConf, EntityFacade};
 use moqui_core::script;
 use moqui_lib::error::Error;
 use serde_json::{json, Value};
@@ -98,9 +98,9 @@ pub(super) fn serving(factory: &Arc<ExecutionContextFactory>, ask: &Ask, uid: u3
 /// `body` on a thread with the stack scripts need: a command's own thread declares none.
 fn on_script_thread<T: Send + 'static>(body: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
     script::spawn_script_thread("moqui-end-links".to_string(), STACK, body)
-        .map_err(|err| Error::new("could not start the thread that ends the links").with_source(err))?
+        .map_err(|err| Error::new("could not start the thread of the command").with_source(err))?
         .join()
-        .unwrap_or_else(|_| Err(Error::new("ending the links failed, see the log")))
+        .unwrap_or_else(|_| Err(Error::new("the command failed, see the log")))
 }
 
 /// The run itself, in a context of its own with no user.
@@ -124,10 +124,37 @@ pub(super) fn stopped(runtime: &Path, framework: &Path, ask: &Ask, uid: u32) -> 
     crate::logging::install();
     let (runtime, framework, ask) = (runtime.to_path_buf(), framework.to_path_buf(), ask.clone());
     // as a framework thread, leaving the context runs none of the calls that were queued
-    on_script_thread(framework_thread(move || on_stopped(&runtime, &framework, &ask, uid)))
+    on_script_thread(framework_thread(move || {
+        on_stopped(&runtime, &framework, ask.dry_run, |factory, _| end(factory, &ask, uid))
+    }))
 }
 
-fn on_stopped(runtime: &Path, framework: &Path, ask: &Ask, uid: u32) -> Result<Value, Error> {
+/// `moqui operator keyring-reset PURPOSE|all --accept` with no server running, as [`stopped`]: the way on where the server
+/// does not start, as the database's keys and stored secrets are of a seal that is lost.
+///
+/// # Errors
+///
+/// As [`stopped`], or the reset is refused.
+pub(super) fn reset_stopped(runtime: &Path, framework: &Path, purpose: String) -> Result<Value, Error> {
+    crate::logging::install();
+    let (runtime, framework) = (runtime.to_path_buf(), framework.to_path_buf());
+    on_script_thread(framework_thread(move || {
+        on_stopped(&runtime, &framework, false, |_, facade| {
+            let ring = moqui_core::seal::keyring::ring()
+                .filter(|ring| ring.keeper.is_unsealed())
+                .ok_or_else(|| Error::new("this runtime's seal is not open"))?;
+            super::commands::reset(&ring.keeper, facade, &purpose).map_err(|err| Error::new(err.to_string()))
+        })
+    }))
+}
+
+/// `work` on the database of a stopped server; with `reads` it only counts.
+fn on_stopped(
+    runtime: &Path,
+    framework: &Path,
+    reads: bool,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>, &EntityFacade) -> Result<Value, Error>,
+) -> Result<Value, Error> {
     crate::embedded_checksum::verify(runtime)?;
     // no thread for calls or jobs; the seal opens as for `moqui load`: by itself, or asked for at the terminal
     let factory = ExecutionContextFactory::boot_with_options(
@@ -151,7 +178,7 @@ fn on_stopped(runtime: &Path, framework: &Path, ask: &Ask, uid: u32) -> Result<V
     let install = embedded::shared_install_dir(runtime, &cluster);
     let connections = pool.max + entity_facade::embedded_group_pool_max(&factory);
     let db = entity_db::open(conf, &cluster, passwords, &install, connections)?;
-    let answer = on_database(&factory, &db, pool, ask, uid);
+    let answer = on_database(&factory, &db, pool, reads, work);
     let left = factory.service_pools().pending();
     if left > 0 {
         tracing::info!("{left} calls that a server would have run after the change were not run: nothing is sent out");
@@ -165,15 +192,15 @@ fn on_database(
     factory: &Arc<ExecutionContextFactory>,
     db: &entity_db::EntityDb,
     pool: moqui_core::transaction::PoolConfig,
-    ask: &Ask,
-    uid: u32,
+    reads: bool,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>, &EntityFacade) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     alone(db)?;
     let facade = entity_facade::open_entity_facade_for_db(factory, db, pool)?;
     entity_facade::attach(factory, facade.clone());
     let merged = moqui_lib::node::MNode::parse_shared("moqui-conf", &factory.conf_text()).ok();
     entity_facade::apply_datasource_conf(&facade, &db.conf, merged.as_ref());
-    if ask.dry_run {
+    if reads {
         // counting makes no table either
         for group in facade.group_names() {
             facade.set_ddl_conf(
@@ -198,7 +225,7 @@ fn on_database(
             )));
         }
     }
-    end(factory, ask, uid)
+    work(factory, &facade)
 }
 
 /// The embedded cluster of a stopped server, kept to this process while it works on it: a server started meanwhile, another

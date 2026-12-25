@@ -52,7 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
             started and was last seen, a client summary (browser and system, never the user agent), the address and place, its
             state (active, ended, expired) and whether it is the caller's current one. The caller's own (no userId), or with
             ADMIN_IDENTITY_VIEW another user's (userId), the users of userIdList, or every user's (allUsers), narrowed by
-            text to the accounts whose username or name holds it, ignoring case.</description>
+            text to the accounts whose username or name holds it, ignoring case. With server-stats@visit-enabled false the
+            server keeps no visits: a live session has a sessionKey of its own, "Device not recorded" for its client and no
+            address, and one that ended is not listed.</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="userIdList" type="List"/>
@@ -70,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="Sessions" allow-remote="false">
-        <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (a visit), or with allOthers
+        <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (of find#Sessions), or with allOthers
             every other session of the account (userId, else the caller's). The caller's own sessions but the current one, or
             with ADMIN_IDENTITY_MANAGE another user's; a session of another account than userId, or another user's without the
             permission, or of an account in a privileged group the caller is not in or holding a sealed permission the caller

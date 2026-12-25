@@ -137,4 +137,7 @@ attempt or a change (topic `AccountSecurity`): whoever got into the account woul
   must hear of every change, have them verify their address, or require an emailed second factor. A higher
   `address-mails-per-day` helps less: the five from the account to an address given lately stay.
 - With `user-facade/login@history-store` off, attempts and new devices are not told; changes and reminders are.
+- With `server-stats@visit-enabled` off, new devices are not told: no sign-in has a device to compare. A right
+  password that waits for its code is told from one never finished by the key of its session (`UserLoginHistory.sessionKey`),
+  so one whose browser is started again before the code is told as not finished.
 - A row written by SQL or an import is told to nobody.
