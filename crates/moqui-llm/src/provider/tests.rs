@@ -1597,7 +1597,13 @@ fn a_canceled_call_frees_its_slot_for_the_next_call() {
     let mut target = target("slot-free", ProtocolId::ChatCompletions, &url);
     target.endpoint.max_concurrent = Some(1);
 
+    let facade = moqui_core::testing::open();
+    let llm = crate::LlmFacade::new(LlmConf::from_conf_text(COMPLETE_CONF).unwrap());
     let mut options = fast(CallSource::Test);
+    options.recorder = Some(Recorder {
+        llm: &llm,
+        facade: &facade,
+    });
     options.idle = Some(Duration::from_secs(30));
     options.max_attempts = 1;
     let cancel = options.cancel.clone();
@@ -1612,6 +1618,17 @@ fn a_canceled_call_frees_its_slot_for_the_next_call() {
         .recv_timeout(Duration::from_secs(2))
         .expect("the canceled request's connection was closed");
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // the server had the prompt, so the call's row has an estimate of it; the reply says only what the server told
+    let rows = facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .disable_authz()
+        .list()
+        .unwrap();
+    let row = rows.iter().next().unwrap();
+    assert!(crate::int_of(row, "inputTokens").unwrap_or(0) > 0, "{row:?}");
+    assert_eq!(crate::flag_of(row, "usageEstimated"), Some(true));
+    assert!(reply.usage.is_zero());
 
     // the slot is free: a call that may wait for one only briefly goes out and is answered
     let mut options = fast(CallSource::Test);

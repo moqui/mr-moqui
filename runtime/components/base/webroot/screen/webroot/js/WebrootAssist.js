@@ -40,6 +40,9 @@
     const META_FIELDS = ["moquiFormName", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
     // the widgets that never follow and are never sent
     const CLOSED_TYPES = ["hidden", "password", "file"];
+    // what a card and a canvas write's confirmation say of the characters nobody sees, each marked in its place: how many
+    // and which; empty for none
+    const hiddenSaid = (hidden, labels) => !hidden ? "" : (hidden.count === 1 ? labels.hiddenOne : labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
     const PAUSED = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
     const ENDED = ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"];
     const DEFAULT_LIMITS = { maxMessageChars: 64000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
@@ -2201,8 +2204,10 @@
             const rows = Object.entries(confirm.parameters || {}).map(([name, value]) => "<div><b>" + esc(name) + "</b>: " + esc(value) + "</div>");
             const message = "<div data-assist-canvas-confirm-path>" + esc(method + " " + (confirm.path || "")) + "</div>"
                 + (rows.length ? "<div class=\"q-mt-sm\" data-assist-canvas-confirm-parameters>" + rows.join("") + "</div>" : "<div class=\"q-mt-sm\">" + esc(assist.labels.canvasWriteNone) + "</div>");
+            const hidden = hiddenSaid(confirm.hidden, assist.labels);
             return new Promise((resolve) => {
-                open({ title: esc(assist.labels.canvasWriteTitle.replace("{transition}", confirm.transition || "this write")), message, html: true, persistent: true,
+                open({ title: esc(assist.labels.canvasWriteTitle.replace("{transition}", confirm.transition || "this write")),
+                    message: message + (hidden ? "<div class=\"q-mt-sm text-warning\" data-assist-canvas-confirm-hidden>" + esc(hidden) + "</div>" : ""), html: true, persistent: true,
                     ok: { label: assist.labels.save, color: "primary", unelevated: true, noCaps: true }, cancel: { label: assist.labels.cancel, flat: true, noCaps: true } })
                     .onOk(() => resolve(true)).onCancel(() => resolve(false)).onDismiss(() => resolve(false));
             });
@@ -4582,8 +4587,7 @@
             },
             // how many characters there are that nobody sees, and which: each has a mark in its place (docs/ai/Assist.md, Approvals)
             hiddenText() {
-                const hidden = this.card.hidden;
-                return !hidden ? "" : (hidden.count === 1 ? this.labels.hiddenOne : this.labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
+                return hiddenSaid(this.card.hidden, this.labels);
             },
             // where a value comes from that the agent did not give
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },

@@ -229,6 +229,8 @@ pub struct CallRecord {
     pub response_json: Option<String>,
     /// The usage is the gateway's estimate (a stream cut before its usage came), not the provider's count.
     pub usage_estimated: bool,
+    /// The paired node whose item the call was made for (`moqui_core::edge::owner`); none for this server's own.
+    pub paired_node_id: Option<String>,
 }
 
 impl CallRecord {
@@ -245,6 +247,7 @@ impl CallRecord {
             source,
             start_millis: jiff::Timestamp::now().as_millisecond(),
             attempt: 1,
+            paired_node_id: moqui_core::edge::owner::scoped().and_then(|owner| owner.node().map(str::to_string)),
             ..Self::default()
         }
     }
@@ -308,6 +311,7 @@ fn write_call(
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
     row.set("clientId", text(&call.client_id));
+    row.set("pairedNodeId", text(&call.paired_node_id));
     row.set("startDate", moqui_core::user::stamp_value(call.start_millis));
     row.set("firstTokenMs", call.first_token_ms.map_or(Value::Null, Value::I64));
     row.set("durationMs", Value::I64(call.duration_ms));

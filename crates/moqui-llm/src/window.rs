@@ -826,8 +826,46 @@ fn digest_current(history: &mut History) -> usize {
 }
 
 /// One line for a tool result: what the call came to, with the ids and paths it returned. A result that teaches (an
-/// error JSON) keeps its code and instruction.
+/// error JSON) keeps its code and instruction, and one with untrusted text in it stays marked.
 pub fn digest(tool: &str, args: Option<&Json>, text: &str, is_error: bool) -> String {
+    let call = args
+        .map(|args| call_label(tool, args))
+        .unwrap_or_else(|| tool.to_string());
+    let marked = super::marks::Marked::of(text);
+    if !marked.any() {
+        let body = digest_body(tool, text, is_error);
+        // a digest with the user's decision may be longer, so the decision and the outcome after it both stay
+        let cap = if body.contains("The user ") {
+            DIGEST_CAP * 2
+        } else {
+            DIGEST_CAP
+        };
+        return cut_chars(&format!("[digest] {call} → {body}{}", digest_size(text, &body)), cap);
+    }
+    // a first line with nothing untrusted in it is the server's own: what the user decided, which server answered
+    let plain = marked.plain();
+    let first = marked.text.lines().next().unwrap_or("");
+    let (own, rest) = match plain.strip_prefix(first).and_then(|rest| rest.strip_prefix('\n')) {
+        Some(rest) => (format!("{} ", cut_chars(first.trim(), DIGEST_CAP)), rest),
+        None => (String::new(), plain.as_str()),
+    };
+    let body = cut_chars(&digest_body(tool, rest, is_error), DIGEST_CAP);
+    let size = digest_size(&plain, &body);
+    format!("[digest] {call} → {own}{}{size}", marked.as_one(&body))
+}
+
+/// How long the result was that `body` stands for, when it was longer.
+fn digest_size(text: &str, body: &str) -> String {
+    let chars = text.chars().count();
+    if chars > body.trim_start_matches("error: ").chars().count() {
+        format!(" (digest of {chars} chars)")
+    } else {
+        String::new()
+    }
+}
+
+/// What a tool's result came to.
+fn digest_body(tool: &str, text: &str, is_error: bool) -> String {
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim_end)
@@ -879,27 +917,11 @@ pub fn digest(tool: &str, args: Option<&Json>, text: &str, is_error: bool) -> St
             }
         }
     };
-    let call = args
-        .map(|args| call_label(tool, args))
-        .unwrap_or_else(|| tool.to_string());
-    let error = if is_error && !body.starts_with("error") {
-        "error: "
+    if is_error && !body.starts_with("error") {
+        format!("error: {body}")
     } else {
-        ""
-    };
-    let more = text.chars().count().saturating_sub(body.chars().count());
-    let more = if more > 0 {
-        format!(" (digest of {} chars)", text.chars().count())
-    } else {
-        String::new()
-    };
-    // a digest with the user's decision may be longer, so the decision and the outcome after it both stay
-    let cap = if body.contains("The user ") {
-        DIGEST_CAP * 2
-    } else {
-        DIGEST_CAP
-    };
-    cut_chars(&format!("[digest] {call} → {error}{body}{more}"), cap)
+        body
+    }
 }
 
 /// The call as a short label: the tool and its most telling argument.

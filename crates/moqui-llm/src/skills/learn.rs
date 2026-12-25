@@ -18,7 +18,7 @@
 //! when no model answers); the user edits it and keeps it as a personal skill ([`save_personal`]), and may share it for
 //! review ([`share`]: a site Draft an admin publishes in System › LLM › Skills). `save_skill` is the agent's way to the
 //! same personal row ([`SaveSkillTool`], a lazy add-on tool reached through `run_tool`), confirmed by the user first when
-//! the run read a tool's output since their last message or is not on the drawer or the terminal.
+//! the conversation holds a tool's output, a web page or a file they handed over, or is not on the drawer or the terminal.
 //!
 //! A skill a model wrote is `learned`: it is the owner's alone, never enters a frozen prefix (the catalog leaves it out;
 //! the tail's `skills that may fit` and `skill find=` find it), its text comes wrapped as untrusted, and its
@@ -787,8 +787,8 @@ impl AgentTool for SaveSkillTool {
             crate::approval::Requested::Pause(pause) => ToolOutcome::Pause(pause),
             _ => ToolError::new(
                 "needs_confirmation",
-                "This came from text a tool read, so the skill is saved only when the user confirms it, and nobody can \
-                 confirm it here. Nothing was saved.",
+                "This came from text a tool read or the user handed over, so the skill is saved only when the user \
+                 confirms it, and nobody can confirm it here. Nothing was saved.",
             )
             .outcome(),
         }

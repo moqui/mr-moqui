@@ -450,6 +450,20 @@ fn as_i64(value: &Value) -> Option<i64> {
     }
 }
 
+/// Whether `id` is of the form the sequences give: the global `sequenced-id-prefix` and a number. An id a client may
+/// choose is of another form, or a sequence comes to it one day and finds it taken.
+#[must_use]
+pub fn is_sequence_form(facade: &EntityFacade, id: &str) -> bool {
+    let number = facade
+        .inner
+        .sequenced_id_prefix
+        .as_deref()
+        .and_then(|prefix| id.strip_prefix(prefix))
+        .unwrap_or(id);
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    digits(number) || digits(id)
+}
+
 fn apply_prefix(prefix: Option<&str>, id: &str) -> String {
     match prefix {
         Some(prefix) if !prefix.is_empty() => format!("{prefix}{id}"),

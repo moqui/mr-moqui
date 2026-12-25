@@ -22,7 +22,7 @@ use moqui_ml_proto::types::EngineConfig;
 
 use moqui_ml_meta::device::BuiltWith;
 
-use super::{reach, reach_built};
+use super::{how_held, reach, reach_built};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-ml-sandbox-{name}-{}", std::process::id()));
@@ -159,6 +159,21 @@ fn a_helper_writes_its_own_part_of_the_kernel_cache() {
     let kept = [dir.join("models/.kernels"), dir.join("tmp/ml-helper")];
     assert_eq!(reach_built(&configure, None, &vulkan).write, kept);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether every thread is held is the kernel's own answer, and is said.
+#[test]
+fn it_says_which_threads_are_held() {
+    assert!(how_held(Some(true), true).contains("on every thread"));
+    assert!(how_held(Some(false), true).contains("on every thread"));
+    for full in [true, false] {
+        let said = how_held(Some(full), false);
+        assert!(
+            said.starts_with("partly") && said.contains("the engine's threads only"),
+            "{said}"
+        );
+    }
+    assert_eq!(how_held(None, false), "not supported by this kernel");
 }
 
 /// Asked of a process of its own, since it is the process that changes.

@@ -577,6 +577,21 @@ fn the_chat_script_streams_ends_and_reports_its_settings() {
     let long = "word ".repeat(300);
     let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
     assert_eq!(overflow["finish"], "context_overflow");
+    // one that is longer still than the text a template may give, which it writes as JSON
+    drop(session);
+    let session = engine
+        .open(
+            &chat_spec(
+                &dir,
+                json!({"max_tokens": 256, "chat_template": "{{ messages | tojson }}"}),
+            ),
+            "test",
+            json!({}),
+        )
+        .expect("open");
+    let long = "word ".repeat(1_000_000);
+    let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
+    assert_eq!(overflow["finish"], "context_overflow");
 }
 
 #[test]
@@ -1626,6 +1641,24 @@ fn glimmer_places_images_and_keeps_a_text_only_prompt_without_a_projector() {
             refused = false
             try { read() } catch (e) { refused = String(e).includes("exceed the model context") }
             if (!refused || p.images.some(i => i.embeds)) throw Error("an image was encoded with the prompt")
+            // more than one image that the projector has no time for is told as the call starts
+            const told = (images, seconds, time_ms, spent) => {
+                m.q.vision_seconds = seconds
+                try { V.in_time(m, images, time_ms, spent); return "" } catch (e) { return String(e.message) }
+            }
+            const late = told(p.images, n => n * 4, 10000, 1000)
+            if (late !== "image refused: 2 images take about 12 s here, where the vision projector runs on the CPU, and the call has 9 s left: send fewer or smaller ones")
+                throw Error("in time: " + late)
+            for (const [images, seconds, time_ms] of [
+                [p.images, n => n * 4, 14000],
+                [p.images, () => null, 1],
+                [p.images, n => n * 4, undefined],
+                [p.images.slice(0, 1), n => n * 4, 1],
+                [[], n => n * 4, 1]
+            ]) {
+                const why = told(images, seconds, time_ms, 1000)
+                if (why) throw Error("refused: " + why)
+            }
             for (const image of p.images) V.encode(m, image)
             if (p.images.map(i => i.embeds.shape[0]).join() !== "2,1") throw Error("rows")
             onToken("ok")

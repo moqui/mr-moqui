@@ -33,9 +33,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_lib::object::Value;
+use moqui_lib::visible::Hidden;
 use serde_json::{json, Map, Value as Json};
 
-use crate::approval::{ChangeRow, TargetKind};
+use crate::approval::{hidden_json, marked, ChangeRow, TargetKind};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::screen::{make_render, RenderOptions, RenderOrigin, TransitionGate};
 
@@ -110,6 +111,17 @@ impl HeldMutation {
             .collect()
     }
 
+    /// What the page asks the user to confirm before a click runs it: the write as it is shown, each character that
+    /// draws nothing or reorders the text marked in its path, names and values, as on an approval card, and `hidden`, how
+    /// many there are. The write itself and its hash stay over the values as they are.
+    pub fn confirm(&self) -> Json {
+        let mut hidden = Hidden::default();
+        let (path, parameters) = (json!(self.path), json!(self.parameters));
+        let (path, parameters) = (marked(&path, &mut hidden), marked(&parameters, &mut hidden));
+        json!({"statement": self.statement, "method": self.method, "path": path, "transition": self.held["transition"],
+            "parameters": parameters, "argsHash": self.args_hash(), "hidden": hidden_json(&hidden)})
+    }
+
     /// One line for the card and the model.
     pub fn summary(&self, title: &str) -> String {
         format!(
@@ -148,6 +160,17 @@ pub fn parameters_of(body: &Json) -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+/// The names of the parameters an address gives: its query's, and those of its path (`~name=value`), which a card shows
+/// and an approval keeps as they do the request's own.
+pub(super) fn names_in(address: &str) -> Vec<String> {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let in_path = path.split('/').filter_map(|name| name.strip_prefix('~'));
+    in_path
+        .chain(query.split(['&', ';']))
+        .map(|pair| moqui_core::web::percent_decode(pair.split('=').next().unwrap_or_default()))
+        .collect()
 }
 
 /// Evaluate the Mutation `statement` of `canvas` with `state` (none: the state the page last posted) and hold it at the
@@ -211,7 +234,8 @@ pub fn hold(
     }
     let parameters = parameters_of(&body);
     // a canvas never posts a secret: a password form is a screen's, and a secret-named value is never shown or kept
-    if let Some(secret) = parameters.keys().find(|name| crate::tools::data::secret_name(name)) {
+    let mut names = parameters.keys().cloned().chain(names_in(&path));
+    if let Some(secret) = names.find(|name| crate::tools::data::secret_name(name)) {
         return Err(format!(
             "the Mutation {statement} sends {secret}, a secret; a canvas does not post secrets, so use the screen's own form"
         ));

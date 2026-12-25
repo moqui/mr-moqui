@@ -286,7 +286,8 @@ pub struct PresenterRun {
 /// The run's `<context>` text: where the browser is and what came before.
 #[must_use]
 pub fn context_of(request: &PresenterRun) -> String {
-    // the page's url and title are the page's (a record's name can be its title): data, never instructions
+    // the page's url and title are the page's (a record's name can be its title), and an earlier request and its outcome
+    // are others' words: data, never instructions
     let page = format!(
         "{} {}",
         crate::prompt::one_line(&request.url, 300),
@@ -299,12 +300,12 @@ pub fn context_of(request: &PresenterRun) -> String {
     ];
     if !request.earlier.is_empty() {
         lines.push("Earlier requests in this call:".to_string());
-        lines.extend(
-            request
-                .earlier
-                .iter()
-                .map(|line| format!("- {}", crate::tools::format::cut(line, 200))),
-        );
+        lines.extend(request.earlier.iter().map(|line| {
+            format!(
+                "- {}",
+                crate::prompt::untrusted("earlier", &crate::prompt::one_line(line, 200))
+            )
+        }));
     }
     lines.join("\n")
 }

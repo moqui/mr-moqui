@@ -54,8 +54,9 @@ use crate::types::{
 };
 use crate::{image, ProtoError, PROTOCOL};
 
-/// The most bytes of samples a file may hold (a whole transcription's input is about 115 MB).
-pub const MAX_FILE_PAYLOAD: u64 = 4 * 1024 * 1024 * 1024;
+/// The most bytes of samples a file may hold, which are read into memory whole: a whole transcription's input is about
+/// 115 MB (half an hour), and all 121 frames of a video of 1280 by 704 at once are 327 MB. More frames go in parts.
+pub const MAX_FILE_PAYLOAD: u64 = 512 * 1024 * 1024;
 
 /// A message: its body, the call it belongs to and the session it is about.
 #[derive(Debug, Clone, PartialEq)]
@@ -242,6 +243,10 @@ pub struct Status {
     pub queued: Vec<Queued>,
     pub memory: Memory,
     pub devices: Vec<DeviceInfo>,
+    /// How the system holds the helper to its directories and from new sockets, in words for an administrator; absent
+    /// from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -644,7 +649,7 @@ impl Envelope {
                     };
                     if bytes.len() as u64 > MAX_FILE_PAYLOAD {
                         return Err(refused(format!(
-                            "{} bytes of samples are over {MAX_FILE_PAYLOAD}",
+                            "{} bytes of samples are over the {MAX_FILE_PAYLOAD} of one message; send them in parts",
                             bytes.len()
                         )));
                     }
@@ -869,7 +874,8 @@ impl Spilled {
         }
         let mut bytes = Vec::new();
         std::fs::File::open(&self.real)
-            .and_then(|mut file| file.read_to_end(&mut bytes))
+            // no further than it was measured to be, however much is written to it meanwhile
+            .and_then(|file| file.take(expected.saturating_add(1)).read_to_end(&mut bytes))
             .map_err(|e| fail(e.to_string()))?;
         if bytes.len() as u64 != expected {
             return Err(fail(format!(

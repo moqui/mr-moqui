@@ -31,8 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="clean" noun="AgentCodeFeed" type="rust" location="moqui_code::services::clean_feed"
             transaction="ignore" allow-remote="false">
-        <description>Delete done effects and command receipts older than 7 days, and changes older than 1 day. Failed
-            effects are kept. Each part logs its own failure and the others go on.</description>
+        <description>Delete done effects and command receipts older than 7 days, effects that failed for good 30 days
+            after their last try, and changes older than 1 day. Each part logs its own failure and the others go on.</description>
         <out-parameters>
             <parameter name="effects" type="Integer"/>
             <parameter name="receipts" type="Integer"/>

@@ -34,6 +34,8 @@
         privateAudit: "An administrator may open it only for a reason they state, and you are told who and why.",
         privateMayAudit: "A conversation that is not private may be read by a self audit, which reports on the system and names nobody.",
         privateLastAudit: "The last one was on {date}.",
+        privateMemories: "What you asked to remember here before stays in Memory, where you can forget it: {count}.",
+        privateLessons: "Your lessons that an administrator approved stay for everyone: {count}.",
         privateBackNote: "Taken back, what was said here still goes to local models only, unless it already went elsewhere.",
         privateTakenBack: "This conversation is no longer private", privateLine: "Private, deleted {date}", privateLineKept: "Private", privateOut: "goes to {model}"
     });
@@ -41,7 +43,7 @@
     const fill = (text, values) => Object.keys(values).reduce((out, key) => out.split("{" + key + "}").join(String(values[key])), String(text || ""));
 
     const privacy = {
-        // What is known of the conversation: {on, offered, days, since, deleteAfter, goesTo}. One not begun is as the picked
+        // What is known of the conversation: {on, offered, days, since, deleteAfter, goesTo, keeps}. One not begun is as the picked
         // agent's would be, and private when that was chosen for it.
         of(convo) {
             if (convo.conversationId) return convo.privacy || { on: false, offered: false };
@@ -112,11 +114,14 @@
         facts(state, begun) {
             const labels = assist.labels;
             const goesTo = state.goesTo;
+            const keeps = state.keeps || {};
+            const kept = [[labels.privateMemories, keeps.memories], [labels.privateLessons, keeps.lessons]]
+                .filter((one) => one[1] > 0).map((one) => fill(one[0], { count: one[1] }));
             const audited = ((S().bootstrap && S().bootstrap.features) || {}).lastAudit;
             const mayAudit = labels.privateMayAudit + (audited ? " " + fill(labels.privateLastAudit, { date: new Date(audited).toLocaleDateString() }) : "");
             return [labels.privateAnalysis, state.days > 0 ? fill(labels.privateDeletes, { days: state.days }) : labels.privateStays,
                 goesTo ? fill(labels.privateGoesTo, goesTo) : labels.privateLocal, labels.privateAsks]
-                .concat(begun && !state.on ? [labels.privateSent] : [], [labels.privateAudit], begun && state.on ? [labels.privateBackNote] : [], state.on ? [] : [mayAudit]);
+                .concat(kept, begun && !state.on ? [labels.privateSent] : [], [labels.privateAudit], begun && state.on ? [labels.privateBackNote] : [], state.on ? [] : [mayAudit]);
         },
         line(state) {
             const labels = assist.labels;

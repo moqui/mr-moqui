@@ -50,7 +50,8 @@ pub(super) fn is_marked(row: &EntityValue) -> bool {
 }
 
 /// What the header shows of the conversation: `on`, `since`, `deleteAfter` (null when private ones are kept), `goesTo` when
-/// its calls go elsewhere, and `offered`, whether its user can choose.
+/// its calls go elsewhere, `keeps`, how many memories and approved lessons stay from before it was private (null while it is
+/// not), and `offered`, whether its user can choose.
 pub(super) fn state(caller: &Caller, row: &EntityValue) -> Result<Json, DrawerError> {
     let on = is_marked(row);
     let stamp = |field: &str| row.get(field).and_then(millis_of);
@@ -58,6 +59,10 @@ pub(super) fn state(caller: &Caller, row: &EntityValue) -> Result<Json, DrawerEr
     let last = stamp("lastMessageDate").max(since);
     let days = days();
     let elsewhere = quietly(|| elsewhere_of(caller, row))?;
+    let conversation_id = text_of(row, "conversationId").unwrap_or_default();
+    let keeps = on
+        .then(|| quietly(|| crate::memory::kept_of(&caller.facade, &caller.user_id, &conversation_id)))
+        .transpose()?;
     Ok(json!({
         "on": on,
         "offered": has_choice(row),
@@ -65,6 +70,7 @@ pub(super) fn state(caller: &Caller, row: &EntityValue) -> Result<Json, DrawerEr
         "since": since,
         "deleteAfter": last.filter(|_| on && days > 0).map(|last| last + days * DAY_MILLIS),
         "goesTo": elsewhere.as_ref().map(goes_to),
+        "keeps": keeps.map(|kept| json!({"memories": kept.memories, "lessons": kept.lessons})),
     }))
 }
 

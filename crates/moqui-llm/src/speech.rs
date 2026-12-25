@@ -202,13 +202,14 @@ pub fn provider_of(target: &Target) -> SpeechProvider {
     }
 }
 
-/// One transcription for a server job: the audio checked, the binding resolved, the user's `api` quota checked, the
-/// call made with the caller's timeout and kept as an `LlmCall` (`source` api, `clientId` the request's purpose).
+/// One transcription for a server job: the audio checked, the binding resolved, refused to an external user (whoever
+/// asks, not whose voice it is: a staff member may have an outside person's note as text), the user's `api` quota checked,
+/// the call made with the caller's timeout and kept as an `LlmCall` (`source` api, `clientId` the request's purpose).
 ///
 /// # Errors
 ///
 /// A [`SpeechError`]: `invalid` audio, `notConfigured`, `notBuiltIn` (a model on the built-in engine with no engine
-/// here), `quota`, `timeout` or `failed`.
+/// here), `refused` (an external user), `quota`, `timeout` or `failed`.
 pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<String, SpeechError> {
     speech_feature(request.feature)?;
     if request.audio.is_empty() {
@@ -228,6 +229,12 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     let target = target(factory, request.feature)?;
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     if let Some(user_id) = request.user_id.filter(|id| !id.is_empty()) {
+        if moqui_core::user::is_external_user(user_id) {
+            return Err(SpeechError::new(
+                "refused",
+                "the audio was not transcribed: the models are not available to this user",
+            ));
+        }
         if let Some(reason) = quota_exceeded(factory, user_id)? {
             return Err(SpeechError::new(
                 "quota",
@@ -299,8 +306,7 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
 /// silence), cut into stretches of speech by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and
 /// each stretch sent to [`transcribe`] as a WAV of its own, so its words keep their time and each is an `LlmCall` as a
 /// caption is. A stretch the provider fails on is logged and left out (counted in `failed`); a refusal that holds for
-/// all (`notConfigured`,
-/// `notBuiltIn`, `quota`) ends it. The request's `progress` is told the fraction of the audio done before the first
+/// all (`notConfigured`, `notBuiltIn`, `quota`, `refused`) ends it. The request's `progress` is told the fraction of the audio done before the first
 /// stretch and then at most every [`PROGRESS_EVERY`], and ends it when it answers false.
 ///
 /// # Errors
@@ -351,7 +357,9 @@ pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechReque
                 end_ms: stretch.end_ms(TURN_RATE),
                 text: text.trim().to_string(),
             }),
-            Err(error) if matches!(error.code, "notConfigured" | "notBuiltIn" | "quota") => return Err(error),
+            Err(error) if matches!(error.code, "notConfigured" | "notBuiltIn" | "quota" | "refused") => {
+                return Err(error)
+            }
             Err(error) => {
                 tracing::warn!(
                     "{}: the speech at {} ms was not transcribed: {error}",

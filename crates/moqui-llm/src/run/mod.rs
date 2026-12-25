@@ -376,7 +376,8 @@ pub struct RunRow {
     /// The user whose Assist settings narrow this run whatever its surface: it was started from a narrowed session
     /// ([`narrow`]).
     pub narrow_user_id: Option<String>,
-    /// The scope of the narrow credential the session it was started from signed in with ([`narrow`]).
+    /// The scope of the narrow credential the session it was started from signed in with, and of those its later input
+    /// came under, separated by commas ([`narrow`]).
     pub narrow_scope: Option<String>,
     pub surface: Surface,
     pub caps: ClientCaps,
@@ -1058,9 +1059,7 @@ fn begin_run(
                             request.client_message_id.as_deref(),
                         )?;
                         // a narrowed context drives the run it queued into no wider than one it starts
-                        if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
-                            narrow::mark_queued(facade, &active, &user_id)?;
-                        }
+                        narrow::narrow_by_input(facade, &active, &request.user_id)?;
                         return Ok(Begun::Queued {
                             run_id: active,
                             conversation_id: conversation_id.clone(),
@@ -1202,7 +1201,11 @@ fn begin_run(
     }
     // started under a narrow credential (an `ai` app password on A2A, a gateway key): its steps keep its scope
     if let Some(scope) = narrow::started_scope(&request.user_id) {
-        run.set("narrowScope", Value::string(scope));
+        let kept = text_of(&run, "narrowScope");
+        run.set(
+            "narrowScope",
+            Value::string(narrow::join_scopes(kept.as_deref(), &scope)),
+        );
     }
     // the client's tier, unless the agent names its own
     if let Some(tier) = request.tier.filter(|_| agent.tier.is_none()) {
@@ -1545,10 +1548,7 @@ pub fn submit_input(
                 model::hold_local(&facade, &run.conversation_id)?;
             }
             // input from a narrowed context drives the run no wider than a run it starts
-            if let Some(narrowed) = narrow::started_narrowed(&facade, user_id) {
-                narrow::mark_queued(&facade, run_id, &narrowed)?;
-            }
-            Ok(())
+            narrow::narrow_by_input(&facade, run_id, user_id)
         })?;
         // a run waiting for an approval or a hand-off goes on only with its decision or the user's save; a message
         // meanwhile waits for the step after it

@@ -898,7 +898,9 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
                 message.data.as_ref(),
                 None,
                 Some(&message.message_id),
-            )
+            )?;
+            // input under a narrow credential drives the task no wider than a task it starts
+            run::narrow::narrow_by_input(&ctx.facade, task_id, &ctx.caller.user_id)
         })
     });
     if let Err(error) = added {

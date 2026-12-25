@@ -401,6 +401,7 @@ fn every_message_round_trips() {
             }],
             memory,
             devices: vec![device],
+            held: Some("held to its directories".to_string()),
         }),
         Body::Log(LogRecord {
             level: LogLevel::Warn,
@@ -845,6 +846,12 @@ fn a_spilled_file_of_a_refused_message_is_removed() {
         Vec::new(),
     );
     assert!(error.to_string().contains("too large"), "{error}");
+    let over = super::MAX_FILE_PAYLOAD / 4 + 1;
+    let error = refused(
+        json!({"call": 6, "body": push, "blob": {"kind": "f32", "len": over, "file": file}}),
+        Vec::new(),
+    );
+    assert!(error.to_string().contains("of samples are over"), "{error}");
     let error = refused(
         json!({"call": 5, "body": {"teleport": {}}, "blob": {"kind": "f32", "len": 2, "file": file}}),
         Vec::new(),

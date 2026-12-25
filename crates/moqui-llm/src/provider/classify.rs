@@ -199,7 +199,8 @@ fn any_word(haystack: &str, words: &[&str]) -> bool {
 }
 
 /// The error object of a body, wherever the server put it: `{"error": {...}}` (OpenAI, Anthropic, vLLM),
-/// `{"error": "text"}` (Ollama), or the fields at the top (vLLM's `{"object":"error","message":...}`).
+/// `{"error": "text"}` (Ollama), or the fields at the top (vLLM's `{"object":"error","message":...}`). An `error` with
+/// nothing in it is none: some servers send one with each good answer.
 pub fn error_fields(body: &Json) -> Option<(Option<String>, Option<String>, String)> {
     let text = |value: Option<&Json>| match value {
         Some(Json::String(text)) if !text.is_empty() => Some(text.clone()),
@@ -207,12 +208,14 @@ pub fn error_fields(body: &Json) -> Option<(Option<String>, Option<String>, Stri
         _ => None,
     };
     match body.get("error") {
-        Some(Json::String(message)) => Some((None, None, message.clone())),
-        Some(error @ Json::Object(_)) => Some((
-            text(error.get("code")),
-            text(error.get("type")).or_else(|| text(error.get("status"))),
-            text(error.get("message")).unwrap_or_default(),
-        )),
+        Some(Json::String(message)) if !message.is_empty() => Some((None, None, message.clone())),
+        Some(Json::Object(error)) if !error.is_empty() => {
+            let code = text(error.get("code"));
+            let kind = text(error.get("type")).or_else(|| text(error.get("status")));
+            let message = text(error.get("message"));
+            let told = code.is_some() || kind.is_some() || message.is_some();
+            told.then(|| (code, kind, message.unwrap_or_default()))
+        }
         _ if body.get("object").and_then(Json::as_str) == Some("error")
             || body.get("type").and_then(Json::as_str) == Some("error") =>
         {

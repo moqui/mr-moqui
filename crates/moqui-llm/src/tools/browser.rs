@@ -148,19 +148,60 @@ impl AgentTool for BrowserTool {
     }
 }
 
-/// Why an `open` of `url` runs nothing: a path the screen tool would not open, or a URL that is not http or https. A
-/// web URL is left to the worker's network policy.
+/// Why an `open` of `url` runs nothing: a path the screen tool would not open, as a path or as an address on this
+/// server, or a URL that is not http or https. Another site's URL is left to the worker's network policy.
 pub(crate) fn refused_open(url: &str) -> Option<String> {
     let url = url.trim();
-    if url.starts_with('/') {
+    let refused_path = |path: &str| {
         let factory: Arc<ExecutionContextFactory> = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
-        return screen::refused_screen_path(&factory, url)
+        screen::refused_screen_path(&factory, path)
             .err()
-            .map(|refused| refused.message);
+            .map(|refused| refused.message)
+    };
+    if url.starts_with('/') {
+        return refused_path(url);
     }
     let lower = url.to_ascii_lowercase();
-    (!(lower.starts_with("https://") || lower.starts_with("http://")))
-        .then(|| "open takes a screen path or an http(s) URL".to_string())
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Some("open takes a screen path or an http(s) URL".to_string());
+    }
+    let origin = browser::sessions().map(|sessions| sessions.server_origin())?;
+    refused_path(&path_on(&origin, url)?)
+}
+
+/// The path of `url`, with its query, when it is on `origin`: the same host and port, whichever the scheme.
+fn path_on(origin: &str, url: &str) -> Option<String> {
+    let place = |url: &url::Url| {
+        let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+        Some((host, url.port_or_known_default()?))
+    };
+    let url = url::Url::parse(url).ok()?;
+    if place(&url)? != place(&url::Url::parse(origin).ok()?)? {
+        return None;
+    }
+    let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+    Some(format!("{}{query}", url.path()))
 }
 
 crate::submit_tool!(BrowserTool);
+
+#[cfg(test)]
+mod tests {
+    use super::path_on;
+
+    #[test]
+    fn an_address_on_this_server_is_its_path() {
+        let path = |url: &str| path_on("https://moqui.example.com", url);
+        assert_eq!(
+            path("https://moqui.example.com/qapps/system?tab=1#top").as_deref(),
+            Some("/qapps/system?tab=1")
+        );
+        assert_eq!(
+            path("https://Moqui.Example.com.:443/rest/s1/x").as_deref(),
+            Some("/rest/s1/x")
+        );
+        assert_eq!(path("https://user@moqui.example.com").as_deref(), Some("/"));
+        assert_eq!(path("https://moqui.example.com:8443/qapps"), None);
+        assert_eq!(path("https://www.example.com/qapps"), None);
+    }
+}

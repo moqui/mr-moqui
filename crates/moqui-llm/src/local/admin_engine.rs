@@ -251,6 +251,7 @@ impl Shared {
                 "speedText",
                 Value::string(self.speeds.get(id).map(|s| s.join("; ")).unwrap_or_default()),
             ),
+            ("failureText", opt(super::super::engine::last_failure(id))),
         ]
     }
 }
@@ -786,6 +787,12 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
+    let held = here
+        .engine
+        .as_ref()
+        .ok()
+        .and_then(|engine| engine.engine().status())
+        .and_then(|status| status.held);
     let engine_text = match &here.engine {
         Ok(engine) => format!(
             "The built-in engine is running: {} catalog models, the store in {}, ml@download {}",
@@ -799,6 +806,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("builtIn", Value::Bool(true)),
         ("running", Value::Bool(here.engine.is_ok())),
         ("engineText", Value::string(engine_text)),
+        ("heldText", opt(held)),
         ("downloadPolicy", Value::string(here.settings.download_name())),
         (
             "modelsLocation",

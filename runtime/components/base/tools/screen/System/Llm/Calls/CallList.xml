@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <default-parameters startDate_poffset="-1" startDate_period="7d"/></search-form-inputs>
                 <!-- the run filter keeps its URL parameter runId (Runs › Model Calls links with it) -->
                 <econdition field-name="agentRunId" from="runId" ignore-if-empty="true"/>
-                <select-field field-name="callId,startDate,userId,featureId,modelId,helperId,helperQueue,source,agentRunId,httpStatus,finishReason,errorClass,attempt,firstTokenMs,durationMs,inputTokens,cachedInputTokens,outputTokens,cost,currencyUomId"/>
+                <select-field field-name="callId,startDate,userId,featureId,modelId,helperId,helperQueue,source,agentRunId,pairedNodeId,httpStatus,finishReason,errorClass,attempt,firstTokenMs,durationMs,inputTokens,cachedInputTokens,outputTokens,cost,currencyUomId"/>
             </entity-find>
             <field name="callId"><header-field title="Call" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="callDetail" text="${callId}" link-type="anchor"/></default-field></field>
@@ -51,6 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </drop-down></header-field><default-field><display/></default-field></field>
             <field name="runId"><header-field title="Run"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><display text="${agentRunId ?? ''}"/></default-field></field>
+            <field name="pairedNodeId"><header-field title="Paired Node"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><display/></default-field></field>
             <field name="httpStatus"><header-field title="HTTP"/><default-field><display/></default-field></field>
             <field name="finishReason"><header-field title="Finish"/><default-field><display/></default-field></field>
             <field name="errorClass"><header-field title="Error"><text-find size="8" hide-options="true"/></header-field>

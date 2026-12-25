@@ -197,6 +197,26 @@ pub enum Response {
     },
 }
 
+impl Response {
+    /// Which answer it is, with none of what it holds: for an error or the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Embeddings { .. } => "embeddings",
+            Response::Classification(_) => "a classification",
+            Response::Labels(_) => "labels",
+            Response::Transcript(_) => "a transcript",
+            Response::StreamOpened => "a stream",
+            Response::Speech(_) => "speech events",
+            Response::Voices(_) => "voices",
+            Response::Spoken { .. } => "speech",
+            Response::Info(_) => "its info",
+            Response::Generated { .. } => "a text",
+            Response::Image { .. } => "an image",
+            Response::Video { .. } => "a video",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Classification {
     pub label: Value,
@@ -810,6 +830,38 @@ impl std::fmt::Display for SessionError {
 }
 
 impl std::error::Error for SessionError {}
+
+/// What a script's error begins with that refuses what the request asks for (a voice the model lacks, a text too long), so
+/// that its caller is told why, and not that the model failed.
+pub const REQUEST_REFUSED: &str = "request refused: ";
+
+impl SessionError {
+    /// The line in which the model or its script refuses what it was asked, from its mark on ([`REQUEST_REFUSED`],
+    /// [`crate::image`]): looked for in what a script may say, not in the log's lines that the end of a helper comes with.
+    #[must_use]
+    pub fn refusal_line(&self) -> Option<&str> {
+        let (ErrorKind::Script(said) | ErrorKind::Load(said) | ErrorKind::Contract(said)) = &self.kind else {
+            return None;
+        };
+        refusal_in(said)
+    }
+
+    /// Why the script refuses the request, where that is what [`SessionError::refusal_line`] is.
+    #[must_use]
+    pub fn request_refusal(&self) -> Option<&str> {
+        self.refusal_line()?.strip_prefix(REQUEST_REFUSED)
+    }
+}
+
+/// The line of a script's error `said` that begins with a mark of a refusal.
+#[must_use]
+pub fn refusal_in(said: &str) -> Option<&str> {
+    use crate::image::{BUSY, MAKING_REFUSED, REFUSED};
+    let at = [REFUSED, MAKING_REFUSED, BUSY, REQUEST_REFUSED]
+        .iter()
+        .find_map(|mark| said.find(mark))?;
+    said[at..].lines().next()
+}
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

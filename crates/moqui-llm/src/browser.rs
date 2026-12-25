@@ -347,6 +347,10 @@ pub trait BrowserSessions: Send + Sync {
     ///
     /// [`BrowserError`] when there is no such session, it is paused, the command is refused, or the worker fails.
     fn command(&self, run_id: &str, user_id: &str, command: &BrowserCommand) -> Result<BrowserAnswer, BrowserError>;
+
+    /// The origin the sessions' browsers open this server at (`https://localhost:8443`): an address on it is one of this
+    /// server's own pages, checked as a screen path is.
+    fn server_origin(&self) -> String;
 }
 
 static SESSIONS: InstallSlot<dyn BrowserSessions> = InstallSlot::new();

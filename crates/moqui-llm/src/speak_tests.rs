@@ -291,6 +291,7 @@ const CONF: &str = r#"<moqui-conf><llm-facade enabled="true">
     <limits user-daily-tokens="50"/>
     <endpoint id="local" protocol="local" local="true"/>
     <model id="tts" endpoint="local" name="fake:tts"/>
+    <model id="stt" endpoint="local" name="fake:stt"/>
     <model id="slow-tts" endpoint="local" name="fake:slow"><api-config>{"frame_ms": 100}</api-config></model>
     <model id="real-tts" endpoint="local" name="qwen3-tts-0.6b-customvoice"/>
     BINDING
@@ -405,10 +406,29 @@ fn speak_refuses_with_no_binding_a_model_not_built_in_an_external_user_and_a_spe
     assert_eq!(error.code, "notBuiltIn", "{error}");
     drop((_entered, facade, facade2));
 
-    let (context, facade) = test_factory(r#"<bind feature="speak" model="tts"/>"#);
+    let (context, facade) =
+        test_factory(r#"<bind feature="speak" model="tts"/><bind feature="transcribe" model="stt"/>"#);
     let _entered = context.enter();
     external_user(&facade, "SPK_EXT");
     let error = speak_text(context.factory(), &request("Hi", SpeechFormat::Wav, Some("SPK_EXT"))).unwrap_err();
+    assert_eq!(error.code, "refused", "{error}");
+    // nor has that user a recording as text, whole or stretch by stretch
+    let wav = moqui_audio::wav::write(&[4_000_i16; 16_000], 16_000);
+    let asked = |user_id: Option<&'static str>| moqui_core::llm_hooks::SpeechRequest {
+        audio: &wav,
+        media_type: "audio/wav",
+        language: None,
+        prompt: None,
+        user_id,
+        purpose: "test",
+        feature: "",
+        timeout: None,
+        max_seconds: None,
+        progress: None,
+    };
+    let heard = crate::speech::transcribe(context.factory(), &asked(None)).unwrap();
+    assert!(heard.starts_with("Fake transcript"), "{heard}");
+    let error = crate::speech::transcribe(context.factory(), &asked(Some("SPK_EXT"))).unwrap_err();
     assert_eq!(error.code, "refused", "{error}");
 
     // a user whose day's tokens are spent (the conf's 50)
@@ -460,7 +480,13 @@ fn a_call_agent_s_speech_calls_are_kept_and_its_quota_is_checked() {
             took: Duration::from_millis(300),
             outcome,
         };
-        record_speech_call(factory, &call);
+        // one of them for a paired node's call: its row names the node
+        if outcome.is_err() {
+            let node = moqui_core::edge::owner::Owner::paired("local-a");
+            moqui_core::edge::owner::with(node, || record_speech_call(factory, &call));
+        } else {
+            record_speech_call(factory, &call);
+        }
     }
     let calls = facade
         .find("moqui.llm.LlmCall")
@@ -483,6 +509,11 @@ fn a_call_agent_s_speech_calls_are_kept_and_its_quota_is_checked() {
     );
     assert!(calls.iter().all(|call| field(call, "userId") == "AGENT_SPEAKS"));
     assert!(calls.iter().any(|call| field(call, "errorClass") == "server"));
+    let nodes = |call| (field(call, "errorClass"), field(call, "pairedNodeId"));
+    assert!(calls
+        .iter()
+        .map(nodes)
+        .all(|(class, node)| node == if class == "server" { "local-a" } else { "" }));
     // the calls count against the user's quota (the conf's 50 tokens a day): spent, while another user is not
     assert_eq!(quota_exceeded(factory, "AGENT_FRESH").unwrap(), None);
     assert!(quota_exceeded(factory, "AGENT_SPEAKS").unwrap().is_some());

@@ -61,6 +61,7 @@ pub struct WorkerOptions {
     pub chromium: Option<PathBuf>,
     pub temp: PathBuf,
     /// End when standard input closes: a child's, held open by the server that started it, so it never outlives that.
+    /// The port it listens on is its first line on standard output, so it may be any free one (`--listen` with port 0).
     pub with_parent: bool,
 }
 
@@ -117,7 +118,7 @@ impl WorkerOptions {
             }
         }
         let listen = listen.ok_or("--listen ADDR is required")?;
-        if listen.port() == 0 {
+        if listen.port() == 0 && !with_parent {
             return Err("--listen needs a port".to_string());
         }
         let token = token
@@ -366,6 +367,16 @@ pub async fn serve(options: WorkerOptions) -> Result<(), Error> {
     let listener = TcpListener::bind(options.listen)
         .await
         .map_err(|err| Error::new(format!("could not listen on {}: {err}", options.listen)))?;
+    if options.with_parent {
+        let port = listener
+            .local_addr()
+            .map_err(|err| Error::new(format!("the port could not be read: {err}")))?
+            .port();
+        let mut out = std::io::stdout();
+        std::io::Write::write_all(&mut out, format!("{}{port}\n", protocol::PORT_LINE).as_bytes())
+            .and_then(|()| std::io::Write::flush(&mut out))
+            .map_err(|err| Error::new(format!("the port could not be told: {err}")))?;
+    }
     let worker = Worker::new(options).await;
     tracing::info!(address = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "browser worker listening");
     if worker.options.with_parent {
@@ -565,6 +576,11 @@ async fn handle(
         "start" => {
             lock(owned).push(session_id.clone());
             match worker.start(&message, events).await {
+                // the node ended it, or its connection closed, while its browser started
+                Ok(_) if !lock(owned).contains(&session_id) => {
+                    worker.end(&session_id).await;
+                    refusal(&id, "notFound", "the session was ended while it started")
+                }
                 Ok(session) => protocol::answer(&id, json!({ "captureTitle": session.capture_title })),
                 Err((error, why)) => {
                     lock(owned).retain(|owned| *owned != session_id);

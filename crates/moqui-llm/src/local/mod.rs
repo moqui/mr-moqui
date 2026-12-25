@@ -90,15 +90,19 @@ pub struct Call<'a> {
     pub opened: Option<&'a Opened>,
 }
 
-/// The model an engine call opened its session of: a family's variant (plans/archive/ML-Helper.md H-6), told back so
-/// that the call's `LlmCall` row names the model that answered it, not the family.
+/// What a call tells back for its `LlmCall` row: the model an engine call opened its session of (a family's variant,
+/// plans/archive/ML-Helper.md H-6), so that the row names the model that answered it, not the family; and whether a call
+/// to an endpoint was sent.
 #[derive(Debug, Default)]
-pub struct Opened(Mutex<Option<String>>);
+pub struct Opened {
+    model: Mutex<Option<String>>,
+    pub(crate) sent: crate::provider::pump::Sent,
+}
 
 impl Opened {
     /// The model the call opened, the last when it opened more than one; `None` before one opened.
     pub fn model(&self) -> Option<String> {
-        lock(&self.0).clone()
+        lock(&self.model).clone()
     }
 }
 
@@ -125,7 +129,7 @@ impl<'a> Call<'a> {
     #[cfg(feature = "ml")]
     pub(crate) fn note_opened(&self, model: &str) {
         if let Some(opened) = self.opened {
-            *lock(&opened.0) = Some(model.to_string());
+            *lock(&opened.model) = Some(model.to_string());
         }
     }
 

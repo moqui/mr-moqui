@@ -2357,8 +2357,13 @@ fn the_global_sequenced_id_prefix_is_put_in_front_of_bank_ids() {
         super::sequenced_id_primary(&facade, "SomeName", None, None).unwrap(),
         "G7"
     );
+    let sequence_form = |id: &str| super::sequence::is_sequence_form(&facade, id);
+    assert!(sequence_form("G7") && sequence_form("1000"));
+    assert!(!sequence_form("G") && !sequence_form("") && !sequence_form("G7-a"));
+    assert!(!sequence_form("0b9c6c4e-2f1d-4a8e-9a57-3f0f5f6a1c2b"));
     // An empty prefix is none, as the framework conf has it.
     let plain = crate::testing::open();
+    assert!(!super::sequence::is_sequence_form(&plain, "G7"));
     plain.temp_set_sequenced_id_primary("SomeName", 7, 10);
     assert_eq!(
         super::sequenced_id_primary(&plain, "SomeName", None, None).unwrap(),

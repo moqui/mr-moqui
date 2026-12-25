@@ -948,6 +948,67 @@ fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_w
 }
 
 #[test]
+fn a_models_failure_is_a_plain_sentence_for_its_caller_and_its_detail_is_kept_for_the_built_in_page() {
+    let call = within();
+    let of = |model: &str, kind| {
+        let error = SessionError {
+            model: model.to_string(),
+            mode: Mode::Embed,
+            kind,
+        };
+        local_error(&error, &call, false).message().to_string()
+    };
+    let stack = "TypeError: x is null\n    at embed (/srv/moqui/ml/told-embed.js:12)";
+    assert_eq!(
+        of("told-script", ErrorKind::Script(stack.into())),
+        "model told-script failed"
+    );
+    let load = of(
+        "told-load",
+        ErrorKind::Load("/srv/moqui/runtime/models/a.gguf: no such file".into()),
+    );
+    assert_eq!(load, "model told-load did not load");
+    let closed = of(
+        "told-closed",
+        ErrorKind::Closed("it ended (its last log lines: a | b)".into()),
+    );
+    assert!(
+        closed.contains("try again") && !closed.contains("log lines"),
+        "{closed}"
+    );
+    assert!(last_failure("told-script").unwrap().contains("told-embed.js:12"));
+    assert!(last_failure("told-load").unwrap().contains("a.gguf"));
+    assert_eq!(last_failure("told-nothing"), None);
+    // a refusal of what was asked, and a queue that is full, say why
+    let refused = format!("Error: {}not a PNG\n    at a.js:1", moqui_ml_proto::image::REFUSED);
+    let refused = of("told-image", ErrorKind::Script(refused));
+    assert_eq!(moqui_ml_proto::image::refusal(&refused), Some("not a PNG"));
+    assert!(of("told-busy", ErrorKind::Busy("4 calls wait".into())).contains("4 calls wait"));
+    assert_eq!(last_failure("told-image"), None);
+    let refused = format!(
+        "Error: {}the model has no voice 'x' (the voices are a, b)\n    at a.js:1",
+        moqui_ml_proto::types::REQUEST_REFUSED
+    );
+    let error = |kind| SessionError {
+        model: "told-voice".to_string(),
+        mode: Mode::Tts,
+        kind,
+    };
+    let told = local_error(&error(ErrorKind::Script(refused.clone())), &call, false);
+    assert_eq!(
+        (told.code(), told.message()),
+        ("invalid", "the model has no voice 'x' (the voices are a, b)")
+    );
+    assert_eq!(last_failure("told-voice"), None);
+    // the same words among the last lines of a helper's log are no refusal
+    let ended = local_error(&error(ErrorKind::Closed(format!("it ended: {refused}"))), &call, false);
+    assert!(
+        ended.message().contains("the built-in engine's helper ended"),
+        "{ended}"
+    );
+}
+
+#[test]
 fn a_rows_settings_go_over_the_catalogs_and_its_context_length_and_dtype_over_both() {
     let base = serde_json::json!({"task": "catalog", "max_tokens": 8192, "batch_tokens": 4096});
     let row = LocalModelRow {

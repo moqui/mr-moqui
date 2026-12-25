@@ -140,7 +140,7 @@ const FILES: &[(&[&str], &[&str], &str)] = &[
 ];
 
 /// The entities whose rows decide security, by a part of their name in lower case: permissions and artifact groups, agent
-/// definitions, tool policies and approval settings, and the models and keys of both.
+/// definitions, tool policies and approval settings, the models and keys of both, and an organization's Constitution.
 const DATA: &[&str] = &[
     "moqui.security.",
     "moqui.agent.",
@@ -161,6 +161,9 @@ const DATA: &[&str] = &[
     "llmfeaturebinding",
     "llmapiclient",
     "llmquota",
+    // an organization's Constitution, which its agents follow: Mantle's services for it, and the kind of its content
+    "constitutionservices",
+    "pcntconstitution",
 ];
 
 /// The framework's and the development tools' own services, which act on the server itself: each asks, one added later

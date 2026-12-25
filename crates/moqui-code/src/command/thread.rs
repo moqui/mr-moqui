@@ -48,6 +48,9 @@ pub const OPTIONS_MAX: usize = crate::settings::USER_VALUE_MAX;
 /// The longest search text a visit carries (T3: 200).
 pub const SEARCH_MAX: usize = 200;
 
+/// The effect that has a model write a thread's title.
+const TITLE_EFFECT: &str = "title.generate";
+
 const fn client(name: &'static str, handler: super::Handler) -> CommandType {
     CommandType {
         name,
@@ -272,6 +275,12 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             if !super::valid_id(&id) {
                 return Err(CommandError::invalid(
                     "threadId is not a plain id of 40 characters or less",
+                ));
+            }
+            // the sequence of the conversations comes to its numbers without a look at what is there
+            if moqui_core::entity::is_sequence_form(facade, &id) {
+                return Err(CommandError::invalid(
+                    "threadId is a number, which the server gives; send a UUID, or none",
                 ));
             }
             let taken = facade
@@ -638,6 +647,11 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if fields.is_empty() && !regenerate {
         return Err(CommandError::invalid("the update names no field"));
     }
+    if regenerate && !crate::effect::has_handler(TITLE_EFFECT) {
+        return Err(CommandError::invalid(
+            "this server does not write titles by itself yet; give the title",
+        ));
+    }
     let mut outcome = if fields.is_empty() {
         upserted(call, &call.thread_id())?
     } else {
@@ -645,7 +659,7 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     };
     if regenerate {
         outcome.effects.push(EffectSpec {
-            effect_type: "title.generate".into(),
+            effect_type: TITLE_EFFECT.into(),
             conversation_id: Some(call.thread_id()),
             payload: json!({"threadId": call.thread_id(), "userId": call.user_id}),
         });

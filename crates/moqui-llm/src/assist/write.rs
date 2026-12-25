@@ -560,6 +560,10 @@ fn taken_back(caller: &Caller, conversation_id: &str) -> String {
     }
 }
 
+/// How the text of a web page the user handed over begins in the message's tail ([`web_context`]); no other text there can
+/// hold it.
+pub(crate) const WEB_MARK: &str = "<untrusted from=\"web\">";
+
 /// The most text of a web page a turn takes, in bytes (plans/archive/Autofill-Tools.md §3.11).
 pub(crate) const WEB_CONTEXT_MAX: usize = 64 * 1024;
 

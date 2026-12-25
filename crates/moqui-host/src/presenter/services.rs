@@ -314,7 +314,13 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
                 .and_then(Json::as_str)
                 .unwrap_or("refused")
                 .to_string(),
-            Err(err) => err.clone(),
+            Err(err) => {
+                // one that starts after all, once this stopped waiting, is ended by its worker
+                if let Some(link) = presenter.links.get(&worker_id) {
+                    link.tell(&json!({ "type": "end", "session": session_id, "reason": "startFailed" }));
+                }
+                err.clone()
+            }
         };
         end_row(facade, &session_id, "startFailed")?;
         return refuse("failed", &format!("The presenter's browser did not start: {why}"));
@@ -578,6 +584,29 @@ const STUCK_CLAIM_MINUTES: i64 = 2;
 
 /// How long after its run ended a request still Running is taken as unseen by the observer.
 const ENDED_UNSEEN_MILLIS: i64 = 60_000;
+
+/// End the requests of `user_id` that wait or run and that they may not go on with ([`super::direct::may_go_on`]), and
+/// let the queue move on when one was running.
+pub(crate) fn end_requests_of(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<(), LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let session_id = text(session, "presenterSessionId");
+    let mut ran = false;
+    for request in open_requests(facade, &session_id)? {
+        if text(&request, "requestedByUserId") != user_id || super::direct::may_go_on(facade, session, &request)? {
+            continue;
+        }
+        let running = text(&request, "statusId") == "AgpqRunning";
+        ran |= running;
+        let status = if running { "AgpqCancelled" } else { "AgpqDropped" };
+        settle_request(facade, &request, status, Some(super::direct::NO_DIRECTOR))?;
+    }
+    if ran {
+        if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
+            start_next(&factory, facade, &session_id);
+        }
+    }
+    Ok(())
+}
 
 /// Cancel the session's running request, if one runs.
 pub(crate) fn cancel_running(facade: &EntityFacade, session_id: &str) -> Result<(), LibError> {
@@ -1194,7 +1223,7 @@ fn running_update(facade: &EntityFacade, request_id: &str, fields: &[(&str, Valu
 }
 
 /// The session and its first queued request, claimed Running in a transaction of its own with the session's row
-/// locked, when the session is live and no request runs.
+/// locked, when the session is live and no request runs. A request whose sender directs the session no more is dropped.
 pub(crate) fn claim_next(
     facade: &EntityFacade,
     session_id: &str,
@@ -1219,7 +1248,15 @@ pub(crate) fn claim_next(
             if open.iter().any(|request| text(request, "statusId") == "AgpqRunning") {
                 return Ok(None);
             }
-            let Some(mut next) = open.into_iter().next() else {
+            let mut next = None;
+            for request in open {
+                if super::direct::may_go_on(facade, &session, &request)? {
+                    next = Some(request);
+                    break;
+                }
+                settle_request(facade, &request, "AgpqDropped", Some(super::direct::NO_DIRECTOR))?;
+            }
+            let Some(mut next) = next else {
                 return Ok(None);
             };
             next.set("statusId", Value::string("AgpqRunning"));

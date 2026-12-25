@@ -38,6 +38,7 @@ pub mod prepare;
 pub mod tower;
 
 pub use body::Body;
+pub(crate) use held::Pace;
 pub use held::{Vision, Work};
 pub use prepare::{prepare, prepare_rgb, ImageLimits, Prepared};
 pub use tower::{Tower, TowerOptions};

@@ -53,6 +53,7 @@ mod nemochonk;
 mod nn;
 mod qwen4;
 mod template;
+mod template_kept;
 mod tensor;
 mod tokens;
 mod weights;

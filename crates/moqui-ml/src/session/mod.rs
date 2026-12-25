@@ -230,6 +230,26 @@ pub enum Response {
     },
 }
 
+impl Response {
+    /// Which answer it is, with none of what it holds: for an error or the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Embeddings(_) => "embeddings",
+            Response::Classification(_) => "a classification",
+            Response::Labels(_) => "labels",
+            Response::Transcript(_) => "a transcript",
+            Response::StreamOpened => "a stream",
+            Response::Speech(_) => "speech events",
+            Response::Voices(_) => "voices",
+            Response::Spoken { .. } => "speech",
+            Response::Info(_) => "its info",
+            Response::Generated { .. } => "a text",
+            Response::Image { .. } => "an image",
+            Response::Video { .. } => "a video",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Classification {
     /// One of the labels, or a value of the schema (a yes or no, a number in a range).
@@ -340,6 +360,23 @@ impl SessionError {
             mode,
             kind,
         }
+    }
+
+    /// The line in which the model or its script refuses what it was asked, as
+    /// [`moqui_ml_proto::types::SessionError::refusal_line`] of this error.
+    #[must_use]
+    pub fn refusal_line(&self) -> Option<&str> {
+        let (ErrorKind::Script(said) | ErrorKind::Load(said) | ErrorKind::Contract(said)) = &self.kind else {
+            return None;
+        };
+        moqui_ml_proto::types::refusal_in(said)
+    }
+
+    /// Why the script refuses the request, where that is what [`SessionError::refusal_line`] is.
+    #[must_use]
+    pub fn request_refusal(&self) -> Option<&str> {
+        self.refusal_line()?
+            .strip_prefix(moqui_ml_proto::types::REQUEST_REFUSED)
     }
 }
 

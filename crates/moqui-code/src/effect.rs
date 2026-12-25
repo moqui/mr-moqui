@@ -22,7 +22,8 @@
 //! - A failure backs off ([`backoff_millis`]) and the row is tried again, up to [`MAX_ATTEMPTS`]; then it is failed
 //!   and kept.
 //! - While a thread's oldest open effect waits in backoff, the later effects of that thread wait too.
-//! - Done rows are trimmed after [`DONE_KEEP_DAYS`] by `clean#AgentCodeEffects`; failed rows are kept.
+//! - Done rows are trimmed after [`DONE_KEEP_DAYS`] by `clean#AgentCodeFeed`, failed rows after [`FAILED_KEEP_DAYS`].
+//! - An effect is queued only when its type has a handler ([`has_handler`]).
 //!
 //! The worker runs from the `run#AgentCodeEffects` service: the `agent_code_effects` ServiceJob each minute and a
 //! wake after each commit that queued an effect. A lease that ran out (a node stopped) is claimed again.
@@ -51,6 +52,8 @@ pub const MAX_ATTEMPTS: i64 = 8;
 pub const LEASE_MILLIS: i64 = 5 * 60 * 1000;
 /// Days a done row is kept.
 pub const DONE_KEEP_DAYS: i64 = 7;
+/// Days a failed row is kept after its last try, to be looked at.
+pub const FAILED_KEEP_DAYS: i64 = 30;
 /// Rows one pass claims at most.
 pub const CLAIM_LIMIT: i64 = 50;
 
@@ -86,6 +89,12 @@ fn handler(effect_type: &str) -> Option<&'static EffectHandler> {
         .find(|handler| handler.effect_type == effect_type)
 }
 
+/// Whether this server runs effects of `effect_type`.
+#[must_use]
+pub fn has_handler(effect_type: &str) -> bool {
+    handler(effect_type).is_some()
+}
+
 /// The wait before try `attempt + 1`: 5 s doubled per try, at most 10 minutes.
 #[must_use]
 pub fn backoff_millis(attempt: i64) -> i64 {
@@ -97,8 +106,11 @@ pub fn backoff_millis(attempt: i64) -> i64 {
 ///
 /// # Errors
 ///
-/// When the insert fails.
+/// When its type has no handler, or the insert fails.
 pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error> {
+    if !has_handler(&spec.effect_type) {
+        return Err(Error::new(format!("no handler for effect type {}", spec.effect_type)));
+    }
     let now = now_millis();
     let mut row = facade.make_value(EFFECT)?;
     row.set_sequenced_id_primary(facade)?;
@@ -277,20 +289,24 @@ pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
     Ok(pass)
 }
 
-/// Delete done rows older than [`DONE_KEEP_DAYS`]; failed rows stay.
+/// Delete done rows older than [`DONE_KEEP_DAYS`] and failed ones last tried more than [`FAILED_KEEP_DAYS`] ago.
 ///
 /// # Errors
 ///
-/// When the delete fails.
+/// When a delete fails, after the other was tried.
 pub fn clean(facade: &EntityFacade) -> Result<usize, Error> {
-    let before = now_millis() - DONE_KEEP_DAYS * 24 * 60 * 60 * 1000;
-    let removed = facade
-        .find(EFFECT)?
-        .eq("statusId", Value::string(DONE))
-        .condition(Condition::less("doneDate", stamp(before)))
-        .disable_authz()
-        .delete_all()?;
-    Ok(usize::try_from(removed).unwrap_or_default())
+    let trim = |status: &str, date: &str, days: i64| -> Result<usize, Error> {
+        let removed = facade
+            .find(EFFECT)?
+            .eq("statusId", Value::string(status))
+            .condition(Condition::less(date, stamp(now_millis() - days * 24 * 60 * 60 * 1000)))
+            .disable_authz()
+            .delete_all()?;
+        Ok(usize::try_from(removed).unwrap_or_default())
+    };
+    let done = trim(DONE, "doneDate", DONE_KEEP_DAYS);
+    let failed = trim(FAILED, "lastAttemptDate", FAILED_KEEP_DAYS);
+    Ok(done? + failed?)
 }
 
 /// The open effect counts by type, for diagnostics.
