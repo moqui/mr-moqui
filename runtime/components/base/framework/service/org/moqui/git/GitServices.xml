@@ -213,10 +213,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="import" noun="GitRepository" type="rust" location="moqui_git::service::import_repository"
-            transaction-timeout="1800">
-        <description>Copy a branch, with all of its history, into a db kind repository, replacing its branch. A long
-            history is written in the one transaction, so it has delete#GitRepository's half hour, not the default
-            deadline.</description>
+            transaction="ignore">
+        <description>Copy a branch, with all of its history, into a db kind repository, replacing its branch. The fetch
+            and the malware scan of a source on another server take as long as they take, so call it with no transaction
+            in place; what they brought is then written in one of its own, which has delete#GitRepository's half hour, as
+            a history may be long. In a transaction of the caller's all of it has what is left of that one's time.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a

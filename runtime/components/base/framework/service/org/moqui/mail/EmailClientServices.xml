@@ -2274,6 +2274,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pushedCount" type="Integer"/>
             <parameter name="folderCount" type="Integer"/>
             <parameter name="skippedCount" type="Integer"><description>Messages that did not parse or could not be stored</description></parameter>
+            <parameter name="waitingCount" type="Integer"><description>Messages with a file the malware scanner was not done
+                with in time, which the next sync reads again (docs/interfaces/Mail-Inbound.md, The malware scan)</description></parameter>
             <parameter name="folderErrorList" type="List"/>
         </out-parameters>
     </service>
