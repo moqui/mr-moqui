@@ -718,11 +718,14 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
 
   /**
    * MR Moqui patch (crates/moqui-mobile/patches/README.md): of the files another app answered with, those the app lets
-   * the page have ([WryActivity.takesPicked]); null for none, as when the person picked nothing.
+   * the page have ([WryActivity.takesPicked]; [WryActivity.pickedRefused] once when some are not); null for none, as
+   * when the person picked nothing.
    */
   private fun picked(answer: Array<Uri?>?): Array<Uri?>? {
-    val taken = answer?.filter { it != null && activity.takesPicked(it) } ?: return null
-    return if (taken.isEmpty()) null else taken.toTypedArray()
+    val given = answer?.filterNotNull() ?: return null
+    val taken = given.filter { activity.takesPicked(it) }
+    if (taken.size < given.size) activity.pickedRefused()
+    return if (taken.isEmpty()) null else taken.toTypedArray<Uri?>()
   }
 
   private fun getValidTypes(currentTypes: Array<String>): Array<String> {

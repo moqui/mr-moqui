@@ -164,6 +164,9 @@ abstract class WryActivity : AppCompatActivity() {
     // the app's own rights; the app's MainActivity says
     open fun takesPicked(uri: Uri): Boolean = true
 
+    // MR Moqui patch: some of the files of one pick were refused by takesPicked
+    open fun pickedRefused() { }
+
     override fun onPause() {
         super.onPause()
         Rust.onPause(this)

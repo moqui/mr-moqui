@@ -5,9 +5,10 @@ package org.moqui.mobile
 /**
  * What a share to the app may bring ([SharedFiles], plans/archive/Autofill-Tools.md §3.12), apart from Android so the JVM tests
  * check it. The app reads a shared address with its own rights, so it would be a confused deputy for any provider it
- * reads by its own permissions or owns: refused are any scheme but `content:`, an authority with a user id
- * (`0@<authority>`, which names another user's or the app's own provider past a prefix check), the app's own providers
- * (by the package Android resolves the authority to, and by its name), the providers the app reads by its contacts
+ * reads by its own permissions or owns: refused are any scheme but `content:`, an authority with another user's id
+ * (`10@<authority>`) unless Android's picker answered with it (its Work tab: Android lets the app read that one file),
+ * the app's own providers (by the package Android resolves the authority to, and by its name, with this user's id
+ * before it or not), the providers the app reads by its contacts
  * permission (and the phone APK's SMS and call log ones), and any provider whose read permission (or a path permission
  * of the address) the app holds. The counts and sizes are src/share.rs's.
  */
@@ -34,14 +35,31 @@ object ShareRules {
      * Whether a shared address of `authority` is refused, for the app `ownPackage`; `providerPackage` the package Android
      * resolves the authority to (null when it resolves none), and `heldPermission` whether the app holds the provider's
      * read permission for the address (its own or a matching path permission): the app would read it by its own right.
+     * `ownUser` is the id of the user the app runs for, and `picked` that the address is a file field's answer.
      */
-    fun refused(scheme: String?, authority: String?, ownPackage: String, providerPackage: String?, heldPermission: Boolean): Boolean {
+    fun refused(
+        scheme: String?, authority: String?, ownPackage: String, providerPackage: String?, heldPermission: Boolean,
+        ownUser: Int = 0, picked: Boolean = false,
+    ): Boolean {
         if (scheme != "content" || heldPermission) return true
-        val name = authority?.trim()?.lowercase() ?: return true
-        if (name.isEmpty() || name.contains('@')) return true
+        val given = authority?.trim()?.lowercase() ?: return true
+        val (user, name) = userOf(given) ?: return true
+        if (name.isEmpty()) return true
+        if (user != null && user != ownUser) return !picked
         if (providerPackage == ownPackage) return true
         if (name == ownPackage.lowercase() || name.startsWith(ownPackage.lowercase() + ".")) return true
         return name in OWN_PERMISSION_AUTHORITIES || name.startsWith("telephony")
+    }
+
+    /**
+     * The user id an authority names (`10@<authority>`, null for none) and the authority alone, as Android reads it;
+     * null when what is before the last `@` is no id.
+     */
+    fun userOf(authority: String): Pair<Int?, String>? {
+        val at = authority.lastIndexOf('@')
+        if (at < 0) return Pair(null, authority)
+        val user = authority.substring(0, at).toIntOrNull() ?: return null
+        return Pair(user, authority.substring(at + 1))
     }
 
     /**

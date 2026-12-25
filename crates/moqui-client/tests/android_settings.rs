@@ -3390,9 +3390,12 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     );
     assert!(copy.contains("ShareRules.FILES_MAX") && copy.contains("ShareRules.fits("));
     // what another app answers a page's file field with is taken by the same rules, in wry's chrome client
-    let answered =
-        body_of(&lex(&activity_kotlin), "fun takesPicked(").map(|body| body.contains("SharedFiles.taken(this, uri)"));
-    assert_eq!(answered, Some(true), "MainActivity.takesPicked");
+    assert!(
+        lex(&activity_kotlin)
+            .code
+            .contains("fun takesPicked(uri: android.net.Uri): Boolean = SharedFiles.taken(this, uri, picked = true)"),
+        "MainActivity.takesPicked"
+    );
     let chrome = lex(&read(
         &root().join("crates/moqui-mobile/patches/wry/src/android/kotlin/RustWebChromeClient.kt"),
     ));

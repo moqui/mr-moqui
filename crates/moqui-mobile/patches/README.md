@@ -41,7 +41,8 @@ Only the main frame can invoke the app's commands.
 - `src/android/kotlin/RustWebChromeClient.kt` and `WryActivity.kt`: a file another app answers a page's file field with
   (the picker's, or a camera app's own in place of the capture file) goes to the page only when the app says so
   (`takesPicked`, `MainActivity.kt`), since the WebView reads it with the app's rights; the app's own capture file goes
-  as it is. The app takes what it takes from a share (`ShareRules.refused`).
+  as it is. The app takes what it takes from a share (`ShareRules.refused`), and from Android's picker a work
+  profile's file too; it is told once (`pickedRefused`) when some of a pick were left out.
 - `src/android/binding.rs`: an answer's `Content-Type` that is no text is an empty one, as its other headers are.
 - `src/android/kotlin/RustWebChromeClient.kt`: the camera, the microphone and the location go to the app's own origins
   only (`isPageOrigin`), so a frame of another origin in a server page is refused whatever the page delegates to it,

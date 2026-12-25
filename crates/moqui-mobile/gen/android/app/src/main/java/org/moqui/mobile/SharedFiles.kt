@@ -102,18 +102,23 @@ object SharedFiles {
 
     /**
      * Whether an address another app gave, in a share or as the answer of a page's file field, may be read for it
-     * ([ShareRules.refused]); a refused one is logged by its scheme and authority only.
+     * ([ShareRules.refused], with [picked] for the latter); a refused one is logged by its scheme and authority only.
      */
-    fun taken(context: Context, uri: Uri): Boolean {
+    fun taken(context: Context, uri: Uri, picked: Boolean = false): Boolean {
         val authority = uri.authority
-        val info = authority?.takeIf { !it.contains('@') }?.let {
+        // UserHandle.getUserId, which is not public
+        val ownUser = android.os.Process.myUid() / 100_000
+        val here = authority?.let { ShareRules.userOf(it) }?.takeIf { (user, _) -> user == null || user == ownUser }?.second
+        val info = here?.let {
             try {
                 context.packageManager.resolveContentProvider(it, 0)
             } catch (err: Exception) {
                 null
             }
         }
-        val refused = ShareRules.refused(uri.scheme, authority, context.packageName, info?.packageName, holdsReadPermission(context, info, uri))
+        val refused = ShareRules.refused(
+            uri.scheme, authority, context.packageName, info?.packageName, holdsReadPermission(context, info, uri), ownUser, picked
+        )
         if (refused) Log.w(TAG, "An address another app gave is refused: ${uri.scheme}://$authority")
         return !refused
     }

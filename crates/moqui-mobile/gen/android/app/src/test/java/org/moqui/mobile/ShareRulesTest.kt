@@ -21,6 +21,23 @@ class ShareRulesTest {
         assertTrue(ShareRules.refused("content", "com.example.files", own, "com.example", true))
     }
 
+    /** Android's picker names the work profile's file by that user's id; another app's share may not. */
+    @Test
+    fun aFileOfTheWorkProfileIsTakenFromThePickerAlone() {
+        val work = "10@com.android.providers.media.documents"
+        assertFalse(ShareRules.refused("content", work, own, null, false, 0, true))
+        assertTrue("a share", ShareRules.refused("content", work, own, null, false, 0, false))
+        // this user's own id says nothing: the rules are for the rest
+        assertFalse(ShareRules.refused("content", "0@media", own, "com.android.providers.media.module", false, 0, false))
+        assertFalse(ShareRules.refused("content", work, own, "com.android.providers.media", false, 10, false))
+        assertTrue(ShareRules.refused("content", "10@$own.fileprovider", own, null, false, 10, true))
+        assertTrue(ShareRules.refused("content", "0@com.android.contacts", own, "com.android.providers.contacts", false, 0, true))
+        // no id before the @, and none that Android would read
+        for (odd in listOf("@media", "x@media", "10@", "1@2@media")) assertTrue(odd, ShareRules.refused("content", odd, own, null, false, 0, true))
+        assertEquals(Pair(10, "media"), ShareRules.userOf("10@media"))
+        assertEquals(Pair(null, "media"), ShareRules.userOf("media"))
+    }
+
     @Test
     fun theAppsOwnFilesAndProvidersAndAUserIdAreRefused() {
         // a file: address would read the app's own private files

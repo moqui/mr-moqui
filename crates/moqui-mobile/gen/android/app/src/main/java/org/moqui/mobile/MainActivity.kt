@@ -368,10 +368,11 @@ class MainActivity : TauriActivity() {
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
 
   /** A file another app answered a page's file field with goes to the page as a share's does ([SharedFiles.taken]). */
-  override fun takesPicked(uri: android.net.Uri): Boolean {
-    val taken = SharedFiles.taken(this, uri)
-    if (!taken) android.widget.Toast.makeText(this, R.string.picked_refused, android.widget.Toast.LENGTH_LONG).show()
-    return taken
+  override fun takesPicked(uri: android.net.Uri): Boolean = SharedFiles.taken(this, uri, picked = true)
+
+  /** Some of the files of one pick were not taken: said once. */
+  override fun pickedRefused() {
+    android.widget.Toast.makeText(this, R.string.picked_refused, android.widget.Toast.LENGTH_LONG).show()
   }
 
   @Deprecated("Android's back, past the webview's own history")
