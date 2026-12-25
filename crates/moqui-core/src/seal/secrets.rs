@@ -35,7 +35,9 @@
 //! boots so: its gate makes the seal first.
 //!
 //! The SecretValue rows are read once into memory and read again after [`REFRESH`], so a secret another member put is
-//! seen within it.
+//! seen within it. What is kept for the whole process or recorded is read in a transaction of its own ([`read_apart`]):
+//! the caller's may see rows that nobody else does. With no connection free for one at once, the values in memory are
+//! used on.
 //!
 //! `seal.json` names the newest generation of each row (`SealFile::secret_generations`), recorded once the row is there:
 //! by the member that wrote it, and by the others as they read it. A row of an earlier generation, put back by a writer
@@ -59,7 +61,7 @@ use zeroize::Zeroizing;
 use super::settle::RowKeys;
 use super::{decode, encode, keyring, Keeper};
 use crate::context::conf_schema;
-use crate::context::{Error, ExecutionContextFactory};
+use crate::context::{Error, ErrorKind, ExecutionContextFactory};
 use crate::entity::{EntityFacade, EntityList};
 use crate::transaction::TransactionAttribute;
 
@@ -105,30 +107,91 @@ pub const CLUSTER_KEY: &str = "cluster-member@tls-key";
 /// put or removed is seen within it.
 pub const REFRESH: Duration = Duration::from_secs(30);
 
+/// How long a read of the rows waits for a connection of its own: a thread that waits for a second one while it holds
+/// one could, with others that do, keep each of them waiting.
+const WAIT: Duration = Duration::from_millis(100);
+/// How soon the rows are read again after a read that failed.
+const RETRY: Duration = Duration::from_secs(1);
+/// The age of the values in use at which a read that fails is logged, once until one works.
+const LATE: Duration = Duration::from_secs(90);
+
 /// The opened SecretValue rows of one keeper, cleared when it seals.
 #[derive(Default)]
 pub(crate) struct Cache {
     values: HashMap<String, Zeroizing<String>>,
     /// Why each row of an earlier generation than `seal.json` names is refused, by the secret's name.
     refused: HashMap<String, String>,
+    /// When the rows were read: none, and no values, before that.
     loaded_at: Option<Instant>,
+    /// No read before then, after one that failed.
+    retry_at: Option<Instant>,
+    /// That the values are old was logged.
+    late: bool,
+    /// A thread reads the rows again: the others use the values.
+    reading: bool,
+    /// Counts what this process changed in the rows or here, so a read that began before a change is not kept over it.
+    changes: u64,
 }
 
 impl Cache {
     pub(crate) fn clear(&mut self) {
-        self.values.clear();
-        self.refused.clear();
-        self.loaded_at = None;
+        *self = Self {
+            reading: self.reading,
+            changes: self.changes + 1,
+            ..Self::default()
+        };
     }
 
-    /// Keep `value` as `name`'s, whose row was just written or read.
-    fn hold(&mut self, name: &str, value: Zeroizing<String>) {
+    /// Take `value` as `name`'s, whose row this process just wrote (none: that it was removed).
+    fn changed(&mut self, name: &str, value: Option<Zeroizing<String>>) {
+        self.changes += 1;
         self.refused.remove(name);
-        self.values.insert(name.to_string(), value);
+        match value {
+            // before the first read, which reads this one too
+            Some(value) if self.loaded_at.is_some() => drop(self.values.insert(name.to_string(), value)),
+            _ => drop(self.values.remove(name)),
+        }
     }
 
-    fn fresh(&self) -> bool {
-        self.loaded_at.is_some_and(|at| at.elapsed() < REFRESH)
+    /// Whether this caller reads the rows now: always before the first read, and then one thread at a time.
+    fn due(&self) -> bool {
+        let now = Instant::now();
+        self.loaded_at.is_none_or(|at| {
+            !self.reading && now.duration_since(at) >= REFRESH && self.retry_at.is_none_or(|retry| now >= retry)
+        })
+    }
+
+    fn find(&self, name: &str) -> Found {
+        match self.refused.get(name) {
+            Some(refused) => Found::Refused(refused.clone()),
+            None => Found::Value(self.values.get(name).cloned()),
+        }
+    }
+}
+
+/// What the store holds of one name.
+enum Found {
+    /// The secret; none when there is no row of it, or one that says it was removed.
+    Value(Option<Zeroizing<String>>),
+    /// Why the row is refused: it is of an earlier generation than `seal.json` names.
+    Refused(String),
+}
+
+impl Found {
+    fn value(self) -> Result<Option<Zeroizing<String>>, Error> {
+        match self {
+            Self::Value(value) => Ok(value),
+            Self::Refused(why) => Err(Error::new(why)),
+        }
+    }
+}
+
+/// The turn of the thread that reads the rows again ([`Cache::reading`]), given back however the read ends.
+struct Turn<'a>(&'a Keeper);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.secret_values).reading = false;
     }
 }
 
@@ -409,44 +472,18 @@ fn unchecked<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     body()
 }
 
-/// Read rows on the connection that the caller's transaction has, and with none on one of their own: a thread that
-/// waits for a second connection while it holds one could, with others that do, keep each of them waiting. Only in a
-/// transaction that can no more than roll back, which reads nothing, they are read apart ([`read_apart`]).
-fn read_rows<T>(facade: &EntityFacade, read: impl Fn() -> Result<T, moqui_lib::error::Error>) -> Result<T, Error> {
-    let transactions = facade.transactions_for(ENTITY)?;
-    if transactions.in_transaction() && transactions.is_rollback_only() {
-        return read_apart(facade, read).unwrap_or_else(|| Err(later("in a transaction that only rolls back")));
-    }
-    unchecked(|| Ok(read()?))
-}
-
-/// Read rows in a transaction of its own, one thread of the process at a time, so that all but one still end their work
-/// and give their connection back; none while another thread does.
-fn read_apart<T>(
-    facade: &EntityFacade,
-    read: impl Fn() -> Result<T, moqui_lib::error::Error>,
-) -> Option<Result<T, Error>> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = moqui_lib::sync::try_lock(&ONE)?;
-    let transactions = match facade.transactions_for(ENTITY) {
-        Ok(transactions) => transactions,
-        Err(err) => return Some(Err(err.into())),
-    };
-    let read = transactions.run(TransactionAttribute::ForceNew, None, || {
+/// Read rows as the database holds them committed, in a transaction of their own: what a caller's reads may be of a
+/// snapshot, of an earlier find it repeats, or its own and rolled back later. An error of kind `Unavailable` when no
+/// connection is free within [`WAIT`].
+fn read_apart<T>(facade: &EntityFacade, read: impl FnOnce() -> Result<T, moqui_lib::error::Error>) -> Result<T, Error> {
+    let read = || {
         let _authz = (moqui_entity::hooks::get().disable_authz)();
         read()
-    });
-    Some(read.map_err(Error::from))
+    };
+    Ok(facade.transactions_for(ENTITY)?.run_apart(WAIT, read)?)
 }
 
-/// Rows that only another transaction reads, which another thread has the turn for.
-fn later(why: &str) -> Error {
-    Error::new(format!(
-        "the stored secrets were not read {why}, as another read of them runs: try again"
-    ))
-}
-
-/// The rows of the store as [`load_all`] read them.
+/// The rows of the store as [`open_rows`] opened them.
 #[derive(Default)]
 struct Loaded {
     values: HashMap<String, Zeroizing<String>>,
@@ -456,38 +493,6 @@ struct Loaded {
     generations: Vec<(String, u64)>,
     /// The names that `seal.json` has a generation of, and the database no row.
     missing: Vec<String>,
-    /// The rows are those of the caller's snapshot, behind what `seal.json` names, and were not read apart: good for
-    /// this read alone, whose names in question are refused.
-    behind: bool,
-}
-
-/// Every row of the store, opened, by name. A row that does not open is logged and left out (failure tolerance): the
-/// others still serve; one of an earlier generation than `recorded` names is logged and refused by name.
-///
-/// When there are rows and none opens, this member's seal is not the cluster's (a member that made a seal of its own
-/// against a shared database): that is refused, with an alert, so it neither makes secrets of its own beside the
-/// cluster's nor writes fields under another crypt pass.
-fn load_all(key: &RowKeys, recorded: &BTreeMap<String, u64>, facade: &EntityFacade) -> Result<Loaded, Error> {
-    let read = || facade.find(ENTITY)?.list();
-    let mut out = open_rows(key, recorded, &read_rows(facade, read)?)?;
-    // a transaction that reads one snapshot may see the rows as they were before a write that `seal.json` names already
-    if !(out.refused.is_empty() && out.missing.is_empty()) && facade.snapshot_frame(ENTITY) {
-        if let Some(rows) = read_apart(facade, read) {
-            out = open_rows(key, recorded, &rows?)?;
-        } else {
-            out.behind = true;
-            let why = later("past the snapshot of this transaction").to_string();
-            out.refused.values_mut().for_each(|refused| refused.clone_from(&why));
-            out.refused
-                .extend(out.missing.drain(..).map(|name| (name, why.clone())));
-            return Ok(out);
-        }
-    }
-    for refused in out.refused.values() {
-        tracing::error!("Alert: {refused}");
-    }
-    note_missing(&out.missing);
-    Ok(out)
 }
 
 /// The names that were logged as recorded and missing, once in a process: the rows are read again and again.
@@ -509,7 +514,12 @@ fn note_missing(names: &[String]) {
     }
 }
 
-/// [`load_all`] of the rows `rows`.
+/// Every row of the store, opened, by name. A row that does not open is logged and left out (failure tolerance): the
+/// others still serve; one of an earlier generation than `recorded` names is logged and refused by name.
+///
+/// When there are rows and none opens, this member's seal is not the cluster's (a member that made a seal of its own
+/// against a shared database): that is refused, with an alert, so it neither makes secrets of its own beside the
+/// cluster's nor writes fields under another crypt pass.
 fn open_rows(key: &RowKeys, recorded: &BTreeMap<String, u64>, rows: &EntityList) -> Result<Loaded, Error> {
     let mut out = Loaded::default();
     let mut there = BTreeSet::new();
@@ -542,28 +552,59 @@ fn open_rows(key: &RowKeys, recorded: &BTreeMap<String, u64>, rows: &EntityList)
         return Err(Error::new(message));
     }
     out.missing = recorded.keys().filter(|name| !there.contains(*name)).cloned().collect();
+    for refused in out.refused.values() {
+        tracing::error!("Alert: {refused}");
+    }
+    note_missing(&out.missing);
     Ok(out)
 }
 
-/// The row `name` from the database itself, opened; none when there is none or the secret was removed.
-fn read_row(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
-    let key = keeper.secret_value_key()?;
-    // before the row, which is written before it is recorded
-    let recorded = keeper.secret_generations().get(name).copied();
-    let read = || facade.find(ENTITY)?.eq("secretName", Value::string(name)).one();
-    let mut row = read_rows(facade, read)?;
-    // as in `load_all`: none, or an earlier one, may be the snapshot's
-    let behind = recorded.is_some_and(|recorded| row.as_ref().is_none_or(|row| generation_of(row) < recorded));
-    if behind && facade.snapshot_frame(ENTITY) {
-        row = read_apart(facade, read).unwrap_or_else(|| Err(later("past the snapshot of this transaction")))?;
+/// The secret `name` from its row in the database now, and whether it was read apart ([`read_apart`]), and so may be
+/// kept for the process. In a simulation, and with no connection free for that, the row is the one the caller's
+/// transaction sees: good for this call alone, and nothing is recorded of it.
+fn read_row(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Found, bool), Error> {
+    let row = || facade.find(ENTITY)?.eq("secretName", Value::string(name)).one();
+    if !facade.sim_active() {
+        let key = keeper.secret_value_key()?;
+        // before the row, which is written before it is recorded
+        let recorded = keeper.secret_generations().get(name).copied();
+        match read_apart(facade, row) {
+            Ok(row) => {
+                let found = open_found(&key, recorded, name, row.as_ref())?;
+                if let (Found::Value(_), Some(row)) = (&found, &row) {
+                    record(keeper, facade, &[(name.to_string(), generation_of(row))]);
+                }
+                return Ok((found, true));
+            }
+            Err(err) if ErrorKind::of(&err) == ErrorKind::Unavailable => {}
+            Err(err) => return Err(err),
+        }
     }
+    Ok((read_here(keeper, facade, name)?, false))
+}
+
+/// The secret `name` from the row that the caller's transaction sees, on the connection it has.
+fn read_here(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Error> {
+    let key = keeper.secret_value_key()?;
+    let recorded = keeper.secret_generations().get(name).copied();
+    let row = unchecked(|| Ok(facade.find(ENTITY)?.eq("secretName", Value::string(name)).one()?))?;
+    open_found(&key, recorded, name, row.as_ref())
+}
+
+fn open_found(
+    key: &RowKeys,
+    recorded: Option<u64>,
+    name: &str,
+    row: Option<&crate::entity::EntityValue>,
+) -> Result<Found, Error> {
     let Some(row) = row else {
-        return Ok(None);
+        return Ok(Found::Value(None));
     };
-    let value = open_row(&key, &row)?;
-    check_generation(name, generation_of(&row), recorded)?;
-    record(keeper, facade, &[(name.to_string(), generation_of(&row))]);
-    Ok(value)
+    let value = open_row(key, row)?;
+    Ok(match check_generation(name, generation_of(row), recorded) {
+        Ok(()) => Found::Value(value),
+        Err(refused) => Found::Refused(refused.to_string()),
+    })
 }
 
 /// Move every row under an earlier one of `keys` to the one written now, each in a transaction of its own: how many were
@@ -747,33 +788,81 @@ pub fn read_from(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<O
     if keeper.is_ephemeral() {
         return Ok(lock(&EPHEMERAL).get(&name).cloned());
     }
+    find(keeper, facade, &name)?.value()
+}
+
+/// The SecretValue row `name`, from the rows in memory, read again when they are due.
+fn find(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Error> {
     if !keeper.is_unsealed() {
         return Err(Error::new("sealed: the stored secrets open only once unsealed"));
     }
-    if !lock(&keeper.secret_values).fresh() {
-        // the data key first (it takes the keeper's state, which `seal` holds before the cache), and the rows read with
-        // no lock held
-        let key = keeper.secret_value_key()?;
-        // before the rows, each of which is written before it is recorded
-        let recorded = keeper.secret_generations();
-        let mut loaded = load_all(&key, &recorded, facade)?;
-        if loaded.behind {
-            return match loaded.refused.get(&name) {
-                Some(refused) => Err(Error::new(refused.as_str())),
-                None => Ok(loaded.values.remove(&name)),
-            };
-        }
-        record(keeper, facade, &loaded.generations);
+    if facade.sim_active() {
+        return read_here(keeper, facade, name);
+    }
+    let (changes, _turn) = {
         let mut cache = lock(&keeper.secret_values);
+        if !cache.due() {
+            return Ok(cache.find(name));
+        }
+        let again = cache.loaded_at.is_some();
+        cache.reading |= again;
+        (cache.changes, again.then(|| Turn(keeper)))
+    };
+    // the data key first (it takes the keeper's state, which `seal` holds before the cache), and the rows read with no
+    // lock held
+    let key = keeper.secret_value_key()?;
+    // before the rows, each of which is written before it is recorded
+    let recorded = keeper.secret_generations();
+    let rows = match read_apart(facade, || facade.find(ENTITY)?.list()) {
+        Ok(rows) => rows,
+        Err(err) => return not_read(keeper, facade, name, err),
+    };
+    let mut loaded = open_rows(&key, &recorded, &rows)?;
+    record(keeper, facade, &loaded.generations);
+    let mut cache = lock(&keeper.secret_values);
+    if cache.changes == changes {
         cache.values = loaded.values;
         cache.refused = loaded.refused;
         cache.loaded_at = Some(Instant::now());
+        cache.retry_at = None;
+        cache.late = false;
+        cache.changes += 1;
+    } else if cache.loaded_at.is_none() {
+        // sealed, or a secret written, since the read began: the next one reads it
+        return Ok(match loaded.refused.remove(name) {
+            Some(refused) => Found::Refused(refused),
+            None => Found::Value(loaded.values.remove(name)),
+        });
     }
-    let cache = lock(&keeper.secret_values);
-    match cache.refused.get(&name) {
-        Some(refused) => Err(Error::new(refused.as_str())),
-        None => Ok(cache.values.get(&name).cloned()),
+    Ok(cache.find(name))
+}
+
+/// The secret `name` when the rows could not be read (`err`): the value in memory, used on until a read works; before
+/// the first read, with no connection free, the row as the caller sees it.
+fn not_read(keeper: &Keeper, facade: &EntityFacade, name: &str, err: Error) -> Result<Found, Error> {
+    let mut cache = lock(&keeper.secret_values);
+    let Some(loaded_at) = cache.loaded_at else {
+        drop(cache);
+        return match ErrorKind::of(&err) {
+            ErrorKind::Unavailable => read_here(keeper, facade, name),
+            _ => Err(err),
+        };
+    };
+    cache.retry_at = Some(Instant::now() + RETRY);
+    let late = !cache.late && loaded_at.elapsed() >= LATE;
+    cache.late |= late;
+    let found = cache.find(name);
+    drop(cache);
+    if late {
+        tracing::warn!(
+            "The stored secrets were last read {} seconds ago and are used as they were then: {err}. They are read as \
+             soon as that works; one that another member of a cluster put or removed since is not seen until then. \
+             When no connection is free for long, look for what holds them, or raise pool-maxsize of the \
+             transactional datasource",
+            loaded_at.elapsed().as_secs()
+        );
     }
+    Ok(found)
 }
 
 /// The secret `name` read from its row now (not the opened rows kept in memory); none when there is no row.
@@ -792,16 +881,18 @@ pub fn row_value(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<O
     if !keeper.is_unsealed() {
         return Err(Error::new("sealed: the stored secrets open only once unsealed"));
     }
-    read_row(keeper, facade, &name)
+    read_row(keeper, facade, &name)?.0.value()
 }
 
 /// Why the row of the secret `name` is refused, when it is of an earlier generation than `seal.json` names.
 pub(crate) fn refused(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Option<Error> {
-    read_from(keeper, facade, name).ok();
-    lock(&keeper.secret_values)
-        .refused
-        .get(name)
-        .map(|refused| Error::new(refused.as_str()))
+    if keeper.is_ephemeral() || is_bootstrap(name) {
+        return None;
+    }
+    match find(keeper, facade, name) {
+        Ok(Found::Refused(why)) => Some(Error::new(why)),
+        _ => None,
+    }
 }
 
 /// The secret `name`, read from its row now (not the opened rows kept in memory), or made by `make` and created when
@@ -828,7 +919,8 @@ pub fn row_or_create(
     if !keeper.is_unsealed() {
         return Err(Error::new("sealed: the stored secrets open only once unsealed"));
     }
-    if let Some(kept) = read_row(keeper, facade, &name)? {
+    let kept = || read_row(keeper, facade, &name)?.0.value();
+    if let Some(kept) = kept()? {
         return Ok(kept);
     }
     // refused before a value is made
@@ -838,7 +930,7 @@ pub fn row_or_create(
         return Ok(value);
     }
     // a row another member made at the same time: its value, which is the one kept
-    read_row(keeper, facade, &name)?.ok_or_else(|| Error::new(format!("the secret {name} was neither made nor found")))
+    kept()?.ok_or_else(|| Error::new(format!("the secret {name} was neither made nor found")))
 }
 
 /// Keep `value` as the secret `name`: a bootstrap secret in `seal.json`, else a SecretValue row.
@@ -871,11 +963,15 @@ fn write_warned(
     }
     let facade = facade.ok_or_else(|| Error::new(format!("the secret {name} is kept once the database is open")))?;
     let warning = write_row(keeper, facade, &name, value)?;
-    let mut cache = lock(&keeper.secret_values);
-    if cache.loaded_at.is_some() {
-        cache.hold(&name, Zeroizing::new(value.to_string()));
-    }
+    keep(keeper, facade, &name, Some(Zeroizing::new(value.to_string())));
     Ok(warning)
+}
+
+/// [`Cache::changed`], but not for a simulation, whose rows this thread alone sees.
+fn keep(keeper: &Keeper, facade: &EntityFacade, name: &str, value: Option<Zeroizing<String>>) {
+    if !facade.sim_active() {
+        lock(&keeper.secret_values).changed(name, value);
+    }
 }
 
 /// Whether `name` is a pass the database's encrypted fields or its connection depend on: the crypt passes and the
@@ -959,7 +1055,7 @@ pub fn waiting(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Vec
     }
     let keys = keeper.secret_value_key()?;
     let recorded = keeper.secret_generations();
-    let rows = read_rows(facade, || facade.find(ENTITY)?.list())?;
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.list()?))?;
     let mut out = Vec::new();
     for row in rows.iter() {
         let one = field(row, "secretName");
@@ -1018,8 +1114,9 @@ pub fn operator_accept(
     for (one, held) in listed {
         let one = canonical(one);
         match accept_row(&keys, facade, &one, *held, recorded.get(&one).copied()) {
-            Ok(generation) => {
+            Ok((generation, value)) => {
                 record(keeper, facade, &[(one.clone(), generation)]);
+                keep(keeper, facade, &one, value);
                 taken.push(one);
             }
             Err(err) => failed.push(format!("{one}: {err}")),
@@ -1027,7 +1124,6 @@ pub fn operator_accept(
     }
     taken.sort_unstable();
     failed.sort_unstable();
-    lock(&keeper.secret_values).clear();
     if !taken.is_empty() {
         crate::security_events::note(
             crate::security_events::SECRETS_ACCEPTED,
@@ -1041,14 +1137,15 @@ pub fn operator_accept(
 }
 
 /// Write the row `name`, of the generation `held` and an earlier one than `recorded`, again above it, in a transaction
-/// of its own: the generation written. The row keeps the date its value was written.
+/// of its own: the generation written and the secret, none when the row says that it was removed. The row keeps the
+/// date its value was written.
 fn accept_row(
     keys: &RowKeys,
     facade: &EntityFacade,
     name: &str,
     held: u64,
     recorded: Option<u64>,
-) -> Result<u64, Error> {
+) -> Result<(u64, Option<Zeroizing<String>>), Error> {
     let written = facade
         .transactions_for(ENTITY)?
         .run(TransactionAttribute::ForceNew, None, || {
@@ -1070,13 +1167,13 @@ fn accept_row(
             }
             let generation = next_generation(keys, Some(&row), recorded);
             row.set("generation", Value::I64(i64::try_from(generation).unwrap_or(i64::MAX)));
-            let value = value.as_deref().map(String::as_str);
+            let text = value.as_deref().map(String::as_str);
             row.set(
                 "sealedValue",
-                Value::string(seal_value(&keys.write, name, generation, value)),
+                Value::string(seal_value(&keys.write, name, generation, text)),
             );
             row.update(facade)?;
-            Ok(Ok(generation))
+            Ok(Ok((generation, value)))
         })?;
     written
 }
@@ -1116,9 +1213,7 @@ pub fn remove_from(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str) -
     if let Some(generation) = removed {
         record(keeper, facade, &[(name.clone(), generation)]);
     }
-    let mut cache = lock(&keeper.secret_values);
-    cache.values.remove(&name);
-    cache.refused.remove(&name);
+    keep(keeper, facade, &name, None);
     Ok(removed.is_some())
 }
 
@@ -1160,7 +1255,7 @@ pub fn list_from(keeper: &Keeper, facade: Option<&EntityFacade>) -> Result<Vec<L
     if let Some(facade) = facade.filter(|_| !keeper.is_ephemeral()) {
         let keys = keeper.secret_value_key()?;
         let recorded = keeper.secret_generations();
-        let rows = read_rows(facade, || facade.find(ENTITY)?.list())?;
+        let rows = unchecked(|| Ok(facade.find(ENTITY)?.list()?))?;
         let mut gone = recorded.clone();
         for row in rows.iter() {
             let (name, generation) = (field(row, "secretName"), generation_of(row));
@@ -1221,34 +1316,40 @@ pub fn ages(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<(String, i64)>
 /// keep one value: the second's write finds the first's row and takes it.
 fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Result<Option<Zeroizing<String>>, Error> {
     let _one = lock(&GENERATING);
-    if let Some(found) = read_row(keeper, facade, name)? {
-        lock(&keeper.secret_values).hold(name, found.clone());
+    let read = |name: &str| {
+        let (found, apart) = read_row(keeper, facade, name)?;
+        let value = found.value()?;
+        if let Some(value) = value.as_ref().filter(|_| apart) {
+            keep(keeper, facade, name, Some(value.clone()));
+        }
+        Ok::<_, Error>(value)
+    };
+    if let Some(found) = read(name)? {
         return Ok(Some(found));
     }
     let made = make(name, how)?;
     let created = create_rows(keeper, facade, &made);
-    // what is there now: these, or another member's made first (its transaction won, and this one's left nothing)
-    let mut kept = Vec::with_capacity(made.len());
+    if matches!(created, Ok(true)) {
+        for (made_name, value) in &made {
+            tracing::info!("Generated secret {made_name}, kept in {ENTITY} (plans/archive/Sealed-Secrets.md S4)");
+            keep(keeper, facade, made_name, Some(value.clone()));
+        }
+        return Ok(made
+            .into_iter()
+            .find(|(made_name, _)| made_name == name)
+            .map(|(_, value)| value));
+    }
+    // another member's made first: its transaction won, and this one's left nothing
+    let mut kept = HashMap::with_capacity(made.len());
     for (made_name, _) in &made {
-        if let Some(value) = read_row(keeper, facade, made_name)? {
-            kept.push((made_name.clone(), value));
+        if let Some(value) = read(made_name)? {
+            kept.insert(made_name.clone(), value);
         }
     }
     match created {
-        Ok(true) => {
-            for (made_name, _) in &made {
-                tracing::info!("Generated secret {made_name}, kept in {ENTITY} (plans/archive/Sealed-Secrets.md S4)");
-            }
-        }
-        Ok(false) => {}
-        Err(err) if kept.len() < made.len() => return Err(err),
-        Err(_) => {}
+        Err(err) if kept.len() < made.len() => Err(err),
+        _ => Ok(kept.remove(name)),
     }
-    let mut cache = lock(&keeper.secret_values);
-    for (made_name, value) in kept {
-        cache.hold(&made_name, value);
-    }
-    Ok(cache.values.get(name).cloned())
 }
 
 /// The values the generated secret `name` is made of, by name: itself, or both halves of the cluster pair.

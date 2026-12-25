@@ -502,60 +502,130 @@ fn a_name_the_store_keeps_is_a_secret_name() {
     assert!(!is_secret_name("secrets-test-plain-setting"));
 }
 
-/// A read of the stored secrets takes no second connection of the pool in a transaction that has one, so transactions
-/// that hold every connection still read them; one that can only roll back has them read apart.
-#[test]
-fn the_secrets_are_read_on_the_connection_the_transaction_has() {
-    let scratch = Scratch::new();
-    let keeper = opened(&scratch, "dev");
-    // one connection for a transaction, and one for a transaction of its own inside it
-    let facade = crate::testing::open_with_row_locks(&[], 3);
-    write_to(&keeper, Some(&facade), "ops-token", "the value").unwrap();
-    let tx = facade.transactions_for(ENTITY).unwrap();
-    let read = || {
-        assert_eq!(
-            read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
-            Some("the value")
-        );
-        let row = row_value(&keeper, &facade, "ops-token").unwrap().unwrap();
-        assert_eq!(row.as_str(), "the value");
-    };
-    // each of the pool's connections is held
-    tx.run(TransactionAttribute::ForceNew, None, || {
-        tx.run(TransactionAttribute::ForceNew, None, || {
-            tx.run(TransactionAttribute::ForceNew, None, || {
-                read();
-                Ok(())
-            })
-        })
-    })
-    .unwrap();
-    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
-        tx.set_rollback_only("the work of this transaction is given up")?;
-        read();
-        Ok(())
-    });
-    assert!(ended.is_err(), "rolled back");
+/// The rows are due: [`REFRESH`] is over.
+fn due(keeper: &Keeper) {
+    let mut cache = lock(&keeper.secret_values);
+    cache.loaded_at = Instant::now().checked_sub(LATE);
+    cache.retry_at = None;
 }
 
-/// A transaction that reads one snapshot takes a secret that was put after it began for neither an earlier one nor a
-/// missing one.
-#[test]
-fn a_transaction_with_a_snapshot_reads_the_secrets_seal_json_names() {
-    let scratch = Scratch::new();
-    let keeper = opened(&scratch, "dev");
-    let facade = crate::testing::open_snapshot_reads();
-    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+fn value(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Option<String> {
+    let value = read_from(keeper, facade, name).unwrap();
+    value.map(|value| value.to_string())
+}
+
+/// `body` in a transaction whose connection is the last one of the pool of `connections` ordinary ones.
+fn with_every_connection_held(facade: &EntityFacade, connections: u32, body: &dyn Fn()) {
     let tx = facade.transactions_for(ENTITY).unwrap();
     tx.run(TransactionAttribute::ForceNew, None, || {
-        assert!(row(&facade, "ops-token").is_some(), "the snapshot is taken");
-        write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
-        write_to(&keeper, Some(&facade), "new-token", "a new one").unwrap();
-        for (name, value) in [("ops-token", "the second"), ("new-token", "a new one")] {
-            assert_eq!(read_again(&keeper, &facade, name).unwrap().as_deref(), Some(value));
-            assert_eq!(row_value(&keeper, &facade, name).unwrap().unwrap().as_str(), value);
+        assert!(row(facade, "ops-token").is_some(), "a connection is taken");
+        match connections {
+            1 => body(),
+            more => with_every_connection_held(facade, more - 1, body),
         }
         Ok(())
     })
     .unwrap();
+}
+
+/// What a transaction sees and nobody else does is not kept for the other threads, nor recorded: the row it found
+/// before another one was put, in a transaction cache and in a snapshot, and one that it wrote and rolls back.
+#[test]
+fn the_secrets_kept_for_the_process_are_read_apart_from_the_callers_transaction() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    for (facade, attribute) in [
+        (crate::testing::open(), TransactionAttribute::ForceCache),
+        (crate::testing::open_snapshot_reads(), TransactionAttribute::ForceNew),
+    ] {
+        write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+        let tx = facade.transactions_for(ENTITY).unwrap();
+        tx.run(attribute, None, || {
+            let rows = facade.find(ENTITY)?.list()?;
+            assert_eq!(rows.len(), 1);
+            assert!(row(&facade, "ops-token").is_some());
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
+                    write_to(&keeper, Some(&facade), "new-token", "a new one").unwrap();
+                });
+            });
+            for (name, now) in [("ops-token", "the second"), ("new-token", "a new one")] {
+                assert_eq!(read_again(&keeper, &facade, name).unwrap().as_deref(), Some(now));
+                assert_eq!(row_value(&keeper, &facade, name).unwrap().unwrap().as_str(), now);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(remove_from(&keeper, Some(&facade), "new-token").unwrap());
+    }
+
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    let named = recorded(&keeper, "ops-token").unwrap();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut loaded = row(&facade, "ops-token").unwrap();
+        let sealed = seal_value(
+            &keeper.secret_value_key().unwrap().write,
+            "ops-token",
+            named + 5,
+            Some("loaded"),
+        );
+        loaded.set("generation", Value::I64(i64::try_from(named).unwrap() + 5));
+        loaded.set("sealedValue", Value::string(sealed));
+        loaded.update(&facade)?;
+        assert_eq!(
+            read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+            Some("the third")
+        );
+        assert_eq!(
+            row_value(&keeper, &facade, "ops-token").unwrap().unwrap().as_str(),
+            "the third"
+        );
+        tx.set_rollback_only("the load is given up")
+    });
+    assert!(ended.is_err(), "rolled back");
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the third"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(named));
+}
+
+/// With every connection of the pool held, and while another thread reads the rows, the values in memory are answered
+/// at once, and read again soon after; the first read of a process is on the caller's connection, for that call alone.
+#[test]
+fn the_secrets_in_memory_are_used_while_the_rows_cannot_be_read() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open_with_row_locks(&[], 4);
+    let member_dir = Scratch::new();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+    let member = member_of(&scratch, &member_dir);
+    write_to(&member, Some(&facade), "ops-token", "the second").unwrap();
+
+    due(&keeper);
+    lock(&keeper.secret_values).reading = true;
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+    lock(&keeper.secret_values).reading = false;
+
+    let other = opened(&scratch, "dev");
+    with_every_connection_held(&facade, 2, &|| {
+        let began = Instant::now();
+        assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+        assert!(!lock(&keeper.secret_values).due(), "not tried again at once");
+        assert!(lock(&keeper.secret_values).late, "logged");
+        // the first read of this one
+        assert_eq!(value(&other, &facade, "ops-token").as_deref(), Some("the second"));
+        assert_eq!(
+            row_value(&other, &facade, "ops-token").unwrap().unwrap().as_str(),
+            "the second"
+        );
+        assert!(lock(&other.secret_values).loaded_at.is_none(), "not kept");
+        assert_eq!(recorded(&other, "ops-token"), Some(1), "nor recorded");
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    });
+    lock(&keeper.secret_values).retry_at = None;
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    assert!(!lock(&keeper.secret_values).late);
 }
