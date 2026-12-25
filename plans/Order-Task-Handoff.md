@@ -35,8 +35,8 @@ probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans
 recorded as ours; the payment is charged no more until Accounting records the amount taken (`GatewaySends.js` `takenOther`, `settleTaken`). Left: BOSS cannot settle an amount the gateway does not tell, nor of a
 cancelled payment (Marble can); a shared payment with such an amount has no spec; what PayTrace answers after a capture is in Testing-Needed.
 
-**Returns, billing and locks: merged 2026-12-24** after three reviews (`OTC-batch17-*`, probes `briefs/probes/returns*`, `fixes2`). A follow-up is in work (`OTC-locks3.md`, `otc-orders`, `otc/locks3`):
-cancelling an invoice with its payments while its card is captured hangs both and undoes a capture that the gateway made, as before this work, and three waits on MySQL. What an organization that guards its
+**Returns, billing and locks: merged 2026-12-24** after three reviews (`OTC-batch17-*`, probes `briefs/probes/returns*`, `fixes2`). The follow-up is merged 2026-12-25 (`OTC-locks3-report.md`):
+an invoice is cancelled with its payments while its card is captured without a hang or a capture undone, and a bill is paid on MySQL. What an organization that guards its
 postings waits for is in [Future-Plans](Future-Plans.md#small-points-left-by-the-order-and-task-work).
 
 **Leftovers: merged 2026-12-24** (`OTC-leftovers1-*`): the browser tests, the focus after a save, moves of a task between projects and out of one, a sister company's kits, two broken views. Also a kit
