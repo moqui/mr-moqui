@@ -719,6 +719,8 @@ fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
     assert!(!super::all_text(&facade, "moqui.security.vault.VaultLease").contains(&fixture.vault_id));
     let kinds = super::all_text(&facade, "moqui.security.vault.VaultEvent");
     assert!(kinds.contains(&machine.lease_id) && kinds.contains(&waiting));
+    // the lease rows are gone with the vault: its event names what they had opened, and not what only waited
+    assert!(kinds.contains(&format!("leases had opened: {PASSWORD}")), "{kinds:?}");
 }
 
 /// The registry is named by the member's cluster id once the cluster starts, and the start ends only that member's

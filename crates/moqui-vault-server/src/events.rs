@@ -55,6 +55,15 @@ pub(crate) struct Event<'a> {
     pub(crate) detail: Option<String>,
 }
 
+/// `detail` in what an event's row holds of it (a text-medium field).
+pub(crate) fn clipped(detail: &str) -> String {
+    const MOST: usize = 250;
+    if detail.chars().count() <= MOST {
+        return detail.to_string();
+    }
+    detail.chars().take(MOST - 1).chain(['…']).collect()
+}
+
 #[cfg(test)]
 thread_local! {
     /// The tests' fault switch: while set on a thread, every event write there fails, as a database that refuses the

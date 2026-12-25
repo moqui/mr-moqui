@@ -474,7 +474,7 @@ fn delete_vault_item(params: &Params, facade: &EntityFacade) -> Out {
         }
     }
     let mut held = crate::machine::delete_for_deleted(facade, &vault_id, Some(&item_id))?;
-    held.extend(crate::lease::end_for_deleted(facade, &vault_id, Some(&item_id))?);
+    held.extend(crate::lease::end_for_deleted(facade, &vault_id, Some(&item_id))?.into_keys());
     let rotate = rotate_at_source(std::iter::once(&row), &held);
     row.delete(facade)?;
     bump_revision(facade, &mut vault)?;

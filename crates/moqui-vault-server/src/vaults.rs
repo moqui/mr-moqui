@@ -425,7 +425,17 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
     }
     crate::common::require_recent_auth()?;
     let mut held = crate::machine::delete_for_deleted(facade, &vault_id, None)?;
-    held.extend(crate::lease::end_for_deleted(facade, &vault_id, None)?);
+    let opened = crate::lease::end_for_deleted(facade, &vault_id, None)?;
+    // the lease rows go with the vault: the event keeps what the server had opened, also of items deleted before
+    let mut detail = None;
+    if !opened.is_empty() {
+        let bindings: Vec<String> = opened.values().cloned().collect();
+        detail = Some(crate::events::clipped(&format!(
+            "leases had opened: {}",
+            bindings.join(", ")
+        )));
+    }
+    held.extend(opened.into_keys());
     let mut items = find(facade, ITEM)?.eq("vaultId", Value::string(&vault_id));
     for name in ["vaultItemId", "bindingKey", "itemName", "vaultItemTypeId"] {
         items = items.select_field(name);
@@ -454,6 +464,7 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
         Event {
             kind: "VeVaultDeleted",
             vault_id: Some(&vault_id),
+            detail,
             ..Event::default()
         },
     )?;
