@@ -66,6 +66,8 @@ const allowedAuthz = [
 const allowedPermissions = [
     "ADMIN_ACCESS_VIEW", "ADMIN_AUDIT_VIEW", "ADMIN_BACKUP_VIEW", "ADMIN_CONNECTION_VIEW", "ADMIN_IDENTITY_VIEW",
     "ADMIN_OPERATION_VIEW", "ADMIN_OVERVIEW_VIEW", "ADMIN_SETTINGS_VIEW", "ADMIN_TRANSFER_VIEW", "AIDE_READ", "AgentUse",
+    // a demo server has no language model, so no agent of a visitor's runs that could watch a record
+    "AgentWatchAll",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
 // the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
