@@ -164,6 +164,29 @@ pub struct ContainerInput {
     pub run_as: Option<String>,
     /// The secret files: each file's name, the image's setting that names it (if any), and its value.
     pub secrets: Vec<(String, Option<String>, Zeroizing<Vec<u8>>)>,
+    /// This server's model store, for the ML helper whose `ModelStore` is `server` ([`server_models`]).
+    pub models: Option<String>,
+}
+
+/// This server's model store (`ml@models-location`), which its local helper in a container reads. Its path comes from
+/// the conf alone, never from a row or a caller.
+///
+/// # Errors
+///
+/// The store is not a directory yet.
+pub(crate) fn server_models() -> Result<String, LibError> {
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().clone())
+        .ok_or_else(|| fail("No server context"))?;
+    let location = moqui_core::context::conf_env::setting("ml@models-location");
+    let location = Some(location.trim())
+        .filter(|text| !text.is_empty())
+        .unwrap_or("models");
+    let path = factory.runtime_dir().join(location);
+    path.canonicalize()
+        .ok()
+        .filter(|path| path.is_dir())
+        .and_then(|path| path.to_str().map(str::to_string))
+        .ok_or_else(|| fail("The model store (ml@models-location) is not there: download a model first"))
 }
 
 /// Parse a helper GPU setting. The driver derives the vendor-specific paths and requests.
@@ -253,7 +276,20 @@ pub fn container_spec(input: ContainerInput) -> Result<ContainerSpec, LibError> 
                 "compute,utility,graphics".to_string(),
             ));
         }
-        if input.host_config.get("ModelStore").is_some_and(|value| value == "host") {
+        let store = input.host_config.get("ModelStore").map(String::as_str);
+        if store == Some("server") {
+            // The server downloads and removes models. The container only reads them, so its kernel caches go to its
+            // own volume, Mesa's where the helper keeps the others: its sandbox lets it write nowhere else there.
+            let source = input.models.ok_or_else(|| fail("Missing the server's model store"))?;
+            mounts.push(Mount {
+                kind: MountKind::Bind,
+                source,
+                target: "/models".to_string(),
+                read_only: true,
+            });
+            env.push(("MESA_SHADER_CACHE_DIR".to_string(), "/control/cache/moqui-ml-helper/kernels".to_string()));
+        }
+        if store == Some("host") {
             if !moqui_lib::docker::valid_name(&input.name) {
                 return Err(fail("Invalid helper instance name"));
             }

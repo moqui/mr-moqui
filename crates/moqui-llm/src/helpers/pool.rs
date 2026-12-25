@@ -40,6 +40,7 @@ fn count(json: &Json) -> u32 {
 
 pub(crate) fn populate(registry: &mut Registry, helpers: &[EntityValue], rows: &[EntityValue]) {
     let mut available = BTreeMap::new();
+    let mut contained = None;
     for h in helpers {
         if flag_of(h, "disabled") == Some(true) || text_of(h, "state").as_deref() != Some("ready") {
             continue;
@@ -93,7 +94,15 @@ pub(crate) fn populate(registry: &mut Registry, helpers: &[EntityValue], rows: &
             },
         );
         // A sample is only a short-lived hint. Capacity observed in this process is live.
-        available.insert(id, (endpoint, if fresh { count(&status["inFlight"]) } else { 0 }));
+        let load = if fresh { count(&status["inFlight"]) } else { 0 };
+        if flag_of(h, "localRole") == Some(true) && endpoint.local {
+            contained = Some((endpoint, load, status));
+        } else {
+            available.insert(id, (endpoint, load));
+        }
+    }
+    if let Some((endpoint, load, status)) = contained {
+        contain(registry, &endpoint, load, &status);
     }
     let mut modes = BTreeMap::new();
     let mut conflicted = std::collections::BTreeSet::new();
@@ -139,6 +148,44 @@ pub(crate) fn populate(registry: &mut Registry, helpers: &[EntityValue], rows: &
         registry
             .problems
             .push(format!("ML helpers disagree on the mode of {mid}"));
+    }
+}
+
+/// Send the chat models of the `local` endpoint that the local helper in a container serves to it. The rest, and all of
+/// them once it is off or offline, stay with the server's own helper process, which knows the modes, revisions and query
+/// forms the API does not carry.
+fn contain(registry: &mut Registry, endpoint: &EndpointConf, load: u32, status: &Json) {
+    let served: BTreeMap<&str, bool> = status["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|model| model["mode"] == "chat")
+        .filter_map(|model| Some((model["id"].as_str()?, model["vision"] == true)))
+        .collect();
+    let endpoints = &registry.endpoints;
+    for (id, model) in &mut registry.models {
+        let on_local = endpoints
+            .get(&model.conf.endpoint)
+            .is_some_and(|endpoint| endpoint.conf.protocol == ProtocolId::Local);
+        let Some(vision) = served.get(model.conf.name.as_str()).filter(|_| on_local) else {
+            continue;
+        };
+        // The helper gives its scripts their own options at each effort, as the model's levels do in process.
+        if !model.conf.reasoning.is_empty() {
+            model.conf.reasoning = super::efforts();
+        }
+        model.conf.behavior.vision = Some(*vision);
+        model.conf.behavior.prompt_cache_key = Some(true);
+        registry.contained.insert(
+            id.clone(),
+            Member {
+                endpoint: endpoint.clone(),
+                priority: 1,
+                weight: 1,
+                load,
+                vision: *vision,
+            },
+        );
     }
 }
 

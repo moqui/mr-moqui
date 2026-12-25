@@ -20,8 +20,20 @@ pub(super) fn try_chat(f: &EntityFacade, id: &str, name: &str, prompt: Option<St
     let llm = ExecutionContext::with_current(|ec| crate::facade(ec.factory()))
         .ok_or_else(|| Error::new("No server context"))?;
     let registry = llm.registry(f);
+    // the local helper in a container answers the model of the local endpoint that names this one
+    let contained = registry
+        .contained
+        .iter()
+        .find(|(mid, member)| {
+            member.endpoint.helper_id.as_deref() == Some(id)
+                && registry.models.get(*mid).is_some_and(|model| model.conf.name == name)
+        })
+        .map(|(mid, _)| mid.clone());
     let mut target = registry
-        .resolve_model(&model_id(name), crate::conf::ReasoningLevel::None)
+        .resolve_model(
+            &contained.unwrap_or_else(|| model_id(name)),
+            crate::conf::ReasoningLevel::None,
+        )
         .map_err(|_| Error::new("Enable the helper and configure the model before trying it"))?;
     target.endpoint = target
         .endpoint

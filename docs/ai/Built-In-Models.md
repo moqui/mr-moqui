@@ -1351,6 +1351,33 @@ the environment's approver group when one is set. Actions are recorded as instan
 
 A hand-configured inference endpoint can still serve models without giving the manager control of its files.
 
+### The local helper in a container
+
+The server's own helper process needs its GPU's libraries on the host. **Run in a container** on the Built-in page runs
+an ML helper image on this machine instead (`org.moqui.agent.MlHelperServices.switch#LocalHelper`), for example for
+CUDA without its toolkit on the host. It is an option: the helper process stays the default.
+
+- **What it needs.** The host `LocalDocker` ([System › Instances](../Run-Deploy.md#instance-management)) set to this
+  machine's Docker or Podman, an environment with an operational vault, which keeps the container's keys, and
+  `AgentAdmin`, `INSTANCE_ADMIN` and `ML_MODEL_ADMIN`. The first switch asks for the image, the environment, the GPU (as
+  in [Provisioning an ML helper](../Run-Deploy.md#provisioning-an-ml-helper); empty is the CPU) and a port, 8490 by
+  default, which only this machine reaches. An NVIDIA GPU needs the NVIDIA Container Toolkit. A server that itself runs
+  in a container cannot offer its model folder this way.
+- **What it makes.** The instance `local-container`, paired as any helper instance is, with this server's
+  `ml@models-location` mounted read-only. The container's user (1000) must be able to read it. The server still
+  downloads and removes the models.
+- **What it answers.** The chat models of the `local` endpoint whose files are in the store, at the settings they have
+  on this page. Bindings, model ids and the fallback role of `local` do not change. Embeddings, classification,
+  speech, images and videos stay with the server's own helper, as do models with a files location of their own or added
+  from disk. The page's Load, Set up and Try use the server's own helper too. The container's own are on
+  [Helpers](#choosing-a-helper).
+- **After a download or a change of settings,** choose **Switch back** and **Run in the container** again: the container
+  reads both when it takes over. Until then a new model is answered by the server's own helper.
+- **When it is not there.** The server checks it each minute. While it is offline the server's own helper answers. A
+  call in between fails as one to any endpoint that does not answer, and a feature's fallback applies.
+- **Switch back** gives the chat models to the server's own helper at once, then stops the container. The instance and
+  its keys stay, so the next switch only starts it. Remove it in System › Instances.
+
 ### Setting up a model
 
 A catalog model's Set up (`tools/screen/System/Llm/Models/BuiltInModel.xml`, from Installed or Catalog; the services

@@ -157,6 +157,8 @@ pub struct Want<'a> {
 pub struct Registry {
     pub(crate) managed: BTreeMap<String, Endpoint>,
     pub(crate) pools: BTreeMap<String, Vec<crate::helpers::pool::Member>>,
+    /// The chat models of the `local` endpoint this server's local helper in a container answers now, by model id.
+    pub(crate) contained: BTreeMap<String, crate::helpers::pool::Member>,
     pub(crate) non_chat: std::collections::BTreeSet<String>,
     pub endpoints: BTreeMap<String, Endpoint>,
     pub models: BTreeMap<String, Model>,
@@ -218,17 +220,12 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
-        if registry
-            .models
-            .values()
-            .any(|m| m.conf.endpoint == crate::helpers::pool::POOL)
-        {
-            match (rows(crate::helpers::HELPER), rows(crate::helpers::MEMBER)) {
-                (Ok(helpers), Ok(members)) => crate::helpers::pool::populate(&mut registry, &helpers, &members),
-                (Err(error), _) | (_, Err(error)) => registry
-                    .problems
-                    .push(format!("Could not load ML helper pool: {error}")),
-            }
+        match (rows(crate::helpers::HELPER), rows(crate::helpers::MEMBER)) {
+            (Ok(helpers), _) if helpers.is_empty() => {}
+            (Ok(helpers), Ok(members)) => crate::helpers::pool::populate(&mut registry, &helpers, &members),
+            (Err(error), _) | (_, Err(error)) => registry
+                .problems
+                .push(format!("Could not load ML helper pool: {error}")),
         }
         // the verdicts only add to the models: without them each has its default
         match rows(LLM_MODEL_CAPABILITY) {
@@ -630,6 +627,13 @@ impl Registry {
                 format!("endpoint {} of model {model_id} is not local", endpoint.conf.id),
             ));
         }
+        if let Some(contained) = self
+            .contained
+            .get(model_id)
+            .and_then(|member| self.managed.get(&member.endpoint.id))
+        {
+            return Ok((model, contained));
+        }
         Ok((model, endpoint))
     }
 
@@ -642,6 +646,8 @@ impl Registry {
                 .filter(|m| !local_only || m.endpoint.local)
                 .cloned()
                 .collect();
+        } else if let Some(member) = self.contained.get(model_id) {
+            endpoint.members = vec![member.clone()];
         }
         Ok(Target {
             endpoint,

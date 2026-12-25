@@ -29,7 +29,7 @@ use super::*;
 const ID: &str = "test-worker";
 const BOOTSTRAP: &str = "temporary-administration-key";
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -37,7 +37,7 @@ impl Drop for Scratch {
     }
 }
 
-fn manager(f: &EntityFacade, dir: &Path) -> ExecutionContext {
+pub(super) fn manager(f: &EntityFacade, dir: &Path) -> ExecutionContext {
     let keeper = Keeper::open(&file::path_in(dir), SealConf::with_purpose("dev")).unwrap();
     keeper.start(Mode::Unattended).unwrap();
     assert!(!keeper.is_ephemeral());

@@ -64,6 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appInstanceId" type="id"/>
         <field name="environmentId" type="id"><description>Optional operational vault environment of a hand-installed helper</description></field>
         <field name="isLocal" type="text-indicator" enable-audit-log="true"/>
+        <field name="localRole" type="text-indicator"><description>Y for this server's local helper in a container
+            (switch#LocalHelper): while it is ready it answers the chat models of the local endpoint that it serves, in
+            place of the server's own helper process</description></field>
         <field name="disabled" type="text-indicator"/>
         <field name="tlsCertificate" type="text-very-long"/>
         <field name="state" type="text-short"/>

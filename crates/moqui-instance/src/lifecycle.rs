@@ -113,7 +113,28 @@ fn services_of(facade: &EntityFacade, host: &EntityValue, verb: &str) -> Result<
 
 /// Calls a service by name; its message errors are taken and returned as an error.
 pub(crate) fn call(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, LibError> {
-    let answer = moqui_core::service::sync(name, parameters);
+    call_with(name, parameters, &moqui_core::service::call::CallOptions::default())
+}
+
+/// [`call`] as a part of an action whose caller was checked: a nested call checks its own authorization unless the
+/// call itself says not to.
+pub(crate) fn call_inside(
+    name: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let options = moqui_core::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    call_with(name, parameters, &options)
+}
+
+fn call_with(
+    name: &str,
+    parameters: &BTreeMap<String, Value>,
+    options: &moqui_core::service::call::CallOptions,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let answer = moqui_core::service::call::sync_with(name, parameters, options);
     let errors = ExecutionContext::with_current(|ec| {
         let text = ec.message().errors().join("; ");
         ec.message().clear_errors();

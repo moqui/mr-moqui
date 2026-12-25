@@ -25,6 +25,35 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <!-- hemp: framework:process/ServeModel -->
+    <service verb="get" noun="LocalHelper" type="rust" location="moqui_llm::helpers::container::get_local_helper" transaction="ignore">
+        <description>Whether this server's local helper runs in a container, and what the switch offers. Makes no request.</description>
+        <out-parameters>
+            <parameter name="container" type="Boolean"/>
+            <parameter name="answers" type="Boolean"/>
+            <parameter name="state"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="maySwitch" type="Boolean"/>
+            <parameter name="images" type="List"/>
+            <parameter name="environments" type="List"/>
+        </out-parameters>
+    </service>
+    <!-- hemp: framework:process/ServeModel -->
+    <service verb="switch" noun="LocalHelper" type="rust" location="moqui_llm::helpers::container::switch_local_helper"
+            transaction="ignore" outside-effect="remote-call">
+        <description>Run this server's local helper in a container on LocalDocker, or go back to the server's own helper
+            process. The container reads this server's model store and answers the local endpoint's chat models while it
+            is ready. The first switch makes and provisions the instance, a later one starts it. Needs AgentAdmin,
+            INSTANCE_ADMIN and ML_MODEL_ADMIN, and the environment's approver group where it has one.</description>
+        <in-parameters>
+            <parameter name="container" required="true"><description>Y or N</description></parameter>
+            <parameter name="instanceImageId"><description>The first time only, as are the rest</description></parameter>
+            <parameter name="environmentId"/>
+            <parameter name="hostPort"><description>8490 when empty, on loopback only</description></parameter>
+            <parameter name="helperGpu"><description>As create#AppInstance takes it. None: the CPU.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="resultText"/></out-parameters>
+    </service>
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="refresh" noun="MlHelpers" type="rust" location="moqui_llm::helpers::refresh_ml_helpers" transaction="ignore" outside-effect="remote-call"/>
     <!-- hemp: framework:interface/MlHelper -->
     <service verb="manage" noun="MlHelper" type="rust" location="moqui_llm::helpers::manage_ml_helper" transaction="ignore" outside-effect="remote-call">
