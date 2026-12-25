@@ -1,0 +1,296 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! An environment's own row (plans/archive/Vault-Instances.md §4.1): who approves in it, what gates it and what it may do with
+//! nobody there. Once it names an approver group, only a member changes it, and a change that lets more happen with fewer
+//! people ([`loosened`]) waits as an `InstanceEnvironmentChange` until another member approves it, the row as it was
+//! meanwhile. A group with no other member who could approve has nobody to ask: the change is made. Either way each field's
+//! change is in the audit log.
+
+use std::collections::BTreeMap;
+
+use moqui_core::context::ExecutionContext;
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::extension::RustServiceFn;
+use moqui_core::transaction::TransactionAttribute;
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::Value;
+use serde_json::{json, Value as Json};
+
+use crate::actions::{self, DONE, REFUSED, WAITING};
+use crate::common::{
+    authz_off, fail, field, find, now, one, out, require_instance_admin, required, rows, Out, Params, ENVIRONMENT,
+    ENVIRONMENT_CHANGE,
+};
+use crate::services::{check_indicator, check_vault, prepare, Given};
+
+pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
+    moqui_core::rust_service!(map, store_instance_environment)?;
+    moqui_core::rust_service!(map, approve_instance_environment_change)?;
+    moqui_core::rust_service!(map, cancel_instance_environment_change)?;
+    Ok(())
+}
+
+const FIELDS: &[&str] = &[
+    "environmentName",
+    "environmentTypeEnumId",
+    "vaultId",
+    "approverUserGroupId",
+    "requiredPipeline",
+    "machineAccess",
+    "unsealPolicyEnumId",
+    "unsealMethod",
+    "transportEnumId",
+    "leaseLimitMinutes",
+    "singlePersonDeploy",
+    "automaticRecovery",
+];
+
+/// Whether the unseal policy `policy` lets an instance unseal with no approval: automatic, or none given. Any other value
+/// waits for one.
+pub(crate) fn unseals_alone(policy: &str) -> bool {
+    matches!(policy, "" | "IupAutomatic")
+}
+
+fn check(facade: &EntityFacade, given: &Given) -> Result<(), LibError> {
+    // a CI environment's machine access is named git-ci-<id> (crates/moqui-git): no InstanceEnvironment takes it
+    if given.existing.is_none() && given.id.starts_with("git-ci-") {
+        return Err(fail(
+            "An InstanceEnvironment id does not start with git-ci-, which CI environments' machine access names",
+        ));
+    }
+    check_vault(facade, given)?;
+    for name in ["singlePersonDeploy", "machineAccess", "automaticRecovery"] {
+        check_indicator(given, name)?;
+    }
+    if let Some(policy) = given.new_value("unsealPolicyEnumId") {
+        if !matches!(policy.as_str(), "" | "IupAutomatic" | "IupApproval") {
+            return Err(fail(format!(
+                "{policy} is not an unseal policy: IupAutomatic, or IupApproval for a member's approval of each unseal"
+            )));
+        }
+    }
+    if let Some(method) = given.new_value("unsealMethod") {
+        if !matches!(method.as_str(), "" | "transit" | "tpm" | "passphrase" | "shamir") {
+            return Err(fail(format!(
+                "{method} is not an unseal method: transit, tpm, passphrase or shamir"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The fields of `new` that let more happen with fewer people than `stored`: another or no approver group, vault or
+/// required pipeline, and a person alone, machine access, automatic recovery or an automatic unseal turned on.
+fn loosened(stored: &EntityValue, new: &EntityValue) -> Vec<&'static str> {
+    let changed = |name: &&'static str| field(stored, name) != field(new, name);
+    let mut fields: Vec<&'static str> = ["approverUserGroupId", "vaultId", "requiredPipeline"]
+        .into_iter()
+        .filter(changed)
+        .collect();
+    fields.extend(
+        ["singlePersonDeploy", "machineAccess", "automaticRecovery"]
+            .into_iter()
+            .filter(changed)
+            .filter(|name| field(new, name) == "Y"),
+    );
+    if unseals_alone(&field(new, "unsealPolicyEnumId")) && !unseals_alone(&field(stored, "unsealPolicyEnumId")) {
+        fields.push("unsealPolicyEnumId");
+    }
+    fields
+}
+
+/// The caller's user, when another member of the environment's approver group could approve what they change; none when
+/// the environment names no group, nobody else could, or the framework itself calls.
+fn asks_another(facade: &EntityFacade, environment: &EntityValue) -> Result<Option<String>, LibError> {
+    let group = field(environment, "approverUserGroupId");
+    if group.is_empty() || ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+        return Ok(None);
+    }
+    let caller = moqui_core::user::current_user_id()?.unwrap_or_default();
+    let now = moqui_core::user::now_value();
+    Ok(rows(facade, "moqui.security.UserGroupMember", "userGroupId", &group)?
+        .iter()
+        .filter(|member| moqui_core::user::membership_open(member, &now))
+        .map(|member| field(member, "userId"))
+        .any(|user| user != caller && actions::check_user(environment, &user).is_ok())
+        .then_some(caller))
+}
+
+/// `store#InstanceEnvironment`.
+pub(crate) fn store_instance_environment(params: &Params, facade: &EntityFacade) -> Out {
+    let given = prepare(facade, params, ENVIRONMENT, "environmentId", FIELDS)?;
+    if let Some(stored) = &given.existing {
+        actions::check_caller(stored)?;
+        let loosened = loosened(stored, &given.row);
+        if !loosened.is_empty() {
+            if let Some(user) = asks_another(facade, stored)? {
+                let _authz = authz_off();
+                check(facade, &given)?;
+                let change_id = ask(facade, stored, &given, &user)?;
+                let group = field(stored, "approverUserGroupId");
+                ExecutionContext::with_current(|ec| {
+                    ec.message().add_message(format!(
+                        "The change of {} waits for another member of group {group} to approve it, below; nothing is \
+                         changed until then",
+                        loosened.join(", ")
+                    ));
+                });
+                return Ok(out([
+                    ("environmentId", Value::string(&given.id)),
+                    ("environmentChangeId", Value::string(change_id)),
+                ]));
+            }
+        }
+    }
+    let _authz = authz_off();
+    check(facade, &given)?;
+    given.write(facade)?;
+    Ok(out([("environmentId", Value::string(&given.id))]))
+}
+
+/// Keeps the change of `given` until another member approves it, in place of one that waits already; its id.
+fn ask(facade: &EntityFacade, stored: &EntityValue, given: &Given, user: &str) -> Result<String, LibError> {
+    let fields: BTreeMap<&str, Json> = given
+        .changed
+        .iter()
+        .map(|name| {
+            (
+                *name,
+                json!({ "from": field(stored, name), "to": field(&given.row, name) }),
+            )
+        })
+        .collect();
+    let waiting = find(facade, ENVIRONMENT_CHANGE)?
+        .eq("environmentId", Value::string(&given.id))
+        .eq("statusId", Value::string(WAITING))
+        .list()?
+        .into_values();
+    for mut older in waiting {
+        older.set("statusId", Value::string(REFUSED));
+        older.set("decidedByUserId", Value::string(user));
+        older.set("decidedDate", now());
+        older.update(facade)?;
+    }
+    let mut row = facade.make_value(ENVIRONMENT_CHANGE)?;
+    row.set_sequenced_id_primary(facade)?;
+    row.set("environmentId", Value::string(&given.id));
+    row.set("changeText", Value::string(json!(fields).to_string()));
+    row.set("statusId", Value::string(WAITING));
+    row.set("requestedByUserId", Value::string(user));
+    row.set("requestedDate", now());
+    let id = field(&row, "environmentChangeId");
+    row.create(facade)?;
+    Ok(id)
+}
+
+/// The change `id`, its environment, and the caller's user: INSTANCE_ADMIN and a member of the environment's group.
+fn waiting_change(facade: &EntityFacade, id: &str) -> Result<(EntityValue, EntityValue, String), LibError> {
+    require_instance_admin()?;
+    let change = one(facade, ENVIRONMENT_CHANGE, "environmentChangeId", id)?
+        .ok_or_else(|| fail(format!("No InstanceEnvironmentChange {id}")))?;
+    let environment_id = field(&change, "environmentId");
+    let environment = one(facade, ENVIRONMENT, "environmentId", &environment_id)?
+        .ok_or_else(|| fail(format!("No InstanceEnvironment {environment_id}")))?;
+    actions::check_caller(&environment)?;
+    let user = moqui_core::user::current_user_id()?
+        .filter(|user| !user.is_empty())
+        .ok_or_else(|| fail("A change of an environment is decided by a signed-in member of its group"))?;
+    Ok((change, environment, user))
+}
+
+/// Runs `body` on the change `id` as it is under its lock, refused when it does not wait any more, and writes it as
+/// `status` by `user`.
+fn decide(
+    facade: &EntityFacade,
+    id: &str,
+    user: &str,
+    status: &str,
+    body: impl FnOnce(&EntityValue) -> Result<(), LibError>,
+) -> Result<(), LibError> {
+    facade.transactions_for(ENVIRONMENT_CHANGE)?.run(
+        TransactionAttribute::UseOrBegin,
+        None,
+        || -> Result<(), LibError> {
+            let mut change = find(facade, ENVIRONMENT_CHANGE)?
+                .eq("environmentChangeId", Value::string(id))
+                .for_update(true)
+                .one()?
+                .filter(|change| field(change, "statusId") == WAITING)
+                .ok_or_else(|| {
+                    fail(format!(
+                        "InstanceEnvironmentChange {id} does not wait for a decision any more"
+                    ))
+                })?;
+            body(&change)?;
+            change.set("statusId", Value::string(status));
+            change.set("decidedByUserId", Value::string(user));
+            change.set("decidedDate", now());
+            change.update(facade)?;
+            Ok(())
+        },
+    )
+}
+
+/// `approve#InstanceEnvironmentChange`: another member of the environment's group than who asked; refused when the
+/// environment is no longer as it was then.
+pub(crate) fn approve_instance_environment_change(params: &Params, facade: &EntityFacade) -> Out {
+    let id = required(params, "environmentChangeId")?;
+    let (change, environment, user) = waiting_change(facade, &id)?;
+    if user == field(&change, "requestedByUserId") {
+        return Err(fail(
+            "A change of an environment is approved by another member of the group than who asked for it (reasonCode \
+             selfApproval)",
+        ));
+    }
+    let _authz = authz_off();
+    let environment_id = field(&environment, "environmentId");
+    decide(facade, &id, &user, DONE, |change| {
+        let fields: BTreeMap<String, Json> =
+            serde_json::from_str(&field(change, "changeText")).map_err(|err| fail(err.to_string()))?;
+        // the change's row, then its environment's
+        let stored = find(facade, ENVIRONMENT)?
+            .eq("environmentId", Value::string(&environment_id))
+            .for_update(true)
+            .one()?
+            .ok_or_else(|| fail(format!("No InstanceEnvironment {environment_id}")))?;
+        let mut asked = Params::new();
+        asked.insert("environmentId".to_string(), Value::string(&environment_id));
+        for (name, change) in &fields {
+            if field(&stored, name) != change["from"].as_str().unwrap_or_default() {
+                return Err(fail(format!(
+                    "InstanceEnvironment {environment_id}'s {name} was changed since this change was asked for: cancel it \
+                     and ask again"
+                )));
+            }
+            asked.insert(name.clone(), Value::string(change["to"].as_str().unwrap_or_default()));
+        }
+        let given = prepare(facade, &asked, ENVIRONMENT, "environmentId", FIELDS)?;
+        check(facade, &given)?;
+        given.write(facade)
+    })?;
+    Ok(out([("environmentId", Value::string(environment_id))]))
+}
+
+/// `cancel#InstanceEnvironmentChange`: any member of the environment's group, who asked for it too.
+pub(crate) fn cancel_instance_environment_change(params: &Params, facade: &EntityFacade) -> Out {
+    let id = required(params, "environmentChangeId")?;
+    let (_, environment, user) = waiting_change(facade, &id)?;
+    let _authz = authz_off();
+    decide(facade, &id, &user, REFUSED, |_| Ok(()))?;
+    Ok(out([(
+        "environmentId",
+        Value::string(field(&environment, "environmentId")),
+    )]))
+}

@@ -245,9 +245,10 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     let environment = one(facade, ENVIRONMENT, "environmentId", &field(&row, "environmentId"))?
         .ok_or_else(|| fail(format!("AppInstance {} names no InstanceEnvironment", ask.instance_id)))?;
     let pinned = field(&row, "unsealProofKey");
-    // a first pin outside the instance's first start, or the approval policy: a member approves this ask
+    // a first pin outside the instance's first start, or any policy but the automatic one: a member approves this ask
     let first_late = pinned.is_empty() && !in_first_start(&row);
-    let approved = if first_late || field(&environment, "unsealPolicyEnumId") == "IupApproval" {
+    let policy = field(&environment, "unsealPolicyEnumId");
+    let approved = if first_late || !crate::environments::unseals_alone(&policy) {
         match approved_action(facade, ask)? {
             Some(action) => Some(action),
             None => return Ok(Answer::Waiting(ask_approval(facade, &environment, ask, first_late)?)),

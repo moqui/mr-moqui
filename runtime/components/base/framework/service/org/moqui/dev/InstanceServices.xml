@@ -184,15 +184,36 @@ along with this software (see the LICENSE.md file). If not, see
         sealed INSTANCE_ADMIN unless authorization is disabled. No parameter or result holds a secret: what an instance
         needs is a vault item by binding, made and deposited by its provision, or leased. -->
 
-    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::services::store_instance_environment"
+    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::environments::store_instance_environment"
             allow-remote="false">
         <description>Make or change an environment: its operational vault, approvers, required pipeline, machine access (Y
             lets its operations run under the vault's machine access for it, with no approver), unseal policy and method,
-            transport and lease time limit. A given parameter that is empty clears its field.</description>
+            transport and lease time limit. A given parameter that is empty clears its field. One that names an approver
+            group is changed only by its members, and a change that lets more happen with fewer people (another or no
+            approver group, vault or required pipeline; single-person deploys, machine access, automatic recovery or an
+            automatic unseal turned on) waits, whole, for another member (approve#InstanceEnvironmentChange) when the
+            group has one who could approve it: environmentChangeId is then the change that waits.</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk"/>
             <parameter name="environmentId" required="true"/>
         </in-parameters>
+        <out-parameters>
+            <parameter name="environmentId"/>
+            <parameter name="environmentChangeId"/>
+        </out-parameters>
+    </service>
+    <service verb="approve" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::approve_instance_environment_change" allow-remote="false">
+        <description>Make a waiting change of an environment: INSTANCE_ADMIN and a member of its approver group, never who
+            asked for it; refused when a field of it was changed since it was asked for.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
+        <out-parameters><parameter name="environmentId"/></out-parameters>
+    </service>
+    <service verb="cancel" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::cancel_instance_environment_change" allow-remote="false">
+        <description>End a waiting change of an environment with nothing changed: INSTANCE_ADMIN and a member of its approver
+            group, who asked for it too.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
         <out-parameters><parameter name="environmentId"/></out-parameters>
     </service>
     <service verb="deposit" noun="MlHelperRecovery" type="rust" location="moqui_instance::services::deposit_ml_helper_recovery"

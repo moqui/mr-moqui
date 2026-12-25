@@ -3887,6 +3887,14 @@ instance's sealed start (M6, [below](#managed-sealed-start)).
 No row holds a secret. An instance's page shows its secret bindings (the item's binding and type, the file it is given
 as, and when it was deposited), never a value.
 
+**Who changes an environment.** The first set-up is any INSTANCE_ADMIN's. Once an environment names an approver group,
+only the group's members change it, make an instance in it, or change a cluster, host, image or database host that its
+instances use. A change that lets more happen with fewer people needs two of them: another or no approver group, vault or
+required pipeline, or single-person deploys, machine access, automatic recovery or an automatic unseal turned on. It
+waits, whole, under *Changes waiting for approval* on the Environments tab, and nothing is changed until another member
+approves it (`approve#InstanceEnvironmentChange`); any member cancels it. In a group with no other member who holds
+INSTANCE_ADMIN there is nobody to ask, and the change is made at once. Each of these fields' changes is in the audit log.
+
 **Making an instance.** *New instance* (`create#AppInstance`) takes an image, an environment, a host, a container name,
 and the dependencies the kind takes: a database (another instance of the environment, or a database host) and search
 (an OpenSearch instance). It writes the instance's rows from its kind: settings, volumes and health check, with the

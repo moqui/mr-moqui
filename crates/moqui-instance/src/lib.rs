@@ -20,6 +20,8 @@
 //!
 //! - [`database`]: a database kind's `create#Database`, its undo and `check#Database`: a one-shot client on the server's
 //!   network, or verified TLS to a database host.
+//! - `environments`: an environment's row, whose change that needs fewer people than now waits for another member of
+//!   its approver group.
 //! - [`kinds`]: what a kind's container is made of (its templates, its secrets as files, never in its environment,
 //!   labels or command).
 //! - [`plan`]: what a provision makes, dependencies first, the vault items its lease needs and where each goes (§4.3,
@@ -71,6 +73,7 @@ pub mod actions;
 mod common;
 pub mod database;
 pub mod deploy;
+mod environments;
 pub mod fleet;
 pub mod kinds;
 pub mod lifecycle;
@@ -102,6 +105,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     // a member's removal from an operational vault offers to rotate its items at their source (§3.9, M5)
     moqui_vault_server::members::install_rotation_offer(rotate::due::offer);
     services::register(map)?;
+    environments::register(map)?;
     rotate::services::register(map)
 }
 
