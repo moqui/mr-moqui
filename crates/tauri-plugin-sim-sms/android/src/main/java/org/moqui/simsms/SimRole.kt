@@ -2,6 +2,7 @@
 
 package org.moqui.simsms
 
+import android.app.ActivityManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -40,8 +41,25 @@ object SimRole {
 
     /** The question started: the warning, then Android's dialog; the answer goes to Rust (`SimSmsNative.roleAnswered`). */
     fun request(context: Context) {
-        context.startActivity(
-            Intent(context, SimRoleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        openOver(context, Intent(context, SimRoleActivity::class.java))
+    }
+
+    /**
+     * Open [intent]'s screen over the app's own, in its task (so a switch to another app and back finds it), or in a task
+     * of its own when the app shows none.
+     */
+    private fun openOver(context: Context, intent: Intent) {
+        val main = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component
+        try {
+            val task = context.getSystemService(ActivityManager::class.java)?.appTasks
+                ?.firstOrNull { main != null && it.taskInfo?.baseActivity == main }
+            if (task != null) {
+                task.startActivity(context, intent, null)
+                return
+            }
+        } catch (err: IllegalArgumentException) {
+            // the task went meanwhile
+        }
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

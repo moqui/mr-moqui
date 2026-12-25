@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.telecom.TelecomManager
 import android.util.Log
+import java.lang.ref.WeakReference
 
 /**
  * Asking for the default phone app's role ([SimRole.request]), translucent over the app: the app's dialog first, which
@@ -23,6 +24,8 @@ class SimRoleActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ObscuredTouches.refuse(window.decorView)
+        shown?.get()?.replaced()
+        shown = WeakReference(this)
         if (savedInstanceState != null) return
         if (SimRole.held(this)) askPermissions() else explain()
     }
@@ -80,6 +83,12 @@ class SimRoleActivity : Activity() {
         if (requestCode == ASK_PERMISSIONS) finishWith(SimRole.HELD)
     }
 
+    /** A new question is asked: this one goes, and says nothing. */
+    private fun replaced() {
+        done = true
+        finish()
+    }
+
     private fun finishWith(state: String) {
         if (done) return
         done = true
@@ -97,6 +106,8 @@ class SimRoleActivity : Activity() {
     }
 
     companion object {
+        /** The question that shows. */
+        private var shown: WeakReference<SimRoleActivity>? = null
         private const val TAG = "moqui-phone"
         private const val ASK_ROLE = 7301
         private const val ASK_PERMISSIONS = 7302

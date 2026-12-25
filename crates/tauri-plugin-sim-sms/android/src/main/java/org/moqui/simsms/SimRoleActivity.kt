@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Telephony
+import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
 
 /**
@@ -27,6 +28,8 @@ class SimRoleActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ObscuredTouches.refuse(window.decorView)
+        shown?.get()?.replaced()
+        shown = WeakReference(this)
         // recreated while Android's dialog was up: its answer comes to onActivityResult
         if (savedInstanceState != null) return
         if (SimRole.held(this)) {
@@ -91,6 +94,12 @@ class SimRoleActivity : Activity() {
         super.onDestroy()
     }
 
+    /** A new question is asked: this one goes, and says nothing. */
+    private fun replaced() {
+        answered = true
+        finish()
+    }
+
     /** The answer to Rust, once, and the activity gone. */
     private fun answer(state: String) {
         if (answered) return
@@ -103,6 +112,8 @@ class SimRoleActivity : Activity() {
     }
 
     private companion object {
+        /** The question that shows. */
+        var shown: WeakReference<SimRoleActivity>? = null
         const val ASK_ROLE = 1
         const val ASK_PERMISSIONS = 2
     }

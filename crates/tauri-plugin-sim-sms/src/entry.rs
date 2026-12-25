@@ -298,20 +298,22 @@ pub(crate) fn state_of(ctx: &Ctx<'_>) -> Value {
         "noNumber": state.lines.iter().filter(|line| line.own().is_none()).map(|line| line.sub_id).collect::<Vec<_>>() })
 }
 
-/// The answer of the role's question, which the Kotlin gives (`SimSmsNative.roleAnswered`).
-static ROLE_ANSWER: Mutex<Option<String>> = Mutex::new(None);
+/// The questions for the role asked so far, and the answer of the last, which the Kotlin gives
+/// (`SimSmsNative.roleAnswered`).
+static ROLE_ANSWER: Mutex<(u64, Option<String>)> = Mutex::new((0, None));
 static ROLE_ANSWERED: Condvar = Condvar::new();
 /// How long the role's question waits for the person.
 const ROLE_WAIT: Duration = Duration::from_secs(300);
 
 /// The role's question answered: `held`, `refused` or `cancelled`.
 pub fn role_answered(answer: &str) {
-    *ROLE_ANSWER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer.to_string());
+    ROLE_ANSWER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1 = Some(answer.to_string());
     ROLE_ANSWERED.notify_all();
 }
 
 /// `sim_role_request` with `{role: "sms"}`: the RCS warning (the crate's dialog), then Android's role dialog; waits for
-/// the person's answer. `{state: held | refused | cancelled}`. With `settings: true` (the last sign-out's Change, for
+/// the person's answer. `{state: held | refused | cancelled}`. A new request takes the place of one that still waits,
+/// which is `cancelled`. With `settings: true` (the last sign-out's Change, for
 /// either role): Android's default apps settings, where the user gives the role to another app, `{state: settings}`.
 ///
 /// # Errors
@@ -331,13 +333,19 @@ pub(crate) fn role_request_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, Stri
         ctx.store.with(|state| state.role_given = true);
         return Ok(json!({ "state": "held" }));
     }
-    *ROLE_ANSWER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let asked = {
+        let mut last = ROLE_ANSWER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = (last.0 + 1, None);
+        last.0
+    };
+    ROLE_ANSWERED.notify_all();
     ctx.phone.role_request()?;
     let waiting = ROLE_ANSWER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut answered, _) = ROLE_ANSWERED
-        .wait_timeout_while(waiting, ROLE_WAIT, |answer| answer.is_none())
+        .wait_timeout_while(waiting, ROLE_WAIT, |last| last.0 == asked && last.1.is_none())
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let answer = answered.take().unwrap_or_else(|| "cancelled".to_string());
+    let answer = if answered.0 == asked { answered.1.take() } else { None };
+    let answer = answer.unwrap_or_else(|| "cancelled".to_string());
     drop(answered);
     let held = ctx.phone.role_held();
     if held {
