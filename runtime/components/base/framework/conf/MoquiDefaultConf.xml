@@ -73,12 +73,13 @@
 
     <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
         public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with
-        the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
+        the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, whose pin the app has from
         /qapps/clientConfig. enabled, the path (false: an app stays on the public name); discovery, the DNS-SD responder
         for _moqui._tcp (dev: on a dev instance only, true, false); addresses, local addresses to announce (host or
         host:port, comma or space separated), for a routed network, followed by the host's own interface addresses only
-        when this is set or discovery is on. The pin and addresses go only to a request signed in by a device's key. The
-        nodes behind one name may each present their own edge@link-key (an app keeps up to eight pins), or share one. -->
+        when this is set or discovery is on. The pins and addresses go only to a request signed in by a device's key. The
+        nodes behind one name may each present their own edge@link-key, or share one: the client config lists the pin of
+        each, and an app keeps exactly those of the last list (at most 32), each for 30 days after it was last named. -->
     <client-lan enabled="true" discovery="dev" addresses=""/>
 
     <!-- Chat (docs/interfaces/Chat-Keys.md, plans/archive/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
