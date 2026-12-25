@@ -78,6 +78,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::chat_push::run_chat_push",
         "moqui_core::service::chat_push::send_test_push",
         "moqui_core::service::chat_push::wake_chat_push",
+        "moqui_core::service::chat_schedule::get_caller_scope",
         "moqui_core::service::chat_schedule::run_as_sender",
         "moqui_core::service::client_lan::get_client_lan",
         "moqui_core::service::chat_command::handle_node_line",
