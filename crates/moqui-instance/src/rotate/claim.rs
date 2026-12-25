@@ -81,23 +81,40 @@ pub fn check_free(facade: &EntityFacade, vault_id: &str, binding: &str) -> Resul
         .eq("vaultId", Value::string(vault_id))
         .eq("bindingKey", Value::string(binding))
         .one()?;
-    let now = moqui_core::user::now_millis();
     match row {
-        Some(row)
-            if !field(&row, "claimToken").is_empty()
-                && row
-                    .get("claimedUntil")
-                    .and_then(moqui_core::user::value_millis)
-                    .is_some_and(|at| at > now) =>
-        {
-            Err(fail(format!(
-                "{binding} is being rotated already (action {}): one rotation of an item at a time (reasonCode \
+        Some(row) if held_now(&row) => Err(fail(format!(
+            "{binding} is being rotated already (action {}): one rotation of an item at a time (reasonCode \
                  rotationRunning)",
-                field(&row, "instanceActionId")
-            )))
-        }
+            field(&row, "instanceActionId")
+        ))),
         _ => Ok(()),
     }
+}
+
+/// Whether a rotation of `binding` runs now: a live claim whose rotation does not wait for its lease any more.
+pub fn under_way(facade: &EntityFacade, vault_id: &str, binding: &str) -> Result<bool, LibError> {
+    let row = find(facade, ROTATION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?;
+    let Some(row) = row.filter(held_now) else {
+        return Ok(false);
+    };
+    // the claim of one that waits is its lease's id
+    let waits = find(facade, crate::common::ACTION)?
+        .eq("leaseId", Value::string(field(&row, "claimToken")))
+        .eq("statusId", Value::string(crate::actions::WAITING))
+        .one()?;
+    Ok(waits.is_none())
+}
+
+/// Whether the claim `row` keeps is held by a rotation, its time not passed.
+fn held_now(row: &moqui_core::entity::EntityValue) -> bool {
+    !field(row, "claimToken").is_empty()
+        && row
+            .get("claimedUntil")
+            .and_then(moqui_core::user::value_millis)
+            .is_some_and(|at| at > moqui_core::user::now_millis())
 }
 
 /// Notes the action that runs under a claim.
