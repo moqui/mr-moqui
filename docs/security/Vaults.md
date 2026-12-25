@@ -287,6 +287,11 @@ list), so a person asked to join sees it.
   checked their key), and the seed is dropped. No one holds the whole key between recoveries, and no k − 1 holders can
   open a vault (a recovery rebuilds it in one client: see the limit below). It is kept by user group or by instance (`userGroupId`, `instanceId`). A holder who replaces their personal key can no
   longer open their share: make a new recovery key while k of the others still can.
+- **Who sees a recovery key.** Who holds an organization's shares is not for every account to know:
+  `list#VaultRecoveryKeys` answers a caller the keys that vaults they are a member of list (their client needs the record
+  to check the member list) and those they hold or made. A manager of a shared-key vault, or a holder of `VAULT_ADMIN`,
+  is also offered the unused keys of the organization and of their own groups, without the holders. A holder of
+  `VAULT_RECOVERY` sees all.
 - **Turning recovery on.** A manager checks the key of the holder who made the recovery key, then lists the recovery
   key in the vault's member list (under `recovery:<id>`, with the manage role) and wraps the vault key to it
   (`add#VaultMember`, or `moqui vault recovery on`). A client refuses a recovery key whose maker's key its user has not
