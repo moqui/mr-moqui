@@ -584,8 +584,15 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     }
     let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
     let recovery = crate::recovery::listed_recovery(&entry).is_some();
-    if operational && !recovery && crate::recovery::people(&entry).count() < 2 {
-        return Err(fail("An operational vault keeps recovery on or at least two members"));
+    if operational && !recovery {
+        let people: BTreeSet<String> = crate::recovery::people(&entry).map(|m| m.user_id.clone()).collect();
+        let closed = moqui_core::user::closed_accounts(facade, people.clone())?;
+        if people.iter().filter(|user_id| !closed.contains(*user_id)).count() < 2 {
+            return Err(fail(
+                "An operational vault keeps recovery on or at least two members with an open account: add another, or \
+                 turn recovery on, first",
+            ));
+        }
     }
     entries.push(entry.clone());
     let chain = verify_chain(&entries)?;

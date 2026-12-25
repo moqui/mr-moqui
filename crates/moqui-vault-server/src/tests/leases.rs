@@ -1108,16 +1108,21 @@ fn a_removal_takes_in_a_deposited_item() {
                     "items": items, "operational": true, "deposit_wrapped_private": vault["depositWrappedPrivate"] }),
         )
         .unwrap();
-    fixture
-        .maker
-        .call(
-            "remove#VaultMember",
-            json!({ "vaultId": fixture.vault_id, "userId": fixture.revealer.user,
-                    "expectedRevision": vault["vault"]["revision"], "entry": rotated["entry"],
-                    "itemKeys": rotated["item_keys"], "memberWraps": rotated["member_wraps"],
-                    "deposit": rotated["deposit"]["deposit"], "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] }),
-        )
-        .unwrap();
+    let removal = json!({ "vaultId": fixture.vault_id, "userId": fixture.revealer.user,
+                          "expectedRevision": vault["vault"]["revision"], "entry": rotated["entry"],
+                          "itemKeys": rotated["item_keys"], "memberWraps": rotated["member_wraps"],
+                          "deposit": rotated["deposit"]["deposit"],
+                          "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] });
+    // people whose account is closed are none of the two it keeps
+    for user in [&fixture.approver.user, &fixture.second.user] {
+        super::set_closed(&facade, user, true);
+    }
+    let refused = fixture.maker.call("remove#VaultMember", removal.clone()).unwrap_err();
+    assert!(refused.contains("two members with an open account"), "{refused}");
+    for user in [&fixture.approver.user, &fixture.second.user] {
+        super::set_closed(&facade, user, false);
+    }
+    fixture.maker.call("remove#VaultMember", removal).unwrap();
     let after = fixture
         .maker
         .call("get#Vault", json!({ "vaultId": fixture.vault_id }))
