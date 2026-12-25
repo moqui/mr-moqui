@@ -692,8 +692,8 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             wrote(key, room, written);
             true
         }
-        // the document has it all the same, and is stored by the next tick
-        Err(err) if update.is_some() => {
+        // the document has it all the same, or a part of it, and is stored by the next tick
+        Err(err) if update.is_some() || !part.is_empty() => {
             tracing::error!("co-edited {key}: an edit is not stored yet: {}", err.message());
             false
         }
@@ -708,7 +708,7 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             let more = update.as_ref().map_or(part.len(), Vec::len);
             room.state_bytes = room.state_bytes.saturating_add(more);
         }
-        tell_part(key, part);
+        tell_taken(key, part);
         room.unsaved = unsaved;
         room.last_editor = Some(editor);
         room.held_until = Some(Instant::now() + HOLD);
