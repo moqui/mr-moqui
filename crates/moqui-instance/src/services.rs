@@ -401,6 +401,22 @@ fn plain(name: &str) -> String {
         .collect()
 }
 
+/// The network of an environment's instances: `moqui-<id>`, its id lowered and each character a network's name does not
+/// take `_`; with a hash of the id after it when that is the network of another environment's instances.
+fn network_of(facade: &EntityFacade, environment_id: &str) -> Result<String, LibError> {
+    use sha2::Digest as _;
+    let name = format!("moqui-{}", plain(environment_id).to_ascii_lowercase());
+    let taken = rows(facade, crate::common::APP_INSTANCE, "networkName", &name)?
+        .iter()
+        .any(|row| field(row, "environmentId") != environment_id);
+    Ok(if taken {
+        let hash = moqui_vault::text::hex(&sha2::Sha256::digest(environment_id.as_bytes()));
+        format!("{name}-{}", hash.get(..12).unwrap_or(&hash))
+    } else {
+        name
+    })
+}
+
 /// Whether `kind` takes a dependency of `role` served by `served_by`.
 fn takes(facade: &EntityFacade, kind: &str, role: &str, served_by: &str) -> Result<bool, LibError> {
     Ok(rows(facade, KIND_DEPENDENCY, "instanceKindId", kind)?
@@ -553,7 +569,7 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         values.insert("searchUrl", format!("https://{}:{port}", field(&other, "instanceName")));
         dependencies.push(("search", given.search_instance_id.clone(), String::new()));
     }
-    let network = format!("moqui-{}", plain(&given.environment_id).to_ascii_lowercase());
+    let network = network_of(facade, &given.environment_id)?;
     let mut row = facade.make_value(crate::common::APP_INSTANCE)?;
     let set = |row: &mut EntityValue, name: &str, value: &str| {
         if !value.is_empty() {

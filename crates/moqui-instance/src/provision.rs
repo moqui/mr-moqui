@@ -1152,7 +1152,19 @@ fn make_container(
         let label_map = json!({ "moqui.environment": plan.environment_id });
         match host.create_network(network, &label_map, false) {
             Ok(()) => report.push(format!("network {network} on host {host_id}")),
-            Err(err) if already_there(&err) => {}
+            Err(err) if already_there(&err) => {
+                // one with no such label was made by hand, for this environment
+                let labels = host.network_labels(network)?.unwrap_or_default();
+                let owner = labels.get("moqui.environment").map_or("", String::as_str);
+                if !owner.is_empty() && owner != plan.environment_id {
+                    return Err(fail(format!(
+                        "The network {network} on host {host_id} is environment {owner}'s, and AppInstance {id} is of \
+                         environment {}: the instances of two environments share none. Make the instance on another \
+                         host, or remove the network once nothing is on it (reasonCode networkTaken)",
+                        plan.environment_id
+                    )));
+                }
+            }
             Err(err) => return Err(err),
         }
     }

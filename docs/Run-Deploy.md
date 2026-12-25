@@ -3958,7 +3958,8 @@ follow its binding's by-hand steps on the instance page.
    `CREATE USER ... IDENTIFIED BY`, its password letters and digits). A user or database that is there already is
    refused and named (`databaseExists`): reusing one would leave the vault's item wrong or give a new user a database
    that holds data. Names are plain identifiers.
-6. Then its network (one per environment, `moqui-<environment>`), volumes and container, started and checked. A
+6. Then its network (one per environment, `moqui-<environment>`, with a hash after it when another environment's id makes
+   the same name; one the host has for another environment is refused), volumes and container, started and checked. A
    published port (`hostPort`) is bound to the host's loopback only; a proxy on the host reaches it.
 7. **Secrets are files.** No secret goes into a container's environment, labels or command, where `docker inspect` and
    `/proc/*/environ` show them: the driver refuses such a container before anything is sent. A secret is the file

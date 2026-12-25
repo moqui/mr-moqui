@@ -945,6 +945,51 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     );
 }
 
+/// The instances of two environments share no network on a host, however alike the environments' ids are.
+#[test]
+fn an_environment_has_a_network_of_its_own() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "net.a", FakeEngine::docker());
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        json!({ "environmentId": "env-net_a", "environmentTypeEnumId": "IetDemo", "vaultId": fleet.vault.vault_id }),
+    );
+    let postgres = |environment: &str, name: &str| {
+        let given = NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: name.to_string(),
+            environment_id: environment.to_string(),
+            instance_host_id: fleet.host.clone(),
+            ..NewInstance::default()
+        };
+        sys(|| create_instance(&facade, &given)).unwrap()
+    };
+    let network = |id: &str| field_of(&facade, INSTANCE, "appInstanceId", id, "networkName");
+    let first = postgres("env-net.a", "pg-net1");
+    let second = postgres("env-net_a", "pg-net2");
+    assert_eq!(network(&first), "moqui-env_net_a");
+    assert!(network(&second).starts_with("moqui-env_net_a-"), "{}", network(&second));
+    assert_eq!(network(&postgres("env-net.a", "pg-net3")), network(&first));
+    assert_eq!(network(&postgres("env-net_a", "pg-net4")), network(&second));
+    for id in [&first, &second] {
+        crate::provision::provision(&facade, &registry, id, None).unwrap();
+    }
+    assert!(fleet
+        .engine
+        .networks()
+        .is_superset(&[network(&first), network(&second)].into()));
+    // a network the host has already is taken only when it is the environment's own
+    let third = postgres("env-net_a", "pg-net5");
+    let taken = network(&first);
+    super::set_instance(&facade, &third, &[("networkName", Value::string(&taken))]);
+    let refused = crate::provision::provision(&facade, &registry, &third, None).unwrap_err();
+    assert!(refused.message().contains("networkTaken"), "{refused}");
+}
+
 /// A removal asks for the lock of the database user its provision made, and never waits for it: an approver opens the
 /// lease of the server's admin login, or the environment's machine access does at once.
 #[test]
