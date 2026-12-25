@@ -721,16 +721,10 @@ struct User {
 }
 
 impl User {
-    /// Run `work` as the user with no more than the line's own sign-in had: what a narrow credential or a narrowing
-    /// withholds, which this context carries from the request that sent the line (`queue#NodeLine`), is withheld there.
+    /// Run `work` as the user with no more than the line's own sign-in had, which this context carries from the request
+    /// that sent the line (`queue#NodeLine`).
     fn act<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
-        let origin = crate::service::pool::current_origin();
-        crate::user::as_user(&self.user_id, || {
-            if origin.is_some() {
-                ExecutionContext::with_current(|ec| ec.set_agent_origin(origin));
-            }
-            work()
-        })
+        crate::user::as_user(&self.user_id, work)
     }
 
     /// Whether the user holds `permission`, with what is withheld from the line's sign-in left out.

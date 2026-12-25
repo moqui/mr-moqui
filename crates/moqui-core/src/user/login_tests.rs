@@ -2830,6 +2830,34 @@ fn the_later_work_of_a_session_keeps_the_scope_of_its_sign_in() {
     }
 }
 
+/// Work run as a user who is the caller is as narrow as the caller, and work run as another has that user's own rights.
+#[test]
+fn work_as_the_caller_keeps_the_scope_of_their_sign_in() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    narrow_bed(&facade, "dav");
+    create_user(&facade, "bob", "Secret2!", |_| {});
+    let work = || {
+        (
+            crate::user::withhold::floor_scope(),
+            crate::user::has_permission("CONF_EDIT").unwrap(),
+        )
+    };
+    let narrow = (Some("dav".to_string()), false);
+    internal_login_user("ada").unwrap();
+    assert_eq!(crate::user::as_user("ada", work), Some((None, true)));
+    // and as a row says it was asked for
+    let kept = crate::user::as_user("ada", || {
+        crate::user::withhold::set_narrowing(None, Some("dav"));
+        work()
+    });
+    assert_eq!(kept, Some(narrow.clone()));
+    logout_local().unwrap();
+    internal_login_scoped("ada", Some("dav")).unwrap();
+    assert_eq!(crate::user::as_user("ada", work), Some(narrow));
+    assert_eq!(crate::user::as_user("bob", work), Some((None, false)));
+}
+
 /// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password of `scope`:
 /// the password it gives back.
 fn narrow_bed(facade: &EntityFacade, scope: &str) -> String {
