@@ -1307,8 +1307,9 @@ fn esri_name_code(wkt: &str) -> Option<u32> {
     let name = wkt.split('"').nth(1)?.to_ascii_uppercase().replace(' ', "_");
     let zone = |prefix: &str| -> Option<(u32, bool)> {
         let rest = name.strip_prefix(prefix)?;
-        let (digits, hemisphere) = rest.split_at(rest.len().checked_sub(1)?);
-        Some((digits.parse().ok()?, hemisphere == "N"))
+        let north = rest.strip_suffix('N').map(|digits| (digits, true));
+        let (digits, north) = north.or_else(|| rest.strip_suffix('S').map(|digits| (digits, false)))?;
+        Some((digits.parse().ok()?, north))
     };
     if let Some((zone, north)) = zone("WGS_1984_UTM_ZONE_") {
         return (1..=60)
