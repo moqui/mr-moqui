@@ -26,9 +26,13 @@ url = { workspace = true }
 # The store's free-space check (statvfs).
 rustix = { workspace = true, features = ["fs", "process"] }
 
-# A file's id and change time (src/store/checked.rs).
+# A file's id and change time (src/store/checked.rs), and the memory (src/hardware/windows.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+] }
 
 [lints]
 workspace = true
