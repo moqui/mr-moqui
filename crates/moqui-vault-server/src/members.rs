@@ -472,9 +472,12 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("itemKeys is a list"));
     };
     let mut rewrapped = BTreeMap::new();
+    let mut origins = BTreeMap::new();
     for row in rows {
         let item_id = row["item_id"].as_str().unwrap_or_default().to_string();
         let key = row["wrapped_item_key"].as_str().unwrap_or_default().to_string();
+        let origin = crate::items::origin_told(row["origin"].as_str().unwrap_or_default());
+        origins.insert(item_id.clone(), origin);
         if item_id.is_empty() || unhex(&key).is_err() || rewrapped.insert(item_id, key).is_some() {
             return Err(fail("Each item key once, with its item_id and wrapped_item_key"));
         }
@@ -521,6 +524,11 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         let mut row = row.clone();
         let key = rewrapped.get(&field(&row, "vaultItemId")).cloned().unwrap_or_default();
         row.set("wrappedItemKey", Value::string(key));
+        // a deposit taken in on the way
+        if field(&row, "itemKeyWrapEnumId") == "VwDeposit" {
+            let origin = origins.get(&field(&row, "vaultItemId")).copied().unwrap_or("unchecked");
+            row.set("depositOrigin", Value::string(origin));
+        }
         row.set("itemKeyWrapEnumId", Value::string("VwVault"));
         row.set("depositSignature", Value::Null);
         row.set("keyVersion", Value::I64(new_version));

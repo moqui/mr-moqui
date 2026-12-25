@@ -175,12 +175,17 @@ fn lease_answer(
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let lease = lease_of_row(row)?;
     let mut wrapped = serde_json::Map::new();
+    let mut origins = serde_json::Map::new();
     for item in &lease.items {
         if let Some(item_row) = find(facade, ITEM)?
             .eq("vaultItemId", Value::string(&item.item_id))
             .one()?
         {
             wrapped.insert(item.item_id.clone(), json!(field(&item_row, "wrappedItemKey")));
+            let origin = field(&item_row, "depositOrigin");
+            if !origin.is_empty() && origin != "proved" {
+                origins.insert(item.item_id.clone(), json!(origin));
+            }
         }
     }
     let lease_key = key::verifying_key()?;
@@ -189,6 +194,7 @@ fn lease_answer(
         ("lease", value(&lease_json(&lease))),
         ("statusId", Value::string(shown_status(row))),
         ("wrappedItemKeys", value(&Json::Object(wrapped))),
+        ("unprovedItems", value(&Json::Object(origins))),
         ("leaseKey", Value::string(hex(lease_key.as_bytes()))),
         (
             "leaseKeyFingerprint",

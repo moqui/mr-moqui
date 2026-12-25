@@ -243,6 +243,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     row.set("itemKeyWrapEnumId", Value::string("VwVault"));
     row.set("wrappedItemKey", Value::string(wrapped));
     row.set("depositSignature", Value::Null);
+    row.set("depositOrigin", Value::Null);
     row.set("keyVersion", Value::I64(key_version));
     set_body(&mut row, body);
     row.set("revision", Value::I64(revision + 1));
@@ -317,6 +318,7 @@ const ITEM_FIELDS: &[&str] = &[
     "itemKeyWrapEnumId",
     "wrappedItemKey",
     "depositSignature",
+    "depositOrigin",
     "keyVersion",
     "itemKeyVersion",
     "bodyCipher",
@@ -330,6 +332,15 @@ const ITEM_FIELDS: &[&str] = &[
     "lastModifiedByUserId",
 ];
 
+/// An item's sealed body as stored; `None` for one that is not hex.
+fn stored_body(facade: &EntityFacade, item_id: &str) -> Result<Option<Vec<u8>>, LibError> {
+    let row = find(facade, ITEM)?
+        .eq("vaultItemId", Value::string(item_id))
+        .select_field("vaultItemId,bodyCipher")
+        .one()?;
+    Ok(row.and_then(|row| moqui_vault::text::unhex(&field(&row, "bodyCipher")).ok()))
+}
+
 /// `list#VaultItems`: a vault's items, to a member.
 fn list_vault_items(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
@@ -341,10 +352,18 @@ fn list_vault_items(params: &Params, facade: &EntityFacade) -> Out {
         .eq("vaultId", Value::string(&vault_id))
         .order_by("createdDate", false)
         .list()?;
-    let items = rows
-        .iter()
-        .map(|row| item_json(row, operational, ITEM_FIELDS))
-        .collect();
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows.iter() {
+        let mut item = item_json(row, operational, ITEM_FIELDS);
+        // a deposit's signature is over its body, which goes to no client: its hash, of the body as stored now
+        if field(row, "itemKeyWrapEnumId") == "VwDeposit" {
+            if let (Value::Map(item), Some(body)) = (&mut item, stored_body(facade, &field(row, "vaultItemId"))?) {
+                let hash = moqui_vault::vault::body_hash(&body);
+                item.insert("bodyHash".to_string(), Value::string(moqui_vault::text::hex(&hash)));
+            }
+        }
+        items.push(item);
+    }
     Ok(out([
         ("itemList", Value::List(items)),
         ("keyVersion", Value::I64(int_field(&vault, "keyVersion"))),
@@ -529,11 +548,24 @@ pub(crate) fn keep_history(facade: &EntityFacade, row: &EntityValue, by: Option<
     history.create(facade)
 }
 
+/// What a member's client tells of who made a deposit (the vault crate's `deposit_origin`): proved by a lease key the
+/// member checked, by one they have not checked, by another than the one they checked, or not by the server's.
+const ORIGINS: [&str; 4] = ["proved", "unchecked", "otherKey", "refuted"];
+
+/// The origin a client told; one that told none, or another word, has not looked.
+pub(crate) fn origin_told(given: &str) -> &'static str {
+    ORIGINS
+        .into_iter()
+        .find(|origin| *origin == given)
+        .unwrap_or("unchecked")
+}
+
 /// `take#VaultDeposit`: a member who may write takes in an item the server deposited (a provision's, or a rotation's new
 /// revision, §3.2, §4.7): its item key, which their client unwrapped with the deposit key's private half and wrapped by
 /// the vault key (`deposit_adopt`), at the vault's current key version, naming the revision it was made from. The body
 /// stays as it is, so no client sends one; the revision before is kept as history. A lease can name the item after
-/// this. An event.
+/// this. An event. `origin` is what the member's client found of who made it ([`ORIGINS`]): kept with the item until its
+/// next write and in the event, for who approves a lease of it.
 fn take_vault_deposit(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -559,10 +591,12 @@ fn take_vault_deposit(params: &Params, facade: &EntityFacade) -> Out {
     }
     let wrapped = required(params, "wrappedItemKey")?;
     check_hex("wrappedItemKey", &wrapped, MAX_WRAP_HEX)?;
+    let origin = origin_told(&text(params, "origin"));
     keep_history(facade, &row, Some(&me))?;
     row.set("itemKeyWrapEnumId", Value::string("VwVault"));
     row.set("wrappedItemKey", Value::string(wrapped));
     row.set("depositSignature", Value::Null);
+    row.set("depositOrigin", Value::string(origin));
     row.set("revision", Value::I64(revision + 1));
     row.set("lastModifiedDate", now());
     row.set("lastModifiedByUserId", Value::string(&me));
@@ -575,7 +609,10 @@ fn take_vault_deposit(params: &Params, facade: &EntityFacade) -> Out {
             vault_id: Some(&vault_id),
             item_id: Some(&item_id),
             key_version: Some(current),
-            detail: Some(format!("{} taken in from the deposit key", field(&row, "bindingKey"))),
+            detail: Some(format!(
+                "{} taken in from the deposit key; who deposited it: {origin}",
+                field(&row, "bindingKey")
+            )),
             ..Event::default()
         },
     )?;

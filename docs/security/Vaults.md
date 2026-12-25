@@ -140,11 +140,17 @@ then. A removal never waits on one: its rotation takes every deposited item in o
 deposit key's wrapped private half).
 
 The deposit key's public half is no secret, so the server signs each deposit with its lease key (`depositSignature`, over
-the item, its label and the wrapped item key). A client that has a check of that key proves with it that the server made
-the deposit (`deposit_adopt` answers `origin` `proved`); one the checked key did not sign is refused until the user says
-to take it in anyway (`take_unproved`). A user who never compared the lease key is told that the origin is not proved
-(`unchecked`), and nothing is refused. A removal goes on in every case, and its rotation answers what it could not prove
-(`unproved`).
+the item, its label, its revision, its sealed body's hash and the wrapped item key; the list of items gives a member the
+hash, as `bodyHash`, in place of the body). A client that has a check of that key proves with it that the server made
+the deposit (`deposit_origin` and `deposit_adopt` answer `origin` `proved`). One the server's lease key did not sign
+(`refuted`), or signed by another lease key than the one the user checked (`otherKey`), is refused until the user says to
+take it in anyway (`take_unproved`). A user who never compared a lease key is told that the origin is not proved
+(`unchecked`), and nothing is refused. A signature that does not read counts as none. A removal goes on in every case, and
+its rotation answers what it could not prove (`unproved`).
+
+What the client found is told with the take-in (`take#VaultDeposit` and a removal's item keys, `origin`), is in the
+event, and stays with the item until its next write (`depositOrigin`): the vault's page and the lease dialog show it, so
+who approves a lease of the item later knows to check the value at its source. It is that member's word, not a proof.
 
 ### Leases
 
@@ -267,8 +273,9 @@ provision's undo (`withdraw_item`) takes only a first revision, never a rotated 
 **Taking a deposit in.** `take#VaultDeposit` takes a member's client's rewrap of a deposited item's key from the deposit
 key to the vault key (`deposit_adopt`), at the vault's current key version, naming the revision it was made from; the
 body stays as it is. A vault's page in System › Vaults offers *Take in* for its deposited items: the vault worker loads
-as the lease dialog's does, the key passphrase opens the personal key there, and only the wrapped item keys come back. The page says which items the server's lease
-key did not prove, and takes one that it did not sign in only when *Take in anyway* is set.
+as the lease dialog's does, the key passphrase opens the personal key there, and only the wrapped item keys come back. Before the take-in the
+page says when the user has not checked the server's lease key, or checked another, and shows its fingerprint to compare
+there; an item that key did not sign goes in only when *Take in anyway* is set.
 
 Removing a member from an operational vault rotates the vault key, but the removed member may have kept item keys or
 values, so the removal's answer (`rotationOffer`) lists the vault's items: which the instance manager can rotate at

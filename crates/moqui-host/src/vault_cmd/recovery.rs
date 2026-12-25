@@ -245,7 +245,8 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
                 name => json!({ "item_type": text(item, "vaultItemTypeId"), "binding": text(item, "bindingKey"), "name": name }),
             };
             json!({ "item_id": item["vaultItemId"], "wrapped_item_key": item["wrappedItemKey"], "label": label,
-                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit", "deposit_signature": item["depositSignature"] })
+                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit", "deposit_signature": item["depositSignature"],
+                    "revision": item["revision"], "body_hash": item["bodyHash"] })
         })
         .collect();
     let operational = text(&vault["vault"], "vaultKindEnumId") == "VkOperational";
@@ -272,7 +273,8 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
     );
     for item in rotated["unproved"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let why = match text(item, "origin").as_str() {
-            "refuted" => "the server's lease key, which you checked, did not sign it",
+            "refuted" => "the server's lease key did not sign it",
+            "otherKey" => "the server's lease key is another than the one you checked",
             _ => "you have not checked the server's lease key",
         };
         println!(

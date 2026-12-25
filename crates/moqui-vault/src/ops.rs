@@ -91,15 +91,20 @@ pub const ROW_BEHIND: &str = "the server names an earlier revision of the item t
 
 /// Why a deposit is not taken in: this person checked the server's lease key, and it did not sign the deposit.
 pub const UNPROVED_DEPOSIT: &str = "the server's lease key did not sign this deposit";
+/// The same, of a deposit signed by the key the server states, when that is not the one the person checked.
+pub const OTHER_LEASE_KEY: &str =
+    "the server's lease key is another than the one you checked: compare its fingerprint with the server's operator";
 
 /// What a client can say of where a deposited item came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Origin {
     /// Signed by a lease key this person checked.
     Proved,
-    /// The person has not checked the server's lease key: not proved, and not refused.
+    /// The server signed it, by its word, with its lease key, and the person has checked none: not proved, and not refused.
     Unchecked,
-    /// The person checked the server's lease key, and it did not sign this.
+    /// The same, and the person checked another lease key: the server's was changed, or this is another server's.
+    OtherKey,
+    /// The server's lease key did not sign it.
     Refuted,
 }
 
@@ -108,6 +113,7 @@ impl Origin {
         match self {
             Origin::Proved => "proved",
             Origin::Unchecked => "unchecked",
+            Origin::OtherKey => "otherKey",
             Origin::Refuted => "refuted",
         }
     }
@@ -475,6 +481,17 @@ impl Session {
                 let (public, wrapped) = vault::new_deposit_key(key, vault_id, key_version, self.signer()?, rng)?;
                 Ok(json!({ "deposit": deposit_json(&public), "wrapped_private": hex(&wrapped) }))
             }
+            // where a deposited item came from, before it is taken in
+            "deposit_origin" => {
+                let item = ItemRef {
+                    vault_id: str_of(args, "vault_id")?,
+                    item_id: str_of(args, "item_id")?,
+                    key_version: u64_of(args, "key_version")?,
+                    label: label_of(args)?,
+                };
+                let origin = self.deposit_origin(args, args, item, &bytes_of(args, "wrapped_item_key")?)?;
+                Ok(json!({ "origin": origin.as_str() }))
+            }
             // an item the server deposited, taken in: its key unwrapped with the deposit key's private half (which only
             // the vault key opens) and wrapped by the vault key, so a lease can name it (§3.2)
             "deposit_adopt" => {
@@ -493,8 +510,12 @@ impl Session {
                 )?;
                 let given = bytes_of(args, "wrapped_item_key")?;
                 let origin = self.deposit_origin(args, args, item, &given)?;
-                if origin == Origin::Refuted && args.get("take_unproved").and_then(Value::as_bool) != Some(true) {
-                    return Err(Error::Refused(UNPROVED_DEPOSIT));
+                if args.get("take_unproved").and_then(Value::as_bool) != Some(true) {
+                    match origin {
+                        Origin::Refuted => return Err(Error::Refused(UNPROVED_DEPOSIT)),
+                        Origin::OtherKey => return Err(Error::Refused(OTHER_LEASE_KEY)),
+                        Origin::Proved | Origin::Unchecked => {}
+                    }
                 }
                 let item_key = vault::unwrap_deposited_item_key(&deposit, &given, item)?;
                 let wrapped = vault::wrap_item_key(vault_key, &item_key, 0, item, rng);
@@ -662,36 +683,43 @@ impl Session {
         )
     }
 
-    /// Whether the server made the deposit in `row` (`deposit_signature`): its signature under a lease key this person
-    /// checked. The server is not trusted for it: `lease_key`, the key it says it signs with now, only tells a person
-    /// who has checked that key (a deposit it did not sign is refuted) from one who never compared it, whose client
-    /// can say no more than that the origin is not proved.
+    /// Whether the server made the deposit in `row` (`deposit_signature` over its `revision`, `body_hash` and wrapped item
+    /// key): its signature under a lease key this person checked. The server is not trusted for it: `lease_key`, the key
+    /// it says it signs with now, only tells a deposit that key did not sign either from one whose key this person has
+    /// not compared, whose client can say no more than that the origin is not proved. What does not read is not signed.
     fn deposit_origin(&self, args: &Value, row: &Value, item: ItemRef, wrapped: &[u8]) -> Result<Origin, Error> {
         let mine = self.me()?.key.public().verify;
-        let signature = match row.get("deposit_signature").and_then(Value::as_str) {
-            Some(given) => unhex(given)?,
-            None => Vec::new(),
+        let bytes = |name: &str| {
+            row.get(name)
+                .and_then(Value::as_str)
+                .and_then(|given| unhex(given).ok())
+                .unwrap_or_default()
         };
+        let (signature, body_hash) = (bytes("deposit_signature"), bytes("body_hash"));
+        let deposited = vault::Deposited {
+            item,
+            revision: row.get("revision").and_then(Value::as_u64).unwrap_or(0),
+            body_hash: &body_hash,
+            wrapped,
+        };
+        let signed_by = |key: &VerifyingKey| deposited.verify(key, &signature).is_ok();
         let checked: Vec<VerifyingKey> = self
             .key_checks(args)?
             .iter()
             .filter_map(|check| check.lease_key(&mine).ok().flatten())
             .collect();
-        if checked
-            .iter()
-            .any(|key| vault::verify_deposited(key, item, wrapped, &signature).is_ok())
-        {
+        if checked.iter().any(signed_by) {
             return Ok(Origin::Proved);
         }
         let stated = match args.get("lease_key").and_then(Value::as_str) {
             Some(_) => Some(verify_of(args, "lease_key")?),
             None => None,
         };
-        // signed by a lease key the server says is its own and this person has not checked: a new one, or none checked
-        let unchecked = stated.is_some_and(|key| !checked.contains(&key));
-        Ok(match checked.is_empty() || unchecked {
-            true => Origin::Unchecked,
-            false => Origin::Refuted,
+        Ok(match (stated, checked.is_empty()) {
+            (Some(key), _) if !signed_by(&key) => Origin::Refuted,
+            (_, true) => Origin::Unchecked,
+            (Some(_), false) => Origin::OtherKey,
+            (None, false) => Origin::Refuted,
         })
     }
 
@@ -723,6 +751,7 @@ impl Session {
         let mut wrapped = Vec::with_capacity(item_rows.len());
         // a removal does not wait on where a deposit came from: it goes on, and the answer names what was not proved
         let mut unproved = Vec::new();
+        let mut origins = std::collections::BTreeMap::new();
         for row in item_rows {
             let given = bytes_of(row, "wrapped_item_key")?;
             if row.get("deposited").and_then(Value::as_bool) != Some(true) {
@@ -742,6 +771,7 @@ impl Session {
             if origin != Origin::Proved {
                 unproved.push(json!({ "item_id": item.item_id, "origin": origin.as_str() }));
             }
+            origins.insert(item.item_id.to_string(), origin.as_str());
             let item_key = vault::unwrap_deposited_item_key(deposit, &given, item)?;
             wrapped.push(vault::wrap_item_key(
                 self.vault_key(&vault_id, old_version)?,
@@ -786,7 +816,7 @@ impl Session {
         let item_keys: Vec<Value> = rotated
             .item_keys
             .iter()
-            .map(|(id, w)| json!({ "item_id": id, "wrapped_item_key": hex(w) }))
+            .map(|(id, w)| json!({ "item_id": id, "wrapped_item_key": hex(w), "origin": origins.get(id.as_str()) }))
             .collect();
         let member_wraps: Vec<Value> = rotated.member_wraps.iter().map(member_wrap_json).collect();
         let deposit = rotated

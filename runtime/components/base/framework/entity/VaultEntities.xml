@@ -143,8 +143,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="itemKeyWrapEnumId" type="id"/>
         <field name="wrappedItemKey" type="text-long"/>
         <field name="depositSignature" type="text-medium"><description>VwDeposit only: the server's lease key over the
-            item, its label and the wrapped item key, by which a member's client knows that the server deposited
-            it</description></field>
+            item, its label, its revision, its body's hash and the wrapped item key, by which a member's client knows that
+            the server deposited it</description></field>
+        <field name="depositOrigin" type="text-short"><description>Of a deposit a member took in, until the item's next
+            write: what their client found of who made it. proved (signed by the lease key they checked), unchecked (they
+            have checked none), otherKey (by another than the one they checked) or refuted (not signed by the server's);
+            who approves a lease of it is shown it</description></field>
         <field name="keyVersion" type="number-integer"/>
         <field name="itemKeyVersion" type="number-integer"><description>The key version the item key was made at; a
             rotation rewraps the item key (keyVersion) and leaves this, so the item's first write after a key-version

@@ -1185,6 +1185,7 @@ fn the_server_refuses_a_deposit_key_with_no_managers_signature() {
             json!({ "op": "deposit_adopt", "vault_id": fixture.vault_id, "item_id": deposited, "key_version": 1,
                     "label": label, "deposit_wrapped_private": vault["depositWrappedPrivate"],
                     "wrapped_item_key": row["wrappedItemKey"], "deposit_signature": row["depositSignature"],
+                    "revision": row["revision"], "body_hash": row["bodyHash"],
                     "lease_key": lease_key["leaseKey"], "key_checks": [check] }),
         )
         .unwrap();
@@ -1194,10 +1195,16 @@ fn the_server_refuses_a_deposit_key_with_no_managers_signature() {
         .call(
             "take#VaultDeposit",
             json!({ "vaultItemId": deposited, "expectedRevision": 1, "keyVersion": 1,
-                    "wrappedItemKey": adopted["wrapped_item_key"] }),
+                    "wrappedItemKey": adopted["wrapped_item_key"], "origin": "otherKey" }),
         )
         .unwrap();
     let lease = registry.ask(&facade, &ask_redis).unwrap();
+    // who approves a lease of it is told what the member who took it in could not prove
+    let told = fixture
+        .maker
+        .call("get#VaultLease", json!({ "leaseId": lease.lease_id }))
+        .unwrap();
+    assert_eq!(told["unprovedItems"], json!({ deposited: "otherKey" }));
     approve(&mut fixture, &lease.lease_id).unwrap();
     registry
         .wait_open(&facade, &lease.lease_id, Duration::from_secs(5))

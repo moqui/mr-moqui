@@ -543,35 +543,42 @@ pub fn wrap_item_key_to_deposit(
     )
 }
 
-/// What the server signs of a deposit with its lease key: the vault, the item, the key version and the label, and the
-/// wrapped item key's hash. The deposit key's public half is in the clear, so whoever writes the vault's rows could wrap
-/// a key to it; only the server's lease key makes this signature. The body is not in it: only the wrapped item key
-/// opens it, and a genuine one is known to the server alone.
-fn deposited_parts(item: ItemRef, wrapped: &[u8]) -> Vec<Vec<u8>> {
-    let mut parts = item.names(Purpose::DepositItemKey).parts(&[]);
-    parts.push(Sha256::digest(wrapped).to_vec());
-    parts
+/// A deposit, as the server signs it with its lease key: the vault, the item, the key version and the label, the item's
+/// revision, the hash of its sealed body and that of its wrapped item key. The deposit key's public half is in the clear,
+/// so whoever writes the vault's rows could wrap a key to it and seal a body under that key; only the server's lease key
+/// makes this signature.
+#[derive(Clone, Copy, Debug)]
+pub struct Deposited<'a> {
+    pub item: ItemRef<'a>,
+    pub revision: u64,
+    /// [`body_hash`] of the sealed body, which a member's client is given instead of an operational body.
+    pub body_hash: &'a [u8],
+    pub wrapped: &'a [u8],
 }
 
-/// The server's signature over an item key it wrapped to the deposit key.
-pub fn sign_deposited(lease_key: &SigningKey, item: ItemRef, wrapped: &[u8]) -> Vec<u8> {
-    lease_key
-        .sign(Statement::DepositedItem, &refs(&deposited_parts(item, wrapped)))
-        .to_vec()
+/// The hash of a sealed body that a deposit's signature is over.
+pub fn body_hash(sealed: &[u8]) -> [u8; 32] {
+    Sha256::digest(sealed).into()
 }
 
-/// A client's check that the server with `lease_key` deposited this item key.
-pub fn verify_deposited(
-    lease_key: &VerifyingKey,
-    item: ItemRef,
-    wrapped: &[u8],
-    signature: &[u8],
-) -> Result<(), Error> {
-    lease_key.verify(
-        Statement::DepositedItem,
-        &refs(&deposited_parts(item, wrapped)),
-        signature,
-    )
+impl Deposited<'_> {
+    fn parts(&self) -> Vec<Vec<u8>> {
+        let mut parts = self.item.names(Purpose::DepositItemKey).parts(&[]);
+        parts.push(self.revision.to_be_bytes().to_vec());
+        parts.push(self.body_hash.to_vec());
+        parts.push(Sha256::digest(self.wrapped).to_vec());
+        parts
+    }
+
+    /// The server's signature.
+    pub fn sign(&self, lease_key: &SigningKey) -> Vec<u8> {
+        lease_key.sign(Statement::DepositedItem, &refs(&self.parts())).to_vec()
+    }
+
+    /// A client's check that the server with `lease_key` made this deposit.
+    pub fn verify(&self, lease_key: &VerifyingKey, signature: &[u8]) -> Result<(), Error> {
+        lease_key.verify(Statement::DepositedItem, &refs(&self.parts()), signature)
+    }
 }
 
 /// A member's unwrap of a deposited item key, with the deposit key's private half; the client then wraps it by the

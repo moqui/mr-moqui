@@ -507,6 +507,15 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
             shown_field(item, "binding"),
             shown_field(item, "item_type")
         );
+        let why = match text(&got["unprovedItems"], &text(item, "item_id")).as_str() {
+            "" => continue,
+            "otherKey" => "signed by another lease key than the one checked",
+            "refuted" => "not signed by the server's lease key",
+            _ => "the server's lease key was not checked",
+        };
+        println!(
+            "    Taken in without proof that this server deposited it ({why}): check its value at its source first."
+        );
     }
     let expires_at = lease["expires_at"].as_i64().unwrap_or(0);
     println!(

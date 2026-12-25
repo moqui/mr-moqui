@@ -333,12 +333,20 @@ fn a_deposit_is_proved_by_the_lease_key_its_person_checked() {
                 "fingerprint": fingerprint::lease_key(&server.verifying_key()) }),
     )
     .unwrap();
-    let genuine = hex(&vault::sign_deposited(&server, item, &wrapped));
-    let forged = hex(&vault::sign_deposited(&other, item, &wrapped));
+    let body_hash = vault::body_hash(b"the sealed body");
+    let deposited = vault::Deposited {
+        item,
+        revision: 1,
+        body_hash: &body_hash,
+        wrapped: &wrapped,
+    };
+    let genuine = hex(&deposited.sign(&server));
+    let forged = hex(&deposited.sign(&other));
     let adopt = |signature: &str, lease_key: &str, checks: Value, take: bool| {
         json!({ "op": "deposit_adopt", "vault_id": "v", "item_id": "d", "key_version": 1, "label": label,
                 "deposit_wrapped_private": made["wrapped_private"], "wrapped_item_key": hex(&wrapped),
-                "deposit_signature": signature, "lease_key": lease_key, "key_checks": checks, "take_unproved": take })
+                "revision": 1, "body_hash": hex(&body_hash), "deposit_signature": signature, "lease_key": lease_key,
+                "key_checks": checks, "take_unproved": take })
     };
     let mut origin = |request: Value| {
         call(&mut s.alice, &mut rng, request).map(|answer| answer["origin"].as_str().unwrap().to_string())
@@ -357,6 +365,26 @@ fn a_deposit_is_proved_by_the_lease_key_its_person_checked() {
     assert_eq!(origin(adopt(&genuine, &stated, json!([]), false)).unwrap(), "unchecked");
     assert_eq!(origin(adopt(&forged, &stated, json!([check]), false)), refused);
     assert_eq!(origin(adopt("", &stated, json!([check]), false)), refused);
+    assert_eq!(origin(adopt("not hex", &stated, json!([check]), false)), refused);
+    // signed by neither the key checked nor the server's own; the signature is over the revision and the body, too
+    assert_eq!(origin(adopt(&forged, &stated, json!([]), false)), refused);
+    for (name, value) in [("revision", json!(2)), ("body_hash", json!(hex(&[0; 32])))] {
+        let mut changed = adopt(&genuine, &stated, json!([check]), false);
+        changed[name] = value;
+        assert_eq!(origin(changed), refused);
+    }
+    // the server's lease key is another than the one checked
+    assert_eq!(
+        origin(adopt(&forged, &key_of(&other), json!([check]), false)),
+        Err(format!("refused: {OTHER_LEASE_KEY}"))
+    );
+    assert_eq!(
+        origin(adopt(&forged, &key_of(&other), json!([check]), true)).unwrap(),
+        "otherKey"
+    );
+    let mut asked = adopt(&forged, &stated, json!([check]), false);
+    asked["op"] = json!("deposit_origin");
+    assert_eq!(origin(asked).unwrap(), "refuted");
     assert_eq!(
         origin(adopt(&forged, &stated, json!([check]), true)).unwrap(),
         "refuted"
@@ -366,9 +394,10 @@ fn a_deposit_is_proved_by_the_lease_key_its_person_checked() {
         "members": [{ "user_id": "alice", "role": "manage", "key_id": "pk-alice", "public": s.alice_made["public"] }],
         "lease_key": stated, "deposit_wrapped_private": made["wrapped_private"],
         "items": [{ "item_id": "d", "label": label, "wrapped_item_key": hex(&wrapped), "deposited": true,
-                    "deposit_signature": forged }] });
+                    "deposit_signature": "not hex" }] });
     let rotated = call(&mut s.alice, &mut rng, rotate).unwrap();
     assert_eq!(rotated["unproved"], json!([{ "item_id": "d", "origin": "refuted" }]));
+    assert_eq!(rotated["item_keys"][0]["origin"], json!("refuted"));
 }
 
 #[test]

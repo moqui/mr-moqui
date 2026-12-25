@@ -303,12 +303,14 @@ along with this software (see the LICENSE.md file). If not, see
             wrapped by the vault key (the vault crate's deposit_adopt), at the vault's current keyVersion, naming the
             revision it was made from (expectedRevision). The body stays as it is; the revision before is kept in
             VaultItemHistory. A lease can name the item after this. Refused for an item that is not a deposit. An
-            event.</description>
+            event, with origin, what the member's client found of who made the deposit (deposit_origin: proved, unchecked,
+            otherKey or refuted), which stays with the item until its next write.</description>
         <in-parameters>
             <parameter name="vaultItemId" required="true"/>
             <parameter name="expectedRevision" type="Long" required="true"/>
             <parameter name="keyVersion" type="Long" required="true"/>
             <parameter name="wrappedItemKey" required="true"/>
+            <parameter name="origin"/>
         </in-parameters>
         <out-parameters><parameter name="revision" type="Long"/></out-parameters>
     </service>
@@ -440,7 +442,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A lease, to a member of its vault, its requester or a holder of VAULT_ADMIN: its state, the signed
             statement (lease, which the lease dialog shows and the approver's client checks against the lease key its
             user checked, never a column), the items' wrapped keys the approver unwraps (wrappedItemKeys, by item id),
-            the lease key and its fingerprint, who asked and approved and when, and whether this cluster member holds its
+            the items whose value is a deposit taken in without proof that this server made it (unprovedItems, by item id:
+            unchecked, otherKey or refuted, as take#VaultDeposit was told), the lease key and its fingerprint, who asked and approved and when, and whether this cluster member holds its
             key (held).</description>
         <in-parameters><parameter name="leaseId" required="true"/></in-parameters>
         <out-parameters>
@@ -448,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lease" type="Map"/>
             <parameter name="statusId"/>
             <parameter name="wrappedItemKeys" type="Map"/>
+            <parameter name="unprovedItems" type="Map"/>
             <parameter name="leaseKey"/>
             <parameter name="leaseKeyFingerprint"/>
             <parameter name="held" type="Boolean"/>

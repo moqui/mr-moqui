@@ -279,7 +279,7 @@ fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit, lease_key: &SigningKe
     row.set("wrappedItemKey", Value::string(hex(&wrapped)));
     row.set(
         "depositSignature",
-        Value::string(hex(&vault::sign_deposited(lease_key, item, &wrapped))),
+        Value::string(hex(&signed(lease_key, item, 1, &sealed, &wrapped))),
     );
     row.set("keyVersion", Value::I64(key_version));
     row.set("itemKeyVersion", Value::I64(key_version));
@@ -400,6 +400,18 @@ fn item_at(
     Ok(row)
 }
 
+/// The lease key's signature of a deposit, by which a member's client knows that the server made it.
+fn signed(lease_key: &SigningKey, item: ItemRef, revision: u64, sealed: &[u8], wrapped: &[u8]) -> Vec<u8> {
+    let body_hash = vault::body_hash(sealed);
+    vault::Deposited {
+        item,
+        revision,
+        body_hash: &body_hash,
+        wrapped,
+    }
+    .sign(lease_key)
+}
+
 /// Stages a rotation's new value before its source is changed, with no lease: a new item key wrapped to the vault's
 /// deposit key (checked as [`deposit_item`] checks it), the body sealed under it at the vault's current key version,
 /// kept as a `VaultItemPending` row the server cannot read back. Refused when the item is not at the revision the
@@ -447,7 +459,7 @@ pub fn stage_revision(facade: &EntityFacade, staged: &Staged) -> Result<String, 
         pending.set("wrappedItemKey", Value::string(hex(&wrapped)));
         pending.set(
             "depositSignature",
-            Value::string(hex(&vault::sign_deposited(&lease_key, item, &wrapped))),
+            Value::string(hex(&signed(&lease_key, item, next, &sealed, &wrapped))),
         );
         pending.set("keyVersion", Value::I64(key_version));
         pending.set("bodyCipher", Value::string(hex(&sealed)));
@@ -495,6 +507,7 @@ pub fn promote_revision(
         let actor = moqui_core::user::current_user_id().ok().flatten();
         crate::items::keep_history(facade, &row, actor.as_deref())?;
         let next = expected + 1;
+        row.set("depositOrigin", Value::Null);
         for name in ["itemKeyWrapEnumId", "wrappedItemKey", "depositSignature"] {
             row.set(name, pending.get(name).cloned().unwrap_or(Value::Null));
         }
