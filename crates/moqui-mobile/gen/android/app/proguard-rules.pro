@@ -105,7 +105,7 @@
 -keep class org.moqui.mobile.FcmPush { *; }
 # The sign-in to a known web site, called only through JNI (src/android.rs site_sign_in, SiteSignIn.kt).
 -keep class org.moqui.mobile.SiteSignIn {
-    public static void start(android.content.Context, java.lang.String);
+    public static void start(android.content.Context, java.lang.String, java.lang.String);
 }
 
 # WorkManager (FlushWorker.kt): Room makes WorkManager's database by reflection on its no-argument constructor, which

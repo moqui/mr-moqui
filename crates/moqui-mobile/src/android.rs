@@ -831,16 +831,18 @@ pub(crate) fn media_session(action: &str, json: &str) -> Result<(), String> {
     })
 }
 
-/// Open the sign-in screen of a known site (SiteSignIn.kt); it answers by `Native.siteSignInDone`.
-pub(crate) fn site_sign_in(site: &str) -> Result<(), String> {
+/// Open the sign-in screen of a known site (SiteSignIn.kt), which says that `server` gets the session; it answers by
+/// `Native.siteSignInDone`.
+pub(crate) fn site_sign_in(site: &str, server: &str) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.SiteSignIn"))?;
         let site = env.new_string(site)?;
+        let server = env.new_string(server)?;
         env.call_static_method(
             &class,
             jni_str!("start"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
-            &[JValue::Object(app), JValue::Object(&site)],
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&site), JValue::Object(&server)],
         )?;
         Ok(())
     })

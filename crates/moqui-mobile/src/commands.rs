@@ -1138,8 +1138,9 @@ pub(crate) async fn share_send(
 }
 
 /// A sign-in to a known site in the app's own screen (src/signin.rs, `moquiDesktop.siteSignIn`): the site's session
-/// cookie once the user signed in, none when they left the screen. A server page in the main webview only; the answer
-/// goes to it only if it is still a server page of the same account.
+/// cookie once the user signed in, none when they left the screen. The screen first says, in the app's own words, that
+/// the account's server gets the session. A server page in the main webview only; the answer goes to it only if it is
+/// still a server page of the same account.
 #[tauri::command(async)]
 pub(crate) fn site_sign_in(
     app: AppHandle,
@@ -1152,10 +1153,15 @@ pub(crate) fn site_sign_in(
     }
     let site = crate::signin::site(&site)?;
     let account = page_account(&app, &webview)?;
+    let server = moqui_client_tauri::state(&app)?
+        .core
+        .account(&account)
+        .and_then(|(account, _)| crate::join::server_host(&account))
+        .ok_or("The account is not signed in here")?;
     #[cfg(target_os = "android")]
     {
         let rx = crate::signin::begin(site);
-        crate::android::site_sign_in(site)?;
+        crate::android::site_sign_in(site, &server)?;
         let answer = crate::signin::wait(&rx, crate::signin::WAIT);
         let still = webview.url().ok().map(|url| url.origin().ascii_serialization());
         if still.as_deref() != Some(moqui_client_tauri::APP_ORIGIN)
@@ -1167,7 +1173,7 @@ pub(crate) fn site_sign_in(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (site, account);
+        let _ = (site, account, server);
         Err("No sign-in screen here".to_string())
     }
 }

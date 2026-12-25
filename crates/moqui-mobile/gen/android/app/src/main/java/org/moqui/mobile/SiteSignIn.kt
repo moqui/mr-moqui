@@ -6,17 +6,36 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
- * The sign-in to a known web site (src/signin.rs, `moquiDesktop.siteSignIn`): the site's own sign-in page in a WebView
- * of this screen's own, apart from the app's pages. Once the site sets its session cookie, the screen closes and the
- * page that asked gets the cookie ([Native.siteSignInDone]); when the user closes it, the page gets none.
+ * The sign-in to a known web site (src/signin.rs, `moquiDesktop.siteSignIn`): first the app's own words, which server
+ * asks and what it gets, then the site's own sign-in page in a WebView of this screen's own, with cookies and storage
+ * of its own ([PROFILE]) where Android's WebView can. Once the site sets its session cookie, the screen closes and the
+ * page that asked gets the cookie ([Native.siteSignInDone]); when the user closes it, the page gets none. Nothing of the
+ * site's stays here ([forget]).
  */
 object SiteSignIn {
     private const val TAG = "SiteSignIn"
 
-    /** A site: where its sign-in starts, the https pages its session cookie is for, and that cookie's name. */
-    data class Site(val title: String, val start: String, val cookieUrl: String, val cookie: String, val hosts: List<String>)
+    /** The WebView profile the sign-ins are in, apart from the app's pages'. */
+    private const val PROFILE = "site-sign-in"
+
+    /**
+     * A site: where its sign-in starts, the https pages its session cookie is for, that cookie's name, the hosts whose
+     * pages open here, and those ([cookieHosts]) whose cookies a sign-in leaves, in a WebView with no profiles.
+     */
+    data class Site(
+        val title: String, val start: String, val cookieUrl: String, val cookie: String, val hosts: List<String>,
+        val cookieHosts: List<String>,
+    )
+
+    /** The site asked for in this process and not answered yet; null in a process Android started again. */
+    @Volatile var asked: String? = null
 
     val SITES: Map<String, Site> = mapOf(
         "spotify" to Site(
@@ -26,38 +45,69 @@ object SiteSignIn {
             cookie = "sp_dc",
             hosts = listOf("spotify.com", "spotifycdn.com", "scdn.co", "google.com", "gstatic.com", "recaptcha.net",
                 "facebook.com", "apple.com", "appleid.apple.com"),
+            cookieHosts = listOf("open.spotify.com", "accounts.spotify.com", "challenge.spotify.com", "www.spotify.com",
+                "accounts.google.com", "www.google.com", "www.recaptcha.net", "www.facebook.com", "m.facebook.com",
+                "appleid.apple.com", "idmsa.apple.com"),
         ),
     )
 
+    /** Open the sign-in to `site`, whose session goes to `server` (the host of the account's server, as Rust knows it). */
     @JvmStatic
-    fun start(context: Context, site: String) {
+    fun start(context: Context, site: String, server: String) {
         if (SITES[site] == null) {
             Native.siteSignInDoneSafe(site, "")
             return
         }
         val intent = Intent(context, SiteSignInActivity::class.java)
             .putExtra(SiteSignInActivity.SITE, site)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(SiteSignInActivity.SERVER, server)
+        asked = site
         try {
-            context.startActivity(intent)
+            CallManager.openOver(context, intent)
         } catch (err: Throwable) {
             Log.w(TAG, "The $site sign-in did not open", err)
             Native.siteSignInDoneSafe(site, "")
         }
     }
 
-    /** The session cookie's value, if the site has set it. */
-    fun cookieOf(site: Site): String? = CookieManager.getInstance().getCookie(site.cookieUrl)
-        ?.split(";")?.map { it.trim() }
-        ?.firstOrNull { it.startsWith(site.cookie + "=") }
-        ?.substringAfter("=")?.takeIf { it.isNotEmpty() }
+    private fun profiles(): Boolean = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
-    /** Forget the site's session cookie here, so each sign-in is a new one (the app keeps none of the site's). */
-    fun forget(site: Site) {
-        val manager = CookieManager.getInstance()
-        for (domain in listOf("", "; Domain=." + site.hosts.first())) {
-            manager.setCookie(site.cookieUrl, site.cookie + "=; Max-Age=0; Path=/" + domain)
+    /** A new `view` of the sign-in's own profile, before anything else is done with it. */
+    fun apart(view: WebView) {
+        if (profiles()) {
+            ProfileStore.getInstance().getOrCreateProfile(PROFILE)
+            WebViewCompat.setProfile(view, PROFILE)
+        }
+    }
+
+    /** The cookies of the sign-in's pages: its profile's, or the app's one store. On the main thread. */
+    fun cookies(): CookieManager =
+        if (profiles()) ProfileStore.getInstance().getOrCreateProfile(PROFILE).cookieManager else CookieManager.getInstance()
+
+    /** The session cookie's value, if the site has set it. */
+    fun cookieOf(site: Site): String? = SiteSignInRules.cookieOf(cookies().getCookie(site.cookieUrl), site.cookie)
+
+    /**
+     * Forget all the site and its sign-in providers set here, before a sign-in, so each is a new one, and after it, so
+     * no session of the user's stays; then [done]. With no profiles, the cookies of the site's hosts alone: the store is
+     * the app's pages' too. On the main thread.
+     */
+    fun forget(site: Site, done: () -> Unit = {}) {
+        val manager = cookies()
+        if (profiles()) {
+            val storage: WebStorage = ProfileStore.getInstance().getOrCreateProfile(PROFILE).webStorage
+            storage.deleteAllData()
+            manager.removeAllCookies {
+                manager.flush()
+                done()
+            }
+            return
+        }
+        for (host in site.cookieHosts) {
+            val url = "https://$host/"
+            for (end in SiteSignInRules.expiries(host, manager.getCookie(url))) manager.setCookie(url, end)
         }
         manager.flush()
+        done()
     }
 }

@@ -860,6 +860,14 @@ A chat event's Add to calendar (plans/archive/Comms-Messaging.md §18.3 phase 19
 there, so the app needs no calendar permission. It answers whether a calendar app took it; when none does (or in an APK
 before it), Chat downloads the event's `.ics` file instead.
 
+## A sign-in to a web site
+
+`moquiDesktop.siteSignIn(site)` (`site_sign_in`, `SiteSignIn.kt`) signs the user in to a web site the app knows
+(`spotify`), for a server page whose server reads the user's data there. The app's own screen first says which server
+gets the session and what it can do with it; after Continue the site's own page opens in a WebView with its own cookies
+(a WebView profile, where Android's WebView has them), and the page gets the site's one session cookie, or none when the
+user closes the screen. The site's cookies on the phone are removed before each sign-in and after it.
+
 ## Location and maps
 
 A chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20) is the WebView's

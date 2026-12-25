@@ -88,6 +88,9 @@
     <string name="ask_calls_reason">Allow notifications so messages, mentions and calls reach you when the app is closed or the phone is locked, and the microphone so you can answer a call on a locked phone: there the app cannot ask for it when you answer.</string>
     <string name="ask_full_screen_title">Calls on the lock screen</string>
     <string name="ask_full_screen_reason">Allow full-screen notifications so an incoming call shows over the lock screen and rings like a phone call.</string>
+    <string name="site_sign_in_title">Sign in to %1$s for %2$s</string>
+    <string name="site_sign_in_text">%1$s asks you to sign in to %2$s. After you sign in, this app gives your %2$s session to %1$s, which can then use your %2$s account as you can, until you end that session at %2$s. Continue only if you trust %1$s with this.\n\nThe app keeps nothing of the sign-in.</string>
+    <string name="site_sign_in_close">Close</string>
     <string name="ask_continue">Continue</string>
     <string name="ask_not_now">Not now</string>
     <string name="ask_open_settings">Open settings</string>
