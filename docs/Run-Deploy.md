@@ -2305,7 +2305,7 @@ cluster's certificate, accept it, start, and remove `cluster-member@tls-cert` an
 that every member refuses the one from before. A generated secret whose row is gone, as in a cleaned database under a
 kept seal, is made again with a warning. One that `seal.json` names and the database has no row of is in the log once, and
 `secret list` has it as missing: put it again, or restore the database. When `seal.json` could not record a secret that was
-put, `secret put` says so; the secret is kept, and recorded when the server reads it again.
+put, removed or accepted, the command warns of it: that is done in the database, and recorded when the server reads it again.
 
 A cluster member that does not start as its `seal.json` names a later `cluster-member@tls-cert` or `cluster-member@tls-key`
 than the database holds: where the database was restored, run the accept on a member that is live, over its socket. On the

@@ -569,8 +569,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         }
         "secret-rm" => {
             let name = secret_name(request.name)?;
-            let removed = secrets::operator_remove(keeper, database(keeper).as_ref(), &name)?;
-            Ok(json!({"ok": true, "removed": removed}))
+            let (removed, warning) = secrets::operator_remove(keeper, database(keeper).as_ref(), &name)?;
+            Ok(json!({"ok": true, "removed": removed, "warning": warning}))
         }
         "secret-accept" => {
             let name = secret_name(request.name)?;
@@ -1037,8 +1037,8 @@ pub(super) fn accept_not_opened(name: &str, uid: u32) {
 
 /// `secret-accept`: the stored secrets a restored database holds from before are taken, those `listed`.
 fn accept(keeper: &Keeper, facade: Option<EntityFacade>, listed: &[(String, u64)]) -> Result<Value, Error> {
-    let (taken, failed) = secrets::operator_accept(keeper, &open_database(facade)?, listed)?;
-    Ok(json!({"ok": true, "accepted": taken, "failed": failed}))
+    let done = secrets::operator_accept(keeper, &open_database(facade)?, listed)?;
+    Ok(json!({"ok": true, "accepted": done.taken, "failed": done.failed, "warning": done.warning}))
 }
 
 /// The database `facade`, once it is open.

@@ -1012,12 +1012,16 @@ pub fn operator_put(
 }
 
 /// `moqui operator secret rm`: [`remove_from`], refused for a crypt pass or a datasource password, which the encrypted
-/// fields and the database connection depend on.
+/// fields and the database connection depend on. Whether there was one, and a warning for the operator: it is removed.
 ///
 /// # Errors
 ///
 /// As [`remove_from`], or a guarded name.
-pub fn operator_remove(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str) -> Result<bool, Error> {
+pub fn operator_remove(
+    keeper: &Keeper,
+    facade: Option<&EntityFacade>,
+    name: &str,
+) -> Result<(bool, Option<String>), Error> {
     let name = canonical(name);
     if guarded(&name) {
         return Err(Error::new(format!(
@@ -1025,7 +1029,7 @@ pub fn operator_remove(keeper: &Keeper, facade: Option<&EntityFacade>, name: &st
              `moqui operator secret put`)"
         )));
     }
-    remove_from(keeper, facade, &name)
+    remove_warned(keeper, facade, &name)
 }
 
 /// A stored secret that waits for an operator: its row is of an earlier generation than `seal.json` names, as in a
@@ -1093,47 +1097,53 @@ fn nothing_to_accept(name: &str) -> Error {
     ))
 }
 
+/// What [`operator_accept`] did, by name.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Accepted {
+    pub taken: Vec<String>,
+    /// Why each other was not taken.
+    pub failed: Vec<String>,
+    /// For the operator, once: `seal.json` could not record those that were taken.
+    pub warning: Option<String>,
+}
+
 /// `moqui operator secret accept`: take the rows that a restored database holds, each `listed` with the generation that
 /// the operator was shown ([`waiting`]): each is written again above the generation `seal.json` names, so every member
-/// of a cluster takes it, and a removed one stays removed. The names taken, and why each other was not.
+/// of a cluster takes it, and a removed one stays removed.
 ///
 /// # Errors
 ///
 /// The server is sealed or has no seal, or the store cannot be read.
-pub fn operator_accept(
-    keeper: &Keeper,
-    facade: &EntityFacade,
-    listed: &[(String, u64)],
-) -> Result<(Vec<String>, Vec<String>), Error> {
+pub fn operator_accept(keeper: &Keeper, facade: &EntityFacade, listed: &[(String, u64)]) -> Result<Accepted, Error> {
     if keeper.is_ephemeral() {
         return Err(no_seal("no secret is kept"));
     }
     let keys = writing_keys(keeper, facade)?;
     let recorded = keeper.secret_generations();
-    let (mut taken, mut failed) = (Vec::new(), Vec::new());
+    let mut out = Accepted::default();
     for (one, held) in listed {
         let one = canonical(one);
         match accept_row(&keys, facade, &one, *held, recorded.get(&one).copied()) {
             Ok((generation, value)) => {
-                record(keeper, facade, &[(one.clone(), generation)]);
+                out.warning = record(keeper, facade, &[(one.clone(), generation)]).or(out.warning);
                 keep(keeper, facade, &one, value);
-                taken.push(one);
+                out.taken.push(one);
             }
-            Err(err) => failed.push(format!("{one}: {err}")),
+            Err(err) => out.failed.push(format!("{one}: {err}")),
         }
     }
-    taken.sort_unstable();
-    failed.sort_unstable();
-    if !taken.is_empty() {
+    out.taken.sort_unstable();
+    out.failed.sort_unstable();
+    if !out.taken.is_empty() {
         crate::security_events::note(
             crate::security_events::SECRETS_ACCEPTED,
             &format!(
                 "{}, as the database holds them, accepted by an operator",
-                taken.join(", ")
+                out.taken.join(", ")
             ),
         );
     }
-    Ok((taken, failed))
+    Ok(out)
 }
 
 /// Write the row `name`, of the generation `held` and an earlier one than `recorded`, again above it, in a transaction
@@ -1185,12 +1195,17 @@ fn accept_row(
 ///
 /// The server is sealed, or the store cannot be written.
 pub fn remove_from(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str) -> Result<bool, Error> {
+    Ok(remove_warned(keeper, facade, name)?.0)
+}
+
+/// [`remove_from`], with what the one who removed it should know: that `seal.json` could not record it.
+fn remove_warned(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str) -> Result<(bool, Option<String>), Error> {
     let name = canonical(name);
     if keeper.is_ephemeral() {
-        return Ok(lock(&EPHEMERAL).remove(&name).is_some());
+        return Ok((lock(&EPHEMERAL).remove(&name).is_some(), None));
     }
     if is_bootstrap(&name) {
-        return keeper.remove_bootstrap_secret(&name);
+        return Ok((keeper.remove_bootstrap_secret(&name)?, None));
     }
     let facade = facade.ok_or_else(|| Error::new(format!("the secret {name} is removed once the database is open")))?;
     let keys = writing_keys(keeper, facade)?;
@@ -1210,11 +1225,9 @@ pub fn remove_from(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str) -
             put_row(&keys, facade, true, &name, generation, None)?;
             Ok(Some(generation))
         })?;
-    if let Some(generation) = removed {
-        record(keeper, facade, &[(name.clone(), generation)]);
-    }
+    let warning = removed.and_then(|generation| record(keeper, facade, &[(name.clone(), generation)]));
     keep(keeper, facade, &name, None);
-    Ok(removed.is_some())
+    Ok((removed.is_some(), warning))
 }
 
 /// A stored secret as `moqui operator secret list` shows it: never its value.

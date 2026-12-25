@@ -280,7 +280,10 @@ fn the_crypt_pass_is_replaced_only_by_force_and_the_guarded_passes_are_not_remov
         assert!(operator_remove(&keeper, Some(&facade), name).is_err(), "{name}");
     }
     write_to(&keeper, Some(&facade), "ops-token", "x").unwrap();
-    assert!(operator_remove(&keeper, Some(&facade), "ops-token").unwrap());
+    assert_eq!(
+        operator_remove(&keeper, Some(&facade), "ops-token").unwrap(),
+        (true, None)
+    );
 }
 
 /// A member whose seal is not the cluster's (it made its own against a shared database) is refused when it reads the
@@ -326,7 +329,9 @@ fn accept(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Vec<Str
         .into_iter()
         .map(|one| (one.name, one.held))
         .collect();
-    operator_accept(keeper, facade, &listed)
+    let done = operator_accept(keeper, facade, &listed)?;
+    assert_eq!(done.warning, None);
+    Ok((done.taken, done.failed))
 }
 
 fn recorded(keeper: &Keeper, name: &str) -> Option<u64> {
@@ -379,10 +384,10 @@ fn a_stored_secret_of_an_earlier_generation_waits_for_an_operator_to_take_it() {
     assert_eq!((waits[0].held, waits[0].recorded, waits[0].removed), (1, 2, false));
     assert!(waits[0].written.ends_with(" UTC"), "{waits:?}");
     // only as it was listed
-    let (taken, failed) = operator_accept(&member, &facade, &[("ops-token".to_string(), 7)]).unwrap();
+    let changed = operator_accept(&member, &facade, &[("ops-token".to_string(), 7)]).unwrap();
     assert!(
-        taken.is_empty() && failed[0].contains("changed since it was listed"),
-        "{failed:?}"
+        changed.taken.is_empty() && changed.failed[0].contains("changed since it was listed"),
+        "{changed:?}"
     );
     let (taken, failed) = accept(&member, &facade, "all").unwrap();
     assert_eq!((taken, failed), (vec!["ops-token".to_string()], vec![]));
@@ -434,11 +439,11 @@ fn a_removed_secret_stays_removed_on_every_member() {
     assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
 }
 
-/// A secret that is put while `seal.json` cannot be written is kept, and the operator is told; the next read records
-/// it.
+/// A secret that is put, removed or accepted while `seal.json` cannot be written is so in the database, and the
+/// operator is told; the next read records it.
 #[cfg(unix)]
 #[test]
-fn a_put_says_when_seal_json_could_not_record_it() {
+fn an_operator_is_told_when_seal_json_could_not_record_a_secret() {
     use std::os::unix::fs::PermissionsExt as _;
     if rustix::process::geteuid().is_root() {
         return; // root writes in any directory
@@ -460,6 +465,19 @@ fn a_put_says_when_seal_json_could_not_record_it() {
         Some("the second")
     );
     assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    let backup = row(&facade, "ops-token").unwrap();
+    mode(0o500);
+    let (removed, warning) = operator_remove(&keeper, Some(&facade), "ops-token").unwrap();
+    mode(0o700);
+    assert!(removed && warning.unwrap().contains("runtime/db"));
+    assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
+    restore(&facade, &backup);
+    mode(0o500);
+    let done = operator_accept(&keeper, &facade, &[("ops-token".to_string(), 2)]).unwrap();
+    mode(0o700);
+    assert_eq!(done.taken, ["ops-token"]);
+    assert!(done.warning.unwrap().contains("runtime/db"));
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
 }
 
 /// A clean database under a kept seal has its generated secrets made again, above the generation the seal names.

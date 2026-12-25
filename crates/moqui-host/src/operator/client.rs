@@ -244,6 +244,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             for failure in &failed {
                 eprintln!("Not taken: {failure}");
             }
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             if !failed.is_empty() {
                 return Err(Error::new("some stored secrets were not taken"));
             }
@@ -258,6 +261,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 println!("Removed the secret {name}.");
             } else {
                 println!("There is no secret {name}.");
+            }
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
             }
             Ok(())
         }
