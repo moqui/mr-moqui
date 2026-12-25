@@ -19,7 +19,7 @@
 
 use moqui_lib::object::Value;
 
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 use super::{field, long, opt, status_value, token, word_of, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
@@ -359,10 +359,13 @@ pub fn claim_for(
     // a registered runner keeps its machine from one job to the next, so on a server with tenants (a run check) its
     // pool is one owner's: one stored before that rule, or with its owner taken off, gets no job
     if pool_owner.is_none() && !super::setting("run-check-service").is_empty() {
-        return Err(Error::new(format!(
-            "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
-             runners serves one owner, since a runner is not cleaned between jobs"
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Conflict,
+            format!(
+                "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
+                 runners serves one owner, since a runner is not cleaned between jobs"
+            ),
+        ));
     }
     // a runner runs one job at a time
     let busy = entity

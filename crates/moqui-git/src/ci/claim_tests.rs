@@ -399,6 +399,42 @@ fn a_container_runner_is_given_an_https_url_or_a_loopback_one() {
     );
 }
 
+/// A fault while a runner is answered goes to the server's log; the runner is told that there is one.
+#[test]
+fn a_fault_is_answered_without_its_text() {
+    let fixture = claims_fixture("ci-runner-fault");
+    let job_token = format!("{}{}", token::JOB_PREFIX, "cd".repeat(32));
+    let _entered = fixture.context.enter();
+    {
+        let _authz = fixture.context.disable_authz();
+        let mut job = super::one(&fixture.entity, JOB_RUN, "gitJobRunId", "J1")
+            .unwrap()
+            .unwrap();
+        job.set("statusId", super::status_value(JOB_RUN, "running"));
+        job.set("tokenHash", s(&token::hash(&job_token)));
+        job.set(
+            "tokenExpireDate",
+            moqui_core::user::stamp_value(crate::ci::now_millis() + 60_000),
+        );
+        job.set("jobSpecJson", s("no plan"));
+        job.update(&fixture.entity).unwrap();
+    }
+    let request = RunnerHttpRequest {
+        method: "GET".into(),
+        path: "jobs/J1/job".into(),
+        query: String::new(),
+        authorization: Some(format!("Bearer {job_token}")),
+        content_length: None,
+        secure: true,
+        client_ip: "127.0.0.1".into(),
+    };
+    let mut response = MemoryResponse::default();
+    runner_http::serve(&request, &mut std::io::empty(), &mut response);
+    assert_eq!(response.status, 500);
+    let answer: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(answer["error"], "the server could not do this; its log says why");
+}
+
 /// SEC-GIT-19: a pool of registered runners that takes untrusted runs gives a job only to a runner that runs its steps
 /// as another user (`ci-run poll --step-user`, `stepUser` in the claim); another is given none, told why, and the run
 /// stays queued for such a runner.

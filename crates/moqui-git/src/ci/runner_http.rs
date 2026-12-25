@@ -29,7 +29,7 @@ use serde_json::json;
 
 use moqui_lib::object::Value;
 
-use moqui_core::context::{Error, ExecutionContext};
+use moqui_core::context::{Error, ErrorKind, ExecutionContext};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 use super::artifact::{self, Kind, Upload};
@@ -69,7 +69,9 @@ impl Refused {
 
 impl From<Error> for Refused {
     fn from(err: Error) -> Self {
-        Self(500, err.message().to_string())
+        // a pool set up in a way that gives no job is told to its runner, whose operator sets it up
+        let status = if err.kind() == ErrorKind::Conflict { 409 } else { 500 };
+        Self(status, err.message().to_string())
     }
 }
 
@@ -590,6 +592,17 @@ pub fn serve(request: &RunnerHttpRequest, body: &mut dyn Read, out: &mut dyn Htt
             if let Some(mark) = mark {
                 ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark));
             }
+            // a fault's text is the server's own (a statement, a path): it goes to its log
+            let message = if status == 500 {
+                tracing::error!(
+                    "the runner call {} {:?} failed: {message}",
+                    request.method,
+                    request.path
+                );
+                "the server could not do this; its log says why".to_string()
+            } else {
+                message
+            };
             respond(out, status, &json!({ "error": message }));
         }
     }
