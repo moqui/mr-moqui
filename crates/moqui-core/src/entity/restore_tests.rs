@@ -143,7 +143,7 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     let refused = load_entity_data(&foreign, path.to_str().unwrap(), &LoadOptions::default()).unwrap_err();
     let reason = error_chain(&refused);
     assert!(
-        reason.contains("another instance's") && !reason.contains("keyring-reset"),
+        reason.contains("another instance's, or is from before a new root key") && !reason.contains("keyring-reset"),
         "{reason}"
     );
     assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));

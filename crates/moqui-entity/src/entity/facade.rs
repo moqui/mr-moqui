@@ -1354,7 +1354,7 @@ pub trait FieldKeySource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// It does not open here, and why: it is another instance's.
+    /// It does not open here, and why: it is another instance's, or from before a new root key.
     fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error>;
 }
 
