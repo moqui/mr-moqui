@@ -115,7 +115,7 @@ The acceptance access walks and two Accounting browser walks ran for the first t
 
 Three walk fixtures predated the review and were updated (BOSS 862f4f9d): the wording of a refusal, a product of the seller's own for the Sales walk, and the first holder of the sealed recovery permission.
 
-Several Mantle specs still log a refused `record#BusinessEvent` or `cancel#FailedConfirmationSend`. They call a Mantle service with authorization off and no grant above it, which does not carry over to work registered for after the commit.
+Several Mantle specs still log a refused `record#BusinessEvent` or `cancel#FailedConfirmationSend`. They call a Mantle service with authorization off and no grant above it, which does not carry over to work registered for after the commit. (Both refusals reached users too and are fixed: the failed confirmation on December 20, mr-mantle 6363dd56, and the business event on December 25, eb969bf63; each is registered as the system.)
 
 | Check | Result |
 |---|---|
