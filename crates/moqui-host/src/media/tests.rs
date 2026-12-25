@@ -628,37 +628,73 @@ fn a_job_writes_at_most_what_its_kind_allows() {
     pool.close();
 }
 
-/// One user's jobs wait in half of the queue; another's still find room.
+/// One user's jobs take half of the queue, and the rest of them wait outside it, so another's still find room; a wait that
+/// ends there is answered busy.
 #[test]
 fn a_users_jobs_take_at_most_half_of_the_queue() {
     let scratch = Scratch::new("share");
     let fake = fake(|config| config.job = FakeJob::Hang);
     let pool = Arc::new(start(&fake, config()));
     ready(&pool);
-    let ask = |who: &str| {
-        let (pool, base, who) = (Arc::clone(&pool), base(&scratch), who.to_string());
-        let source = scratch.source("one.webm");
-        std::thread::spawn(move || {
-            let jobs = Jobs {
-                who: Some(who),
-                ..jobs(&pool, &base)
-            };
-            jobs.probe(SourceInput::File(source)).map(|_| ())
-        })
-    };
-    let mut asked = vec![ask("ann")];
+    let mut asked = vec![ask_as(&pool, &scratch, "ann", 10_000)];
     wait_for("the first job runs", || pool.status().running == 1);
-    for waiting in 1..=2 {
-        asked.push(ask("ann"));
+    for waiting in 1..=5 {
+        asked.push(ask_as(&pool, &scratch, "ann", 10_000));
         wait_for("it waits", || pool.status().queued == waiting);
     }
-    assert_eq!(ask("ann").join().unwrap(), Err(JobError::Busy));
-    asked.push(ask("bob"));
-    wait_for("another's waits", || pool.status().queued == 3);
+    assert_eq!(ask_as(&pool, &scratch, "ann", 100).join().unwrap(), Err(JobError::Busy));
+    // two of the four places are left, and the third of others is refused as the queue is full
+    for (waiting, who) in [(6, "bob"), (7, "")] {
+        asked.push(ask_as(&pool, &scratch, who, 10_000));
+        wait_for("another's waits", || pool.status().queued == waiting);
+    }
+    assert_eq!(
+        ask_as(&pool, &scratch, "cy", 10_000).join().unwrap(),
+        Err(JobError::Busy)
+    );
     pool.close();
     for job in asked {
         assert!(job.join().unwrap().is_err());
     }
+}
+
+/// Every job of one user who sends more at once than their share is done, and those of no user beside them.
+#[test]
+fn more_jobs_of_one_user_than_their_share_are_all_done() {
+    let scratch = Scratch::new("many");
+    let fake = fake(|config| {
+        config.progress = 1;
+        config.step = Duration::from_millis(10);
+    });
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let mut asked: Vec<_> = (0..12)
+        .map(|n| ask_as(&pool, &scratch, if n % 2 == 0 { "ann" } else { "" }, 30_000))
+        .collect();
+    for job in asked.drain(..) {
+        assert_eq!(job.join().unwrap(), Ok(()));
+    }
+    assert_eq!((pool.status().queued, pool.status().failed), (0, 0));
+    pool.close();
+}
+
+/// A probe for `who` on a thread of its own, which waits `wait_ms` for its turn.
+fn ask_as(
+    pool: &Arc<Pool>,
+    scratch: &Scratch,
+    who: &str,
+    wait_ms: u64,
+) -> std::thread::JoinHandle<Result<(), JobError>> {
+    let (pool, base, who) = (Arc::clone(pool), base(scratch), who.to_string());
+    let source = scratch.source("one.webm");
+    std::thread::spawn(move || {
+        let jobs = Jobs {
+            who: Some(who),
+            queue_wait: Duration::from_millis(wait_ms),
+            ..jobs(&pool, &base)
+        };
+        jobs.probe(SourceInput::File(source)).map(|_| ())
+    })
 }
 
 /// An administrator's preset may say the most it makes.

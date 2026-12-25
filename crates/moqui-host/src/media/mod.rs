@@ -399,7 +399,8 @@ fn jobs_of<'a>(
         base,
         max_input: settings.max_input_bytes(),
         queue_wait: Duration::from_secs(wait).min(settings.job_timeout),
-        who: moqui_core::user::current_user_id().ok().flatten(),
+        // the callers with no user, a public page's previews among them, share as one user does
+        who: Some(moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()),
         max_output: None,
         progress: None,
         free: jobs::free_bytes,

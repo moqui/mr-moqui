@@ -1610,7 +1610,8 @@
         helper's log and the helper goes on; on, media processing is unavailable there, as it is on macOS and Windows.
         workers: the helpers, each a long-running process that runs one job at a time.
         threads: the threads a job may use (0: FFmpeg's own count).
-        queue: the jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it.
+        queue: the jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it; the
+        rest of theirs wait beside it, as long as each waits at most.
         job-timeout-seconds: a job's time limit, and the longest a job waits in the queue; past it the helper is ended and
         started again. A job that sends no progress for a minute is ended the same way.
         memory-limit-mb: a helper's memory limit, which it sets on itself where the system enforces one (setrlimit on

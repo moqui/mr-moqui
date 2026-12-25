@@ -191,7 +191,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
 
 - **The pool** (`pool.rs`): `media@workers` helpers, each a layer over moqui-helper's supervisor with a root of its own
   (`runtime/tmp/media/w<N>`, its `--root`), one job at a time. A caller waits in a bounded queue for a free helper
-  (`media@queue`; past it `busy`, and one user's callers take at most half of it), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
+  (`media@queue`; past it `busy`, and one user's callers, or those with no user, take at most half of it, the rest of theirs waiting beside it), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
   it `busy`: a long job is run asynchronously by its caller). Each job has its time limit
   (`media@job-timeout-seconds`), the `ProgressWatch` (a minute with no event is stuck; armed before the request is
   written) and the memory limit (`media@memory-limit-mb`: in the hello, which the helper sets on itself on Linux; a

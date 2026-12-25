@@ -88,7 +88,7 @@ pub(crate) struct Jobs<'a> {
     pub max_input: u64,
     /// The longest a caller waits in the queue for a helper.
     pub queue_wait: Duration,
-    /// The user the job is for, whose jobs wait in a part of the queue only.
+    /// The user the job is for, whose jobs take a part of the queue only ([`Turn`]).
     pub who: Option<String>,
     /// The most a transcode writes, where an administrator's preset says it; else what the source's size allows.
     pub max_output: Option<u64>,

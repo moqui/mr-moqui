@@ -95,8 +95,9 @@ pub(crate) struct PoolConfig {
     pub require_sandbox: bool,
 }
 
-/// A caller's turn in the queue: how long it waits at most, and the user it is for, whose callers together take at most
-/// half of the queue, so others are let in beside them.
+/// A caller's turn in the queue: how long it waits at most, and whom it is for (a user, or an empty id where no one is
+/// signed in), whose callers together take at most half of the queue, so others are let in beside them: the rest of
+/// theirs wait outside it, in their order. None is the server's own, which has no such share.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turn {
     pub wait: Duration,
@@ -153,8 +154,36 @@ pub(crate) enum Availability {
 struct Queue {
     /// Tickets of the callers waiting, first first, each with the user it is for.
     waiting: VecDeque<(u64, Option<String>)>,
+    /// The callers past their user's share, first first, who go into the queue as the user's others leave it.
+    outside: VecDeque<(u64, String)>,
     next_ticket: u64,
     closed: bool,
+}
+
+impl Queue {
+    /// Whether a caller for `who` has a place in a queue of `most`: with those of theirs in it fewer than half.
+    fn in_share(&self, who: &str, most: usize) -> bool {
+        let theirs = |whose: &Option<String>| whose.as_deref() == Some(who);
+        self.waiting.iter().filter(|(_, whose)| theirs(whose)).count() < most.div_ceil(2).max(1)
+    }
+
+    /// Take the callers outside into the queue, each when it is the first of its user's and has a place.
+    fn admit(&mut self, most: usize) {
+        let mut at = 0;
+        while at < self.outside.len() && self.waiting.len() < most {
+            let who = &self.outside[at].1;
+            if !self.in_share(who, most) {
+                at += 1;
+            } else if let Some((ticket, who)) = self.outside.remove(at) {
+                self.waiting.push_back((ticket, Some(who)));
+            }
+        }
+    }
+
+    fn leave(&mut self, ticket: u64) {
+        self.waiting.retain(|(waiting, _)| *waiting != ticket);
+        self.outside.retain(|(waiting, _)| *waiting != ticket);
+    }
 }
 
 #[derive(Default)]
@@ -730,7 +759,8 @@ impl Pool {
     }
 
     /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`, and leaves
-    /// the queue once `cancel` is set. One for a user whose callers have half of the queue already is refused `busy`.
+    /// the queue once `cancel` is set. One for a user whose callers have half of the queue already waits outside it, within
+    /// the same `wait`, until one of them leaves.
     fn take_worker(
         &self,
         wait: Duration,
@@ -742,7 +772,13 @@ impl Pool {
         if queue.closed {
             return Err(JobError::NotAvailable("media processing is stopping".to_string()));
         }
-        if queue.waiting.len() >= self.config.queue {
+        let most = self.config.queue;
+        let past_share = who.as_ref().filter(|who| {
+            let before = queue.outside.iter().any(|(_, whose)| whose == *who);
+            before || !queue.in_share(who, most)
+        });
+        let past_share = past_share.cloned();
+        if past_share.is_none() && queue.waiting.len() >= most {
             // no room to wait: only a helper free now, when no one waits before this caller
             let free = if queue.waiting.is_empty() {
                 self.claim_free()
@@ -757,19 +793,15 @@ impl Pool {
             self.shared.record("busy", &JobError::Busy.message());
             return Err(JobError::Busy);
         }
-        if who.is_some() {
-            let theirs = queue.waiting.iter().filter(|(_, whose)| *whose == who).count();
-            if theirs >= self.config.queue.div_ceil(2) {
-                drop(queue);
-                self.shared.record("busy", &JobError::Busy.message());
-                return Err(JobError::Busy);
-            }
-        }
         let ticket = queue.next_ticket;
         queue.next_ticket += 1;
-        queue.waiting.push_back((ticket, who));
-        let leave = |queue: &mut Queue| queue.waiting.retain(|(waiting, _)| *waiting != ticket);
+        match past_share {
+            Some(who) => queue.outside.push_back((ticket, who)),
+            None => queue.waiting.push_back((ticket, who)),
+        }
+        let leave = |queue: &mut Queue| queue.leave(ticket);
         loop {
+            queue.admit(most);
             if queue.closed {
                 leave(&mut queue);
                 return Err(JobError::NotAvailable("media processing is stopping".to_string()));
@@ -842,7 +874,10 @@ impl Pool {
             ready_workers += usize::from(state.ready);
             running += usize::from(state.running.is_some());
         }
-        let queued = lock(&self.shared.queue).waiting.len();
+        let queued = {
+            let queue = lock(&self.shared.queue);
+            queue.waiting.len() + queue.outside.len()
+        };
         let counts = lock(&self.shared.counts);
         PoolStatus {
             state: state.to_string(),
