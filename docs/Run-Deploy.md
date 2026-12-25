@@ -2298,7 +2298,16 @@ accept: someone wrote to it. Put each secret named again (`moqui operator secret
 remove it (`secret rm`), and the server makes a new one at its next use (where the server does not start for the
 cluster's certificate, accept it, start, and remove `cluster-member@tls-cert` and `cluster-member@tls-key`). A removed secret leaves a row with no value, so
 that every member refuses the one from before. A generated secret whose row is gone, as in a cleaned database under a
-kept seal, is made again with a warning.
+kept seal, is made again with a warning. One that `seal.json` names and the database has no row of is in the log once, and
+`secret list` has it as missing: put it again, or restore the database. When `seal.json` could not record a secret that was
+put, `secret put` says so; the secret is kept, and recorded when the server reads it again.
+
+A cluster member that does not start as its `seal.json` names a later `cluster-member@tls-cert` or `cluster-member@tls-key`
+than the database holds: where the database was restored, run the accept on a member that is live, over its socket. On the
+stopped one the command is refused while another member lives, so stop that one for it. Where nobody restored it, remove
+both on the live member (`moqui operator secret rm cluster-member@tls-cert`, and the `tls-key`) and restart the members: the
+first makes a new pair. A failover of the database to a standby that was behind looks like a restore too: the secrets
+changed in the moments it lacks wait. Accept takes the ones from before; put again those whose newer value you have.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
 vault items under machine access), `mesh-radio-key` (the mesh radios' kept private keys,
@@ -2433,6 +2442,13 @@ There are compose stacks for embedded Postgres, an external Postgres, Postgres w
 OpenSearch, and `podman/quadlet/` runs the single container as a systemd service. Each publishes HTTPS (8443) and SSH
 (2222), and the image's health check asks `https://127.0.0.1:8443/health`. Everything is in
 [podman/README.md](../podman/README.md).
+
+A container's settings are mostly environment names, and these `seal` attributes are not taken from them (nor from the
+volume's env file): `socket`, `shares`, `threshold`, `zone`, `systemd-creds-command`, `unseal-max-delay-seconds`,
+`drain-seconds`, and all of `kms-*` and `transit-*`. A name that sets one is ignored with an error in the log, and an
+`instance@purpose` that lowers the conf files' does not count for the seal ([Sealed start](#sealed-start)). Set them in a
+conf file: a copy of the image's `/opt/moqui/MoquiConf.xml` with the `seal` element, root's and mounted read only, which
+`MOQUI_CONF` names. `seal@method` is taken from the environment as well.
 
 On a dev instance `podman/build.sh --agent-image --chromium` makes the image that Dev Assist's specs run in
 ([Dev-AIDE, The container for agents](tools/Dev-AIDE.md#the-container-for-agents)): make it on the server's own machine, and again
