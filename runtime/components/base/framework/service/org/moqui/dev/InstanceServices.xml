@@ -307,7 +307,8 @@ along with this software (see the LICENSE.md file). If not, see
             IatLockDatabase for the database user a removed instance left, which its removal asks for itself): run now when it opens
             no vault item or its environment has machine access; else its lease is asked for, the action recorded as
             waiting with it (approve it in System › Vaults › Lease), and run on this server once the lease
-            opens. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
+            opens. A rollback of its last deploy is asked for as request#InstanceDeploy does it, and waits for another
+            member of an approver group in the same cases. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="actionEnumId" required="true"/>

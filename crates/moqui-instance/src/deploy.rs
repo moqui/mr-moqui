@@ -198,6 +198,15 @@ impl Request {
         }
     }
 
+    /// The `request#InstanceDeploy` parameters of this rollback, kept while it waits for another member's approval.
+    pub(crate) fn stored_rollback(&self) -> String {
+        let action_id = match &self.change {
+            Change::Rollback { action_id } => action_id.as_str(),
+            _ => "",
+        };
+        json!({ "appInstanceId": self.instance_id, "rollbackOfActionId": action_id }).to_string()
+    }
+
     fn verb(&self) -> &'static str {
         match self.change {
             Change::Rollback { .. } => "rollback",

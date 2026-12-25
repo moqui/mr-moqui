@@ -461,7 +461,7 @@ pub struct Requested {
     pub lease_id: Option<String>,
 }
 
-/// `request#InstanceAction`: runs the action now when it needs no item or the environment has machine access; else asks
+/// `request#InstanceAction`: a rollback as a deploy by hand is asked for ([`crate::deploy::request`]); any other action runs now when it needs no item or the environment has machine access; else asks
 /// for its lease, records the action as waiting, and runs it on this member once the lease opens.
 pub fn request(
     factory: &Arc<ExecutionContextFactory>,
@@ -479,11 +479,19 @@ pub fn request(
     // with authorization disabled and cannot infer this from its own execution context.
     let may_pair = verb == "provision" && crate::provision::may_pair();
     let _authz = crate::common::authz_off();
+    if verb == "rollback" {
+        // a rollback is a deploy, and waits for another member as one asked for from the deploy's own page does
+        let rollback = crate::deploy::rollback_request(facade, instance_id)?;
+        let stored = rollback.stored_rollback();
+        let link = Arc::new(crate::deploy::ServiceLink);
+        return crate::deploy::request(factory, facade, registry, link, rollback, &stored);
+    }
     request_as(factory, facade, registry, instance_id, verb, remove_volumes, may_pair)
 }
 
-/// [`request`] once its caller was checked, with authorization off: a screen's, Monitor's recovery step, and what a
-/// removal asks for after it.
+/// [`request`] once its caller was checked, with authorization off, and no other member asked: a screen's action other
+/// than a rollback; Monitor's recovery step, a rollback too, which its decision approved or its environment lets run with
+/// nobody there; and what a removal asks for after it.
 pub(crate) fn request_as(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
