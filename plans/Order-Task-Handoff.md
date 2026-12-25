@@ -20,7 +20,7 @@ A branch has the same name in the framework checkout and in the component reposi
 | Piece | Checkout, branch | Brief and reports (`/mnt/bigdisk/worktrees/briefs/`) | State |
 |---|---|---|---|
 | A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest` | `OTC-release-*` | merged 2026-12-24 |
-| Returns, billing and one order of locks (batch 17) | `otc-payments`, `otc/returns` | `OTC-batch17-notes.md`, `-brief.md`, `-plan.md`, `-step2.md`, `-report1.md`, `-report2.md` | see below |
+| Returns, billing and one order of locks (batch 17) | `otc-payments`, `otc/returns` | `OTC-batch17-notes.md`, `-brief.md`, `-plan.md`, `-step2.md`, `-report1.md`, `-report2.md` | merged 2026-12-24 |
 | Answers to a work item's notice by mail (batch 10, 4 to 6) | `otc-framework`, `otc/commands` | `OTC-batch10-design.md`, `-build.md`, `-fixes2.md`, `-fixes3.md`, `-review2-report.md`, `-review3-report.md` | see below |
 | Custom fields on tasks, import, orders, demo fields (batch 11, 6 to 9) | `otc-review`, `otc/custom-fields` | `OTC-batch11-design.md`, `-build.md`, `-report1.md`, `-fixes1.md` | see below |
 
@@ -35,9 +35,9 @@ probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans
 recorded as ours; the payment is charged no more until Accounting records the amount taken (`GatewaySends.js` `takenOther`, `settleTaken`). Left: BOSS cannot settle an amount the gateway does not tell, nor of a
 cancelled payment (Marble can); a shared payment with such an amount has no spec; what PayTrace answers after a capture is in Testing-Needed.
 
-**Returns, billing and locks** (`OTC-batch17-review1-report.md`, `OTC-batch17-fixes1.md`): built and reviewed; three High findings in the works (a capture by hand against an invoice, a piece replaced beside one
-credited, shares divided under a draft). With the posting guard off, others wait for a card gateway no longer than before. It then merges the release on cancel, takes its locks in the same order, and has a review of
-these changes alone.
+**Returns, billing and locks: merged 2026-12-24** after three reviews (`OTC-batch17-*`, probes `briefs/probes/returns*`, `fixes2`). The follow-up is merged 2026-12-25 (`OTC-locks3-report.md`):
+an invoice is cancelled with its payments while its card is captured without a hang or a capture undone, and a bill is paid on MySQL. What an organization that guards its
+postings waits for is in [Future-Plans](Future-Plans.md#small-points-left-by-the-order-and-task-work).
 
 **Leftovers: merged 2026-12-24** (`OTC-leftovers1-*`): the browser tests, the focus after a save, moves of a task between projects and out of one, a sister company's kits, two broken views. Also a kit
 short of a part, which was made and billed at times. What waits until after 0.1.0 is in [Future-Plans](Future-Plans.md#small-points-left-by-the-order-and-task-work).
