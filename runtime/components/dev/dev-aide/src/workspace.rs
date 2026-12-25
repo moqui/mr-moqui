@@ -651,7 +651,7 @@ pub(crate) fn directory_entries(
     let read = std::fs::read_dir(path).map_err(|err| LibError::new(format!("{dir}: {err}")))?;
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if confine::HIDDEN.contains(&name.as_str()) {
+        if confine::is_hidden(&name) {
             continue;
         }
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());

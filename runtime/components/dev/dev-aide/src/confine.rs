@@ -24,12 +24,22 @@ use std::path::{Component, Path, PathBuf};
 
 use moqui_lib::error::Error;
 
-/// Names never shown or opened under a root.
-pub const HIDDEN: &[&str] = &[".git"];
+/// Names never shown or opened under a root ([`is_hidden`]).
+pub const HIDDEN: &[&str] = &[".git", "git~1"];
+
+/// Whether `name` is one of [`HIDDEN`] by any form that a file system takes for it: another case, or a dot or a space at
+/// its end.
+#[must_use]
+pub fn is_hidden(name: &str) -> bool {
+    let name = name.trim_end_matches(['.', ' ']);
+    HIDDEN.iter().any(|hidden| name.eq_ignore_ascii_case(hidden))
+}
 
 /// The runtime directories and files no root may reach, relative to the runtime directory: the database and its saved
 /// copies (`save`), the logs, the transaction log, temporary files, the generated secrets (`.env`, and any copy of it
-/// beside it, [`ENV_PREFIX`]), the certificates, the SFTP root, and the installed programs (`install`, `opensearch`).
+/// beside it, [`ENV_PREFIX`]), the certificates, the SFTP root, what terminals showed (`terminal`, which only its owner
+/// plays), the repositories the server keeps and the exports of drives and repositories (`git`, `git-export`,
+/// `drive-export`, which have readers of their own), and the installed programs (`install`, `opensearch`).
 pub const DENIED_RUNTIME: &[&str] = &[
     "db",
     "log",
@@ -39,6 +49,10 @@ pub const DENIED_RUNTIME: &[&str] = &[
     "cert",
     "save",
     "sftp",
+    "terminal",
+    "git",
+    "git-export",
+    "drive-export",
     "install",
     "opensearch",
 ];
@@ -105,7 +119,7 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
     if let Ok(after_root) = canonical.strip_prefix(root) {
         if after_root
             .components()
-            .any(|part| matches!(part, Component::Normal(name) if HIDDEN.iter().any(|hidden| name == *hidden)))
+            .any(|part| matches!(part, Component::Normal(name) if is_hidden(&name.to_string_lossy())))
         {
             return Err(Error::new(format!(
                 "{relative} is under .git, which the dev-aide does not open"
