@@ -738,6 +738,59 @@ pub fn delete_own_lesson(facade: &EntityFacade, user_id: &str, lesson_id: &str) 
     })
 }
 
+/// Take back what the lessons of `conversations`, which become private, have of them: one that no administrator approved
+/// goes, and an approved one, which is the site's, keeps its text and not what happened that taught it.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be written.
+pub(crate) fn withdraw_lessons(facade: &EntityFacade, conversations: &[String]) -> Result<(), Error> {
+    let of_them = || Condition::is_in("conversationId", conversations.iter().map(Value::string).collect());
+    facade
+        .find(LESSON)?
+        .condition(of_them())
+        .eq("statusId", Value::string("AglApproved"))
+        .disable_authz()
+        .update_all([("triggerText".to_string(), Value::Null)])?;
+    facade
+        .find(LESSON)?
+        .condition(of_them())
+        .condition(Condition::not_in("statusId", vec![Value::string("AglApproved")]))
+        .disable_authz()
+        .delete_all()?;
+    Ok(())
+}
+
+/// What stays of a private conversation from before it was private, for its user to know: their active memories from it,
+/// which they can forget, and the lessons an administrator approved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub memories: i64,
+    pub lessons: i64,
+}
+
+/// What stays of the conversation `conversation_id` of `user_id` ([`Kept`]).
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn kept_of(facade: &EntityFacade, user_id: &str, conversation_id: &str) -> Result<Kept, Error> {
+    let memories = facade
+        .find(MEMORY)?
+        .eq("userId", Value::string(user_id))
+        .eq("sourceConversationId", Value::string(conversation_id))
+        .eq("statusId", Value::string("AgmActive"))
+        .disable_authz()
+        .count()?;
+    let lessons = facade
+        .find(LESSON)?
+        .eq("conversationId", Value::string(conversation_id))
+        .eq("statusId", Value::string("AglApproved"))
+        .disable_authz()
+        .count()?;
+    Ok(Kept { memories, lessons })
+}
+
 /// Review a lesson (an admin): approve it for every user (AglApproved), reject it, or withdraw an approved one
 /// (AglRejected). Out: the status now.
 ///

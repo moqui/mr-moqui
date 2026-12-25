@@ -745,6 +745,9 @@ test("in a conversation the server hears of private at once; a refusal, another 
     assert.deepEqual(made("private").map((call) => [call.conversationId, call.private]), [["C1", true]]);
     assert.equal($("#m-assist-private").dataset.assistPrivate, "on");
     assert.match($("#m-assist-private-line").textContent, /2026/);
+    const kept = assist.privacy.facts(Object.assign(state(true), { keeps: { memories: 2, lessons: 0 } }), true).join(" ");
+    assert.match(kept, /stays in Memory, where you can forget it: 2\./);
+    assert.doesNotMatch(kept, /approved stay for everyone/);
     assist.onSignal({ conversationId: "C1", event: "private.changed", private: state(false) });
     await settle();
     assert.equal($("#m-assist-private-line"), null);

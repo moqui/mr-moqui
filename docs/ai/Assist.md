@@ -577,7 +577,9 @@ harnesses) have no such choice. A conversation that a private one's run starts b
 - **Other systems** (a remote agent, an MCP server, a git host) get nothing without the user's yes to that very call, which its card
   shows whole. Auto-approve, a leave and Always allow do not give it, and a run with nobody to ask is refused.
 - **What is kept of it.** No memory, lesson, canvas for all or skill comes from it. Evaluations, live scoring and data sets leave it out,
-  and what they had of it is deleted when it becomes private, as are the bodies of its logged model calls. New calls are logged with no body and no
+  and what they had of it is deleted when it becomes private, as are the bodies of its logged model calls and its lessons
+  that no administrator approved. An approved lesson stays the site's, without what taught it, and so do the user's own memories from
+  before; the lock's menu says how many there are, and the memories are forgotten in Memory. New calls are logged with no body and no
   error text; their tokens and costs stay.
 - **It is deleted** `llm-facade/retention@private-days` (7) after its last message, or after it was made private when that is later, with its workers' conversations,
   even when an evaluation cites it. 0 keeps private conversations as long as the others. The audit log stays. So does what was
@@ -1251,9 +1253,10 @@ room's); 404 for another user's. Before there is a conversation the first `turn`
 ### `POST private`
 
 Makes a conversation of the user's private, or takes that back ([Private conversations](#private-conversations)): `conversationId` and `private`
-(`true` or `false`; both required). `{"conversationId", "private": {"on", "offered", "days", "since", "deleteAfter", "goesTo"}}`, as
+(`true` or `false`; both required). `{"conversationId", "private": {"on", "offered", "days", "since", "deleteAfter", "goesTo", "keeps"}}`, as
 `conversation.private` has it: `deleteAfter` in milliseconds, null while it is not private or is kept; `goesTo` null, or
-`{"model", "endpoint", "told"}` when no local model can take its calls. The user's other tabs get the signal `{event: "private.changed",
+`{"model", "endpoint", "told"}` when no local model can take its calls; `keeps` null while it is not private, else
+`{"memories", "lessons"}`, how many of each stay from before. The user's other tabs get the signal `{event: "private.changed",
 conversationId, private}`. 400 for a conversation with no choice (`offered` false), 404 for another user's. Before there is a
 conversation the first `turn` carries it.
 

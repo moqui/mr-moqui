@@ -328,7 +328,8 @@ fn forget_audits(facade: &EntityFacade, conversation_id: &str) -> Result<(), Err
 }
 
 /// Clear what analysis and the content log have of a conversation that became private: what a self audit made of it, what an
-/// evaluation took of its runs (but its own user's thumbs, which go with it), and the bodies of its logged calls. One that cannot be cleared is an
+/// evaluation took of its runs (but its own user's thumbs, which go with it), its lessons that no administrator approved
+/// ([`crate::memory::withdraw_lessons`]), and the bodies of its logged calls. One that cannot be cleared is an
 /// error, and the conversation is not made private by halves.
 ///
 /// # Errors
@@ -338,6 +339,9 @@ pub(crate) fn forget(facade: &EntityFacade, conversation_id: &str, user_id: &str
     forget_audits(facade, conversation_id)?;
     let own = runs_of(facade, conversation_id)?;
     let workers = workers_of(facade, &own)?;
+    let mut conversations = vec![conversation_id.to_string()];
+    conversations.extend(workers.iter().map(|(id, _)| id.clone()));
+    crate::memory::withdraw_lessons(facade, &conversations)?;
     let mut runs = own;
     runs.extend(workers.into_iter().flat_map(|(_, runs)| runs));
     if runs.is_empty() {

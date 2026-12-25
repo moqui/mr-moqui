@@ -31,18 +31,22 @@ pub struct Private {
     pub delete_after: Option<i64>,
     /// With no local model: the model elsewhere, its endpoint, and what a first message says its user was told of.
     pub goes_to: Option<(String, String, String)>,
+    /// What stays from before it was private: the user's memories from it, and the lessons an administrator approved.
+    pub keeps: (i64, i64),
 }
 
 impl Private {
     pub fn of(value: &Value) -> Self {
         let flag = |name: &str| value.get(name).and_then(Value::as_bool);
         let goes_to = value.get("goesTo").filter(|to| to.is_object());
+        let kept = |name: &str| value["keeps"][name].as_i64().unwrap_or(0);
         Self {
             on: flag("on").unwrap_or(false),
             offered: flag("offered").unwrap_or(true),
             days: value.get("days").and_then(Value::as_i64).unwrap_or(0),
             delete_after: value.get("deleteAfter").and_then(Value::as_i64),
             goes_to: goes_to.map(|to| (text(to, "model"), text(to, "endpoint"), text(to, "told"))),
+            keeps: (kept("memories"), kept("lessons")),
         }
     }
 
@@ -70,8 +74,16 @@ impl Private {
             (None, days) if days > 0 => format!("deleted {days} days after its last message"),
             _ => "kept by this server".to_string(),
         };
+        let kept = match self.keeps {
+            (0, 0) => String::new(),
+            (memories, 0) => format!(" Memories from it stay until you forget them: {memories}."),
+            (0, lessons) => format!(" Approved lessons from it stay: {lessons}."),
+            (memories, lessons) => {
+                format!(" Memories from it stay until you forget them: {memories}; approved lessons: {lessons}.")
+            }
+        };
         format!(
-            "Private: {place}; {deleted}. Calls to other systems ask you first; an administrator opens it only for a \
+            "Private: {place}; {deleted}.{kept} Calls to other systems ask you first; an administrator opens it only for a \
              reason you are told."
         )
     }
