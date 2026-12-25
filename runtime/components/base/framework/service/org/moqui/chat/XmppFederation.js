@@ -432,8 +432,12 @@ function receiveRemote(p) {
   const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
     .slice(0, 10)
   const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
+  const change = changeOf(p)
   // a chat state or another message with no body or file goes to the user's sessions as it is
-  if (blank(text) && !media.length) return { outcome: 'route', userId }
+  if (!change && blank(text) && !media.length) return { outcome: 'route', userId }
+  // what they change is in the conversation they have already
+  if (change && !find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', FEDERATION).condition('externalRoomId', pairKey(toJid, fromJid))
+    .condition('thruDate', null).count()) return { outcome: 'refused', reasonCode: 'notTaken' }
   // the room in a transaction of its own, as an SMS pair's: this service runs outside one, as ingest#Event does
   const room = ec.service.sync().name('org.moqui.chat.XmppServices.ensure#RemoteRoom').parameters({ userId, localJid: toJid,
     remoteJid: fromJid }).requireNewTransaction(true).disableAuthz().call() || {}
@@ -443,15 +447,29 @@ function receiveRemote(p) {
   }
   const id = blank(p.id) ? null : String(p.id).slice(0, 200)
   // no displayName: the person's row is every user's, and the name this user gave them is this user's (conversationNames)
-  const item = { itemId: 'm', type: 'message', externalRoomId: room.externalRoomId,
-    externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
-    text: text.slice(0, MAX_TEXT), originDate: Date.now(),
-    media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
+  const item = Object.assign({ itemId: 'm', externalRoomId: room.externalRoomId,
+    externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid, originDate: Date.now() },
+  change || messageOf(text, media))
   const transactionId = transactionIdOf(fromJid, item.externalEventId)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
   const outcome = ingestMarked(transactionId, item)
   return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || null,
     userId, chatRoomId: room.chatRoomId }
+}
+
+/** A message's part of an item for ingest#Event: its text and its files. */
+const messageOf = (text, media) => ({ type: 'message', text: text.slice(0, MAX_TEXT),
+  media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true })
+
+/**
+ * The same of a message that takes back (XEP-0424, retractId) or corrects (XEP-0308, replaceId) one its sender sent before,
+ * whose text for apps that know neither is not a message of its own; null for any other. ingest#Event takes it for the
+ * sender's own message alone.
+ */
+function changeOf(p) {
+  if (!blank(p.retractId)) return { type: 'redaction', relatesToExternalEventId: String(p.retractId).slice(0, 200) }
+  if (!blank(p.replaceId)) return { type: 'edit', relatesToExternalEventId: String(p.replaceId).slice(0, 200), text: String(p.body || '').slice(0, MAX_TEXT) }
+  return null
 }
 
 // ---------- federated rooms ----------
@@ -719,11 +737,12 @@ function roomMessage(p) {
   const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
     .slice(0, 10)
   const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
-  if (blank(text) && !media.length) return { outcome: 'refused', reasonCode: 'notTaken' }
-  const item = { itemId: 'm', type: 'message', externalRoomId: bare(p.roomJid),
+  const change = changeOf(p)
+  if (!change && blank(text) && !media.length) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const item = Object.assign({ itemId: 'm', externalRoomId: bare(p.roomJid),
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
-    externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
-    media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
+    externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), originDate: Date.now() },
+  change || messageOf(text, media))
   const transactionId = transactionIdOf(occupantJid, item.externalEventId)
   const outcome = ingestMarked(transactionId, item)
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }

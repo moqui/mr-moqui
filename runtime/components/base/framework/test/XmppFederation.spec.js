@@ -87,18 +87,25 @@ feature("a contact's message lands in one conversation with them; a stranger's i
         const second = from("friend@remote.test/laptop", {id: "m2", body: "again"})
         const again = from("friend@remote.test/phone", {id: "m1", body: "hello"})
         room = first.chatRoomId
+        // a correction of what they wrote changes it
+        const corrected = from("friend@remote.test", {id: "m2b", body: "Corrected", replaceId: "m2"})
+        const texts = sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, eventTypeEnumId: "CetMessage"})
+            .orderBy("eventSeq").list()).map((row) => row.bodyText))
         const info = as(A, "get#RoomInfo", {chatRoomId: room})
         const inbound = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: room, originEnumId: "CeoInbound"}).count())
-        return {stranger, stored, first, second, again, info, inbound}
+        return {stranger, stored, first, second, again, info, inbound, corrected, texts}
     },
-    then({stranger, stored, first, second, again, info, inbound}) {
+    then({stranger, stored, first, second, again, info, inbound, corrected, texts}) {
         stranger.outcome == "refused" && stranger.reasonCode == "notContact"
         stored.errors == ""
         first.outcome == "accepted"
         first.chatRoomId != null
         second.chatRoomId == first.chatRoomId
         again.chatRoomId == first.chatRoomId
-        inbound == 2
+        // two messages and the correction
+        inbound == 3
+        corrected.outcome == "accepted"
+        texts == ["hello", "Corrected"]
         info.room.roomTypeEnumId == "CrtExternal"
         info.room.roomName == "friend@remote.test"
         info.remoteJid == "friend@remote.test"
@@ -321,8 +328,8 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const roomJid = id + "@rooms.moqui.local"
         const join = (fromJid, nick, type) => as(null, "receive#RemoteStanza", {domain: fromJid.split("@").pop().split("/")[0], from: fromJid,
             to: roomJid + "/" + nick, stanza: "presence", type: type || "", chatRoomId: id, roomJid, nick})
-        const say = (fromJid, body, msgId) => as(null, "receive#RemoteStanza", {domain: fromJid.split("@").pop().split("/")[0], from: fromJid,
-            to: roomJid, stanza: "message", type: "groupchat", id: msgId, body, chatRoomId: id, roomJid})
+        const say = (fromJid, body, msgId, change) => as(null, "receive#RemoteStanza", Object.assign({domain: fromJid.split("@").pop().split("/")[0],
+            from: fromJid, to: roomJid, stanza: "message", type: "groupchat", id: msgId, body, chatRoomId: id, roomJid}, change))
         const closed = join("guest@remote.test/phone", "Guest")
         const opened = owner({chatRoomId: id, federationEnabled: true})
         const joined = join("guest@remote.test/phone", "Guest")
@@ -334,6 +341,15 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const stranger = say("nobody@remote.test/x", "hi", "g0")
         const said = say("guest@remote.test/phone", "Hello room", "g1")
         const stored = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: id, originEnumId: "CeoInbound"}).count())
+        // corrected and taken back by its sender, and by nobody else; the text for apps that know neither is no message
+        const messages = () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: id, eventTypeEnumId: "CetMessage"})
+            .orderBy("eventSeq").list()).map((row) => row.redactedDate ? "taken back" : row.bodyText))
+        const corrected = say("guest@remote.test/phone", "Hello all", "g2", {replaceId: "g1"})
+        const afterEdit = messages()
+        const meddled = [say("other@else.test/pc", "Mine", "o1", {replaceId: "g1"}), say("other@else.test/pc", "gone", "o2", {retractId: "g1"})]
+        const afterMeddling = messages()
+        const takenBack = say("guest@remote.test/phone", "This person took a message back", "g3", {retractId: "g1"})
+        const changes = {corrected, afterEdit, meddled, afterMeddling, takenBack, afterRetract: messages()}
         const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
         // a person's apps in the room: the ten that joined last
         for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
@@ -350,9 +366,9 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
             row.update()
         })
         const timed = owner({chatRoomId: id, federationEnabled: true})
-        return {closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
+        return {closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed, changes}
     },
-    then({closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
+    then({closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed, changes}) {
         closed.reasonCode == "notFederated"
         opened.errors == ""
         joined.outcome == "joined"
@@ -369,6 +385,12 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         said.body == "Hello room" && Array.from(said.oobList || []).length == 0
         said.occupantList.length == 2
         stored == 1
+        changes.corrected.outcome == "reflect" && changes.corrected.body == "Hello all"
+        changes.afterEdit == ["Hello all"]
+        changes.meddled.every((answer) => answer.outcome == "refused" && answer.reasonCode == "notOwn")
+        changes.afterMeddling == ["Hello all"]
+        changes.takenBack.outcome == "reflect"
+        changes.afterRetract == ["taken back"]
         left.outcome == "left"
         occupantsLeft == 1
         closedAgain.errors == ""

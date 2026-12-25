@@ -196,7 +196,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
   and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
-  to, corrects, takes back or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  to, corrects, takes back or reacts to (its own messages only; so is a one to one message's), its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
   what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are

@@ -815,7 +815,8 @@ impl HostRouter {
         let parameters = json!({
             "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "username": jids::unescape_node(&node),
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body,
-            "receivedId": receipt, "oobList": links,
+            "receivedId": receipt, "oobList": links, "replaceId": named(&stanza, "replace", ns::CORRECT),
+            "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
@@ -959,6 +960,7 @@ impl HostRouter {
             "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "stanza": stanza.name(),
             "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body, "oobList": links,
             "chatRoomId": chat_room_id, "roomJid": room_jid, "nick": room.resource.clone().unwrap_or_default(),
+            "replaceId": named(&stanza, "replace", ns::CORRECT), "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let wire = self.wire.get().cloned();
         self.run(place, async move {
@@ -984,6 +986,14 @@ impl HostRouter {
             });
         });
     }
+}
+
+/// The message a child of `stanza` is about: its `id`, empty when it has no such child.
+fn named(stanza: &Element, name: &str, namespace: &str) -> String {
+    stanza
+        .get_child(name, namespace)
+        .map(|child| attr(child, "id"))
+        .unwrap_or_default()
 }
 
 /// Return `stanza`, a message whose service failed (its database, or a server with too much to do), to its sender to try

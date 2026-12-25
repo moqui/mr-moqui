@@ -335,6 +335,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
             <parameter name="body" allow-html="any"/>
             <parameter name="receivedId"/>
+            <parameter name="replaceId"><description>The id of the sender's message that this one corrects (XEP-0308)</description></parameter>
+            <parameter name="retractId"><description>The id of the sender's message that this one takes back (XEP-0424)</description></parameter>
             <parameter name="oobList" type="List"><description>A message's file links (XEP-0066)</description></parameter>
             <parameter name="chatRoomId"><description>To a room: its id, roomJid and the occupant's nick (XEP-0045)</description></parameter>
             <parameter name="roomJid"/>
