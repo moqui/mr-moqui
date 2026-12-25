@@ -688,7 +688,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="DocTab" condition="tab == 'doc'"><widgets>
                 <render-mode>
                     <text type="tui"><![CDATA[${JSON.stringify({t: 'markdown', id: 'EntityDoc', text: docMarkdown})}]]></text>
-                    <text type="html,qvt"><![CDATA[<div v-pre>${ec.resource.markdownHtml(docMarkdown)}</div>]]></text>
+                    <text type="html,qvt"><![CDATA[<div v-pre>${StringUtilities.cleanHtml(ec.resource.markdownHtml(docMarkdown))}</div>]]></text>
                 </render-mode>
             </widgets></section>
 
