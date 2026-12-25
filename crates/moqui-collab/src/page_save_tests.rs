@@ -574,6 +574,105 @@ fn a_page_read_right_after_a_save_has_what_was_saved() {
     crate::tick();
 }
 
+/// Text that is taken out of a page goes out of the editors of everyone who has it open: by a save of the page, and by another
+/// server, whose editor took it out there. What a room has itself is told to nobody, though it is read again from its row.
+#[test]
+fn what_others_take_out_of_a_page_goes_out_of_every_editor() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("GONE", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::tick();
+    let _ = crate::take_events();
+    let told = |what: &str| {
+        crate::tick();
+        let updates = updates_for(&key);
+        assert_eq!(updates.len(), 1, "{what}");
+        bob.transact_mut()
+            .apply_update(Update::decode_v1(&updates[0]).unwrap())
+            .unwrap();
+        // read from the row once more, as one that another server wrote
+        crate::lock(&crate::room_of(&key).unwrap()).stamp = None;
+        crate::tick();
+        assert!(updates_for(&key).is_empty(), "{what}: told once");
+    };
+
+    let saved = TEXT.replace("Intro.\n\n", "");
+    update("GONE", &page_id, &saved, &[]);
+    told("a save");
+    assert_eq!(crate::markdown::render(&bob).unwrap(), saved);
+
+    another_server_stores(&facade, &key, |doc| {
+        let fragment = doc.get_or_insert_xml_fragment(crate::markdown::FRAGMENT);
+        fragment.remove_range(&mut doc.transact_mut(), 0, 1);
+    });
+    told("another server");
+    let left = saved.replace("# Plan\n\n", "");
+    assert_eq!(crate::markdown::render(&bob).unwrap(), left);
+    // and what is typed after it is in the same document
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    assert_eq!(crate::snapshot(&key).unwrap(), crate::markdown::render(&bob).unwrap());
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+    let _ = crate::take_events();
+}
+
+/// What others stored is in the room once a write has merged it, so the editors have it though the write itself fails, and
+/// before the edit that the write was for.
+#[test]
+fn what_a_failed_write_merged_reaches_the_editors() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, _) = team_page("FAILS", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    let room = crate::room_of(&key).unwrap();
+    let _ = crate::take_events();
+    // of the rows of who wrote, which come after the document's
+    let refused = || moqui_core::testing::FailTable::new("collab_document_editor");
+    let shown = |doc: &Doc| crate::markdown::render(doc).unwrap();
+
+    another_server_types(&facade, &key, "Stored there.");
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    let failing = refused();
+    assert!(crate::flush(&key, &room).is_err());
+    drop(failing);
+    take_updates(&key, &bob);
+    assert!(shown(&bob).contains("Stored there."), "{}", shown(&bob));
+    assert_eq!(shown(&bob), crate::snapshot(&key).unwrap());
+    crate::flush(&key, &room).unwrap();
+    assert!(updates_for(&key).is_empty(), "told once");
+
+    another_server_types(&facade, &key, "Stored later.");
+    let failing = refused();
+    let text = edited(&key, json!([{"find": "Stored later.", "replace": "Read and changed."}]));
+    drop(failing);
+    assert!(crate::lock(&room).dirty.is_some(), "it is not stored yet");
+    let updates = updates_for(&key);
+    assert_eq!(updates.len(), 2, "what was stored, and the edit of it");
+    for update in updates {
+        bob.transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
+    }
+    assert_eq!(shown(&bob), text);
+    assert!(text.contains("Read and changed."), "{text}");
+    crate::flush(&key, &room).unwrap();
+    assert!(updates_for(&key).is_empty());
+    crate::leave_as(&key, Some("bob"));
+    end_hold(&key);
+    let _ = crate::take_events();
+}
+
 /// One waits for a document that another holds, and no other document waits with it.
 #[test]
 fn a_document_that_is_closed_while_it_is_busy_holds_no_other() {

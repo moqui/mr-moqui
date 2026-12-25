@@ -611,45 +611,50 @@ fn stamp_of(row: &moqui_core::entity::EntityValue) -> Option<i64> {
     }
 }
 
-/// Merge a state of `doc`'s own kind into it (a board's copy of itself). Out: the update of what `doc` lacked; `None`
-/// when it had it all or the state is not one.
-fn merge_into(key: &str, codec: Codec, doc: &Doc, state: &[u8]) -> Option<Vec<u8>> {
+/// Merge a state of `doc`'s own kind into it (a board's copy of itself). One that is not one is logged and left out.
+fn merge_into(key: &str, codec: Codec, doc: &Doc, state: &[u8]) {
     let mut nesting = nesting::Nesting::for_room(key);
-    merge_checked(key, codec, (doc, &mut nesting), state).ok().flatten()
+    let _ = merge_checked(key, codec, (doc, &mut nesting), state);
 }
 
-/// Merge a stored state into a document, held to the same roots, kinds, clocks and depth as an update (SEC-TLS-118).
-/// Out: the update of what the document lacked, for its clients; `None` when it had it all. An error when the state
-/// was refused or not applied, which is logged.
+/// Merge a stored state into a document that nobody has open, held to the same roots, kinds, clocks and depth as an update
+/// (SEC-TLS-118). An error when the state was refused or not applied, which is logged.
 fn merge_checked(
     key: &str,
     codec: Codec,
     (doc, nesting): (&Doc, &mut nesting::Nesting),
     state: &[u8],
-) -> Result<Option<Vec<u8>>, ()> {
+) -> Result<(), ()> {
+    merge_taken(key, codec, (doc, nesting), state, &mut Vec::new())
+}
+
+/// [`merge_checked`] into a room's document. In `taken` what the document lacked, for its clients: what others wrote and what
+/// they took out, also of a state that was applied in part. Empty when it had it all.
+fn merge_taken(
+    key: &str,
+    codec: Codec,
+    (doc, nesting): (&Doc, &mut nesting::Nesting),
+    state: &[u8],
+    taken: &mut Vec<u8>,
+) -> Result<(), ()> {
     if state.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
-    let before = doc.transact().state_vector();
     nesting
         .check_server(doc, codec.shape(), state)
-        .and_then(|checked| nesting.apply(doc, checked))
-        .map_err(|(_, why)| tracing::error!("co-edited {key}: its stored state is refused and not merged: {why}"))?;
-    let txn = doc.transact();
-    Ok((txn.state_vector() != before).then(|| txn.encode_state_as_update_v1(&before)))
+        .and_then(|checked| nesting.apply_taken(doc, checked, taken))
+        .map_err(|(_, why)| tracing::error!("co-edited {key}: its stored state is refused and not merged: {why}"))
 }
 
 /// What another server stored: merged into the room, and what the room lacked queued for its clients.
 fn merge_stored(key: &str, room: &mut Room, row: &moqui_core::entity::EntityValue) {
     room.board_candidate = None;
     let codec = room.target.codec;
-    let merged = merge_checked(key, codec, (&room.doc, &mut room.nesting), &bytes_of(row, "stateData"));
-    if let Ok(Some(update)) = merged {
-        lock(events()).push(Event::Update {
-            document_key: key.to_string(),
-            update,
-        });
-    }
+    let mut merged = Vec::new();
+    let state = bytes_of(row, "stateData");
+    // one that is refused is logged, and the clients have what the room took of it
+    let _ = merge_taken(key, codec, (&room.doc, &mut room.nesting), &state, &mut merged);
+    tell_taken(key, merged);
     room.stamp = stamp_of(row);
 }
 
@@ -917,11 +922,11 @@ enum Stored {
 }
 
 /// What [`write_row`] did: the stamp it wrote, and the update of what another server had stored that the document
-/// lacked (merged into it, for its clients).
+/// lacked (merged into it, for its clients; empty when it had it all).
 struct Written {
     adopt_existing: bool,
     stamp: Option<i64>,
-    merged: Option<Vec<u8>>,
+    merged: Vec<u8>,
     /// The size of the state written.
     state_bytes: usize,
 }
@@ -931,7 +936,8 @@ struct Written {
 type Edit<'a> = &'a mut dyn FnMut(&Doc, &mut nesting::Nesting) -> bool;
 
 /// Write the document's state and snapshot, and with `base`, the page's text that it is the same as and its version, that.
-/// `known` is the stamp of the row this server last read or wrote.
+/// `known` is the stamp of the row this server last read or wrote. What was merged stays in the document when the write fails:
+/// its clients are told that here, and else by [`wrote`].
 #[allow(clippy::too_many_arguments)] // each caller gives other ones
 fn write_row(
     key: &str,
@@ -955,7 +961,8 @@ fn write_row(
     // written out before the page's row is held, so nobody waits on the row for it; with an edit to make, after that
     let mut snapshot = edit.as_ref().map_or_else(|| snapshot_of(doc), |_| Value::Null);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
-    tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+    let mut merged = Vec::new();
+    let written = tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
         if facade
             .find("moqui.resource.wiki.WikiPage")?
@@ -975,7 +982,7 @@ fn write_row(
             return Ok(Written {
                 adopt_existing: true,
                 stamp: None,
-                merged: None,
+                merged: Vec::new(),
                 state_bytes: 0,
             });
         }
@@ -983,12 +990,10 @@ fn write_row(
         if merge && existing.is_none() {
             return Err(moqui_lib::error::Error::new("the co-edited document was removed"));
         }
-        let mut merged = None;
         if let Some(row) = existing.as_ref().filter(|_| merge) {
             // another server's edits: into this document too, so nothing either wrote is lost
-            merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
-                .ok()
-                .flatten();
+            let state = bytes_of(row, "stateData");
+            let _ = merge_taken(key, codec, (doc, &mut *nesting), &state, &mut merged);
             if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
                 snapshot = snapshot_of(doc);
             }
@@ -997,7 +1002,7 @@ fn write_row(
                     return Ok(Written {
                         adopt_existing: false,
                         stamp: stamp_of(row),
-                        merged: merged.take(),
+                        merged: Vec::new(),
                         state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
                     });
                 }
@@ -1051,24 +1056,24 @@ fn write_row(
         Ok(Written {
             adopt_existing: false,
             stamp,
-            merged,
+            merged: Vec::new(),
             state_bytes,
         })
-    })
-    .map_err(Error::from)
+    });
+    match written {
+        Ok(written) => Ok(Written { merged, ..written }),
+        Err(err) => {
+            tell_taken(key, merged);
+            Err(err.into())
+        }
+    }
 }
 
 /// Note what [`write_row`] did in the room: its stamp, and the merged update for the room's clients.
 fn wrote(key: &str, room: &mut Room, written: Written) {
     room.stamp = written.stamp;
     room.state_bytes = written.state_bytes;
-    room.board_candidate = None;
-    if let Some(update) = written.merged {
-        lock(events()).push(Event::Update {
-            document_key: key.to_string(),
-            update,
-        });
-    }
+    tell_taken(key, written.merged);
 }
 
 /// An error unless the current user may view the document.
@@ -1283,7 +1288,7 @@ fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(Vec<u8>, bool), 
     match applied {
         Ok(()) => Ok((taken, more)),
         Err((status, why)) => {
-            tell_part(key, taken);
+            tell_taken(key, taken);
             Err((Refusal::new(status, why), more))
         }
     }
@@ -1321,9 +1326,9 @@ fn check_change<'a>(room: &mut Room, update: &'a [u8]) -> Result<nesting::Checke
     Ok(checked)
 }
 
-/// The document of `key` stopped part way into an update: what it `taken` before that is in it, so every editor is told
-/// that, its deletions too, and goes on showing what the server holds.
-fn tell_part(key: &str, taken: Vec<u8>) {
+/// The document of `key` has `taken` now, which none of its editors sent whole: what others stored, or the part of an update
+/// that it stopped in. Every editor is told that, the deletions too, and goes on showing what the server holds.
+fn tell_taken(key: &str, taken: Vec<u8>) {
     if !taken.is_empty() {
         lock(events()).push(Event::Update {
             document_key: key.to_string(),
@@ -1791,6 +1796,8 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     let room = &mut *guard;
     let unsaved = room.unsaved.clone();
     let editor = room.last_editor.clone();
+    // the write may bring in what others stored
+    room.board_candidate = None;
     let written = write_row(
         key,
         (room.target.codec, &room.doc, &mut room.nesting),
@@ -1953,6 +1960,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
                 room.dirty = None;
             }
         } else {
+            room.board_candidate = None;
             let written = write_row(
                 key,
                 (room.target.codec, &room.doc, &mut room.nesting),

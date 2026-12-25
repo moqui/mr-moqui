@@ -280,6 +280,13 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
 /// Another server's editor types `words` into its room, which it stores (a flush), and the update it relays here is
 /// lost on the way.
 fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
+    another_server_stores(facade, key, |doc| {
+        type_paragraph(doc, words);
+    });
+}
+
+/// Another server stores the document as `change` makes it there, and the update it relays here is lost on the way.
+fn another_server_stores(facade: &EntityFacade, key: &str, change: impl FnOnce(&Doc)) {
     // a stamp of its own, as another server's write has
     std::thread::sleep(std::time::Duration::from_millis(5));
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -294,7 +301,7 @@ fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
     doc.transact_mut()
         .apply_update(Update::decode_v1(&super::bytes_of(&row, "stateData")).unwrap())
         .unwrap();
-    type_paragraph(&doc, words);
+    change(&doc);
     let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
     row.set("stateData", Value::Bytes(state));
     row.update(facade).unwrap();

@@ -123,7 +123,11 @@ pub fn edit_board(
     if written.is_empty() {
         return Ok(BoardEdit::Written(written));
     }
-    change(key, &mut room, &update).map_err(|(refusal, _)| refusal)?;
+    let changed = match change(key, &mut room, &update) {
+        Err((refusal, false)) => return Err(refusal),
+        // the part that went in is the editor's, and in the next version
+        changed => changed.map_err(|(refusal, _)| refusal),
+    };
     let editor = editor_of(user_id);
     if meeting.is_some() {
         // a guest of the wiki: the version is the host's, and its note names who drew
@@ -138,6 +142,7 @@ pub fn edit_board(
     room.held_until = Some(Instant::now() + HOLD);
     drop(room);
     fence::note_live_change();
+    changed?;
     super::tell_watches(key, user_id);
     lock(events()).push(Event::Update {
         document_key: key.to_string(),

@@ -493,7 +493,7 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, 
         TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
     }
     if let Err(why) = applied {
-        super::tell_part(key, taken);
+        super::tell_taken(key, taken);
         return Err(refused(why));
     }
     Ok(taken)
