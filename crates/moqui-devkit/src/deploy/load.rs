@@ -880,7 +880,8 @@ pub enum Removed {
 
 /// Mark the component `name` loaded by a deploy as removed and move its directory aside (`.removed/` beside it), so
 /// the next start leaves it out. What it loaded stays until then; its tables and data stay after. A working clone with
-/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them.
+/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them. Of a component that is only staged the
+/// staged files are deleted.
 ///
 /// # Errors
 ///
@@ -889,6 +890,9 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
     let Some(facade) = factory.entity() else {
         return Err(Error::new("no entity facade"));
     };
+    // no deploy or update of it comes between
+    #[cfg(feature = "git")]
+    let _lock = super::git::component_lock(factory, name)?;
     let row = in_context(factory, || {
         facade.find(DEPLOYED).and_then(|find| {
             find.condition(Condition::equals("componentName", Value::string(name)))
@@ -904,13 +908,19 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         )
     })?;
     let location = deployed_location(factory, name, &text(&row, "location"))?;
-    if text(&row, "storage") == "clone" && location.is_dir() && !confirm_dirty {
+    // one that is only staged has nothing in place: what stands there is not its own
+    let staged = text(&row, "statusId") == "DcpStaged";
+    if text(&row, "storage") == "clone" && !staged && location.is_dir() && !confirm_dirty {
         let changes = clone_changes(&location);
         if !changes.is_empty() {
             return Ok(Removed::Dirty(changes));
         }
     }
-    let moved = if location.is_dir() {
+    #[cfg(feature = "git")]
+    if staged {
+        super::git::drop_staged(&row, name, &location);
+    }
+    let moved = if location.is_dir() && !staged {
         let parent = location.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let aside = parent
             .join(".removed")

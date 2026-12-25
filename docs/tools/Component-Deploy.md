@@ -216,9 +216,10 @@ them.
 
 **Fetch and Preview** fetches the branch and writes its files to a directory of their own beside where they go
 (`.staging-<name>-<random>`, which the component's row names), where discovery does not see them. A deploy puts in place the
-files of the commit it checked. A preview, a deploy and a discard of one component run one at a time across the cluster:
-one that finds another under way waits ten seconds and is then refused. Directories that a fetch left are deleted at the
-start once they are an hour old. A fetch by the `git` command (the clone storage) ends when an https server says nothing for
+files of the commit it checked. A preview, a deploy, an update, a removal and a discard of one component run one at a
+time across the cluster: one that finds another under way waits ten seconds and is then refused, and so is an update when
+the component is at another commit than the one it was compared with. Directories that a fetch left are deleted at the
+start once they are a day old. A fetch by the `git` command (the clone storage) ends when an https server says nothing for
 15 minutes, or when an ssh connection is gone for two. It shows the same preview a load shows. A staged component then has
 three actions:
 

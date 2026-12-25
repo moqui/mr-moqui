@@ -57,7 +57,7 @@ const ATTESTATIONS: &str = "moqui.server.DeployedComponentAttestation";
 /// How long an attested deploy waits for another of the same component, on any cluster member, to end.
 const ATTESTED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// How long a preview, a deploy or a discard by hand waits for another of the component to end.
+/// How long a preview, a deploy, an update, a removal or a discard by hand waits for another of the component to end.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// What an unauthenticated caller is told of an attestation whose signature this server does not take, whether it has
 /// a secret or not.
@@ -425,9 +425,13 @@ fn refuse_there(location: &Path) -> Result<(), Error> {
     ))
 }
 
-/// The cluster-wide lock of what is staged and put in place of the component `name`, for a preview, a deploy or a discard.
+/// The cluster-wide lock of what is staged and put in place of the component `name`, for a preview, a deploy, an
+/// update, a removal or a discard.
 /// An attested deploy holds it from its claim to its record, and its own thread takes it again in between.
-fn component_lock(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<moqui_git::NamedLock, Error> {
+pub(super) fn component_lock(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+) -> Result<moqui_git::NamedLock, Error> {
     lock_component(factory, name, LOCK_WAIT)
 }
 
@@ -448,10 +452,10 @@ fn lock_component(
     })
 }
 
-/// Delete the staging directories of the component directories that no row names and that are older than an hour: what a
+/// Delete the staging directories of the component directories that no row names and that are older than a day: what a
 /// fetch, or a server that ended while one ran, left. Answers how many. Nothing goes when the rows are not read.
 fn sweep_staging(factory: &Arc<ExecutionContextFactory>, runtime: &Path, facade: &EntityFacade) -> usize {
-    const OLD: std::time::Duration = std::time::Duration::from_secs(3600);
+    const OLD: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
     let rows = in_context(factory, || {
         let find = facade.find(DEPLOYED)?.select_field("stagedDirectory").disable_authz();
         find.list().map(|list| list.into_values())
@@ -508,6 +512,22 @@ fn staged_of(row: &moqui_core::entity::EntityValue, name: &str, location: &Path)
         .strip_prefix(&staging_prefix(name))
         .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_alphanumeric()));
     one.then(|| location.with_file_name(named))
+}
+
+/// Delete the files that the row of `name` names as staged; those that stay are logged, and go at a later start.
+pub(super) fn drop_staged(row: &moqui_core::entity::EntityValue, name: &str, location: &Path) {
+    let Some(staged) = staged_of(row, name, location) else {
+        return;
+    };
+    match std::fs::remove_dir_all(&staged) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            tracing::error!(
+                "The staged files of {name} at {} were not deleted: {err}",
+                staged.display()
+            );
+        }
+        _ => {}
+    }
 }
 
 /// Move the staged files of `name` into place and load it ([`load::load`]). A load that fails puts them back.
@@ -600,9 +620,7 @@ pub fn discard(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<(),
         return Err(refused(ErrorKind::NotFound, format!("{name} is not staged")));
     };
     let location = component_location(name, &text(&row, "location"), None)?;
-    if let Some(staged) = staged_of(&row, name, &location) {
-        let _ = std::fs::remove_dir_all(staged);
-    }
+    drop_staged(&row, name, &location);
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     load::forget_token(factory, &facade, name, &text(&row, "gitRepositoryId"));
     in_context(factory, || row.delete(&facade)).map_err(caught)
@@ -818,13 +836,26 @@ fn update_from(
     } else {
         data_types.to_vec()
     };
-    let row = match deployed(name, deployed_row(factory, name)) {
-        Ok(row) => row,
+    // the fetch is done: from here to its record the component is this update's, if it is still where the fetch found it
+    let row = component_lock(factory, name).and_then(|lock| Ok((lock, deployed(name, deployed_row(factory, name))?)));
+    let (_lock, row) = match row {
+        Ok(found) => found,
         Err(err) => {
             report.fail(err.kind(), err.to_string());
             return report;
         }
     };
+    let now_at = text(&row, "commitId");
+    if now_at != preview.from {
+        report.fail(
+            ErrorKind::Conflict,
+            format!(
+                "{name} was updated meanwhile, from {} to {now_at}: check for an update again",
+                preview.from
+            ),
+        );
+        return report;
+    }
     let storage = Storage::parse(&text(&row, "storage")).unwrap_or_default();
     // only the component's own directory (SEC-TLS-104)
     let location = match super::load::deployed_location(factory, name, &text(&row, "location")) {
