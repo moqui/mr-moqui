@@ -93,7 +93,8 @@
     // came from the host's cache (the server not reached).
     const fetchJson = (path) => moqui.request(path).then((result) => ({
         json: result.json, status: result.status, text: "",
-        offline: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Offline"))
+        offline: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Offline")),
+        lan: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Path") === "lan")
     }), (err) => ({ json: null, status: (err && err.status) || 0, text: (err && moqui.isString(err.text) ? err.text : ""), offline: false }));
 
     // Why the shell could not open the account: what the server or the host answered.
@@ -191,28 +192,44 @@
         });
     };
 
-    // The server's settings asked for again while a shell stays open: once a day, and as its socket opens after a break.
-    // The host reads from the answer what the server says of itself now (the keys it shows on the local network); the open
-    // shell goes on with the settings it has, and the next start uses these. A failure is left to the next time.
+    // The server's settings asked for again while a shell stays open: once a day, and after its socket opened again after a
+    // break. The host reads from the answer what the server says of itself now (the keys it shows on the local network,
+    // taken over its public name alone); the open shell goes on with the settings it has, and the next start uses these.
+    // A failure is left to the next time.
     const SETTINGS_AGE_MS = Number(window.moquiShellSettingsAgeMs) || 24 * 3600000;
-    let settingsAsked = 0;
+    // when the server last answered them over its public name (0: not yet)
+    let settingsHeard = 0;
+    const heardSettings = (answer) => {
+        if (moqui.isPlainObject(answer.json) && !answer.offline && !answer.lan) settingsHeard = Date.now();
+    };
     const askSettings = () => {
         const mine = attempt;
-        settingsAsked = Date.now();
         fetchJson("/qapps/clientConfig").then((answer) => {
-            if (mine === attempt && moqui.isPlainObject(answer.json) && !answer.offline) keep(CONFIG_KEY, answer.json);
+            if (mine !== attempt || !moqui.isPlainObject(answer.json) || answer.offline) return;
+            heardSettings(answer);
+            keep(CONFIG_KEY, answer.json);
         });
     };
+    // after a break, within a minute and one ask at a time: a server that restarts is not asked by every app at once
+    const SETTINGS_WAIT_MS = typeof window.moquiShellSettingsWaitMs === "number" ? window.moquiShellSettingsWaitMs : 60000;
+    let settingsWait = null;
+    const askSettingsSoon = () => {
+        if (settingsWait) return;
+        settingsWait = setTimeout(() => { settingsWait = null; if (rootVm) askSettings(); }, Math.random() * SETTINGS_WAIT_MS);
+    };
     // by the clock, looked at often: a timer of a day would wait out the time the computer or the phone sleeps
-    setInterval(() => { if (rootVm && Date.now() - settingsAsked >= SETTINGS_AGE_MS) askSettings(); }, Math.min(SETTINGS_AGE_MS, 15 * 60000));
+    setInterval(() => {
+        if (rootVm && !settingsWait && Date.now() - settingsHeard >= SETTINGS_AGE_MS) askSettings();
+    }, Math.min(SETTINGS_AGE_MS, 15 * 60000));
 
     // The account's shell: the server's settings and apps, else the kept ones (offline) while the shell asks again; a cold
     // start with nothing kept waits on Connecting. tries: the retries so far.
     const openAccount = (state, tries) => {
         const mine = ++attempt;
-        settingsAsked = Date.now();
+        settingsHeard = 0;
         return Promise.all([fetchJson("/qapps/clientConfig"), fetchJson("/shellData")]).then(([configAnswer, shellAnswer]) => {
             if (mine !== attempt) return null;
+            heardSettings(configAnswer);
             let config = configAnswer.json;
             let shellJson = shellAnswer.json;
             let offline = configAnswer.offline || shellAnswer.offline;
@@ -283,7 +300,7 @@
                     offline,
                     chatPath: commsApp(config) + "/Panel/Chat",
                     commsPath: commsApp(config),
-                    onReconnected: askSettings
+                    onReconnected: askSettingsSoon
                 }, config);
                 // a link the host kept for the shell (opened while it signed in or loaded), else the start screen
                 takeOpen(true);
