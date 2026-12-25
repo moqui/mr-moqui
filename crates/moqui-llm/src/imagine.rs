@@ -236,7 +236,10 @@ fn make_at_endpoint(target: &Target, making: &Making<'_>, call: &Call<'_>) -> Re
     crate::provider::check_address(target).map_err(failed)?;
     let now = Instant::now();
     let deadline = call.deadline.unwrap_or(now + DEFAULT_TIMEOUT);
-    let limits = pump::Limits::new(deadline.saturating_duration_since(now), Some(deadline));
+    let mut limits = pump::Limits::new(deadline.saturating_duration_since(now), Some(deadline));
+    if let Some(opened) = call.opened {
+        limits = limits.telling(&opened.sent);
+    }
     let none = CancelToken::default();
     let (cancel, max) = (call.cancel.unwrap_or(&none), crate::provider::MAX_JSON_BODY);
     let url = |api: &str| crate::embed::api_url(&target.endpoint, api);

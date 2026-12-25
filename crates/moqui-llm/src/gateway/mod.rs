@@ -312,12 +312,17 @@ impl Prepared {
             + pictures::tokens(&self.fields, target)
     }
 
+    /// All the model reads: the prompt, with the audio of a transcription and the images of an edit.
+    fn input_tokens(&self, target: &Target) -> u64 {
+        self.prompt_tokens(target)
+            + self.audio.as_ref().map_or(0, audio_tokens)
+            + imagine::tokens_of_images(&self.images)
+    }
+
     /// The most the call may use: its prompt and its output limit, with their cost at the model's prices.
     pub fn reserve(&self, target: &Target) -> Reserve {
         let usage = Usage {
-            input: self.prompt_tokens(target)
-                + self.audio.as_ref().map_or(0, audio_tokens)
-                + imagine::tokens_of_images(&self.images),
+            input: self.input_tokens(target),
             output: match self.kind {
                 Kind::Embeddings => 0,
                 Kind::Speech => speech_tokens(self.prompt_chars, &self.fields),
@@ -1416,7 +1421,8 @@ struct Upstream<'a> {
     timeout: Duration,
     /// A chat on the built-in engine ([`local_chat`]).
     local: Option<&'a local_chat::Ask>,
-    /// The model a call on the built-in engine opened (a family's variant), named by its `LlmCall` row.
+    /// The model a call on the built-in engine opened (a family's variant), named by its `LlmCall` row, and whether a call
+    /// to an endpoint was sent.
     opened: crate::local::Opened,
 }
 
@@ -1515,12 +1521,15 @@ impl Upstream<'_> {
         record.first_token_ms = outcome.first_byte_ms;
         record.usage = outcome.usage;
         record.usage_estimated = outcome.estimated && !record.usage.is_zero();
-        // the model read the prompt and wrote what was passed on even when no usage came (a cut stream): estimate it,
-        // so the quotas count it
-        if record.usage.is_zero() && outcome.status.is_some_and(|status| (200..300).contains(&status)) {
+        // the model read the prompt and wrote what was passed on even when no usage came (a cut stream, or a call that was
+        // sent and dropped before its answer began): estimate it, so the quotas count it
+        let read = outcome
+            .status
+            .map_or_else(|| self.opened.sent.get(), |status| (200..300).contains(&status));
+        if record.usage.is_zero() && read {
             let estimator = super::tokens::Estimator::for_model(&self.target.model);
             record.usage = Usage {
-                input: self.prepared.prompt_tokens(self.target),
+                input: self.prepared.input_tokens(self.target),
                 output: estimator.tokens_of_chars(outcome.output_chars),
                 ..Usage::default()
             };
@@ -1614,7 +1623,7 @@ impl Upstream<'_> {
             }
             return outcome;
         }
-        let limits = pump::Limits::new(self.timeout, Some(started + self.timeout));
+        let limits = pump::Limits::new(self.timeout, Some(started + self.timeout)).telling(&self.opened.sent);
         match super::embed::post(self.target, url, body, &limits, cancel, provider::MAX_JSON_BODY) {
             Ok(Some(posted)) => {
                 outcome.status = Some(posted.status);
@@ -1654,7 +1663,7 @@ impl Upstream<'_> {
         let mut outcome = Outcome::default();
         let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
         let call_deadline = started + self.timeout;
-        let limits = pump::Limits::new(idle, Some(call_deadline));
+        let limits = pump::Limits::new(idle, Some(call_deadline)).telling(&self.opened.sent);
         let (status, headers, stream) =
             match provider::open_json(self.target, url, body, "text/event-stream", &limits, cancel) {
                 Ok(Some(opened)) => opened,
@@ -1706,7 +1715,7 @@ impl Upstream<'_> {
         let mut events: Vec<ProviderEvent> = Vec::new();
         let mut logged = String::new();
         let mut first_byte_ms = None;
-        let (mut gone, mut done, mut failure) = (false, false, None::<String>);
+        let (mut gone, mut done, mut failure) = (false, false, None::<ProviderError>);
         let mut forward = |frame: &sse::Frame, events: &mut Vec<ProviderEvent>, respond: &mut dyn Respond| -> Step {
             if first_byte_ms.is_none() {
                 first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
@@ -1721,6 +1730,9 @@ impl Upstream<'_> {
                 } else {
                     Step::Gone
                 };
+            }
+            if let Some(error) = error_of(&frame.data) {
+                return Step::Failed(error);
             }
             decoder.frame(frame, events);
             if self.prepared.kind == Kind::Chat && !self.prepared.include_usage && is_usage_chunk(&frame.data) {
@@ -1741,13 +1753,17 @@ impl Upstream<'_> {
             let frames = match parser.push(bytes) {
                 Ok(frames) => frames,
                 Err(problem) => {
-                    failure = Some(problem);
+                    failure = Some(ProviderError::new(ErrorClass::Server, problem));
                     return false;
                 }
             };
             for frame in frames {
                 match forward(&frame, &mut events, respond) {
                     Step::Sent => {}
+                    Step::Failed(error) => {
+                        failure = Some(error);
+                        return false;
+                    }
                     Step::Done => {
                         done = true;
                         return false;
@@ -1765,6 +1781,7 @@ impl Upstream<'_> {
                 match forward(&frame, &mut events, respond) {
                     Step::Done => done = true,
                     Step::Gone => gone = true,
+                    Step::Failed(error) => failure = Some(error),
                     Step::Sent => {}
                 }
             }
@@ -1778,7 +1795,7 @@ impl Upstream<'_> {
         outcome.first_byte_ms = first_byte_ms;
         outcome.response = Some(logged);
         let ended_badly = match (&end, failure) {
-            (_, Some(problem)) => Some(ProviderError::new(ErrorClass::Server, problem)),
+            (_, Some(error)) => Some(error),
             (pump::End::Failed(message), None) => Some(ProviderError::new(ErrorClass::Network, message.clone())),
             (pump::End::Idle, None) => Some(ProviderError::new(
                 ErrorClass::Timeout,
@@ -2080,7 +2097,7 @@ impl Upstream<'_> {
                 bytes: &audio.bytes,
             }],
         );
-        let limits = pump::Limits::new(self.timeout, Some(started + self.timeout));
+        let limits = pump::Limits::new(self.timeout, Some(started + self.timeout)).telling(&self.opened.sent);
         let Some((status, headers, stream)) = provider::open_body(
             self.target,
             url,
@@ -2320,7 +2337,7 @@ impl Upstream<'_> {
     ) -> u64 {
         let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
         let call_deadline = started + self.timeout;
-        let limits = pump::Limits::new(idle, Some(call_deadline));
+        let limits = pump::Limits::new(idle, Some(call_deadline)).telling(&self.opened.sent);
         let (status, headers, stream) = match provider::open_json(self.target, url, body, "audio/*", &limits, cancel) {
             Ok(Some(opened)) => opened,
             Ok(None) => {
@@ -2416,10 +2433,24 @@ impl Upstream<'_> {
     }
 }
 
+/// The error a frame of a stream tells: an `error` object in any of the shapes a server puts it in, also inside the
+/// response of a `response.failed` event. The caller gets the gateway's own words for it ([`upstream_error`]).
+fn error_of(data: &str) -> Option<ProviderError> {
+    let frame: Json = serde_json::from_str(data).ok()?;
+    let (code, kind, message) = provider::classify::error_fields(&frame)
+        .or_else(|| provider::classify::error_fields(frame.get("response")?))?;
+    let class = provider::classify::classify_error(None, code.as_deref(), kind.as_deref(), &message);
+    let mut error = ProviderError::new(class, message);
+    error.code = code.or(kind);
+    Some(error)
+}
+
 /// What forwarding one frame did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Step {
     Sent,
+    /// The frame tells an error of the model server's: it was not passed on, and the stream is over.
+    Failed(ProviderError),
     /// The `[DONE]` frame: the stream is over.
     Done,
     /// The caller went away or stopped reading.

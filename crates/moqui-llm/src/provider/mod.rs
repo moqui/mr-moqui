@@ -1570,6 +1570,7 @@ fn exchange(
     let mut events_log = EventsLog::default();
     let mut first_token: Option<i64> = None;
     let mut http_status = None;
+    let sent = pump::Sent::default();
     // admitted against the quotas first; the reservation is held until this attempt's row is written
     let admitted = options
         .nested(|options| admit_attempt(target, request, options))
@@ -1620,11 +1621,18 @@ fn exchange(
         // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
             let target = target.clone();
+            let sent = sent.clone();
+            sent.set(true);
             Box::new(move |abort| {
                 protocol
                     .open(&call, &target, limit, &abort)
                     .map(|opened| (opened.status, opened.headers, opened.reader))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| {
+                        if moqui_lib::http::never_sent(&error) {
+                            sent.set(false);
+                        }
+                        error.to_string()
+                    })
             })
         };
         let (status, headers, stream) = match pump::open(opener, slot, &limits, &options.cancel) {
@@ -1850,6 +1858,19 @@ fn exchange(
     }
     record.usage = reply.usage;
     record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
+    // the server read the prompt of a call its caller stopped, or that broke off or ran out of time, though it told no
+    // usage: the row has an estimate, so the quotas count it. The reply's own usage stays what the server told
+    if record.usage.is_zero() && unanswered(target, &reply, sent.get()) {
+        let calls = reply.tool_calls.iter();
+        let output = reply.text.chars().count()
+            + reply.reasoning.chars().count()
+            + calls
+                .map(|call| call.name.chars().count() + call.arguments.to_string().chars().count())
+                .sum::<usize>();
+        record.usage = prompt_usage(target, request, options);
+        record.usage.output = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(output);
+        record.usage_estimated = true;
+    }
     if log_content
         && record.response_json.is_none()
         && !reply.tool_calls.iter().any(crate::tools::documents::reads_document)
@@ -1872,6 +1893,18 @@ fn exchange(
         None => tracing::error!("the call to model {} was not logged: the lend failed", target.model.id),
     }
     reply
+}
+
+/// Whether an attempt that told no usage was one the model server worked on: it was `sent`, and ended by its caller, a
+/// limit or a broken connection. An error the server answered is not one, nor a call in this process.
+fn unanswered(target: &Target, reply: &Reply, sent: bool) -> bool {
+    let cut = match &reply.finish {
+        Finish::Canceled => true,
+        Finish::Error(error) => matches!(error.class, ErrorClass::Timeout | ErrorClass::Network),
+        _ => false,
+    };
+    let answered = reply.http_status.is_none_or(|status| (200..300).contains(&status));
+    sent && cut && answered && !target.endpoint.protocol.in_process()
 }
 
 /// The start of the message of an attempt the quota refused ([`admit_attempt`]), a `quota` error that is this
@@ -2080,10 +2113,17 @@ pub(crate) fn open_body(
     });
     let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
     let certificate = target.endpoint.helper_certificate.clone();
+    let sent = limits.sent.clone();
+    sent.set(true);
     let opener: pump::Opener = Box::new(move |abort| {
         open_endpoint(request, certificate.as_deref(), &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                if moqui_lib::http::never_sent(&error) {
+                    sent.set(false);
+                }
+                error.to_string()
+            })
     });
     match pump::open(opener, slot, limits, cancel) {
         pump::Opened::Head {
