@@ -638,7 +638,12 @@ pub(super) fn current_factory() -> Option<Arc<ExecutionContextFactory>> {
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
 }
 
-pub(super) fn force_new<T>(
+/// Run `body` in a transaction of its own on the database of `entity`, taken back when it fails.
+///
+/// # Errors
+///
+/// The body's error, or the transaction's.
+pub fn force_new<T>(
     facade: &EntityFacade,
     entity: &str,
     body: impl FnOnce() -> Result<T, LibError>,

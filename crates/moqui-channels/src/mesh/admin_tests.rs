@@ -507,6 +507,45 @@ fn a_line_seen_before_or_older_than_the_last_is_dropped_and_a_line_no_adapter_ac
     assert_eq!(answer, ("_NODE_".to_string(), REFUSED.to_string()));
 }
 
+/// A line to the node whose room could not be opened was not seen: the same one is taken when it comes again.
+#[test]
+fn a_line_whose_room_could_not_be_opened_may_come_again() {
+    let bed = admin_bed();
+    let _entered = bed.ctx.enter();
+    let t = stamp_now();
+    let holds_until = |thru_date: Value| {
+        let _authz = bed.ctx.disable_authz();
+        for group in ["G_CHAT_COMMAND", "G_SSH_SHELL"] {
+            bed.facade
+                .find("moqui.security.UserGroupMember")
+                .unwrap()
+                .eq("userId", text("alice"))
+                .eq("userGroupId", text(group))
+                .update_all(vec![("thruDate".to_string(), thru_date.clone())])
+                .unwrap();
+        }
+    };
+    for (stamp, line, refused) in [
+        (t, "!status", REFUSED),
+        (t + 1, "0~0123456789 status", "~0123456789 no notAllowed"),
+    ] {
+        holds_until(Value::I64(1));
+        bed.say_at(stamp, line);
+        assert_eq!(bed.heard(), vec![refused.to_string()], "{line}");
+        assert_eq!(
+            bed.count("moqui.chat.MeshAdminLine", &[]),
+            usize::try_from(stamp - t).unwrap()
+        );
+        holds_until(Value::Null);
+        assert!(!bed.command_at(stamp, line).is_empty(), "{line}");
+        bed.say_at(stamp, line);
+        assert_eq!(
+            bed.count("moqui.chat.MeshAdminLine", &[]),
+            usize::try_from(stamp - t).unwrap() + 1
+        );
+    }
+}
+
 #[test]
 fn a_trusted_user_unlocks_without_a_code_and_lock_all_turns_admin_off() {
     let bed = admin_bed();
