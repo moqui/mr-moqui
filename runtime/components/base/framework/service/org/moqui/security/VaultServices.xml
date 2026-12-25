@@ -219,10 +219,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="delete" noun="Vault" type="rust" location="moqui_vault_server::vaults::delete_vault">
         <description>A manager (or a single-secret vault's owner) deletes the vault with its items, their history, its
             members, key versions and recovery wraps, after a recent sign-in (require#RecentAuth's rule); an operational
-            vault also needs VAULT_ADMIN. Its events stay, and its id is never given to another vault. An
-            event.</description>
+            vault also needs VAULT_ADMIN. Its open leases end and its machine access is deleted with it; rotateItems are the
+            items the server held a key of under either, to rotate at their source. Its events stay, and its id is never
+            given to another vault. An event.</description>
         <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
-        <out-parameters><parameter name="vaultId"/></out-parameters>
+        <out-parameters>
+            <parameter name="vaultId"/>
+            <parameter name="rotateItems" type="List"/>
+        </out-parameters>
     </service>
 
     <!-- Items (§3.2 to §3.4) -->
@@ -319,9 +323,14 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="rotationDays" type="Long"/></out-parameters>
     </service>
     <service verb="delete" noun="VaultItem" type="rust" location="moqui_vault_server::items::delete_vault_item">
-        <description>An item and its history, by a member who may write, after a recent sign-in. An event.</description>
+        <description>An item and its history, by a member who may write, after a recent sign-in. The leases that name it
+            end and the machine access to it is deleted with it; rotateItems is the item when the server held its key under
+            either, to rotate at its source. An event.</description>
         <in-parameters><parameter name="vaultItemId" required="true"/></in-parameters>
-        <out-parameters><parameter name="vaultItemId"/></out-parameters>
+        <out-parameters>
+            <parameter name="vaultItemId"/>
+            <parameter name="rotateItems" type="List"/>
+        </out-parameters>
     </service>
 
     <!-- Members and key versions (§3.9) -->

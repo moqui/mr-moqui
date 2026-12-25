@@ -43,7 +43,7 @@ pub(crate) mod key;
 pub(crate) mod services;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -891,6 +891,60 @@ pub(crate) fn mark_ended(
             },
         )
     })
+}
+
+/// What the server let go of a deleted item or vault: the leases that name it (one item's with `item_id`, else every one
+/// of the vault's) are ended here and on the members that hold them, in the caller's transaction. The ids of the items
+/// it opened a lease of, now or before, whose keys and values it held. A vault's lease rows are deleted too, since they
+/// name the vault; their events stay.
+pub(crate) fn end_for_deleted(
+    facade: &EntityFacade,
+    vault_id: &str,
+    item_id: Option<&str>,
+) -> Result<BTreeSet<String>, LibError> {
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| fail("No execution context is entered"))?;
+    let registry = registry(&factory);
+    let mut opened = BTreeSet::new();
+    let mut leases = find(facade, LEASE)?.eq("vaultId", Value::string(vault_id));
+    for name in ["leaseId", "leaseItems", "statusId", "approvedDate", "clusterMemberId"] {
+        leases = leases.select_field(name);
+    }
+    for row in leases.list()?.into_values() {
+        let lease_id = field(&row, "leaseId");
+        // a row that does not read is ended with the vault, and names no item
+        let named: Vec<String> = serde_json::from_str::<Json>(&field(&row, "leaseItems"))
+            .ok()
+            .and_then(|items| {
+                items.as_array().map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item["item_id"].as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        if item_id.is_some_and(|id| !named.iter().any(|name| name == id)) {
+            continue;
+        }
+        if !field(&row, "approvedDate").is_empty() {
+            opened.extend(named.into_iter().filter(|name| item_id.is_none_or(|id| id == name)));
+        }
+        if [REQUESTED, OPEN].contains(&field(&row, "statusId").as_str()) {
+            let why = if item_id.is_some() {
+                "an item it names was deleted"
+            } else {
+                "its vault was deleted"
+            };
+            mark_ended(facade, &lease_id, REVOKED, None, why)?;
+            registry.forget(&lease_id);
+            tell_member(facade, &lease_id, &field(&row, "clusterMemberId"), "revoked");
+        }
+        if item_id.is_none() {
+            row.delete(facade)?;
+        }
+    }
+    Ok(opened)
 }
 
 /// At boot: the leases this member asked for before it stopped are ended, since their private keys went with it

@@ -38,13 +38,13 @@
 //! - Revoking it deletes the sealed keys, ends the machine leases of the environment open on the vault, and names the
 //!   items to rotate, since the server could have kept them (`revoke#VaultMachineAccess`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityFind};
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
@@ -539,6 +539,42 @@ fn list_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("accessList", Value::List(listed))]))
 }
 
+/// Deletes the machine access rows of `found`, each with its event; the ids of their items, once each, which are to be
+/// rotated at their source, since the server could have kept their keys.
+fn delete_access(facade: &EntityFacade, found: EntityFind, why: &str) -> Result<BTreeSet<String>, LibError> {
+    let mut items = BTreeSet::new();
+    for row in found.list()?.iter() {
+        let (vault_id, item_id) = (field(row, "vaultId"), field(row, "vaultItemId"));
+        row.delete(facade)?;
+        events::write(
+            facade,
+            Event {
+                kind: "VeMachineRevoked",
+                vault_id: Some(&vault_id),
+                item_id: Some(&item_id),
+                detail: Some(format!("environment {}{why}", field(row, "environmentId"))),
+                ..Event::default()
+            },
+        )?;
+        items.insert(item_id);
+    }
+    Ok(items)
+}
+
+/// The machine access to a deleted vault, or to one deleted item of it, deleted in the caller's transaction whatever its
+/// environment; the ids of the items it gave.
+pub(crate) fn delete_for_deleted(
+    facade: &EntityFacade,
+    vault_id: &str,
+    item_id: Option<&str>,
+) -> Result<BTreeSet<String>, LibError> {
+    let mut found = find(facade, MACHINE_ACCESS)?.eq("vaultId", Value::string(vault_id));
+    if let Some(item_id) = item_id {
+        found = found.eq("vaultItemId", Value::string(item_id));
+    }
+    delete_access(facade, found, ": what it opened was deleted")
+}
+
 /// `revoke#VaultMachineAccess`: a holder of `VAULT_ADMIN` deletes an environment's sealed keys of a vault (or of one
 /// item), with an event each. The items to rotate at their source, since the server could have kept them.
 fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
@@ -557,23 +593,10 @@ fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
     if !item_id.is_empty() {
         found = found.eq("vaultItemId", Value::string(&item_id));
     }
-    let rows = found.list()?;
-    let mut rotate = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
-        let revoked = field(row, "vaultItemId");
-        row.delete(facade)?;
-        events::write(
-            facade,
-            Event {
-                kind: "VeMachineRevoked",
-                vault_id: Some(&vault_id),
-                item_id: Some(&revoked),
-                detail: Some(format!("environment {environment_id}")),
-                ..Event::default()
-            },
-        )?;
-        rotate.push(Value::string(revoked));
-    }
+    let rotate: Vec<Value> = delete_access(facade, found, "")?
+        .into_iter()
+        .map(Value::string)
+        .collect();
     // the machine leases of the environment open on the vault end too: the server forgets their keys
     let open = find(facade, crate::common::LEASE)?
         .eq("vaultId", Value::string(&vault_id))

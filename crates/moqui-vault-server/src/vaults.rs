@@ -410,7 +410,8 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
 }
 
 /// `delete#Vault`: a manager (or a single-secret vault's owner) deletes the vault, its items and their history, its
-/// members, key versions and recovery sessions. Its events stay.
+/// members, key versions and recovery sessions, its machine access and its leases, which end first wherever they are
+/// held. Its events stay. The items the server held a key of are answered to rotate at their source (`rotateItems`).
 fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -422,9 +423,26 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("Deleting an operational vault needs the VAULT_ADMIN permission"));
     }
     crate::common::require_recent_auth()?;
-    for entity in [crate::common::ITEM_PENDING, ITEM_HISTORY, ITEM, MEMBER, KEY_VERSION] {
-        let rows = find(facade, entity)?.eq("vaultId", Value::string(&vault_id)).list()?;
-        for row in rows.iter() {
+    let mut held = crate::machine::delete_for_deleted(facade, &vault_id, None)?;
+    held.extend(crate::lease::end_for_deleted(facade, &vault_id, None)?);
+    let mut items = find(facade, ITEM)?.eq("vaultId", Value::string(&vault_id));
+    for name in ["vaultItemId", "bindingKey", "itemName", "vaultItemTypeId"] {
+        items = items.select_field(name);
+    }
+    let rotate = crate::items::rotate_at_source(items.list()?.iter(), &held);
+    // each by its key alone: the bodies are not read to be deleted
+    for (entity, key) in [
+        (crate::common::ITEM_PENDING, ["vaultItemId", "pendingId"].as_slice()),
+        (ITEM_HISTORY, &["vaultItemId", "revision"]),
+        (ITEM, &["vaultItemId"]),
+        (MEMBER, &[]),
+        (KEY_VERSION, &[]),
+    ] {
+        let mut rows = find(facade, entity)?.eq("vaultId", Value::string(&vault_id));
+        for name in key {
+            rows = rows.select_field(name);
+        }
+        for row in rows.list()?.iter() {
             row.delete(facade)?;
         }
     }
@@ -438,5 +456,5 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
-    Ok(out([("vaultId", Value::string(vault_id))]))
+    Ok(out([("vaultId", Value::string(vault_id)), ("rotateItems", rotate)]))
 }

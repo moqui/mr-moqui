@@ -614,6 +614,66 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     assert!(!text(&listed["accessList"][0], "staleDate").is_empty());
 }
 
+/// Deleting an item, or its vault, ends the leases that name it and deletes the machine access to it, and names the items
+/// whose keys the server held, to rotate at their source.
+#[test]
+fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "deleted");
+    let registry = lease::registry(ctx.factory());
+    let label = json!({ "item_type": "login", "binding": "AppInstance:deleted:other", "name": "other" });
+    let other = new_id("item");
+    let sealed = fixture
+        .maker
+        .op(
+            json!({ "op": "item_seal", "revision": 1, "vault_id": fixture.vault_id, "item_id": other, "key_version": 1,
+                    "label": label, "body": "{}" }),
+        )
+        .unwrap();
+    fixture
+        .maker
+        .call(
+            "create#VaultItem",
+            json!({ "vaultId": fixture.vault_id, "vaultItemId": other, "keyVersion": 1, "vaultItemTypeId": "login",
+                    "bindingKey": "AppInstance:deleted:other", "itemName": "other",
+                    "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }),
+        )
+        .unwrap();
+    super::login(&fixture.maker.user);
+    let bindings = [PASSWORD.to_string()];
+    let grant = crate::machine::ask_grant(&registry, &facade, "env-deleted", &fixture.vault_id, &bindings).unwrap();
+    approve(&mut fixture, &grant.lease_id).unwrap();
+    crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    let machine = crate::machine::machine_lease(
+        &registry,
+        &facade,
+        "env-deleted",
+        &fixture.vault_id,
+        &bindings,
+        "deploy",
+    )
+    .unwrap();
+    let waiting = ask(&registry, &facade, &fixture, &["AppInstance:deleted:other"]);
+
+    super::strong_login(&fixture.maker.user, 0);
+    let deleted = call("delete#VaultItem", json!({ "vaultItemId": fixture.password })).unwrap();
+    assert_eq!(deleted["rotateItems"][0]["bindingKey"], json!(PASSWORD));
+    assert!(!registry.holds(&machine.lease_id));
+    assert_eq!(status(&facade, &machine.lease_id), "VlsRevoked");
+    assert_eq!(status(&facade, &waiting), "VlsRequested");
+    let left = || super::all_text(&facade, "moqui.security.vault.VaultMachineAccess");
+    assert!(!left().contains(&fixture.vault_id));
+
+    // the other item's lease waits still, so the server never held its key: it names nothing to rotate
+    let gone = call("delete#Vault", json!({ "vaultId": fixture.vault_id })).unwrap();
+    assert_eq!(gone["rotateItems"].as_array().map_or(0, Vec::len), 0);
+    assert!(!registry.holds(&waiting));
+    assert!(!super::all_text(&facade, "moqui.security.vault.VaultLease").contains(&fixture.vault_id));
+    let kinds = super::all_text(&facade, "moqui.security.vault.VaultEvent");
+    assert!(kinds.contains(&machine.lease_id) && kinds.contains(&waiting));
+}
+
 /// The registry is named by the member's cluster id once the cluster starts, and the start ends only that member's
 /// leases left open, never another member's.
 #[test]

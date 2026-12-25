@@ -384,7 +384,22 @@ fn list_vault_item_history(params: &Params, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// `delete#VaultItem`: an item and its history, by a member who may write.
+/// The operational items among `rows` whose key or value the server held, by machine access or a lease (`held`): each to
+/// be rotated at its source, since deleting it here ends no copy.
+pub(crate) fn rotate_at_source<'a>(
+    rows: impl Iterator<Item = &'a EntityValue>,
+    held: &std::collections::BTreeSet<String>,
+) -> Value {
+    Value::List(
+        rows.filter(|row| held.contains(&field(row, "vaultItemId")))
+            .map(|row| item_json(row, true, &["vaultItemId", "bindingKey", "itemName", "vaultItemTypeId"]))
+            .collect(),
+    )
+}
+
+/// `delete#VaultItem`: an item and its history, by a member who may write. The leases that name it end and the machine
+/// access to it goes in the same transaction, and an item the server held under either is answered to rotate at its
+/// source (`rotateItems`).
 fn delete_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -402,6 +417,9 @@ fn delete_vault_item(params: &Params, facade: &EntityFacade) -> Out {
             one.delete(facade)?;
         }
     }
+    let mut held = crate::machine::delete_for_deleted(facade, &vault_id, Some(&item_id))?;
+    held.extend(crate::lease::end_for_deleted(facade, &vault_id, Some(&item_id))?);
+    let rotate = rotate_at_source(std::iter::once(&row), &held);
     row.delete(facade)?;
     bump_revision(facade, &mut vault)?;
     events::write(
@@ -413,7 +431,7 @@ fn delete_vault_item(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
-    Ok(out([("vaultItemId", Value::string(item_id))]))
+    Ok(out([("vaultItemId", Value::string(item_id)), ("rotateItems", rotate)]))
 }
 
 /// `set#VaultItemRotation`: an operational item's own rotation age in days, over its type's (plans/archive/Vault-Instances.md

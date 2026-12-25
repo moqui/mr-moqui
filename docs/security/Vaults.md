@@ -220,7 +220,9 @@ rotation goes on with the other items meanwhile. When an item
 is written, by a member or by a rotation at its source, it has a new item key, and its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
 page shows it, until machine access is given again. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
 sealed keys, ends the environment's machine leases open on the vault, and names the items to rotate at their source,
-since the server could have kept them.
+since the server could have kept them. Deleting an item, or its vault, does the same for every environment, and ends the
+leases that name it, waiting or open, on whichever cluster member holds them; the answer's `rotateItems` names the items
+the server held a key of. The events stay.
 
 ### Reveal
 
