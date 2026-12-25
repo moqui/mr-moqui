@@ -271,7 +271,11 @@ fn remove_open(
         text(&remote.get("/publicKey", &[("username", username)])?, "userId")
     };
     if !named(&user_id) || user_id.starts_with("recovery:") {
-        return Err(Error::new(format!("{} is not a member of this vault", shown(username))));
+        return Err(Error::new(format!(
+            "{} is not a member of this vault. A member with no active personal key is found by their user id, not by \
+             their username",
+            shown(username)
+        )));
     }
     let removed = rotate_out(remote, client, vault_id, &vault, &user_id, None)?;
     println!(
