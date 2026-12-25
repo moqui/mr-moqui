@@ -467,8 +467,11 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 "shamir" => {
                     println!("Enter the shares that unseal this server, an empty line after the last.");
                     let mut shares = Vec::new();
-                    while let Ok(share) = read_secret(&format!("Share {}: ", shares.len() + 1)) {
+                    while let Some(share) = secret_line(&format!("Share {}: ", shares.len() + 1))? {
                         shares.push(Value::String(share.to_string()));
+                    }
+                    if shares.is_empty() {
+                        return Err(Error::new(NOTHING_ENTERED));
                     }
                     request["shares"] = Value::Array(shares);
                 }
@@ -1399,21 +1402,49 @@ fn remove_left_exports(dir: &Path) {
     }
 }
 
+/// Said when an empty line answers a question for a secret.
+const NOTHING_ENTERED: &str = "nothing was entered";
+
 /// A new passphrase, entered twice.
 pub(crate) fn new_passphrase() -> Result<Zeroizing<String>, Error> {
-    let first = read_secret("New passphrase: ")?;
-    if first.chars().count() < 12 {
-        return Err(Error::new("a passphrase of at least 12 characters"));
-    }
-    let again = read_secret("Again: ")?;
-    if first != again {
-        return Err(Error::new("the two passphrases differ"));
-    }
-    Ok(first)
+    new_passphrase_once(&mut secret_line)?
+        .ok_or_else(|| Error::new(NOTHING_ENTERED))?
+        .map_err(Error::new)
 }
 
-/// One secret line: from the terminal with its echo off (refused where it stays on), else a line of standard input.
+/// One try at a new passphrase, entered twice, each line from `read` ([`secret_line`]): `None` for an empty line, and the
+/// reason when what was entered is not taken. An error is the reader's own: asking again does not help it.
+pub(crate) fn new_passphrase_once(read: &mut SecretReader<'_>) -> Result<Option<NewPassphrase>, Error> {
+    let Some(first) = read("New passphrase: ")? else {
+        return Ok(None);
+    };
+    if first.chars().count() < 12 {
+        return Ok(Some(Err("a passphrase of at least 12 characters")));
+    }
+    let Some(again) = read("Again: ")? else {
+        return Ok(None);
+    };
+    Ok(Some(if first == again {
+        Ok(first)
+    } else {
+        Err("the two passphrases differ")
+    }))
+}
+
+/// What reads one secret line after its prompt, as [`secret_line`] does.
+pub(crate) type SecretReader<'a> = dyn FnMut(&str) -> Result<Option<Zeroizing<String>>, Error> + 'a;
+
+/// The passphrase entered twice, or why it is not taken.
+pub(crate) type NewPassphrase = Result<Zeroizing<String>, &'static str>;
+
+/// One secret line that must hold something ([`secret_line`]).
 pub(crate) fn read_secret(prompt: &str) -> Result<Zeroizing<String>, Error> {
+    secret_line(prompt)?.ok_or_else(|| Error::new(NOTHING_ENTERED))
+}
+
+/// One secret line, `None` for an empty one: from the terminal with its echo off (an error where it stays on), else a line
+/// of standard input.
+pub(crate) fn secret_line(prompt: &str) -> Result<Option<Zeroizing<String>>, Error> {
     let quiet = crate::echo::echo_off()?;
     if quiet.is_some() {
         eprint!("{prompt}");
@@ -1424,10 +1455,7 @@ pub(crate) fn read_secret(prompt: &str) -> Result<Zeroizing<String>, Error> {
     drop(quiet);
     read.map_err(|err| Error::new("could not read the secret").with_source(err))?;
     let trimmed = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
-    if trimmed.is_empty() {
-        return Err(Error::new("nothing was entered"));
-    }
-    Ok(trimmed)
+    Ok((!trimmed.is_empty()).then_some(trimmed))
 }
 
 /// A secret's value: one line from the terminal with its echo off, else all of standard input (a PEM key piped in).
@@ -1440,7 +1468,7 @@ fn secret_value() -> Result<Zeroizing<String>, Error> {
     std::io::Read::read_to_string(&mut stdin.lock(), &mut text)
         .map_err(|err| Error::new("could not read the value").with_source(err))?;
     if text.trim().is_empty() {
-        return Err(Error::new("nothing was entered"));
+        return Err(Error::new(NOTHING_ENTERED));
     }
     Ok(text)
 }
