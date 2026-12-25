@@ -638,6 +638,47 @@ feature("a group's sign-in policy and preferences are typed, revisioned and audi
     }
 })
 
+feature("another access administrator loosens the sign-in rules of one's own group, or ends one's membership of a group that limits one", {
+    when() {
+        const policy = fields => invoke(S + "store#Group", Object.assign({userGroupId: teamId, expectedRevision: groupRevision(teamId),
+            reason: "Spec own rules"}, fields))
+        const end = (userGroupId, userId, reason) => {
+            const row = rows("moqui.security.UserGroupMember", {userGroupId, userId})
+                .find(found => !found.thruDate || ec.user.timestampMillis(found.thruDate) > Date.now())
+            return invoke(S + "end#Membership", {userGroupId, userId, userGroupMemberId: row.userGroupMemberId,
+                expectedRevision: String(ec.user.timestampMillis(row.lastUpdatedStamp)), reason})
+        }
+        // they are in the team from tomorrow
+        const own = as(adminUser, () => ({
+            noFactor: policy({requireAuthcFactor: "N"}),
+            wider: policy({ipAllowed: "10.0.*.*, 10.1.*.*"}),
+            anywhere: policy({ipAllowed: ""}),
+            preview: invoke(S + "preview#GroupSignInRules", {userGroupId: teamId, requireAuthcFactor: "N"}),
+            narrower: policy({ipAllowed: "10.0.2-4.*,10.0.9.1", description: "Spec team"}),
+            left: end(teamId, adminId)
+        }))
+        const admin = as("john.doe", () => {
+            const noFactor = policy({requireAuthcFactor: "N"})
+            const joined = invoke(S + "store#Membership", {userGroupId: teamId, userId: "EX_JOHN_DOE", reason: "Spec admin joins"})
+            return {noFactor, joined, loosened: policy({ipAllowed: ""}), left: end(teamId, "EX_JOHN_DOE", "Spec admin leaves")}
+        })
+        // with no rule left the team limits nobody
+        own.leftAfter = as(adminUser, () => end(teamId, adminId))
+        return {own, admin}
+    },
+    then({own, admin}) {
+        [own.noFactor, own.wider, own.anywhere].map(out => out.reasonCode).join() == "OWN_GROUP,OWN_GROUP,OWN_GROUP"
+        own.preview.allowed == false && own.preview.reasonCode == "OWN_GROUP"
+        own.narrower.applied == true
+        own.left.applied == false && own.left.reasonCode == "OWN_ACCOUNT"
+        admin.noFactor.applied == true && admin.joined.applied == true && admin.loosened.applied == true && admin.left.applied == true
+        audits("moqui.security.UserGroup", "requireAuthcFactor", teamId).some(row => row.changeReason === "Spec own rules")
+        audits("moqui.security.UserGroup", "ipAllowed", teamId)
+            .some(row => String(row.changeReason || "") === "Spec own rules [own access, ADMIN member]")
+        own.leftAfter.applied == true
+    }
+})
+
 feature("ending a permission keeps its scheduled successor", {
     when() {
         const grant = {userGroupId: sealedGroupId, userPermissionId: viewPermission}

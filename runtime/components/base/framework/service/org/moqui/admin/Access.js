@@ -201,6 +201,58 @@ function actorInGroup(groupId) {
     const at = nowMs()
     return rows(MEMBER, {userGroupId: groupId, userId: ec.user.userId}).some(row => (ms(row.thruDate) ?? Infinity) > at)
 }
+// ===== the actor's own sign-in rules =====
+// What limits a sign-in: a factor asked for by any group, and the addresses, which one matching list admits (Identity.js
+// admitted), so one more list limits an account with none and widens one that has another.
+const signInRules = (groups, account = null) => ({
+    factor: groups.some(group => group.requireAuthcFactor === "Y"),
+    addresses: groups.concat(account ? [account] : []).map(row => text(row.ipAllowed)).filter(Boolean).join(",")
+})
+const addressRanges = pattern => (pattern === "*" ? "*.*.*.*" : pattern).split(".").map(part =>
+    part === "*" ? [0, 255] : part.includes("-") ? part.split("-").map(Number) : [Number(part), Number(part)])
+// Whether every address the pattern admits is one the other admits: IPv4 parts are ranges, an IPv6 address is itself alone.
+function withinPattern(pattern, other) {
+    if (pattern.toLowerCase() === other.toLowerCase()) return true
+    if (pattern.includes(":") || other.includes(":")) return false
+    const outer = addressRanges(other)
+    return addressRanges(pattern).every(([low, high], index) => low >= outer[index]?.[0] && high <= outer[index]?.[1])
+}
+const patternsOf = list => list.split(",").map(pattern => pattern.trim()).filter(Boolean)
+const loosens = (before, after) => (before.factor && !after.factor) || (!!before.addresses && (!after.addresses ||
+    !patternsOf(after.addresses).every(pattern => patternsOf(before.addresses).some(other => withinPattern(pattern, other)))))
+// The groups the actor is in now or from a later date, but by the membership left out.
+function ownGroups(exceptMemberId = null) {
+    const at = nowMs()
+    const groupIds = rows(MEMBER, {userId: ec.user.userId})
+        .filter(row => (ms(row.thruDate) ?? Infinity) > at && row.userGroupMemberId !== exceptMemberId)
+        .map(row => row.userGroupId)
+    return Array.from(find(GROUP).condition("userGroupId", "in", groupIds.concat(["ALL_USERS"])).list())
+}
+const ownSignInRules = groups => signInRules(groups, one("moqui.security.UserAccount", {userId: ec.user.userId}))
+// Another access administrator loosens what limits the actor's own sign-in, as another adds to their own access; a member of
+// ADMIN is exempt, and the change is marked on the audit log. ownRulesLoosened: whether the changed sign-in rules of a group
+// the actor is in ask less of its members, or of the actor by all their groups together.
+function ownRulesLoosened(group, changes) {
+    if (!actorInGroup(group.userGroupId)) return false
+    const after = Object.assign(map(group), changes)
+    if (loosens(signInRules([group]), signInRules([after]))) return true
+    const own = ownGroups()
+    return loosens(ownSignInRules(own), ownSignInRules(own.map(row => (row.userGroupId === group.userGroupId ? after : row))))
+}
+const ownRulesReason = groupId =>
+    groupId + " is a group you are in: an access administrator who is not in it, or a member of ADMIN, loosens its sign-in rules"
+function ownRulesRefusal(group, changes) {
+    if (adminMember() || !ownRulesLoosened(group, changes)) return null
+    return {reasonCode: "OWN_GROUP", reason: ownRulesReason(group.userGroupId)}
+}
+// Whether the end of the actor's own membership takes a limit off them: a sign-in rule no other group of theirs has, or a
+// deny the group carries.
+function ownLimitEnds(membership) {
+    if (membership.userId !== ec.user.userId) return false
+    if (rows(AUTHZ, {userGroupId: membership.userGroupId, authzTypeEnumId: "AUTHZT_DENY"}).length) return true
+    return loosens(ownSignInRules(ownGroups()), ownSignInRules(ownGroups(membership.userGroupMemberId)))
+}
+const ownLimitReason = groupId => groupId + " limits your own sign-in or access: another access administrator ends your membership"
 // The audit reason of a change an ADMIN member makes to their own access, exempt from the own-access rules: marked so a
 // reviewer finds it.
 function ownAuditReason(reason) {
@@ -611,7 +663,9 @@ function storeGroup(p) {
         })
         if (!path.allowed) return refused(path.reasonCode, path.reason)
     }
-    auditReason(reason, ["requireAuthcFactor", "ipAllowed"])
+    const loosened = ownRulesLoosened(group, changes)
+    if (loosened && !adminMember()) return refused("OWN_GROUP", ownRulesReason(group.userGroupId))
+    auditReason(loosened ? ownAuditReason(reason) : reason, ["requireAuthcFactor", "ipAllowed"])
     const value = ec.entity.makeValue(GROUP)
     value.setFields(Object.assign({userGroupId: group.userGroupId}, changes), true, null, null)
     value.update()
@@ -702,10 +756,13 @@ function storeMembership(p) {
         const own = ownPrivilegedRefusal(account, group.userGroupId)
         if (own) return refused(own.reasonCode, own.reason)
     }
+    // one's own ended sooner is an end (end#Membership)
+    const limitEnds = !!existing && (thruDate ?? Infinity) < (ms(existing.thruDate) ?? Infinity) && ownLimitEnds(existing)
+    if (limitEnds && !adminMember()) return refused("OWN_ACCOUNT", ownLimitReason(group.userGroupId))
     const row = {userGroupMemberId: existing?.userGroupMemberId, userGroupId: group.userGroupId, userId: account.userId, fromDate, thruDate}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
-    auditReason(widensOwn && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
+    auditReason((widensOwn || limitEnds) && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
     const value = ec.entity.makeValue(MEMBER)
     if (existing) {
         value.setFields({userGroupMemberId: existing.userGroupMemberId, thruDate: iso(thruDate)}, true, null, null)
@@ -720,7 +777,8 @@ function storeMembership(p) {
 }
 
 // end#Membership: ends a membership at a date (now when none), keeping the row; any group, so a member of a privileged group or
-// ADMIN can end another's, as long as the administration path stays.
+// ADMIN can end another's, as long as the administration path stays; one's own that limits one's sign-in or access is ended by
+// another access administrator.
 function endMembership(p) {
     requireManage()
     const reason = reasonText(p)
@@ -740,13 +798,15 @@ function endMembership(p) {
     const thruDate = given ? ms(p.thruDate) : now
     if (!Number.isFinite(thruDate) || thruDate < now - 60000) throw new Error(ec.l10n.localize("A membership ends now or later"))
     if (existing.thruDate && ms(existing.thruDate) <= now) return refused("MEMBERSHIP_ENDED", ec.l10n.localize("The membership has already ended"))
+    const limitEnds = ownLimitEnds(existing)
+    if (limitEnds && !adminMember()) return refused("OWN_ACCOUNT", ownLimitReason(group.userGroupId))
     const fromDate = ms(existing.fromDate)
     // The end is exclusive. Cancelling a future membership leaves an empty period.
     const end = Math.max(thruDate, fromDate ?? thruDate)
     const row = {userGroupMemberId: existing.userGroupMemberId, userGroupId: group.userGroupId, userId: existing.userId, fromDate, thruDate: end}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
-    auditReason(reason, ["thruDate"])
+    auditReason(limitEnds ? ownAuditReason(reason) : reason, ["thruDate"])
     const value = ec.entity.makeValue(MEMBER)
     value.setFields({userGroupMemberId: row.userGroupMemberId, thruDate: iso(end)}, true, null, null)
     value.update()
@@ -1322,6 +1382,7 @@ const lib = {
     sealedIds,
     sensitiveBundle,
     adminMember,
+    ownRulesRefusal,
     isCustom,
     purposes,
     groupRefusal,
