@@ -676,6 +676,10 @@ pub enum Node {
         id: String,
         #[serde(default)]
         text: String,
+        /// Others may be writing it (`live`): the body it is in takes what they changed by itself, where another says so and
+        /// waits for F5 (`session/watch.rs`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
     /// A client component of a `tui` text (section 2.9): its registered name, its props, and the screen path its
     /// transitions are under.
@@ -1137,6 +1141,10 @@ pub enum Widget {
         editor_type: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         read_only: bool,
+        /// Its transition merges what others changed of the text (`merge`): the text the user's is made of goes with it
+        /// (`name_base`), and stays that while it is an edit.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        merge: bool,
         /// `default-transition`: the text asked for when a `depends_on` field changes, which an area takes that is empty or
         /// still has the text it was given before.
         #[serde(default, skip_serializing_if = "String::is_empty")]

@@ -642,7 +642,7 @@ impl Index {
                     self.push(id, FocusKind::Link, at);
                 }
                 Node::Html { id, links, .. } => self.add_references(id, links, at),
-                Node::Markdown { id, text } => {
+                Node::Markdown { id, text, .. } => {
                     let (_, links) = crate::markdown::blocks(text);
                     self.add_references(id, &links, at);
                 }
@@ -1404,6 +1404,11 @@ pub fn parameter_keys(field: &FieldInfo) -> Vec<(String, String)> {
         .into_iter()
         .filter(|(_, key)| keys.contains(key))
         .collect()
+}
+
+/// Whether what is typed in the field is merged with what others changed of the text it was made from, by its transition.
+pub fn is_merged(field: &FieldInfo) -> bool {
+    matches!(field.widget, Widget::TextArea { merge: true, .. })
 }
 
 /// The buffer keys of a field, so a save drops exactly its edits.

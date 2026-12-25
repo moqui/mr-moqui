@@ -278,6 +278,107 @@ fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() 
     assert!(page::edit_page(&key, "alice", &as_changes(&json!([{"insert": "x"}])), None).is_err());
 }
 
+/// Someone who writes a page in an editor of their own, as in a terminal: what others changed meanwhile stays, what both changed
+/// is refused with nothing written, or theirs when they say so, and one who may only read writes nothing.
+#[test]
+fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, _) = team_page("ELSE", TEXT);
+    let only_edited = || {
+        call(
+            "org.moqui.resource.CollabServices.get#CollabPage",
+            &[("documentKey", Value::string(&key)), ("onlyEdited", Value::Bool(true))],
+        )
+    };
+    // the page has no more to say than its file while nobody writes it
+    assert!(only_edited().get("text").is_none_or(Value::is_null));
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    let live = only_edited();
+    let text = to_plain_string(live.get("text").unwrap());
+    assert!(text.contains("From bob."), "{text}");
+    assert_eq!(live.get("editorIdList"), Some(&Value::List(vec![Value::string("bob")])));
+
+    let write = |section: Option<&str>, from: &str, to: &str, mine: bool| {
+        page::put_together(
+            &key,
+            "alice",
+            page::Rewrite {
+                section,
+                from,
+                to,
+                mine,
+            },
+        )
+    };
+    let written = |edit: Result<(PageEdit, Vec<String>), crate::Refusal>| match edit.unwrap().0 {
+        PageEdit::Written { text, .. } => text,
+        moved => panic!("{moved:?}"),
+    };
+    // bob's words, which are in no version, are in what alice's was made of: they stay as bob changes them
+    let mine = text.replace("- one", "- one by alice");
+    crate::apply(&key, "bob", &type_paragraph(&bob, "Later.")).unwrap();
+    let now = written(write(None, &text, &mine, false));
+    for words in ["- one by alice\n", "From bob.", "Later."] {
+        assert!(now.contains(words), "{words}: {now}");
+    }
+    // one section, while another is changed; and one that is not there any more
+    let part = |text: &str, name: &str| {
+        let parts = page::named(text);
+        let at = parts.iter().find(|part| part.name == name).unwrap();
+        text[at.start..at.end].to_string()
+    };
+    let notes = part(&now, "Notes");
+    let more = written(write(
+        Some("Notes"),
+        &notes,
+        &format!("{notes}\n\nMore notes.\n"),
+        false,
+    ));
+    assert_eq!(more.replace("More notes.\n\n", ""), now);
+    let (gone, _) = write(Some("Nowhere"), &notes, "x", false).unwrap();
+    assert!(matches!(gone, PageEdit::Moved { .. }), "{gone:?}");
+    // the same line by both: refused with who and what, and nothing is written
+    let theirs = more.replace("- two", "- two by bob");
+    let bobs = page::Rewrite {
+        section: None,
+        from: &more,
+        to: &theirs,
+        mine: false,
+    };
+    page::put_together(&key, "bob", bobs).unwrap();
+    let mine = more
+        .replace("- two", "- two by alice")
+        .replace("More notes.", "Much more notes.");
+    let (refused, lines) = write(None, &more, &mine, false).unwrap();
+    let PageEdit::Moved { text: kept, moved } = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(lines, ["- two by bob"]);
+    assert!(moved[0].why.contains("changed the same lines"), "{}", moved[0].why);
+    assert!(kept.contains("- two by bob") && !kept.contains("Much more"), "{kept}");
+    assert_eq!(page::read_page_text(&key, "alice").unwrap().text, kept);
+    let over = written(write(None, &more, &mine, true));
+    assert!(
+        over.contains("- two by alice\n") && over.contains("Much more notes.") && over.contains("From bob."),
+        "{over}"
+    );
+
+    // one who may only read
+    let before = page::read_page_text(&key, "alice").unwrap().text;
+    *crate::lock(&crate::ACCESS_FOR_TEST) = Some(Ok((true, false)));
+    let refused = write(None, &before, "Mine.", true).unwrap_err();
+    assert_eq!(refused.code, 403);
+    *crate::lock(&crate::ACCESS_FOR_TEST) = None;
+    assert_eq!(page::read_page_text(&key, "alice").unwrap().text, before);
+}
+
 #[test]
 fn typing_that_goes_on_is_stored_all_the_same() {
     let _serial = serial();

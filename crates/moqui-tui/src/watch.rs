@@ -28,6 +28,9 @@ pub struct TabAsk {
     pub header: String,
     /// The request only looks whether a part changed ([`crate::ScreenLink::call_at`] answers [`crate::Reply::Looked`]).
     pub check: bool,
+    /// A look at a body whose text others write ([`crate::model::Node::Markdown`]), which is to be shown as it is now: the
+    /// answer is the body ([`crate::Reply::Fragment`]), marked as one that is loaded.
+    pub live: bool,
 }
 
 /// Whether the user can see the session: a kept one of a browser terminal goes on while its page is out of view, or closed.
@@ -181,6 +184,10 @@ fn leave_unseen(value: &mut serde_json::Value) {
             // the view of a list the user chose last, which this list need not show
             if let Some(views) = map.get_mut("views").and_then(serde_json::Value::as_object_mut) {
                 views.remove("chosen");
+            }
+            // a text that is saved into what others made of it is not another for the user because of them
+            if map.get("merge").and_then(serde_json::Value::as_bool) == Some(true) {
+                map.remove("value");
             }
             map.retain(|key, value| {
                 !UNSEEN.contains(&key.as_str())

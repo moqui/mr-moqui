@@ -888,7 +888,10 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
                 <field name="shown"><default-field><editable text="" transition="saveNote" display-if-empty="true"/></default-field></field>
                 <field name="upload"><default-field><file/></default-field></field>
             </form-single>
-            <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field></form-single>
+            <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field>
+                <field name="page"><default-field><text-area editor-type="md" merge="true"/></default-field></field></form-single>
+            <markdown-view text="Now" live="true"/>
+            <markdown-view text="Then"/>
             <dynamic-dialog id="Dd" button-text="Open" transition="dlg"/>
             <dynamic-dialog id="Dt" button-text="Open" title="Edit It" transition="dlg"/>
             <dynamic-dialog id="Di" button-text="" icon="sym_o_edit" tooltip="Edit the entry" transition="dlg"/>
@@ -921,6 +924,15 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
     assert!(about["defaultUrl"].as_str().unwrap().ends_with("getCity"), "{about}");
     assert_eq!(about["dependsOn"], json!({"orgId": "orgId"}));
     assert_eq!(about["defaultParameters"], json!({"kind": "about"}));
+    assert!(about.get("merge").is_none(), "{about}");
+    assert_eq!(field_named(&doc, "page")["w"]["merge"], json!(true));
+    let texts: Vec<_> = doc["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["t"] == "markdown")
+        .collect();
+    assert_eq!((&texts[0]["live"], texts[1].get("live")), (&json!(true), None));
     let total = &field_named(&doc, "total")["w"];
     assert_eq!(total["kind"], json!("display"));
     assert_eq!(total["text"], json!("12"));

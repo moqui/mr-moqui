@@ -269,6 +269,16 @@ impl Edits {
         self.dirty.iter()
     }
 
+    /// The keys of `merged` that are typed in go on from the text they were typed over: in `fresh` they have that, whatever
+    /// the server sends now, as what they are saved with is told by it.
+    pub fn go_on_from(&self, merged: impl IntoIterator<Item = String>, fresh: &mut BTreeMap<String, String>) {
+        for key in merged {
+            if let (true, Some(was)) = (self.dirty.contains(&key), self.originals.get(&key)) {
+                fresh.insert(key, was.clone());
+            }
+        }
+    }
+
     /// The values a new model sends. With `keep`, keys still dirty keep the user's text; every other key takes the
     /// model's value, which a reload may have changed.
     pub fn load(&mut self, fresh: BTreeMap<String, String>, keep: bool) {

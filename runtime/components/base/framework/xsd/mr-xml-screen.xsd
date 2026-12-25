@@ -1720,6 +1720,10 @@ along with this software (see the LICENSE.md file). If not, see
             [[path|text]] are links to wiki:path.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="copy" type="boolean" default="false"><xs:annotation><xs:documentation>An icon button in the
             top right corner that copies the markdown text (qvt).</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="live" type="boolean" default="false"><xs:annotation><xs:documentation>Others may be writing the
+            text while it is shown: in the body of a dynamic-container the terminal client shows what they change by itself, with
+            the reader where they are, at most every two seconds and only when one of the records the body read was changed
+            (tui).</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"/>
         <xs:attribute name="style" type="xs:string"/>
     </xs:complexType></xs:element>

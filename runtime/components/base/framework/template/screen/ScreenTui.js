@@ -612,7 +612,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : flag(widget, "merge") ? ",merge:true" : ""}}`;
             if (readOnly || !attr(widget, "default-transition")) return area;
             return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }
@@ -2059,7 +2059,7 @@ $emit({t:"component",id:$uid(${jsString(idOf(node))}),name:"map",props:Object.as
 }
 `)),
         "markdown-view": stmt((node) => guarded(node,
-            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")});\n`)),
+            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")${flag(node, "live") ? ",live:true" : ""}});\n`)),
         "status-bar": stmt((node) => guarded(node, statusBarCode(node))),
         // The HTML when there is some, as blocks that keep its paragraphs and quotes, else the text.
         "html-view": stmt((node) => guarded(node, `{

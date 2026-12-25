@@ -24,7 +24,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_host::tui::HostLink;
 use moqui_host::tui_remote::HttpLink;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_tui::{Key, KeyPress, Push, ScreenLink, Session, Subscription};
+use moqui_tui::{walk, Key, KeyPress, Node, Push, ScreenLink, Session, Subscription};
 
 const SCREEN_PATH: &str = "/apps/tuiwatch?emailMessageId=TW_1";
 const WAIT: Duration = Duration::from_secs(30);
@@ -35,6 +35,8 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.ArtifactGroup artifactGroupId="TW_SCREEN" description="Terminal watch"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="TW_SCREEN" artifactName="component://tuiwatch/screen/TuiWatch.xml"
         artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="TW_SCREEN" artifactName="component://tuiwatch/screen/TuiWatchText.xml"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="TW_SCREEN" userGroupId="ADMIN" artifactGroupId="TW_SCREEN"
         authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.basic.email.EmailMessage emailMessageId="TW_1" subject="First" body="Text"/>
@@ -43,15 +45,18 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
 const CONF: &str = r#"<screen-facade>
     <screen location="component://webroot/screen/webroot/apps.xml">
         <subscreens-item name="tuiwatch" menu-title="Terminal Watch" location="component://tuiwatch/screen/TuiWatch.xml"/>
+        <subscreens-item name="TuiWatchText" menu-include="false" location="component://tuiwatch/screen/TuiWatchText.xml"/>
     </screen>
 </screen-facade>"#;
 
 const SCREEN: &str = r#"<screen require-authentication="true" default-menu-title="Terminal Watch">
     <parameter name="emailMessageId"/>
     <transition name="update"><service-call name="update#moqui.basic.email.EmailMessage"/><default-response url="."/></transition>
+    <transition name="text" method="get"><default-response url="../TuiWatchText"><parameter name="emailMessageId"/></default-response></transition>
     <actions><entity-find-one entity-name="moqui.basic.email.EmailMessage" value-field="message"/></actions>
     <widgets>
         <context record-entity="moqui.basic.email.EmailMessage" record-id="${emailMessageId}" title="${message.subject}"/>
+        <dynamic-container id="Text" transition="text" parameter-map="{emailMessageId:emailMessageId}"/>
         <form-single name="Message" transition="update" map="message">
             <field name="emailMessageId"><default-field><hidden/></default-field></field>
             <field name="subject"><default-field><text-line/></default-field></field>
@@ -59,6 +64,13 @@ const SCREEN: &str = r#"<screen require-authentication="true" default-menu-title
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
         </form-single>
     </widgets>
+</screen>"#;
+
+/// A body with a text that others write.
+const TEXT_SCREEN: &str = r#"<screen require-authentication="true" default-menu-include="false">
+    <parameter name="emailMessageId"/>
+    <actions><entity-find-one entity-name="moqui.basic.email.EmailMessage" value-field="message"/></actions>
+    <widgets><markdown-view text="Now: ${message.subject}" live="true"/></widgets>
 </screen>"#;
 
 /// A terminal as its loop drives it.
@@ -120,6 +132,19 @@ impl Terminal {
 
     fn subject_key(&self) -> String {
         self.key_of("subject")
+    }
+
+    /// The text that others write, as it is shown.
+    fn followed(&self) -> String {
+        let mut shown = String::new();
+        for model in self.session.nav().models() {
+            walk(&model.c, &mut |node| {
+                if let Node::Markdown { text, .. } = node {
+                    shown.clone_from(text);
+                }
+            });
+        }
+        shown
     }
 
     fn body(&self) -> String {
@@ -209,6 +234,7 @@ fn two_terminals_on_one_record_are_told_of_each_other() {
             r#"<component name="tuiwatch"/>"#,
         ),
         ("components/addon/tuiwatch/screen/TuiWatch.xml", SCREEN),
+        ("components/addon/tuiwatch/screen/TuiWatchText.xml", TEXT_SCREEN),
     ];
     let gate = crate::common::start_with_conf_files("tui-watch", Some(DATA), CONF, &[], &files);
     let factory = gate.server.factory();
@@ -232,6 +258,11 @@ fn two_terminals_on_one_record_are_told_of_each_other() {
     });
     assert_eq!(ana.changed(), "", "a save of its own");
     assert_eq!(john.subject(), "First");
+    // a text that others write is shown by itself
+    until("both see the text", &mut [&mut john, &mut ana], |both| {
+        both.iter().all(|one| one.followed() == "Now: First by Ana")
+    });
+    assert_eq!(john.changed(), "Changed by Ana Watch, F5 reads it");
     john.press(Key::F(5));
     assert_eq!((john.subject().as_str(), john.changed().as_str()), ("First by Ana", ""));
 

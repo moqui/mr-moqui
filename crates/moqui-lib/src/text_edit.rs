@@ -14,6 +14,10 @@
 //! The changes of a text that several people type in at once, in UTF-16 units as a browser counts them, and the text that
 //! comes of what two of them did ([`merge`]). The server (`moqui-collab`, `form/long.rs`) and the terminal client use it; the
 //! browser's is in `WebrootTogether.js`, and comes to the same.
+//!
+//! It is for a plain text, by its words, and never refuses: nobody can be asked while they type. A page's Markdown is merged by
+//! its lines and refused where both changed the same (`moqui-collab`, `markdown_rewrite.rs`), as who saves it can be asked, and
+//! half of one's words in the other's line could be other Markdown.
 
 use std::time::{Duration, Instant};
 

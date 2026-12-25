@@ -385,6 +385,103 @@ pub fn take_back(key: &str, user_id: &str, before: &str, after: &str) -> Result<
     Ok((edit, left))
 }
 
+/// What someone made of a page, or of one section of it, in an editor of their own.
+#[derive(Debug, Clone, Copy)]
+pub struct Rewrite<'a> {
+    pub section: Option<&'a str>,
+    pub from: &'a str,
+    pub to: &'a str,
+    /// Lines that others changed too are to be as `to` has them.
+    pub mine: bool,
+}
+
+/// Make the page of `key` what `user_id` made of it. What others changed since stays. When it is of the same lines nothing is
+/// written ([`PageEdit::Moved`]), but for [`Rewrite::mine`]. Out: the edit, and these lines as the page has them.
+///
+/// # Errors
+///
+/// As [`edit_page`].
+pub fn put_together(key: &str, user_id: &str, made: Rewrite<'_>) -> Result<(PageEdit, Vec<String>), Refusal> {
+    let section = made.section;
+    let (from, to) = (markdown::normal(made.from), markdown::normal(made.to));
+    let mut both_changed = Vec::new();
+    let edit = edit_with(key, user_id, None, &mut |text| {
+        let moved = |why: &str| {
+            vec![Moved {
+                change: 1,
+                section: section.unwrap_or_default().to_string(),
+                why: why.to_string(),
+            }]
+        };
+        let at = match section {
+            None => 0..text.len(),
+            Some(name) => {
+                let parts = named(text);
+                let Some(at) = part_of(&parts, name) else {
+                    return Ok(Err(moved(
+                        "Someone took this section out of the page, or gave it another heading.",
+                    )));
+                };
+                parts[at].start..parts[at].end
+            }
+        };
+        let now = markdown::normal(&text[at.clone()]);
+        let both = if made.mine {
+            markdown::merge(&from, &to, &now)
+        } else {
+            markdown::merge(&from, &now, &to)
+        };
+        both_changed = both.refused;
+        if !both_changed.is_empty() && !made.mine {
+            return Ok(Err(moved("")));
+        }
+        if section.is_none() {
+            return Ok(Ok(both.text));
+        }
+        let (at, with) = put_in(text, at, &both.text);
+        Ok(Ok(format!("{}{with}{}", &text[..at.start], &text[at.end..])))
+    })?;
+    let edit = match edit {
+        PageEdit::Moved { text, moved } if moved.iter().any(|one| !one.why.is_empty()) => {
+            let moved = moved.into_iter().map(|one| Moved {
+                why: said(&one.why),
+                ..one
+            });
+            PageEdit::Moved {
+                text,
+                moved: moved.collect(),
+            }
+        }
+        PageEdit::Moved { text, mut moved } => {
+            // who, as far as it is in no version yet, is asked once the page is let go
+            let mut others = being_edited_by(key)?;
+            others.retain(|editor| editor != user_id);
+            let why = if others.is_empty() {
+                said("Someone changed the same lines of this page.")
+            } else {
+                said("${names} changed the same lines of this page.").replace("${names}", &called(user_id, &others))
+            };
+            moved.iter_mut().for_each(|one| one.why.clone_from(&why));
+            PageEdit::Moved { text, moved }
+        }
+        written => written,
+    };
+    Ok((edit, both_changed))
+}
+
+/// Whose changes of the page of `key` are in no version yet.
+///
+/// # Errors
+///
+/// When they cannot be read.
+pub fn being_edited_by(key: &str) -> Result<BTreeSet<String>, Refusal> {
+    let mut editors = stored_editors(key)?;
+    if let Some(room) = room_of(key) {
+        editors.extend(lock(&room).unsaved.iter().cloned());
+    }
+    Ok(editors)
+}
+
 /// The parts of `now` that `before` does not have as they are, by their names in `now`, and those of `before` that are gone, by
 /// their names there.
 fn parts_changed(before: &str, now: &str) -> (Vec<String>, Vec<String>) {

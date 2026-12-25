@@ -15,7 +15,8 @@
 //! A longer text of a form, in which several people type at once. A page sends what it changed ([`Edit`]) in the text as it
 //! had it (a version, or the text the page was made with), and it is put where that is now, after what the others did since.
 //! The order here is that of all the pages of this server, and they show what it answers. Between the members of a cluster,
-//! who each take edits at the same time, the text is a Yjs one (`yrs`), which comes to the same everywhere.
+//! who each take edits at the same time, the text is a Yjs one (`yrs`), which comes to the same everywhere. What changed between
+//! two texts, and what comes of two changes, is `moqui_lib::text_edit`'s to say; here is only their order.
 
 use std::collections::VecDeque;
 

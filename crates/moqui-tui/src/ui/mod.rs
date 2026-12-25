@@ -66,6 +66,7 @@ pub struct AppView<L: ScreenLink = FakeLink> {
     pointer: Pointer,
     /// The wheel moved the canvas: it stays there until a key or a click.
     free_scroll: Cell<bool>,
+    reading: RefCell<draw::Reading>,
 }
 
 /// The mouse between its reports: where a button went down and on what, the last click for a double click, and a
@@ -138,6 +139,7 @@ impl<L: ScreenLink> AppView<L> {
             frame: RefCell::new(Vec::new()),
             pointer: Pointer::default(),
             free_scroll: Cell::new(false),
+            reading: RefCell::default(),
         }
     }
 
@@ -415,6 +417,7 @@ impl<L: ScreenLink> View for AppView<L> {
         if *self.scrolled_for.borrow() != here {
             self.scroll.set(0);
             self.free_scroll.set(false);
+            self.reading.take();
             *self.scrolled_for.borrow_mut() = here;
         }
         let log = self.session.log_open().then_some(&self.log);
@@ -425,7 +428,8 @@ impl<L: ScreenLink> View for AppView<L> {
             &self.breakpoints,
             draw::Kept {
                 scroll: &self.scroll,
-                free_scroll: self.free_scroll.get(),
+                free_scroll: &self.free_scroll,
+                reading: &self.reading,
                 hits: &mut hits,
             },
             self.clock.as_deref(),

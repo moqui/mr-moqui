@@ -301,6 +301,9 @@ if ($rowHidden.length) $row.hidden = $rowHidden;
             if ($listWrites) $list.writes = true;
             $list.multi = true;
             if ($listHidden.length) $list.hidden = $listHidden;
+            // what is typed in a row stays with its record, which the client knows by them
+            const $keyFields = Array.from(sri.formListKeyFields($info));
+            if ($keyFields.length) $list.keyFields = $keyFields;
             if ($info.count > 0) {
                 const $buttons = [];
                 $buttons.push((() => {

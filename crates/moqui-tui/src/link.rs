@@ -572,8 +572,8 @@ pub trait ScreenLink: Send + Sync {
 
     /// Run one call of a session that watches for changes: the request says which tab it is of, and which part of its screen
     /// it loads, and the answer's model says whether it is watched ([`ScreenModel::watched`]). One that only looks
-    /// ([`TabAsk::check`]) is a level, a parent or a fragment asked again, answered with [`Reply::Looked`]; it changes nothing
-    /// on the server or in the link. A link of a server that watches nothing runs the call alone.
+    /// ([`TabAsk::check`]) is a level, a parent or a fragment asked again, answered with [`Reply::Looked`], and with the fragment
+    /// itself where that is to be shown ([`TabAsk::live`]); it changes nothing on the server or in the link. A link of a server that watches nothing runs the call alone.
     fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
         if tab.check {
             return Reply::Looked(Err(LinkError::Missing("a look at a part".to_string())));

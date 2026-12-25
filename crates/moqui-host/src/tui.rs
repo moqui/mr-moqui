@@ -387,6 +387,17 @@ impl<T: Transport> Link<T> {
     /// What a part of a session's screen shows now: its level or fragment asked again, with nothing kept of the answer
     /// here or on the server.
     fn look(&self, call: &LinkCall) -> Result<Watched, LinkError> {
+        Ok(match self.look_at(call)? {
+            Some(output) => watched_of(&output, &output.body_text()),
+            None => Watched {
+                mark: Mark::Refused,
+                look: None,
+            },
+        })
+    }
+
+    /// The answer a look gets, none when the server cannot answer one quietly.
+    fn look_at(&self, call: &LinkCall) -> Result<Option<RenderOutput>, LinkError> {
         let none = String::new();
         let (url, parameters, page) = match call {
             LinkCall::Level { path, parameters } => (path, parameters, &none),
@@ -403,16 +414,15 @@ impl<T: Transport> Link<T> {
             let mut ask = self.tui_ask(path.clone(), &asked, false);
             ask.page.clone_from(page);
             let output = self.transport.send(ask)?;
-            let mark = Mark::of(output.header(moqui_core::watch::WATCHED_HEADER));
-            if mark == Mark::Refused {
-                return Ok(Watched { mark, look: None });
+            if Mark::of(output.header(moqui_core::watch::WATCHED_HEADER)) == Mark::Refused {
+                return Ok(None);
             }
             if let Some(redirect) = redirect_of(&output)? {
                 (path, asked) = (redirect.path, redirect.parameters);
                 continue;
             }
             check_status(&output)?;
-            return Ok(watched_of(&output, &output.body_text()));
+            return Ok(Some(output));
         }
         Err(LinkError::Remote(format!("{url} redirected too many times")))
     }
@@ -1084,7 +1094,19 @@ impl<T: Transport> ScreenLink for Link<T> {
 
     fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
         let _tab = OfTab::set(tab);
-        if tab.check {
+        if tab.check && tab.live {
+            let answer = self.look_at(call).and_then(|output| match output {
+                Some(output) => model_from(&output),
+                None => Ok(ScreenModel {
+                    watched: Some(Box::new(Watched {
+                        mark: Mark::Refused,
+                        look: None,
+                    })),
+                    ..ScreenModel::default()
+                }),
+            });
+            Reply::Fragment(answer)
+        } else if tab.check {
             Reply::Looked(self.look(call))
         } else {
             self.call(call)

@@ -24,9 +24,9 @@ use crate::components::Line;
 use crate::forms::FocusKind;
 use crate::keys::Action;
 use crate::layout::{
-    display_width, dotted_label, frame_with, layout_levels, parts_height, truncate_width, Breakpoints, FormLine, Frame,
-    Inline, LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Part, Piece, TreeMark,
-    WidthClass,
+    display_width, dotted_label, frame_with, layout_levels, parts_height, same_place, truncate_width, Breakpoints,
+    FormLine, Frame, Inline, LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Part,
+    Piece, TreeMark, WidthClass,
 };
 use crate::model::{Cell, Node, Widget};
 use crate::session::{DrawerRow, Session};
@@ -39,8 +39,16 @@ use super::paint::{Hits, Look, Painter, Spots, Target};
 /// it), and the click areas it records.
 pub struct Kept<'a> {
     pub scroll: &'a Shared<usize>,
-    pub free_scroll: bool,
+    pub free_scroll: &'a Shared<bool>,
+    pub reading: &'a std::cell::RefCell<Reading>,
     pub hits: &'a mut Hits,
+}
+
+/// The rows of a screen with a text that others write, as they were drawn last, and how often that was shown anew by then.
+#[derive(Debug, Default)]
+pub struct Reading {
+    followed: u64,
+    rows: Vec<String>,
 }
 
 /// Draw the whole screen.
@@ -56,6 +64,7 @@ pub fn draw(
     let Kept {
         scroll,
         free_scroll,
+        reading,
         hits,
     } = kept;
     let width = ctx.area.width;
@@ -118,8 +127,24 @@ pub fn draw(
     let body_rows = usize::from(body_bottom.saturating_sub(body_top));
     let target = focus_rows(&laid, session);
     let mut top = scroll.get().min(laid.height().saturating_sub(1));
+    // what others wrote came into the text: the reader has the same lines before them, wherever the focus is now
+    let mut reading = reading.borrow_mut();
+    match session.followed() {
+        Some(followed) => {
+            let rows = laid.texts();
+            if followed != reading.followed && !reading.rows.is_empty() {
+                top = same_place(&reading.rows, &rows, scroll.get(), body_rows);
+                free_scroll.set(true);
+            }
+            *reading = Reading {
+                followed,
+                rows: rows.into_iter().map(str::to_string).collect(),
+            };
+        }
+        None => *reading = Reading::default(),
+    }
     // The wheel scrolled: the canvas stays where it went, no further than its last page, until a key or a click.
-    let target = if free_scroll {
+    let target = if free_scroll.get() {
         top = top.min(laid.height().saturating_sub(body_rows));
         None
     } else {

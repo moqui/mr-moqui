@@ -72,7 +72,11 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A wiki page's text as it is now, open or not and on whichever server, for one who works on it with others: as
             Markdown, its sections (a heading and what is under it up to the next one), each with a revision that is another when
             the section is, and the agents at work on it. Nothing is written. The current user needs view access.</description>
-        <in-parameters><parameter name="documentKey" required="true"><description>WikiPage:{wikiPageId}</description></parameter></in-parameters>
+        <in-parameters>
+            <parameter name="documentKey" required="true"><description>WikiPage:{wikiPageId}</description></parameter>
+            <parameter name="onlyEdited" type="Boolean"><description>Answer nothing for a page that has no change which is in no
+                version yet: its text is then its file's, and is not read here</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="text"/>
             <parameter name="canEdit" type="Boolean"/>
@@ -113,6 +117,10 @@ along with this software (see the LICENSE.md file). If not, see
                 nothing</description></parameter>
             <parameter name="takeBack" type="Map" allow-html="any"><description>In place of changeList: before and after, the texts of an
                 edit to undo; what someone changed since stays (leftList)</description></parameter>
+            <parameter name="rewrite" type="Map" allow-html="any"><description>In place of changeList: from and to, the whole text the
+                user had, or that of section when it is given (as sectionList has it), and what they made of it. What others changed
+                meanwhile stays; where they changed the same lines nothing is written (movedList says why, leftList has these lines
+                as they are now), or with mine true they are as to has them</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="text"/>
@@ -122,7 +130,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="changedSectionList" type="List"><description>The sections that are another by it</description></parameter>
             <parameter name="removedSectionList" type="List"><description>The sections that are gone by it, as they were called</description></parameter>
             <parameter name="beforeText"><description>The text the changes were made on, when there are any</description></parameter>
-            <parameter name="leftList" type="List"><description>Of takeBack: the lines someone changed since, left as they are</description></parameter>
+            <parameter name="leftList" type="List"><description>Of takeBack and rewrite: the lines someone changed since, as they
+                are</description></parameter>
             <parameter name="movedList" type="List"><description>Given when nothing was written, as what a change is of is another since
                 the page was read: change (its number), section, why</description></parameter>
         </out-parameters>

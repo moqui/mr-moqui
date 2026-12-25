@@ -181,10 +181,7 @@ fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 3], crate::Refu
             ),
         ])
     });
-    let mut editors = crate::stored_editors(key)?;
-    if let Some(room) = crate::room_of(key) {
-        editors.extend(crate::lock(&room).unsaved.iter().cloned());
-    }
+    let editors = crate::page::being_edited_by(key)?;
     let people = editors
         .iter()
         .filter(|editor| crate::user_of(editor) == editor.as_str());
@@ -211,6 +208,9 @@ fn page_call(parameters: &BTreeMap<String, Value>) -> Result<(String, String), c
 /// `get#CollabPage`: a wiki page's text as it is now (`crate::page::read_page_text`), its parts and the agents at it.
 fn get_page(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Result<BTreeMap<String, Value>, LibError> {
     let read = page_call(parameters).and_then(|(key, user_id)| {
+        if is_true(parameters, "onlyEdited") && crate::page::being_edited_by(&key)?.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let page = crate::page::read_page_text(&key, &user_id)?;
         let mut out: BTreeMap<String, Value> = page_parts(&key, &page.text)?.into();
         out.insert("canEdit".to_string(), Value::Bool(page.can_edit));
@@ -241,26 +241,42 @@ fn edit_page(
             minutes: text(parameters, "workingMinutes").and_then(|minutes| minutes.parse().ok()),
         }),
     };
-    let preview = parameters
-        .get("previewOnly")
-        .is_some_and(|value| to_plain_string(value) == "true");
-    let back = match parameters.get("takeBack") {
+    let preview = is_true(parameters, "previewOnly");
+    let texts = |name: &str, one: &str, other: &str| match parameters.get(name) {
         Some(Value::Map(texts)) => {
             let of = |name: &str| texts.get(name).filter(|value| !value.is_null()).map(to_plain_string);
-            Some((of("before").unwrap_or_default(), of("after").unwrap_or_default()))
+            Some((of(one).unwrap_or_default(), of(other).unwrap_or_default()))
         }
+        _ => None,
+    };
+    let back = texts("takeBack", "before", "after");
+    let rewrite = texts("rewrite", "from", "to");
+    let of_rewrite = |name: &str| match parameters.get("rewrite") {
+        Some(Value::Map(given)) => given.get(name).filter(|value| !value.is_null()).map(to_plain_string),
         _ => None,
     };
     let edited = page_call(parameters).and_then(|(key, user_id)| {
         let mut left = Vec::new();
-        let edit = match &back {
-            Some((before, after)) => {
+        let edit = match (&back, &rewrite) {
+            (Some((before, after)), _) => {
                 let (edit, kept) = crate::page::take_back(&key, &user_id, before, after)?;
                 left = kept.into_iter().map(Value::string).collect();
                 edit
             }
-            None if preview => crate::page::preview_page(&key, &user_id, &changes, working.as_ref())?,
-            None => crate::page::edit_page(&key, &user_id, &changes, working.as_ref())?,
+            (None, Some((from, to))) => {
+                let section = of_rewrite("section");
+                let made = crate::page::Rewrite {
+                    section: section.as_deref(),
+                    from,
+                    to,
+                    mine: of_rewrite("mine").as_deref() == Some("true"),
+                };
+                let (edit, both) = crate::page::put_together(&key, &user_id, made)?;
+                left = both.into_iter().map(Value::string).collect();
+                edit
+            }
+            _ if preview => crate::page::preview_page(&key, &user_id, &changes, working.as_ref())?,
+            _ => crate::page::edit_page(&key, &user_id, &changes, working.as_ref())?,
         };
         let (mut was, mut gone) = (None, Vec::new());
         let (now, name, list) = match edit {
@@ -368,6 +384,12 @@ fn store_page_text(
     crate::page::after_write(&key, &page_text.unwrap_or_default(), version.as_deref(), state)
         .map_err(|err| LibError::new(err.message()))?;
     Ok(BTreeMap::new())
+}
+
+fn is_true(parameters: &BTreeMap<String, Value>, key: &str) -> bool {
+    parameters
+        .get(key)
+        .is_some_and(|value| to_plain_string(value) == "true")
 }
 
 fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<String> {

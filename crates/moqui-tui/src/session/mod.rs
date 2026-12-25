@@ -624,6 +624,7 @@ impl Session {
         // asked by nobody: no dialog and no message says that one failed
         match (&purpose, reply) {
             (Purpose::Watch, Reply::Looked(result)) => return self.watch_looked(landed, result),
+            (Purpose::Watch, Reply::Fragment(result)) => return self.watch_followed(landed, result),
             (Purpose::WatchPeople, Reply::Json(result)) => return self.watch_people_reply(result),
             (Purpose::WatchName, Reply::Json(result)) => return self.watch_name_reply(result),
             (Purpose::Watch | Purpose::WatchPeople | Purpose::WatchName, _) => return,
@@ -2627,8 +2628,11 @@ impl Session {
         self.apply_views();
         self.together_before(keep);
         self.index_screen(keep);
-        let fresh = self.index.initial_values();
+        let mut fresh = self.index.initial_values();
         if keep {
+            let merged = self.index.fields.values().filter(|field| forms::is_merged(field));
+            let merged: Vec<String> = merged.map(|field| field.id.clone()).collect();
+            self.edits.go_on_from(merged, &mut fresh);
             self.ask_typed_over(&fresh);
         }
         self.note_present(&fresh);

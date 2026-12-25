@@ -14,7 +14,8 @@
 //! Entity Watch in the terminal (docs/logic/Entity-Watch.md, "The terminal"): the session tells the server which parts it
 //! shows, looks at one again when the server says that something it read was changed, and says on the title line that the
 //! screen changed and who else has it open. Nothing is loaded anew without the user: every dialog takes the keys, so there is
-//! none, and F5 reads the changes. What the browser does is `WebrootWatch.js`; the terms are the same.
+//! none, and F5 reads the changes. What the browser does is `WebrootWatch.js`; the terms are the same. A body with a text that
+//! others may be writing (a Knowledge page) is the exception: what they write is shown as it comes ([`FOLLOW`]).
 //!
 //! A part is what one request loads: the leaf level, a level above it, the body of a dynamic container. Each has a scope (a
 //! name the server knows it by) and the number of the load it shows. Requests are marked as they go out
@@ -30,7 +31,7 @@ use super::{Overlay, Session, Timer};
 use crate::forms::FormInfo;
 use crate::keys::Action;
 use crate::link::{LinkCall, LinkError, Reply};
-use crate::model::Node;
+use crate::model::{Node, ScreenModel};
 use crate::nav::level_path;
 use crate::state::{Confirm, ConfirmKind, Purpose, Request, Save, TypedOver};
 use crate::watch::{Look, Mark, TabAsk, Watched, Window};
@@ -55,6 +56,8 @@ const RETRY: Duration = Duration::from_secs(15);
 const RENEW_SHARED: Duration = Duration::from_secs(110);
 /// The parameters of a level's request that are of the terminal's size (`Session::level_call`).
 const SIZED: [&str; 2] = ["pageSize", "_uiType"];
+/// A body whose text others write is read again no sooner than this after the last time.
+const FOLLOW: Duration = Duration::from_secs(2);
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -123,15 +126,18 @@ struct Part {
     changed: Option<Told>,
     /// What the terminal's size added to the request ([`SIZED`]).
     sized: BTreeMap<String, String>,
+    /// A body with a text that others write while it is shown: what they changed is shown by itself.
+    live: bool,
 }
 
 impl Part {
-    fn new(flown: Flown, watched: Watched, now: Instant) -> Self {
+    fn new(flown: Flown, watched: Watched, live: bool, now: Instant) -> Self {
         let Flown { scope, load, sized, .. } = flown;
         Self {
             scope,
             load,
             sized,
+            live,
             mark: watched.mark,
             look: watched.look,
             at: now,
@@ -147,7 +153,7 @@ impl Part {
         }
     }
 
-    fn live(&self) -> bool {
+    fn is_watched(&self) -> bool {
         matches!(self.mark, Mark::Watched | Mark::Once)
     }
 
@@ -155,6 +161,12 @@ impl Part {
     fn tell(&mut self, told: Told, lapsed: bool, spread: Duration, now: Instant) {
         self.told.get_or_insert_default().add(told);
         self.lapsed |= lapsed;
+        if self.live {
+            let spread = if lapsed { spread } else { Duration::from_millis(300) };
+            let due = (self.at + FOLLOW).max(now) + part_of(spread);
+            self.due = Some(self.due.map_or(due, |set| set.min(due)));
+            return;
+        }
         if self.looked.is_some_and(|looked| now.duration_since(looked) > CALM) {
             self.step = 0;
         }
@@ -225,6 +237,8 @@ pub(super) struct Watch {
     save_anyway: bool,
     /// The parts with a form filled in together, which are read again soon enough that the server knows the user may.
     shared: BTreeSet<Key>,
+    /// How often a text that others write was shown anew.
+    followed: u64,
 }
 
 impl Default for Watch {
@@ -251,6 +265,7 @@ impl Default for Watch {
             changer_at: Json::Null,
             save_anyway: false,
             shared: BTreeSet::new(),
+            followed: 0,
         }
     }
 }
@@ -354,7 +369,7 @@ impl Watch {
         let Some(key) = key else {
             request.tab = Some(TabAsk {
                 header: self.header(None),
-                check: false,
+                ..TabAsk::default()
             });
             return;
         };
@@ -362,6 +377,7 @@ impl Watch {
         let load = self.loads;
         let shown = self.parts.get(&key).filter(|_| !navigates);
         let looks = shown.filter(|_| check).map(|part| part.load);
+        let live = check && shown.is_some_and(|part| part.live);
         let scope = match shown {
             Some(part) => part.scope.clone(),
             None => {
@@ -372,6 +388,7 @@ impl Watch {
         request.tab = Some(TabAsk {
             header: self.header(Some((&scope, load))),
             check,
+            live,
         });
         let mut sized = BTreeMap::new();
         if let LinkCall::Level { parameters, .. } = &request.call {
@@ -394,7 +411,7 @@ impl Watch {
         let renew = |part: &Part| part.at + self.expire.saturating_sub(RENEW_BEFORE);
         self.parts
             .iter()
-            .filter(|(_, part)| part.live())
+            .filter(|(_, part)| part.is_watched())
             .filter_map(|(key, part)| {
                 let told = part.told.as_ref().is_some_and(|told| told.changed);
                 if part.mark == Mark::Watched && part.due.is_none() && self.shared.contains(key) {
@@ -494,7 +511,7 @@ impl Session {
         self.watch_keep_shown();
         let editing = self.has_own_edits();
         let watch = &mut self.watch;
-        let mut live: Vec<&Part> = watch.parts.values().filter(|part| part.live()).collect();
+        let mut live: Vec<&Part> = watch.parts.values().filter(|part| part.is_watched()).collect();
         if live.is_empty() && !watch.spoke {
             return None;
         }
@@ -554,21 +571,23 @@ impl Session {
             self.watch.looking = None;
             return Some(Landed(flown, None));
         }
+        // of a body alone: a screen has fields and lists that are not to change under the user's hands
+        let is_body = matches!(flown.key, Key::Fragment(_));
         let (Reply::Level(Ok(model)) | Reply::Fragment(Ok(model))) = reply else {
             return None;
         };
         let watched = model.watched.take().map(|watched| *watched).unwrap_or_default();
-        Some(Landed(flown, Some(watched)))
+        Some(Landed(flown, Some((watched, is_body && has_live(&model.c)))))
     }
 
     /// The part a request loaded is on screen.
     pub(super) fn watch_shown(&mut self, landed: Landed) {
-        let Landed(flown, Some(watched)) = landed else {
+        let Landed(flown, Some((watched, live))) = landed else {
             return;
         };
         let now = Instant::now();
         let key = flown.key.clone();
-        self.watch.parts.insert(key, Part::new(flown, watched, now));
+        self.watch.parts.insert(key, Part::new(flown, watched, live, now));
         self.watch_keep_shown();
         self.watch_name_changer();
         self.watch_schedule();
@@ -660,7 +679,7 @@ impl Session {
             .watch
             .parts
             .values_mut()
-            .find(|part| part.scope == scope && part.live());
+            .find(|part| part.scope == scope && part.is_watched());
         if let Some(part) = part.filter(|part| load == 0 || load >= part.load) {
             part.tell(told, lapsed, spread, now);
         }
@@ -774,6 +793,49 @@ impl Session {
             self.watch_compare(&flown, result);
         }
         self.watch_schedule();
+    }
+
+    /// What a body with a text that others write is now: it is shown, with the reader where they are.
+    pub(super) fn watch_followed(&mut self, landed: Option<Landed>, result: Result<ScreenModel, LinkError>) {
+        let Some(Landed(flown, _)) = landed else {
+            return self.watch_schedule();
+        };
+        let mut result = result;
+        let watched = match &mut result {
+            Ok(model) => Ok(model.watched.take().map(|watched| *watched).unwrap_or_default()),
+            Err(_) => Err(LinkError::Missing(flown.scope.clone())),
+        };
+        let part = self.watch.parts.get_mut(&flown.key);
+        let part = part.filter(|part| Some(part.load) == flown.looks);
+        if let (
+            Some(part),
+            Key::Fragment(id),
+            Ok(model),
+            Ok(Watched {
+                mark: Mark::Watched,
+                look: Some(look),
+            }),
+        ) = (part, &flown.key, result, &watched)
+        {
+            let same = part.look.as_ref().is_some_and(|shown| shown.alike(look));
+            (part.load, part.at, part.look) = (flown.load, Instant::now(), Some(look.clone()));
+            (part.told, part.changed, part.failed) = (None, None, 0);
+            part.live = has_live(&model.c);
+            if !same {
+                self.watch.followed += 1;
+                self.rereading.insert(id.clone());
+                self.fragment_reply(id, Ok(model));
+            }
+        } else {
+            self.watch_compare(&flown, watched);
+        }
+        self.watch_schedule();
+    }
+
+    /// How often a text that others write was shown anew, while there is one on screen.
+    pub fn followed(&self) -> Option<u64> {
+        let live = self.watch.parts.values().any(|part| part.live);
+        live.then_some(self.watch.followed)
     }
 
     fn watch_compare(&mut self, flown: &Flown, result: Result<Watched, LinkError>) {
@@ -1244,8 +1306,17 @@ impl Session {
     }
 }
 
-/// What the answer to a request says of a part: nothing for a look, which answers for itself.
-pub(super) struct Landed(Flown, Option<Watched>);
+/// What the answer to a request says of a part, and whether it has a text that others write: nothing for a look, which answers
+/// for itself.
+pub(super) struct Landed(Flown, Option<(Watched, bool)>);
+
+fn has_live(nodes: &[Node]) -> bool {
+    let mut found = false;
+    crate::model::walk(nodes, &mut |node| {
+        found |= matches!(node, Node::Markdown { live: true, .. })
+    });
+    found
+}
 
 impl Watch {
     /// The word to the server of a session that shows nothing it watches.

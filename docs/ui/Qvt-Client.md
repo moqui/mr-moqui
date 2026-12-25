@@ -2170,7 +2170,8 @@ level at the path itself (no walk down the default subscreens), which is how the
   ids prefixed with the node's id and `/`; `dashboard`, `subscreens` (`kind` tab, popup, wizard or stack; `items` of `{title, url, active}`;
   a wizard's `finishText`; the active level in `c`), `active`. Content: `text` (`style` h1 to h6, pre...; `tone`, a color name the client draws it in, a `status-chip`'s: a
   `btn-type` color in its role, grey muted, another plain), `image` (`alt`, `url`, opened in
-  the browser), `markdown` (`text`: the client draws it as `html` blocks), `html` (`blocks` of `{kind, text, depth, marker}` and `links` of
+  the browser), `markdown` (`text`: the client draws it as `html` blocks; `live`: others may be writing it, so the container it is in is
+  shown anew by itself when it changed), `html` (`blocks` of `{kind, text, depth, marker}` and `links` of
   `{text, url}`, the n-th link written `[n]` in the text; the client lists them as References to follow), `numberCard` (`title`, `value`,
   `url`), `statusBar` (`text`, `stages` `[{statusId, label, state: done | current | todo}]`, its transitions as links in `c`; the status-bar's `labels` title the stages, `text` and the links), `tree`
   (`url`, `openPath`, `parameters`: the roots are asked for with `treeNodeId=#`, a node's children with its id and `treeNodeName`, and the
@@ -2198,7 +2199,8 @@ level at the path itself (no walk down the default subscreens), which is how the
   maxEq, message}`, from `sri.getFieldValidationRules`; a JavaScript pattern a client cannot read is the server's to check), `tooltip`,
   `visibleWhen` and `requireWhen` `{field, value, operator}`, and one widget `w` by `kind`: `textLine` (`inputType`, `mask`, `size`, `prefix`, `disabled`, and a
   `default-transition`'s `defaultUrl`, `defaultParameters` and `dependsOn`), `textArea` (`rows`, `editorType`,
-  `readOnly` for html and rich: never posted; a `default-transition` as `textLine`'s), `password` (no value, ever), `dropDown` (`options` `[{value, label}]`, or `optionsUrl` with
+  `readOnly` for html and rich: never posted; `merge`: the text it came with is posted too, as the field's name and `_base`; a
+  `default-transition` as `textLine`'s), `password` (no value, ever), `dropDown` (`options` `[{value, label}]`, or `optionsUrl` with
   `optionsParameters` (fixed) and `dependsOn` `{parameter: field}`, the transition answering a list or `{options: [...]}`; `multiple`, `combo`,
   `allowEmpty`, `submitOnSelect`, `showNot`, `serverSearch` with `minLength` and `dependsOptional`; an `ac-transition` text line is such a
   drop-down, as in qvt), `dateTime` (`type`, `format`, a Java pattern), `dateFind`, `datePeriod` and

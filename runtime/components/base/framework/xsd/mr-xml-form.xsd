@@ -1693,6 +1693,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:annotation><xs:documentation>A Map of parameters for the default-transition.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="read-only" default="false" type="boolean"/>
+        <xs:attribute name="merge" default="false" type="boolean">
+            <xs:annotation><xs:documentation>The form's transition puts the user's text together with what others changed of it
+                meanwhile. The terminal client posts the text the user's was made from beside it, as the field's name and _base, keeps
+                that as it is while the user's is not saved, and tells of no change of the text over the form (tui; the other
+                clients post the text alone).</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="editor-type" type="xs:string">
             <xs:annotation><xs:documentation>Use a WYSIWYG editor, can be an expanded string expression (with ${}),
                 such as 'html' or 'md', support depends on what the active text-area macro does. In qvt: html is the Quasar

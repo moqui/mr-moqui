@@ -126,7 +126,8 @@ about, so the window "Also here" shows who has it open, who writes in it and the
 The [terminal client](../ui/TUI.md) of a person (over SSH, in the browser, and `moqui tui --server`) is told as a tab is. Every one
 of its dialogs takes the keys, so it opens none: the title line says **Changed by Ana, F5 reads it**, "by you elsewhere" for the
 user's own change in another tab, or only "Changed". Where there is little room that is **Changed (F5)**. Next to it stands who else has the
-record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice).
+record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice), but for
+the text of a Knowledge page or a note.
 
 - F5 reads the dialog that is open too, also a quick create and the tray.
 - What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
@@ -143,6 +144,14 @@ record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded 
   field both typed in is asked about: **Keep mine** or **Take theirs**. A formatted text, which the terminal only shows, is left out.
   Leaving asks about the user's own edits alone. **Discard** takes only these back: the draft of the others stays as it is, and a user
   who stays on the screen edits the form alone from then on.
+- **A Knowledge page or a note** that someone writes shows their text as they write it, under a line that says who: **Being edited by
+  Ana**. The screen follows them without F5, at most every two seconds, and the lines the reader has before them stay where they are. It
+  asks when the server says that the page's document was stored, a second or two after an edit; a page nobody writes is not asked for.
+- **Edit** and **Edit a section** open the page's Markdown in a dialog, for a user who may change the page; anyone else is refused with the
+  browser's words. **Save** puts the text into the page as it is then: what others wrote meanwhile stays, those who have the page open
+  see the change at once, and it is saved as a version with the note given. Where someone changed the same lines nothing is written: the
+  screen says who and what is there now, and the text stays in the dialog, to be changed, or saved with **Keep mine where someone changed
+  the same lines**. Esc or closing the dialog changes nothing. Carets, formatted editing, history, reviews and files are the browser's.
 - **Rows of a list** that move as the screen is read again take what was typed in them along, and an open editor. A row is known by the
   key fields of its record, or, where a script made the rows, by what tells it from the others: an id that nobody else has there and
   that is not a status or a kind, which others may change. Text of a row that is not shown any more, or that cannot be told from another,

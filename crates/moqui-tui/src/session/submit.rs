@@ -78,6 +78,11 @@ impl Session {
             &values,
             form.exclude_empty_fields,
         );
+        for id in &form.fields {
+            if let Some(field) = self.index.fields.get(id).filter(|field| forms::is_merged(field)) {
+                fields.insert(format!("{}_base", field.name), self.edits.original(id).to_string());
+            }
+        }
         if let Some(name) = &pressed {
             fields.insert(name.clone(), name.clone());
         }
@@ -325,9 +330,14 @@ impl Session {
             self.edits.clear_marks();
             if !done.background_hide_id.is_empty() && keep.as_ref().is_none_or(|(id, _)| id != &done.background_hide_id)
             {
+                // as its author calls it: in the body of a container its id is after that one's
                 let hide = done.background_hide_id.clone();
+                let hides = |id: &str| {
+                    id.strip_suffix(hide.as_str())
+                        .is_some_and(|before| before.is_empty() || before.ends_with('/'))
+                };
                 self.overlays
-                    .retain(|overlay| overlay != &Overlay::Dialog(hide.clone()));
+                    .retain(|overlay| !matches!(overlay, Overlay::Dialog(id) if hides(id)));
             }
         }
         // A saved row's editor, and a row action's selection, are done with. So is the dialog the form was in: in the

@@ -474,6 +474,7 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let link = Link::over(Watching(Arc::clone(&seen)));
     let tab = |check: bool| TabAsk {
+        live: false,
         header: "tab1;;s1;1".to_string(),
         check,
     };
@@ -521,6 +522,21 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
     assert!(asked
         .iter()
         .all(|(_, _, tab)| tab.as_ref().is_some_and(|tab| tab.header == "tab1;;s1;1")));
+    // of a body whose text others write it brings the body too, but of one that cannot be looked at
+    let body = |path: &str| {
+        let (url, parameters) = (path.to_string(), BTreeMap::new());
+        let live = TabAsk {
+            live: true,
+            ..tab(true)
+        };
+        match link.call_at(&LinkCall::Fragment { url, parameters }, &live) {
+            Reply::Fragment(Ok(model)) => (model.c.len(), model.watched.map(|watched| watched.mark)),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(body("/apps/x/Moved"), (1, Some(Mark::Watched)));
+    assert_eq!(body("/apps/x/Writes"), (0, Some(Mark::Refused)));
+    lock(&seen).clear();
     // a call of no session says nothing, and asks for nothing
     let Reply::Level(Ok(model)) = link.call(&level("/apps/x/List")) else {
         panic!("a level");

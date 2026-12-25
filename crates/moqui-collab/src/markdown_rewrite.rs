@@ -18,6 +18,9 @@
 //! the same stays, one of the same kind is changed within, down to the words of a paragraph, and only the rest is taken out
 //! and put in. So what a person types elsewhere at that moment stays, and so do their caret and what a browser keeps on a
 //! node that markdown has no word for.
+//!
+//! The changes of a form's text (`moqui_lib::text_edit`) are not used for either: they are places in one string, where a
+//! document is a tree of nodes, and their merge takes both changes always, where one of a page is refused in the same lines.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
