@@ -137,7 +137,9 @@ address's direct message posts as a local user; a channel's sender is never one.
 unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)).
 Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, or its
 packet's id where the network's messages carry no time, its hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
-event id it was accepted with, by which the node finds it.
+event id it was accepted with, by which the node finds it. `follow`, `unfollow` and `quiet` are taken once and in order by
+the same time or id (`accept#Line` `followOnly`), from a radio linked to no one too: one heard again changes nothing, and a
+radio whose clock is more than 10 minutes ahead is told so. They need no trusted link, MAC or wait.
 
 **One message, once.** A message is known by its sender's key and what its own packet carries, never by when it was
 heard: the sender's timestamp (MeshCore), or the packet's id (Meshtastic, whose messages carry no time; it shows as sent

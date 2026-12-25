@@ -144,7 +144,10 @@ along with this software (see the LICENSE.md file). If not, see
             key that does not read refuses every line). A line by its packetId is known for 30 days, and only a counter gives
             it an order; one with neither senderStamp nor packetId, from an address with no command key, is not taken when it
             is to be posted (noMark, with the text to answer). With externalEventId, the line is kept under the event id it is
-            then posted as (its CeoInbound ChatEventExternal) and the bridge, which the node looks it up by. Out outcome
+            then posted as (its CeoInbound ChatEventExternal) and the bridge, which the node looks it up by. With followOnly
+            (a line that only changes what the radio follows: follow, unfollow, quiet) it is dropped when seen before or
+            older than its sender's last, from a key linked to no one too, and asks for neither the trusted link, the MAC nor
+            the wait. Out outcome
             (accepted, dropped, refused, clockAhead, noMark), text (the suffix taken off, or the answer of the last
             two), lineHash, chatAddressId.</description>
         <in-parameters>
@@ -154,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="packetId" type="Long"/>
             <parameter name="text" required="true" allow-html="any"/>
             <parameter name="externalEventId"/>
+            <parameter name="followOnly" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>

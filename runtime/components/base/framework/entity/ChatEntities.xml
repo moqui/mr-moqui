@@ -1516,7 +1516,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="MeshAdminLine" package="moqui.chat" use="transactional" cache="never">
         <description>A command line accepted from a registered address (the replay checks passed): lineHash, the SHA-256 of
             the address, the sender timestamp (or the packet's id, on a network whose messages carry no time, senderStamp
-            then empty) and the text, is seen once (kept until expireDate). externalEventId is the
+            then empty) and the text, is seen once (kept until expireDate). A line that changes what a radio follows is
+            kept so too, one of a radio linked to no one under x and the start of its key as chatAddressId. externalEventId is the
             id the adapter posts the line under (its CeoInbound ChatEventExternal), by which the node finds it: a bridged
             line with no row here met none of the replay checks. agentRunId: the assist run it started.</description>
         <field name="lineHash" type="id-long" is-pk="true"/>

@@ -770,6 +770,36 @@ fn a_prefix_two_contacts_share_is_refused() {
 }
 
 #[test]
+fn a_line_that_changes_what_a_radio_follows_is_taken_once_and_in_order() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.link();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    // as HQ hears it from Ann's radio, with its time
+    let hears = |sent_at: u32, line: &str| {
+        let before = bed.directs();
+        bed.hq.queue_direct_from(&bed.ann.public_key(), sent_at, line);
+        let until = Instant::now() + WAIT;
+        while bed.directs() == before {
+            assert!(Instant::now() < until, "HQ heard {line:?}");
+            bed.step();
+        }
+        bed.heard()
+    };
+    assert_eq!(hears(sent, "follow ops"), vec!["1 Ops"]);
+    assert_eq!(hears(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Ops"]);
+    let none: Vec<String> = Vec::new();
+    assert_eq!(hears(sent, "follow ops"), none, "heard again");
+    assert_eq!(hears(sent - 60, "follow ops"), none, "older than the last");
+    assert_eq!(
+        bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]),
+        0,
+        "still not followed"
+    );
+    assert_eq!(hears(sent + 2, "follow ops"), vec!["1 Ops"]);
+}
+
+#[test]
 fn the_names_of_a_channel_past_a_day_s_new_ones_are_one_person_and_the_text_says_which() {
     let bed = bed();
     let _entered = bed.ctx.enter();

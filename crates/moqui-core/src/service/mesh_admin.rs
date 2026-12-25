@@ -382,6 +382,14 @@ impl Sent {
             Sent::Packet(_) | Sent::Heard(_) => None,
         }
     }
+
+    /// How long the line's hash is kept.
+    fn keep_millis(self) -> i64 {
+        match self {
+            Sent::Packet(_) => PACKET_KEEP_MILLIS,
+            Sent::At(_) | Sent::Heard(_) => SEEN_KEEP_MILLIS,
+        }
+    }
 }
 
 /// The hash a line is seen once by: its address, its sender timestamp (else its packet's id) and its text as it came.
@@ -904,7 +912,7 @@ pub fn accept(
         return Ok(Accepted::Refused("waiting after failures"));
     }
     let hash = line_hash(&address.chat_address_id, sent, raw);
-    forget_seen(facade, address, now)?;
+    forget_seen(facade, &address.chat_address_id, address.last_stamp, now)?;
     let seen = facade
         .find(LINE)?
         .eq("lineHash", Value::string(&hash))
@@ -989,11 +997,7 @@ pub fn accept(
         row.set("commandCounter", Value::I64(i64::from(counter)));
     }
     row.set("acceptedDate", stamp(now));
-    let keep = match sent {
-        Sent::Packet(_) => PACKET_KEEP_MILLIS,
-        Sent::At(_) | Sent::Heard(_) => SEEN_KEEP_MILLIS,
-    };
-    row.set("expireDate", stamp(now + keep));
+    row.set("expireDate", stamp(now + sent.keep_millis()));
     row.create(facade)?;
     let mut fields = Vec::new();
     if let Some(stamp) = sent.stamp().filter(|_| !ahead) {
@@ -1008,17 +1012,91 @@ pub fn accept(
     Ok(Accepted::Line { line_hash: hash, text })
 }
 
-/// The seen hashes of `address` past their time go, but for those at its last accepted timestamp: a line sent again
+/// The replay checks of a line that only changes what a radio follows (`follow`, `unfollow`, `quiet`), from the
+/// registered `address` of `key`, or from a key linked to no one that is in rooms: a line seen before, or older than the
+/// last of its sender, dropped; a clock ahead of the server's told. Nothing a command needs besides: no trusted link, no
+/// MAC and no wait after failures. An address's last timestamp, which its commands go by, moves on only by a trusted
+/// link.
+fn accept_follow(
+    facade: &EntityFacade,
+    address: Option<&Address>,
+    key: &str,
+    bridge_id: &str,
+    sent: Sent,
+    raw: &str,
+    now: i64,
+) -> Result<Accepted, LibError> {
+    // an address by its id, a key by its first 39 digits (an id's length)
+    let holder = address.map_or_else(
+        || format!("x{}", key.chars().take(39).collect::<String>()),
+        |address| address.chat_address_id.clone(),
+    );
+    let kept = facade
+        .find(LINE)?
+        .eq("chatAddressId", Value::string(&holder))
+        .disable_authz()
+        .list()?;
+    let last = kept
+        .values()
+        .iter()
+        .filter_map(|row| int_of(row, "senderStamp"))
+        .chain(address.and_then(|address| address.last_stamp))
+        .max();
+    forget_seen(facade, &holder, last, now)?;
+    let hash = line_hash(&holder, sent, raw);
+    let seen = facade
+        .find(LINE)?
+        .eq("lineHash", Value::string(&hash))
+        .disable_authz()
+        .one()?;
+    if seen.is_some() {
+        return Ok(Accepted::Dropped("a line seen before"));
+    }
+    if sent
+        .stamp()
+        .is_some_and(|stamp| stamp > now / 1000 + CLOCK_SKEW_SECONDS)
+    {
+        return Ok(Accepted::ClockAhead);
+    }
+    if matches!((sent.stamp(), last), (Some(stamp), Some(last)) if stamp < last) {
+        return Ok(Accepted::Dropped("an earlier sender timestamp"));
+    }
+    let mut row = facade.make_value(LINE)?;
+    row.set("lineHash", Value::string(&hash));
+    row.set("chatAddressId", Value::string(&holder));
+    row.set("chatBridgeId", Value::string(bridge_id));
+    if let Some(stamp) = sent.stamp() {
+        row.set("senderStamp", Value::I64(stamp));
+    }
+    row.set("acceptedDate", stamp(now));
+    row.set("expireDate", stamp(now + sent.keep_millis()));
+    row.create(facade)?;
+    if let (Some(address), Some(stamp)) = (address, sent.stamp()) {
+        if link_trusted(facade, bridge_id) {
+            update_address(
+                facade,
+                &address.chat_address_id,
+                vec![("lastSenderStamp", Value::I64(stamp))],
+            )?;
+        }
+    }
+    Ok(Accepted::Line {
+        line_hash: hash,
+        text: raw.trim().to_string(),
+    })
+}
+
+/// The seen hashes of `address_id` past their time go, but for those at its last accepted timestamp: a line sent again
 /// with that timestamp is still seen, however late (the timestamp rule lets an equal one through).
-fn forget_seen(facade: &EntityFacade, address: &Address, now: i64) -> Result<(), LibError> {
+fn forget_seen(facade: &EntityFacade, address_id: &str, last_stamp: Option<i64>, now: i64) -> Result<(), LibError> {
     let expired = facade
         .find(LINE)?
-        .eq("chatAddressId", Value::string(&address.chat_address_id))
+        .eq("chatAddressId", Value::string(address_id))
         .condition(Condition::less("expireDate", stamp(now)))
         .disable_authz()
         .list()?;
     for row in expired.values() {
-        if address.last_stamp.is_some() && int_of(row, "senderStamp") == address.last_stamp {
+        if last_stamp.is_some() && int_of(row, "senderStamp") == last_stamp {
             continue;
         }
         facade
@@ -1509,7 +1587,8 @@ fn factory_now() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 
 /// `accept#Line` (the adapter): the replay checks of a line (`text`, as it came, with its sender timestamp
 /// `senderStamp` in seconds, else its packet's id `packetId`) from the registered address of key `externalKey`; with
-/// `externalEventId`, the accepted line is kept under the event id it is then posted as. Out: outcome (accepted with
+/// `externalEventId`, the accepted line is kept under the event id it is then posted as. With `followOnly` the checks of
+/// a line that changes what the radio follows ([`accept_follow`]), from a key linked to no one too. Out: outcome (accepted with
 /// `text`, the suffix taken off; dropped; refused; clockAhead or noMark with the answer), chatAddressId.
 fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(raw)) = (
@@ -1520,27 +1599,36 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return Ok(BTreeMap::new());
     };
     let now = now_millis();
-    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
-        return Ok(out([("outcome", Value::string("refused"))]));
-    };
     let bridge_id = param(parameters, "chatBridgeId").unwrap_or_default();
-    let event_id = param(parameters, "externalEventId");
-    let accepted = accept(
-        facade,
-        &address,
-        &bridge_id,
-        Sent::of(parameters, now),
-        &raw,
-        event_id.as_deref(),
-        Mode::Command,
-        now,
-    )?;
+    let address = address_of_key(facade, &key, &bridge_id)?;
+    let sent = Sent::of(parameters, now);
+    let is_follow = matches!(parameters.get("followOnly"), Some(Value::Bool(true)));
+    let accepted = match &address {
+        address if is_follow => accept_follow(facade, address.as_ref(), &key, &bridge_id, sent, &raw, now)?,
+        Some(address) => {
+            let event_id = param(parameters, "externalEventId");
+            accept(
+                facade,
+                address,
+                &bridge_id,
+                sent,
+                &raw,
+                event_id.as_deref(),
+                Mode::Command,
+                now,
+            )?
+        }
+        None => return Ok(out([("outcome", Value::string("refused"))])),
+    };
     Ok(match accepted {
         Accepted::Line { line_hash, text } => out([
             ("outcome", Value::string("accepted")),
             ("text", Value::string(text)),
             ("lineHash", Value::string(line_hash)),
-            ("chatAddressId", Value::string(&address.chat_address_id)),
+            (
+                "chatAddressId",
+                address.map_or(Value::Null, |address| Value::string(&address.chat_address_id)),
+            ),
         ]),
         Accepted::Dropped(_) => out([("outcome", Value::string("dropped"))]),
         Accepted::Refused(_) => out([("outcome", Value::string("refused"))]),

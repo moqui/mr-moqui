@@ -26,6 +26,8 @@
 //!     was added to rooms has the line too, without `to` and `!`, and posts as that external actor through
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
 //!     help at most once a day for a key (and at most [`STRANGERS_AN_HOUR`] a radio).
+//! - **A line that changes what the radio follows** (`follow`, `unfollow`, `quiet`) is taken once, by its sender's time or
+//!   packet (`accept#Line`, its `followOnly`): the same one heard again changes nothing.
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
 //!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node as its driver shows
 //!   it, a radio running Meshtastic's `Ann (!a1b2c3d4)`), an external actor with no key behind it (`name:<name>`):
@@ -190,10 +192,21 @@ impl Incoming<'_> {
     /// The replay checks of this message's line (§4.6 item 6), kept under `event_id` when it is to be posted: true
     /// when accepted. A refusal is answered vaguely; a line seen before is dropped with no answer.
     fn accepted(&self, event_id: Option<&str>) -> bool {
+        self.accepted_as(event_id, false)
+    }
+
+    /// The same for a line that only changes what the radio follows, of a registered address or of a key in rooms: seen
+    /// once and in order, whatever else its address needs for a command.
+    fn accepted_once(&self) -> bool {
+        self.accepted_as(None, true)
+    }
+
+    fn accepted_as(&self, event_id: Option<&str>, follow_only: bool) -> bool {
         let out = self.call_admin(
             "accept#Line",
             json!({"externalKey": self.hex, "senderStamp": self.sender_stamp(), "packetId": self.packet_id(),
-                "text": self.raw, "externalEventId": event_id, "chatBridgeId": self.bridge()}),
+                "text": self.raw, "externalEventId": event_id, "chatBridgeId": self.bridge(),
+                "followOnly": follow_only}),
         );
         match out.as_ref().ok().and_then(|out| word(out, "outcome")) {
             Some("accepted") => true,
@@ -292,6 +305,7 @@ impl Incoming<'_> {
             },
             Line::Post { tag, text } => self.post(Some(tag), &text),
             Line::Bare(text) => self.post(None, &text),
+            Line::Follow(_) | Line::Unfollow(_) | Line::Quiet { .. } if !self.accepted_once() => {}
             Line::Follow(room) => match self.call(
                 "store#Follow",
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "roomName": room}),
