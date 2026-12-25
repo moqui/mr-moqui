@@ -343,6 +343,7 @@ The parts of the security review's last findings that need a device, a build or 
 | Two members of a cluster on a restored database: the alert, `moqui operator secret accept` on one member, and the other takes it | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-214 |
 | On Linux: `moqui operator` and `moqui vault` are not dumpable and leave no core file; root at a runtime of the user `moqui`: the command's record is in the journal (`journalctl -t moqui`) | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-216, SEC-DAT-218 |
 | `moqui operator recovery-shares` by a member of the operator group; a managed instance that never had a set for its holders makes one and sends it; and a holder replaced over a live link gets a share of a new split | [Run-Deploy](../docs/Run-Deploy.md) |
+| BOSS's payment run page, a person: a run whose supplier's bank account changed after its approval shows the payment left out, Release the payments left out frees its bill, and Resume finishes the run | [Security-Review2](Security-Review2.md#findings-by-area) SEC-BOS-252 |
 | Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release
