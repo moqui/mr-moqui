@@ -63,6 +63,7 @@ use crate::store::checked::CheckedFile;
 use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need};
 use crate::store::{mib, Store, StoreError};
 use crate::tensor::Device;
+use crate::weights::repack::{self, Repacked};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -455,6 +456,9 @@ struct Slot {
     gpu_charged: u64,
     /// What of its weights on the host are a file's pages ([`Placement::mapped`]).
     mapped: u64,
+    /// The mapped blocks the CPU repacked ([`Inner::repacked`]), which its script counts in what it says is mapped and
+    /// which may go.
+    repacked: u64,
     /// For a model that places itself, what it holds on each GPU as it says ([`Held::gpus`]), while it loads what its plan
     /// takes; empty for another, which `gpu` and `need` say.
     placed: Vec<GpuHeld>,
@@ -509,7 +513,7 @@ impl Slot {
     /// What it says it holds now; its mapped bytes where they are the host's (`maps_on_host`).
     fn holds(&mut self, held: Held, maps_on_host: bool) {
         if let Some(mapped) = held.mapped_bytes.filter(|_| maps_on_host) {
-            self.mapped = mapped;
+            self.mapped = mapped.saturating_sub(self.repacked);
         }
         // until what its load had no room for is all that is left
         let for_model = self.aside.take().and_then(|aside| aside.model);
@@ -823,6 +827,8 @@ struct Inner {
     gpu_needs: Mutex<HashMap<String, Need>>,
     /// What a model keeps on the host as its files' mapped pages, by its key and device ([`Inner::mapped_bytes`]).
     mapped_bytes: Mutex<HashMap<String, u64>>,
+    /// What the CPU repacks of a model, by its key and whether its session is there ([`Inner::repacked`]).
+    repacked: Mutex<HashMap<String, Repacked>>,
     /// The GPUs a test has its models load on, in name (their tensors on the CPU); none uses the real devices.
     #[cfg(test)]
     pretend_gpus: Mutex<Vec<String>>,
@@ -954,6 +960,7 @@ impl Engine {
             handles: AtomicUsize::new(1),
             gpu_needs: Mutex::new(HashMap::new()),
             mapped_bytes: Mutex::new(HashMap::new()),
+            repacked: Mutex::new(HashMap::new()),
             #[cfg(test)]
             pretend_gpus: Mutex::default(),
         });
@@ -1231,6 +1238,7 @@ impl Engine {
                     gpu: at.place.gpu.clone(),
                     gpu_charged: admission.charged.1,
                     mapped: at.place.mapped,
+                    repacked: inner.repacked(spec, &at.device).blocks,
                     placed,
                     aside: None,
                     aside_at_load: 0,
@@ -1653,13 +1661,13 @@ struct Placement {
     gpu: Option<String>,
     /// The weights at the dtype they load at there, and the working memory.
     need: Need,
-    /// Of a model on a GPU, the weights its script keeps on the CPU in the process's own memory: none where the loader
-    /// maps them.
+    /// Of a model on a GPU, the weights its script keeps on the CPU in the process's own memory: the tiles the CPU
+    /// repacks them to ([`Inner::repacked`]), and their blocks where the loader does not map them.
     host_weights: u64,
     /// What of the weights the host holds as a file's pages, not the process's own memory: a GGUF's on the CPU, which
     /// the loader maps (weights/gguf.rs), and the experts a model that places itself keeps in RAM (Qwen4's, mapped
-    /// from its body). Its quantized blocks are the file's; the repacked tiles built beside them at the first multiply
-    /// are not counted, as they were not before the blocks were mapped.
+    /// from its body). Not the blocks of a matrix the CPU repacks: they are read once, as its tiles are built, and the
+    /// tiles are the process's own ([`Inner::repacked`]).
     mapped: u64,
     /// One of the small models (speech, embedding, reranking: every mode but [`Mode::large`]'s), for which a large one steps
     /// aside ([`MakeRoom::StepAside`]).
@@ -1797,6 +1805,12 @@ fn working_of(need: &Need) -> u64 {
 /// conversations in (its `parked_mb`), and leaves the GPUs to it.
 fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// How `spec`'s file `file` is loaded.
+fn file_load(spec: &ModelSpec, file: &str) -> FileLoad {
+    let found = spec.file_loads.iter().find(|(path, _)| path == file);
+    found.map(|(_, load)| load.clone()).unwrap_or_default()
 }
 
 /// The bytes of the quantized tensors of `spec`'s GGUF files, which a load on the CPU maps rather than copies
@@ -2043,13 +2057,14 @@ impl Inner {
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
         let small = !spec.mode.large();
         if places_itself(spec) {
-            let mut working = working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb");
+            let tiles = self.repacked(spec, device).tiles;
+            let mut working = working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb") + tiles;
             if spec.script.ends_with("nemochonk.js") {
                 if let Some(plan) = self_plan(spec, device, &[]) {
                     // Charge the CPU cache even at a larger than default context. When
                     // mapping is disabled the expert matrices are private memory too.
                     if device.is_cpu() {
-                        working = working.max(plan.cache + parked_bytes(spec) + 1024 * MIB);
+                        working = working.max(plan.cache + parked_bytes(spec) + 1024 * MIB + tiles);
                     }
                     if !crate::weights::gguf::maps(self.config.map_weights) {
                         working = working
@@ -2070,7 +2085,13 @@ impl Inner {
             };
         }
         if device.is_cpu() {
-            let need = self.effective_need(spec, None);
+            let mut need = self.effective_need(spec, None);
+            let repacked = self.repacked(spec, device);
+            // a mapped matrix's blocks give way to its tiles; blocks of the process's own stay beside them
+            need.weights_bytes = need
+                .weights_bytes
+                .saturating_sub(self.maps_blocks(repacked.blocks))
+                .saturating_add(repacked.tiles);
             return Placement {
                 gpu: None,
                 need,
@@ -2085,7 +2106,7 @@ impl Inner {
             return Placement {
                 gpu: Some(gpu),
                 need: gpu_need(spec, *need),
-                host_weights: self.host_weights(spec),
+                host_weights: self.host_weights(spec, device),
                 mapped: self.mapped_bytes(spec, device),
                 small,
             };
@@ -2109,7 +2130,7 @@ impl Inner {
         Placement {
             gpu: Some(gpu),
             need: gpu_need(spec, need),
-            host_weights: self.host_weights(spec),
+            host_weights: self.host_weights(spec, device),
             mapped: self.mapped_bytes(spec, device),
             small,
         }
@@ -2117,23 +2138,76 @@ impl Inner {
 
     /// The bytes of the files `spec`'s script keeps on the CPU though the model is on a GPU (an image model's text
     /// encoder), where they are not mapped.
-    fn host_weights(&self, spec: &ModelSpec) -> u64 {
+    fn host_weights(&self, spec: &ModelSpec, device: &Device) -> u64 {
+        let tiles = self.repacked(spec, device).tiles;
         if crate::weights::gguf::maps(self.config.map_weights) {
-            return 0;
+            return tiles;
         }
         let kept = spec.file_loads.iter().filter(|(_, load)| load.on_cpu(&spec.settings));
         kept.filter_map(|(path, _)| std::fs::metadata(spec.dir.join(path)).ok())
-            .fold(0, |sum, file| sum.saturating_add(file.len()))
+            .fold(tiles, |sum, file| sum.saturating_add(file.len()))
+    }
+
+    /// `blocks` where the loader maps a GGUF's, else none.
+    fn maps_blocks(&self, blocks: u64) -> u64 {
+        if crate::weights::gguf::maps(self.config.map_weights) {
+            blocks
+        } else {
+            0
+        }
+    }
+
+    /// What the CPU repacks of `spec` with its session on `device`: of all its files on the CPU, else of those its script
+    /// keeps there. Built at a model's first call, so a load admitted between another's load and its first call does not
+    /// see them in the system's figure. Read from the headers once, as [`Inner::mapped_bytes`]'s are.
+    fn repacked(&self, spec: &ModelSpec, device: &Device) -> Repacked {
+        let loads: Vec<(&String, FileLoad)> = spec
+            .files
+            .iter()
+            .map(|file| (file, file_load(spec, file)))
+            .filter(|(_, load)| device.is_cpu() || load.on_cpu(&spec.settings))
+            .collect();
+        if loads.is_empty() {
+            return Repacked::default();
+        }
+        let key = format!(
+            "{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            spec.key(),
+            device.is_cpu(),
+            spec.need,
+            spec.file_sha256
+        );
+        if let Some(repacked) = lock_map(&self.repacked).get(&key) {
+            return *repacked;
+        }
+        let paths: Vec<PathBuf> = loads.iter().map(|(file, _)| spec.dir.join(file)).collect();
+        let is = |path: &std::path::Path, kind: &str| path.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind));
+        let ggufs = paths.iter().map(PathBuf::as_path).filter(|path| is(path, "gguf"));
+        // the token table is the output head too where the model says a token and has no other head
+        let tied = matches!(spec.mode, Mode::Chat | Mode::Classify) && device.is_cpu();
+        let mut repacked = repack::of_ggufs(ggufs, tied);
+        if device.is_cpu() && spec.settings.get("quantize").is_some_and(|q| q.is_string()) {
+            for ((_, load), path) in loads.iter().zip(&paths).filter(|((_, load), _)| load.quantize) {
+                if is(path, "safetensors") {
+                    let tiles = repack::of_quantized(path, load.only.as_deref());
+                    repacked.tiles = repacked.tiles.saturating_add(tiles);
+                }
+            }
+        }
+        // files not here yet are read again at the next open
+        if paths.iter().all(|path| path.is_file()) {
+            lock_map(&self.repacked).insert(key, repacked);
+        }
+        repacked
     }
 
     /// What `spec` keeps on the host as its files' mapped pages. Ordinary CPU models map a GGUF's quantized tensors
     /// ([`gguf_quantized_bytes`]). Glimmer also maps its BF16 embedding on the CPU beside a GPU, and expands DFlash
     /// selectors and convolution projections. Qwen4 maps every quantized CPU tensor but `token_embd.weight` (read by row, as the
     /// engram is, not mapped; its MTP block is counted whether its settings load it or not), beside a GPU the experts
-    /// its plan leaves in RAM. Nothing where mapping is off (`ml@map-weights`, a system other than Unix). The x86 and
-    /// arm64 repacks of a 2-D matrix leave its blocks read once and evictable, yet they are counted, as the copied
-    /// blocks were before mapping; the experts are read from their blocks on every CPU (moe_swiglu_cpu,
-    /// indexed_matmul_t), never packed. A loaded model that says what it mapped (Qwen4's `mapped_bytes`, by the plan
+    /// its plan leaves in RAM. Nothing where mapping is off (`ml@map-weights`, a system other than Unix). Less the blocks of
+    /// the matrices the CPU repacks ([`Inner::repacked`]), read once and evictable; the experts are read from their
+    /// blocks on every CPU (moe_swiglu_cpu, indexed_matmul_t), never packed. A loaded model that says what it mapped (Qwen4's `mapped_bytes`, by the plan
     /// it loaded with) sets its slot's figure in place of this estimate.
     ///
     /// Read from the files' headers once for the spec's key, its need (which a file of another size changes) and its
@@ -2176,6 +2250,7 @@ impl Inner {
         };
         // kept only when the files read: one not there yet is read again at the next open
         let Some(mapped) = mapped else { return 0 };
+        let mapped = mapped.saturating_sub(self.repacked(spec, device).blocks);
         lock_map(&self.mapped_bytes).insert(key, mapped);
         mapped
     }
@@ -2192,15 +2267,11 @@ impl Inner {
     /// The spec's need measured from its weight files (on the GPU `gpu`, else as the engine holds them); `None` when
     /// they are not all here or do not read.
     fn measured_need(&self, spec: &ModelSpec, gpu: Option<LoadOn<'_>>) -> Option<Need> {
-        let load = |f: &String| {
-            let found = spec.file_loads.iter().find(|(path, _)| path == f);
-            found.map(|(_, load)| load.clone()).unwrap_or_default()
-        };
         let files: Vec<(PathBuf, FileLoad)> = spec
             .files
             .iter()
             .filter(|f| matches!(extension(f).as_str(), "safetensors" | "gguf"))
-            .map(|f| (spec.dir.join(f), load(f)))
+            .map(|f| (spec.dir.join(f), file_load(spec, f)))
             // a file the script keeps on the CPU takes nothing of the GPU
             .filter(|(_, load)| gpu.is_none() || !load.on_cpu(&spec.settings))
             .collect();

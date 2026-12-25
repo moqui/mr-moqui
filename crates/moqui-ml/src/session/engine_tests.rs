@@ -143,6 +143,7 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         gpu: gpu.map(str::to_string),
         gpu_charged: if gpu.is_some() { need.total() } else { 0 },
         mapped: 0,
+        repacked: 0,
         placed: Vec::new(),
         aside: None,
         aside_at_load: 0,
@@ -493,6 +494,73 @@ fn a_gpu_fit_is_measured_against_its_memory() {
     assert_eq!(report.device, None);
     assert_eq!(report.fit, Fit::Fits);
     assert_eq!(report.free, Some(60 * GIB));
+}
+
+/// On the CPU a mapped GGUF needs its matrices' tiles in place of their blocks, and beside them where it is not mapped;
+/// what a loaded one says it maps is less those blocks.
+#[test]
+fn a_cpu_models_repacked_matrices_are_counted() {
+    use candle_core::quantized::{gguf_file, repack::repacked_size, GgmlDType, QTensor};
+    use candle_core::{DType, Tensor};
+    let dir = std::env::temp_dir().join(format!("moqui-ml-engine-repack-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let q = |n: usize, k: usize, dtype| {
+        let zeros = Tensor::zeros((n, k), DType::F32, &candle_core::Device::Cpu).unwrap();
+        QTensor::quantize(&zeros, dtype).unwrap()
+    };
+    // one the CPU repacks where it repacks any, and one it never does
+    let (packed, kept) = (q(64, 1024, GgmlDType::Q4K), q(64, 1024, GgmlDType::Q3K));
+    let tensors = [("blk.0.attn_q.weight", &packed), ("blk.0.attn_k.weight", &kept)];
+    let mut file = std::fs::File::create(dir.join("m.gguf")).unwrap();
+    gguf_file::write(&mut file, &[], &tensors).unwrap();
+    drop(file);
+    let size = std::fs::metadata(dir.join("m.gguf")).unwrap().len();
+    let spec = ModelSpec {
+        id: "m".to_string(),
+        mode: Mode::Chat,
+        script: dir.join("m.js"),
+        script_sha256: None,
+        settings: serde_json::json!({}),
+        dir: dir.clone(),
+        files: vec!["m.gguf".to_string()],
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: need(size, GIB),
+        dtype: None,
+        device: None,
+        lib_roots: Vec::new(),
+    };
+    let tiles = repacked_size(GgmlDType::Q4K, 64, 1024) as u64;
+    let blocks = if tiles > 0 {
+        packed.storage_size_in_bytes() as u64
+    } else {
+        0
+    };
+    let both = blocks + kept.storage_size_in_bytes() as u64;
+    let device = any_device();
+    for map in [true, false] {
+        let config = EngineConfig {
+            map_weights: map,
+            threads: 2,
+            device: DeviceKind::Cpu,
+            ..EngineConfig::default()
+        };
+        let engine = Engine::new(config, EngineHooks::default());
+        let place = engine.inner.placement(&spec, &device);
+        let maps = crate::weights::gguf::maps(map);
+        let (gone, mapped) = if maps { (blocks, both - blocks) } else { (0, 0) };
+        assert_eq!(place.need, need(size - gone + tiles, GIB), "mapped {maps}");
+        assert_eq!(place.mapped, mapped);
+    }
+    let mut loaded = slot(1, "m", None, need(size, GIB), false);
+    loaded.repacked = blocks;
+    let held = Held {
+        mapped_bytes: Some(both),
+        ..Held::default()
+    };
+    loaded.holds(held, true);
+    assert_eq!(loaded.mapped, both - blocks);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A model that places itself (`places_itself`, Qwen4's) is charged its working memory on the host and nothing on a

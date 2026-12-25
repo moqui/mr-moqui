@@ -69,6 +69,15 @@ pub(super) struct Header {
     pub bytes: Vec<u8>,
 }
 
+impl Header {
+    /// Its tensors' names, dtypes and shapes.
+    pub fn tensors(&self) -> impl Iterator<Item = (&str, DType, &[usize])> {
+        self.entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.dtype, e.shape.as_slice()))
+    }
+}
+
 /// The safetensors files of a load, canonical: an index's shards (unique, in order), or the files as given.
 pub(super) fn shard_files(files: &[PathBuf], root: Option<&Path>) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
