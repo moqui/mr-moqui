@@ -55,6 +55,15 @@ impl Linear {
     }
 }
 
+/// The work of the projector's blocks for a token, four of its patches, in that of Qwen4's tower (27 blocks of 1,152 with
+/// 4,304 between, four patches too): about 4.5. No image was timed on the reference box.
+const WORK: f64 = {
+    const fn blocks(depth: usize, dim: usize, hidden: usize) -> f64 {
+        (depth * dim * (4 * dim + 2 * hidden)) as f64
+    }
+    blocks(DEPTH, DIM, HIDDEN) / blocks(27, 1152, 4304)
+};
+
 struct Block {
     before: LayerNorm,
     query: Linear,
@@ -138,7 +147,7 @@ impl Vision {
             blocks,
             post,
             adapter,
-            pace: Pace::default(),
+            pace: Pace::of(WORK),
         })
     }
 

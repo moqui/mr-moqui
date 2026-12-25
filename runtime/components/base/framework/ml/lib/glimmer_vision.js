@@ -66,12 +66,13 @@ function prompt(m, messages, opts, tools, level) {
 }
 
 // Refuses `images` which the projector, on a CPU, would not be done with in the time the call has (`time_ms`, of which `spent`
-// ms are gone): told from their headers, before any is encoded.
+// ms are gone): told from their headers, before any is encoded. One image is always tried, and its time is what the next are
+// told by.
 function in_time(m, images, time_ms, spent) {
-    if (!images.length || !m.q.vision_seconds || time_ms === undefined || time_ms === null) return
+    if (images.length < 2 || !m.q.vision_seconds || time_ms === undefined || time_ms === null) return
     const takes = images.reduce((sum, i) => sum + (m.q.vision_seconds(i.count) || 0), 0)
     const left = (time_ms - spent) / 1000
-    if (takes > left)
+    if (takes > Math.max(0, left))
         throw refused(
             `${images.length} images take about ${Math.ceil(takes)} s here, where the vision projector runs on the CPU, and ` +
                 `the call has ${Math.max(0, Math.floor(left))} s left: send fewer or smaller ones`

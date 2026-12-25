@@ -377,7 +377,8 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   turn.
 - **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
   gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
-  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so. A call with one
+  image is always tried, and how long it took is what the next calls are told by.
 - **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
   its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
   soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
