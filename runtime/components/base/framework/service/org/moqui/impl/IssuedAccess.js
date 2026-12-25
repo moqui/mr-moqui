@@ -97,15 +97,18 @@ function accountChanged(value, before) {
     // a passing end date is no update, so an account past its own is closed when it is disabled too
     const closes = closed(after) && !(disabledForGood(after) ? disabledForGood(earlier) : closed(earlier))
     const moves = !!earlier("emailAddress") && address(after("emailAddress")) !== address(earlier("emailAddress"))
+    // what an earlier closing did not end, or an end date that passed, does not come back with the account
+    const opens = closed(earlier) && !closed(after)
     const later = []
-    // an address is moved, and an account enabled, only with what went before it ended; a closing stands whatever follows
-    const follow = closes ? (name, parameters) => later.push({name, parameters}) : service
-    // a user who changes their own address keeps the invitations others sent them
-    if (closes || moves)
+    // an address is moved, and an account opened, only with what went before it ended; a closing stands whatever follows
+    const follow = closes && !moves ? (name, parameters) => later.push({name, parameters}) : service
+    // a user who changes their own address keeps the invitations others sent them, and an account that opens again its
+    // newer ones
+    if (closes || moves || opens)
         follow("org.moqui.impl.UserServices.end#IssuedAccess", {
             userId,
             emailAddress: earlier("emailAddress"),
-            invitations: closes || ec.user.userId !== userId,
+            invitations: closes || (moves && ec.user.userId !== userId),
             endedByUserId: ec.user.userId
         })
     // enabled or disabled: the account is in somebody's hands and waits for no first verification any more

@@ -97,24 +97,24 @@ feature("a tarpit lock ends with a password change", {
 const MEMBER = "CLOSEDACCT_SPEC_MEMBER"
 const MANAGER = "CLOSEDACCT_SPEC_MANAGER"
 const VAULTS = ["closedacct-vault-1", "closedacct-vault-2"]
+const sql = (text) => sys(() => ec.entity.runSqlStatement("transactional", text, 1))
+const make = (entity, fields) => sys(() => {
+    const row = ec.entity.makeValue(entity)
+    row.setFields(fields, true, null, null)
+    row.createOrUpdate()
+})
+const setAccount = (userId, fields) => {
+    sys(() => {
+        const row = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()
+        row.setFields(fields, true, null, null)
+        row.update()
+    })
+    const errors = ec.message.hasError() ? ec.message.errorsString : ""
+    ec.message.clearAll()
+    return errors
+}
 feature("an account closes though a notice of it cannot be written, and its vaults' managers hear of it and of its opening", {
     when() {
-        const sql = (text) => sys(() => ec.entity.runSqlStatement("transactional", text, 1))
-        const make = (entity, fields) => sys(() => {
-            const row = ec.entity.makeValue(entity)
-            row.setFields(fields, true, null, null)
-            row.createOrUpdate()
-        })
-        const setAccount = (userId, fields) => {
-            sys(() => {
-                const row = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()
-                row.setFields(fields, true, null, null)
-                row.update()
-            })
-            const errors = ec.message.hasError() ? ec.message.errorsString : ""
-            ec.message.clearAll()
-            return errors
-        }
         const told = () => sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "VaultMember")
             .orderBy("sentDate").list())).filter((row) => VAULTS.some((id) => String(row.messageJson).includes(id))).map((row) => row.titleText)
         for (const userId of [MEMBER, MANAGER]) {
@@ -161,5 +161,55 @@ feature("an account closes though a notice of it cannot be written, and its vaul
         third[3].includes("is open again")
         fourth.length == 6
         fourth[5].includes("was closed")
+    }
+})
+
+feature("an account closes though what was sent to it cannot be ended, and none of it comes back when the account opens again", {
+    when() {
+        const resets = () => sys(() => ec.entity.find("moqui.security.UserResetPassword").condition("userId", MEMBER).count())
+        const sent = () => {
+            sql("UPDATE user_account SET reset_password = 'spec', reset_password_set_date = now(), terminate_date = null WHERE user_id = '" + MEMBER + "'")
+            sys(() => ec.entity.find("moqui.security.UserResetPassword").condition("userId", MEMBER).deleteAll())
+            make("moqui.security.UserResetPassword", {userResetPasswordId: "CLOSEDACCT_SPEC", userId: MEMBER, resetPassword: "spec", fromDate: ec.user.nowTimestamp})
+        }
+        const state = () => ({disabled: account(MEMBER).disabled, reset: account(MEMBER).resetPassword, resets: resets()})
+        const failing = (work) => {
+            sql("ALTER TABLE user_account ADD CONSTRAINT closedacct_reset CHECK (user_id <> '" + MEMBER + "' OR reset_password IS NOT NULL)")
+            try { return work() } finally { sql("ALTER TABLE user_account DROP CONSTRAINT closedacct_reset") }
+        }
+        const out = {}
+        sql("UPDATE user_account SET disabled = 'N', terminate_date = null WHERE user_id = '" + MEMBER + "'")
+        sent()
+        out.errors = failing(() => setAccount(MEMBER, {disabled: "Y", disabledDateTime: null}))
+        out.closed = state()
+        out.openErrors = setAccount(MEMBER, {disabled: "N"})
+        out.opened = state()
+        // an end date passed, which is no update, and is moved
+        sent()
+        sql("UPDATE user_account SET terminate_date = now() - interval '1 hour' WHERE user_id = '" + MEMBER + "'")
+        out.passed = state()
+        setAccount(MEMBER, {terminateDate: null})
+        out.extended = state()
+        // closed with another address in one update
+        sent()
+        setAccount(MEMBER, {disabled: "Y", emailAddress: "closedacct.moved@example.com"})
+        out.moved = state()
+        // opened by a new password
+        sent()
+        out.change = sys(() => call("update#PasswordInternal", {userId: MEMBER, newPassword: NEW_PASSWORD, newPasswordVerify: NEW_PASSWORD, disabled: "N"}))
+        out.changed = state()
+        return out
+    },
+    then({errors, closed, openErrors, opened, passed, extended, moved, change, changed}) {
+        errors == ""
+        closed.disabled == "Y"
+        closed.reset == "spec"
+        openErrors == ""
+        opened == {disabled: "N", reset: null, resets: 0}
+        passed.reset == "spec"
+        extended == {disabled: "N", reset: null, resets: 0}
+        moved == {disabled: "Y", reset: null, resets: 0}
+        change.updateSuccessful == true
+        changed == {disabled: "N", reset: null, resets: 0}
     }
 })
