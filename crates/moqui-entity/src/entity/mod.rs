@@ -90,6 +90,7 @@ pub use search_form::SearchFormResult;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use sequence::expand_prefix;
+pub use sequence::is_sequence_form;
 pub use sequence::sequenced_id_primary;
 pub use sequence::uuid_v4;
 pub use sequence::{fill_bank, stagger_step, take_id, SequenceBank};

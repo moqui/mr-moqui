@@ -274,6 +274,12 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
                     "threadId is not a plain id of 40 characters or less",
                 ));
             }
+            // the sequence of the conversations comes to its numbers without a look at what is there
+            if moqui_core::entity::is_sequence_form(facade, &id) {
+                return Err(CommandError::invalid(
+                    "threadId is a number, which the server gives; send a UUID, or none",
+                ));
+            }
             let taken = facade
                 .find(CONVERSATION)
                 .and_then(|find| find.eq("conversationId", Value::string(&id)).disable_authz().count())
