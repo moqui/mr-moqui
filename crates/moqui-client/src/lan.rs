@@ -719,16 +719,18 @@ impl Routes {
 }
 
 /// Unix seconds now.
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 
 /// Make `pins` the pins of `account`, all named by the server at `now`: whether anything changed that is to be saved.
+/// Another order of the same pins changes nothing (nodes behind one name may each put their own first).
 fn confirm(account: &mut Account, pins: &[String], now: u64) -> bool {
     let due = |named: Option<&u64>| named.is_none_or(|named| now.abs_diff(*named) >= DATED_EVERY);
-    let changed = account.pins != pins || pins.iter().any(|pin| due(account.pin_dates.get(pin)));
+    let same = account.pins.len() == pins.len() && pins.iter().all(|pin| account.pins.contains(pin));
+    let changed = !same || pins.iter().any(|pin| due(account.pin_dates.get(pin)));
     if changed {
         account.pins = pins.to_vec();
         account.pin_dates = pins.iter().map(|pin| (pin.clone(), now)).collect();

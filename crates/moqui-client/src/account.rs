@@ -84,16 +84,20 @@ pub struct Account {
 /// How long a pin is good after the server last named it over its public name.
 pub const PIN_DAYS: u64 = 30;
 
+/// A day in seconds.
+const DAY: u64 = 24 * 60 * 60;
+
 impl Account {
-    /// The pins good at `now` (Unix seconds): those the server named within [`PIN_DAYS`].
+    /// The pins good at `now` (Unix seconds): those the server named within [`PIN_DAYS`]. A date more than a day ahead
+    /// of `now` is none, as this device's clock was wrong when it was kept or is now.
     #[must_use]
     pub fn good_pins(&self, now: u64) -> Vec<[u8; 32]> {
         self.pins
             .iter()
             .filter(|pin| {
-                self.pin_dates
-                    .get(*pin)
-                    .is_some_and(|named| now.saturating_sub(*named) < PIN_DAYS * 24 * 60 * 60)
+                self.pin_dates.get(*pin).is_some_and(|named| {
+                    *named <= now.saturating_add(DAY) && now.saturating_sub(*named) < PIN_DAYS * DAY
+                })
             })
             .filter_map(|pin| moqui_lib::tls_pin::parse_hex(pin))
             .collect()

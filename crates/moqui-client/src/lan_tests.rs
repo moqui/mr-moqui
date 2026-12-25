@@ -471,7 +471,28 @@ fn the_pins_are_exactly_those_the_server_lists_and_each_ends_when_it_is_not_name
     date(&three, 31);
     routes.learn(base, &serde_json::json!({"pin": two}), false);
     assert_eq!(pins(), vec![[2; 32], [1; 32]]);
+    // a date more than a day ahead is no date: this device's clock was wrong then, or is now
+    for (ahead, good) in [(day / 2, vec![[2; 32], [1; 32]]), (2 * day, vec![[1; 32]])] {
+        for account in lock(&accounts).on_server(base) {
+            account.pin_dates.insert(two.clone(), super::now_secs() + ahead);
+        }
+        assert_eq!(pins(), good, "{ahead} s ahead");
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_same_pins_in_another_order_are_not_written_again() {
+    let (one, two) = (hex(&[1; 32]), hex(&[2; 32]));
+    let mut account = Account::default();
+    assert!(super::confirm(&mut account, &[one.clone(), two.clone()], 1_000_000));
+    assert!(!super::confirm(&mut account, &[two.clone(), one.clone()], 1_000_001));
+    assert!(super::confirm(&mut account, std::slice::from_ref(&two), 1_000_002));
+    assert!(super::confirm(
+        &mut account,
+        &[two, one],
+        1_000_003 + super::DATED_EVERY
+    ));
 }
 
 #[test]
