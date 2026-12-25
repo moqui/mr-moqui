@@ -134,6 +134,28 @@ fn an_empty_paragraph_and_marks_markdown_has_no_word_for_stay() {
     assert_eq!(normal(&render(&doc).unwrap()), "One more.\n\nTwo.\n\nThree.\n");
 }
 
+/// A person is about to write between two lists: both, and the empty line, stay while another part is changed.
+#[test]
+fn two_lists_with_an_empty_paragraph_between_them_stay_two() {
+    for (first, second) in [("- a\n", "- b\n"), ("1. a\n", "1. b\n")] {
+        let doc = page(&format!("One.\n\n{first}\nx\n\n{second}\nTwo.\n"));
+        let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+        {
+            let mut txn = doc.transact_mut();
+            let XmlOut::Element(between) = fragment.get(&txn, 2).unwrap() else {
+                panic!("a paragraph")
+            };
+            let count = between.len(&txn);
+            between.remove_range(&mut txn, 0, count);
+        }
+        let before = blocks(&doc);
+        let text = normal(&render(&doc).unwrap());
+        rewrite(&doc, &text.replace("Two.", "Two, changed."));
+        assert_eq!(blocks(&doc), before, "{first}");
+        assert!(render(&doc).unwrap().ends_with("Two, changed.\n"));
+    }
+}
+
 /// Many texts one after the other, each made of the one before by a few changes at places of a fixed sequence.
 #[test]
 fn a_document_follows_a_long_run_of_texts() {
@@ -212,5 +234,32 @@ fn two_changes_of_a_text_are_made_one_and_what_both_changed_is_told() {
     assert!(
         merged.text.contains("one changed") && merged.refused.len() == 1,
         "{merged:?}"
+    );
+}
+
+/// Where nobody can be asked, what both changed is there twice, and nothing of either is lost.
+#[test]
+fn two_changes_of_the_same_lines_are_both_there() {
+    let base = "# A\n\none\n\n- x\n- y\n\n| a |\n| --- |\n| 1 |\n";
+    let ours = base.replace("one", "one, ours").replace("| 1 |", "| 2 |");
+    let theirs = base
+        .replace("one", "one, theirs")
+        .replace("| 1 |", "| 3 |")
+        .replace("- y", "- z");
+    let both = "# A\n\none, ours\n\none, theirs\n\n- x\n- z\n\n| a |\n| --- |\n| 2 |\n| 3 |\n";
+    assert_eq!(merge_both(Some(base), &ours, &theirs), both);
+    assert_eq!(merge_both(Some(base), &ours, &ours), ours);
+    assert_eq!(merge_both(Some(base), base, &theirs), theirs);
+    // what one took out and the other changed stays
+    let less = base.replace("one\n\n", "");
+    assert!(merge_both(Some(base), &less, &theirs).contains("one, theirs"));
+    assert!(merge_both(Some(base), &ours, &less).contains("one, ours"));
+    // of an unknown former text, all of either
+    let all = merge_both(None, "a\n\nb\n\nc\n", "a\n\nc\n\nd\n");
+    assert!(
+        ["a", "b", "c", "d"]
+            .iter()
+            .all(|line| all.lines().filter(|one| one == line).count() == 1),
+        "{all}"
     );
 }

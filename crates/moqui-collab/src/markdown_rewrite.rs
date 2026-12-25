@@ -53,7 +53,7 @@ fn whole<T: ReadTxn>(txn: &T) -> Page<'_, T> {
 }
 
 /// The markdown of a node by itself, by which it is known. `depth` is its parent's.
-fn text_of<T: ReadTxn>(txn: &T, node: &XmlOut, depth: usize) -> String {
+pub(super) fn text_of<T: ReadTxn>(txn: &T, node: &XmlOut, depth: usize) -> String {
     let page = whole(txn);
     match node {
         XmlOut::Text(text) => render_text(&page, text),
@@ -209,7 +209,7 @@ fn pairs(known: &[Known], wanted: &[(String, XmlOut)], old: Range<usize>, new: R
 }
 
 /// Whether one text is likely the other after an edit: a third of the shorter one begins or ends both.
-fn alike(one: &str, other: &str) -> bool {
+pub(super) fn alike(one: &str, other: &str) -> bool {
     let start = one.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
     let end = one
         .bytes()
@@ -423,6 +423,68 @@ fn changes(base: &[&str], text: &[&str]) -> Vec<Change> {
 /// both put in at one place stays, ours first; what both changed in the same lines is as `ours` has it, and told.
 #[must_use]
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
+    merge_lines(base, ours, theirs, false)
+}
+
+/// `ours` with what `theirs` changed of `base`, where nobody can be asked: what both changed in the same lines is there as each
+/// has it, ours first. With no `base` known, all that either has is there.
+#[must_use]
+pub fn merge_both(base: Option<&str>, ours: &str, theirs: &str) -> String {
+    if let Some(base) = base {
+        return merge_lines(base, ours, theirs, true).text;
+    }
+    let (ours, theirs): (Vec<&str>, Vec<&str>) = (ours.lines().collect(), theirs.lines().collect());
+    // by the lines that say something, each with the empty ones before it
+    let ends = |lines: &[&str]| -> Vec<usize> {
+        let lines = lines.iter().enumerate().filter(|(_, line)| !line.trim().is_empty());
+        lines.map(|(at, _)| at + 1).collect()
+    };
+    let (our_ends, their_ends) = (ends(&ours), ends(&theirs));
+    let of = |lines: &[&'_ str], ends: &[usize]| -> Vec<String> {
+        ends.iter().map(|end| lines[end - 1].to_string()).collect()
+    };
+    let stretch = |ends: &[usize], at: Range<usize>| {
+        let from = at.start.checked_sub(1).map_or(0, |before| ends[before]);
+        from..at.end.checked_sub(1).map_or(from, |last| ends[last].max(from))
+    };
+    let mut out = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &of(&ours, &our_ends), &of(&theirs, &their_ends)) {
+        let own = &ours[stretch(&our_ends, op.old_range())];
+        out.extend(own);
+        if !matches!(op, DiffOp::Equal { .. }) {
+            put_beside(&mut out, &theirs[stretch(&their_ends, op.new_range())], own);
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+/// Put `piece` after what is in `out`, but for the lines that `there` has: a block of its own, or a row beside a row.
+fn put_beside<'a>(out: &mut Vec<&'a str>, piece: &[&'a str], there: &[&str]) {
+    let row = |line: Option<&&str>| line.is_some_and(|line| line.starts_with('|'));
+    let blank = |line: &&&str| line.trim().is_empty();
+    let piece = piece.iter().filter(|line| blank(line) || !there.contains(line));
+    let mut piece: Vec<&str> = piece.skip_while(blank).copied().collect();
+    piece.truncate(piece.len() - piece.iter().rev().take_while(|line| blank(line)).count());
+    if !piece.is_empty() && !(row(out.last()) && row(piece.first())) {
+        out.push("");
+    }
+    out.extend(piece);
+}
+
+/// The lines `all` of `base` with `changes` made, those of `text`.
+fn stretch<'a>(base: &[&'a str], all: &Range<usize>, changes: &[Change], text: &[&'a str]) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut at = all.start;
+    for (was, now) in changes {
+        lines.extend(&base[at..was.start]);
+        lines.extend(&text[now.clone()]);
+        at = was.end;
+    }
+    lines.extend(&base[at..all.end]);
+    lines
+}
+
+fn merge_lines(base: &str, ours: &str, theirs: &str, both: bool) -> Merged {
     let lines = |text| str::lines(text).collect::<Vec<&str>>();
     let (base, ours, theirs) = (lines(base), lines(ours), lines(theirs));
     let (mine, others) = (changes(&base, &ours), changes(&base, &theirs));
@@ -454,32 +516,19 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
                 }
             }
             out.extend(&base[at..all.start]);
-            let of = |changes: &[Change], text: &[&'_ str]| -> Vec<String> {
-                let mut lines = Vec::new();
-                let mut at = all.start;
-                for (was, now) in changes {
-                    lines.extend(
-                        base[at..was.start]
-                            .iter()
-                            .chain(&text[now.clone()])
-                            .map(|line| (*line).to_string()),
-                    );
-                    at = was.end;
+            let as_ours = stretch(&base, &all, &mine[first..next], &ours);
+            let as_theirs = stretch(&base, &all, &others[second..other], &theirs);
+            let told = (as_ours != as_theirs).then(|| as_ours.join("\n"));
+            out.extend(&as_ours);
+            if let Some(told) = told {
+                if both {
+                    for (_, now) in &others[second..other] {
+                        put_beside(&mut out, &theirs[now.clone()], &as_ours);
+                    }
+                } else {
+                    refused.push(told);
                 }
-                lines.extend(base[at..all.end].iter().map(|line| (*line).to_string()));
-                lines
-            };
-            let (as_ours, as_theirs) = (of(&mine[first..next], &ours), of(&others[second..other], &theirs));
-            if as_ours != as_theirs {
-                refused.push(as_ours.join("\n"));
             }
-            let mut from = all.start;
-            for (was, now) in &mine[first..next] {
-                out.extend(&base[from..was.start]);
-                out.extend(&ours[now.clone()]);
-                from = was.end;
-            }
-            out.extend(&base[from..all.end]);
             at = all.end;
         } else if (one.0.start, one.0.end) <= (two.0.start, two.0.end) {
             // the same put in by both is one

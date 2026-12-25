@@ -65,7 +65,7 @@ function others(page, agentList) {
 
 const bare = name => String(name ?? '').trim().replace(/^#+\s*/, '')
 const revisionsOf = parts => Object.fromEntries(parts.map(part => [part.section, part.revision]))
-const whole = part => (part.level ? '#'.repeat(part.level) + ' ' + part.section.replace(/ \(\d+\)$/, '') + '\n' : '') + part.text
+const whole = part => String(part.heading ?? '') + part.text
 
 function read(p) {
     const page = pageOf(p.wikiPageId ?? p.page)

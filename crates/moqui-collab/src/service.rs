@@ -161,6 +161,7 @@ fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refu
             ("section", Value::string(part.name)),
             ("level", Value::I64(i64::try_from(part.level).unwrap_or(0))),
             ("revision", Value::string(part.revision)),
+            ("heading", Value::string(&text[part.start..part.body])),
             ("text", Value::string(&text[part.body..part.end])),
         ])
     });
@@ -298,7 +299,8 @@ fn merge_page_text(
     let key = text(parameters, "documentKey").unwrap_or_default();
     let merged = crate::page::before_write(
         &key,
-        &whole("baseText").unwrap_or_default(),
+        &whole("fileText").unwrap_or_default(),
+        whole("baseText").as_deref(),
         &whole("pageText").unwrap_or_default(),
     );
     let mut out = BTreeMap::new();
@@ -308,7 +310,13 @@ fn merge_page_text(
                 "mergedText".to_string(),
                 writing.text.map_or(Value::Null, Value::string),
             );
-            out.insert("documentState".to_string(), Value::Bytes(writing.state));
+            out.insert(
+                "documentState".to_string(),
+                writing.state.map_or(Value::Null, Value::Bytes),
+            );
+            // the document's own save ends what is unsaved in it, though the page has it all already
+            let own = moqui_core::watch::saving_document(&key);
+            out.insert("documentSave".to_string(), Value::Bool(own));
         }
         Ok(None) => {}
         Err(refusal) => refused(refusal),

@@ -122,3 +122,19 @@ feature("the card of a screen's tool says the changes in words, which are not ma
         !!wrong.errors
     }
 })
+
+// a number in a heading is not the mark of a second one of that name
+feature("a section read by its name has its heading as the page has it", {
+    when() {
+        const saved = as(ANA, () => ec.service.sync().name("org.moqui.resource.WikiServices.update#WikiPage")
+            .parameters({wikiSpaceId: SPACE, pageName: "Costs", pageText: "# Costs\n\n## Budget (2026)\n\n- one\n"}).call())
+        const part = read(ANA, saved.wikiPageId, ["Budget (2026)"])
+        const done = change(ANA, saved.wikiPageId, [{section: "Budget (2026)", revision: part.revisions["Budget (2026)"], text: part.text + "- two\n"}])
+        return {part, done, after: read(ANA, saved.wikiPageId)}
+    },
+    then({part, done, after}) {
+        part.text == "## Budget (2026)\n\n- one\n"
+        done.written === true
+        after.text == "# Costs\n\n## Budget (2026)\n\n- one\n- two\n"
+    }
+})

@@ -109,6 +109,26 @@ fn markdown_is_normalized_once_then_stable() {
 }
 
 #[test]
+fn html_of_several_lines_stays_as_it_is_written() {
+    for text in [
+        "<p>first line\nsecond line</p>\n",
+        "<div\nclass=\"x_y\">\n# no heading, 2*3\n</div>\n",
+        "<pre>\na  b\n\n- c\\d\n</pre>\n",
+        "<!-- one\n\n* two\n-->\n\nAfter it.\n",
+        "> <div>\n> - x_y_\n> </div>\n",
+        "Before <img src=\"/x/_attachments/a*b*.png\"> and after, 2\\*3\\*4.\n",
+    ] {
+        assert_eq!(round(text), text, "{text}");
+    }
+    // after the words of a list item
+    assert_eq!(
+        round("- one\n  <div>\n  x\n  </div>\n- two\n"),
+        "- one\n\n  <div>\n  x\n  </div>\n- two\n"
+    );
+    assert_eq!(round("- one\n  # Two\n"), "- one\n\n  # Two\n");
+}
+
+#[test]
 fn text_that_looks_like_markdown_is_escaped() {
     let doc = Doc::new();
     let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
@@ -273,4 +293,42 @@ fn an_empty_page_is_one_empty_paragraph() {
     seed(&doc, "");
     assert_eq!(outline(&doc), "<paragraph></paragraph>");
     assert_eq!(text_of(&doc), "");
+}
+
+/// Marks that go on beside a link, or end at a space, are written so that they read the same.
+#[test]
+fn marks_beside_a_link_and_a_space_read_the_same_again() {
+    for text in [
+        "**Built in [ML](a.md) since:** x.\n",
+        "**See [the guide](b.md).** It says\n",
+        "**Named <Name>** and [the <kbd>K</kbd> key](k.md)\n",
+        "A [**bold**](c.md) link, *slanted [**both**](d.md) here* and **[one](e.md), [two](f.md)**\n",
+    ] {
+        assert_eq!(round(text), text, "{text}");
+    }
+    let marked = |runs: &[(&str, bool)]| {
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+        let mut txn = doc.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        let text = paragraph.push_back(&mut txn, XmlTextPrelim::new(""));
+        for (words, bold) in runs {
+            let marks = Marks {
+                bold: *bold,
+                ..Marks::default()
+            };
+            let at = text.len(&txn);
+            text.insert_with_attributes(&mut txn, at, words, mark_attributes(&marks));
+        }
+        drop(txn);
+        render(&doc).unwrap()
+    };
+    assert_eq!(
+        marked(&[("one ", true), ("two", false), (" three", true)]),
+        "**one** two **three**\n"
+    );
+    assert_eq!(
+        marked(&[("one", true), (" ", false), (" ", true), ("two", false)]),
+        "**one**  two\n"
+    );
 }

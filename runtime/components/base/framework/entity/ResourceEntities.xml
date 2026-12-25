@@ -1040,6 +1040,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="snapshotText" type="text-very-long"/>
         <field name="baseTextHash" type="text-medium"><description>The SHA-256 of the record's text the state was made from
             or last saved as; a text that no longer has it was changed outside co-editing</description></field>
+        <field name="baseText" type="text-very-long"><description>That text itself, of a page: what both the document and the
+            page's file have changed of it since is told by it</description></field>
         <field name="baseVersionName" type="text-medium"/>
         <field name="meetingEditorNames" type="text-medium"/>
         <field name="lastChangeDate" type="date-time"/>

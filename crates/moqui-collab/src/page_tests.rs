@@ -22,9 +22,10 @@ use super::*;
 use crate::agents::{self, Working};
 use crate::page::{self, PageEdit};
 
-const TEXT: &str = "# Plan\n\nIntro.\n\n## Tasks\n\n- one\n- two\n\n## Notes\n\nNone.\n\n## Tasks\n\n- three\n";
+pub(super) const TEXT: &str =
+    "# Plan\n\nIntro.\n\n## Tasks\n\n- one\n- two\n\n## Notes\n\nNone.\n\n## Tasks\n\n- three\n";
 
-fn revision(text: &str, name: &str) -> String {
+pub(super) fn revision(text: &str, name: &str) -> String {
     let parts = page::named(text);
     parts.into_iter().find(|part| part.name == name).unwrap().revision
 }
@@ -58,6 +59,33 @@ fn the_changes_of_a_call_are_made_in_order_or_none_is() {
         ])),
         "# Plan\n\nIntro.\n\n## Tasks\n\nNothing left.\n\n## Tasks\n\n- three\n\nThe end.\n"
     );
+    // like-named sections, named as they were read whatever the call did with those before
+    let (first, second) = (revision(TEXT, "Tasks"), revision(TEXT, "Tasks (2)"));
+    for rest in [
+        json!([{"section": "Tasks", "delete": true, "revision": first}, {"section": "Tasks (2)", "text": "- new", "revision": second}]),
+        json!([{"section": "Tasks (2)", "text": "- new", "revision": second}, {"section": "Tasks", "delete": true, "revision": first}]),
+    ] {
+        assert_eq!(
+            made(rest),
+            "# Plan\n\nIntro.\n\n## Notes\n\nNone.\n\n## Tasks\n\n- new\n"
+        );
+    }
+    assert_eq!(
+        made(json!([
+            {"section": "Tasks", "find": "## Tasks", "replace": "## Jobs"},
+            {"section": "Tasks", "text": "- a job", "revision": first},
+            {"insert": "## Tasks\n\n- put in", "at": "start"},
+            {"section": "Tasks (2)", "insert": "- four"},
+        ])),
+        "## Tasks\n\n- put in\n\n# Plan\n\nIntro.\n\n## Jobs\n\n- a job\n\n## Notes\n\nNone.\n\n## Tasks\n\n- three\n- four\n"
+    );
+    assert_eq!(
+        made(json!([
+            {"section": "Tasks", "delete": true, "revision": first},
+            {"section": "Tasks (2)", "delete": true, "revision": second},
+        ])),
+        "# Plan\n\nIntro.\n\n## Notes\n\nNone.\n"
+    );
     let moved = |changes: Json| {
         let changes: Vec<Json> = changes.as_array().unwrap().clone();
         let moved = page::changed(TEXT, &changes).unwrap().unwrap_err();
@@ -69,6 +97,13 @@ fn the_changes_of_a_call_are_made_in_order_or_none_is() {
         [1]
     );
     assert_eq!(moved(json!([{"section": "Ideas", "insert": "x"}])), [1]);
+    // an empty section is no section where text is found or put in, and else what is before the first heading
+    assert_eq!(
+        made(json!([{"insert": "The end.", "section": ""}, {"find": "Intro.", "replace": "Begin.", "section": " "}])),
+        made(json!([{"insert": "The end."}, {"find": "Intro.", "replace": "Begin."}]))
+    );
+    let top = json!([{"section": "", "text": "Before it all.", "revision": revision(TEXT, "")}]);
+    assert_eq!(made(top), format!("Before it all.\n\n{TEXT}"));
     for wrong in [
         json!([{"find": "Tasks", "replace": "Jobs"}]),
         json!([{"section": "Tasks", "text": "x"}]),
@@ -83,7 +118,7 @@ fn the_changes_of_a_call_are_made_in_order_or_none_is() {
 }
 
 /// A page in a team's space that everyone edits, and its key.
-fn team_page(space: &str, text: &str) -> (String, String) {
+pub(super) fn team_page(space: &str, text: &str) -> (String, String) {
     call(
         "org.moqui.resource.WikiServices.create#WikiSpace",
         &[
@@ -96,7 +131,7 @@ fn team_page(space: &str, text: &str) -> (String, String) {
     (format!("WikiPage:{page_id}"), page_id)
 }
 
-fn write_page(space: &str, page_id: Option<&str>, text: &str) -> BTreeMap<String, Value> {
+pub(super) fn write_page(space: &str, page_id: Option<&str>, text: &str) -> BTreeMap<String, Value> {
     let mut parameters = vec![
         ("wikiSpaceId", Value::string(space)),
         ("pageName", Value::string("Plan")),
@@ -106,12 +141,12 @@ fn write_page(space: &str, page_id: Option<&str>, text: &str) -> BTreeMap<String
     call("org.moqui.resource.WikiServices.update#WikiPage", &parameters)
 }
 
-fn as_changes(changes: &Json) -> Vec<Json> {
+pub(super) fn as_changes(changes: &Json) -> Vec<Json> {
     changes.as_array().unwrap().clone()
 }
 
 /// What the room's clients were sent since it was last asked, taken into `doc`.
-fn take_updates(key: &str, doc: &Doc) {
+pub(super) fn take_updates(key: &str, doc: &Doc) {
     for update in updates_for(key) {
         doc.transact_mut()
             .apply_update(Update::decode_v1(&update).unwrap())
@@ -191,7 +226,14 @@ fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() 
         panic!("{again:?}")
     };
     take_updates(&key, &bob);
-    // nothing to change is no change
+    // nothing to change is no change, also where someone just pressed Enter or a space
+    {
+        let fragment = bob.get_or_insert_xml_fragment(crate::markdown::FRAGMENT);
+        let before = bob.transact().state_vector();
+        fragment.insert(&mut bob.transact_mut(), 2, XmlElementPrelim::empty("paragraph"));
+        let typed = bob.transact().encode_state_as_update_v1(&before);
+        crate::apply(&key, "bob", &typed).unwrap();
+    }
     let same = edit(json!([{"find": "- two, done", "replace": "- two, done"}])).unwrap();
     assert!(matches!(same, PageEdit::Written { changed, .. } if changed.is_empty()));
     assert!(updates_for(&key).is_empty());
@@ -217,7 +259,8 @@ fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() 
     // of a tool that reads or previews, and of another page's, no edit
     use moqui_core::entity::fence;
     let _read = fence::enter("a test");
-    assert_eq!(page::read_page_text(&key, "alice").unwrap().text, text);
+    let now = page::read_page_text(&key, "alice").unwrap().text;
+    assert_eq!(crate::markdown::normal(&now), text, "but for bob's empty line");
     assert!(page::edit_page(&key, "alice", &as_changes(&json!([{"insert": "x"}])), None).is_err());
 }
 
@@ -274,17 +317,20 @@ fn a_page_written_while_others_edit_it_has_what_both_wrote_or_is_refused() {
     crate::tick();
     take_updates(&key, &bob);
     assert_eq!(crate::markdown::render(&bob).unwrap(), written, "bob sees it");
-    crate::apply(&key, "bob", &type_paragraph(&bob, "And more.")).unwrap();
+    let _ = crate::take_events();
 
     // the same lines: refused with the name of who wrote there, and nothing is changed
+    crate::apply(&key, "bob", &type_paragraph(&bob, "And more.")).unwrap();
+    moqui_core::screen::agent_tools::as_agent(|| {
+        let changes = json!([{"find": "From bob.", "replace": "From bob, by an agent of alice."}]);
+        page::edit_page(&key, "alice", &as_changes(&changes), None)
+    })
+    .unwrap();
     let parameters: BTreeMap<String, Value> = [
         ("wikiSpaceId", Value::string("WRITTEN")),
         ("wikiPageId", Value::string(&page_id)),
         ("pageName", Value::string("Plan")),
-        (
-            "pageText",
-            Value::string(format!("{written}\nOver it.\n").replace("From bob.", "Not from bob.")),
-        ),
+        ("pageText", Value::string(written.replace("From bob.", "Not from bob."))),
     ]
     .map(|(name, value)| (name.to_string(), value))
     .into();
@@ -294,17 +340,15 @@ fn a_page_written_while_others_edit_it_has_what_both_wrote_or_is_refused() {
         ec.message().clear_errors();
         text
     });
-    let present = page_text("WRITTEN", "Plan");
-    if present == written {
-        assert!(said.unwrap().contains("bob"), "who it is");
-    } else {
-        assert!(
-            present.contains("And more.") && present.contains("Not from bob."),
-            "{present}"
-        );
-    }
+    let said = said.unwrap();
+    assert!(said.contains("bob") && said.contains("changed the same part"), "{said}");
+    assert_eq!(page_text("WRITTEN", "Plan"), written);
     crate::save(&key, None).unwrap();
-    assert!(page_text("WRITTEN", "Plan").contains("And more."));
+    let saved = page_text("WRITTEN", "Plan");
+    assert!(
+        saved.contains("And more.") && saved.contains("by an agent of alice"),
+        "{saved}"
+    );
 
     // with no change of anyone's open, the text is written as it is given
     let exact = "# Plan\n\n* one\n* two\n";
