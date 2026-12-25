@@ -2437,7 +2437,7 @@ fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Op
     // the keys for one service made on it are its keys still
     let line = chain.iter().map(|row| Value::string(text_field(row, "loginKey")));
     move_made_keys(facade, user_id, line.collect(), &renewed_hash)?;
-    clear_ended_keys(facade, user_id)?;
+    clear_ended_keys(facade, user_id, now)?;
     // what the device registered by any of its keys goes on by the new one
     for row in &chain {
         let replaced = text_field(row, "loginKey");
@@ -2658,7 +2658,8 @@ fn make_key_signed_in(
     tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
         row.create(&facade)
     })?;
-    clear_ended_keys(&facade, user_id)?;
+    // not this one, which may be made ended already
+    clear_ended_keys(&facade, user_id, field_millis(&row, "fromDate").unwrap_or_default())?;
     Ok(login_key)
 }
 
@@ -2710,13 +2711,14 @@ fn new_login_key(
     Ok((login_key, row))
 }
 
-/// Delete the user's login keys that ended, as each new key is made. An MCP access token's stay a day, each naming its
-/// grant, so a device list read before a refresh still revokes it (`moqui_llm::mcp::oauth` `clean` removes them).
-fn clear_ended_keys(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+/// Delete the user's login keys that ended before `before`, as each new key is made. An MCP access token's stay a day,
+/// each naming its grant, so a device list read before a refresh still revokes it (`moqui_llm::mcp::oauth` `clean`
+/// removes them).
+fn clear_ended_keys(facade: &EntityFacade, user_id: &str, before: i64) -> Result<(), Error> {
     let expired = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
-        .condition(Condition::less("thruDate", stamp_value(now_millis())))
+        .condition(Condition::less("thruDate", stamp_value(before)))
         .condition(Condition::or(vec![
             Condition::is_null("scope"),
             Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
