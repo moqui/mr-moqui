@@ -56,7 +56,8 @@ pub const FEW_DELETES: usize = 5;
 pub const MANY_DELETES: usize = 50;
 
 /// Whether `deletes` of a book of `cards` cards (the deleted ones among them) are asked about before they are sent:
-/// more than [`FEW_DELETES`] and over a fifth of the book, or more than [`MANY_DELETES`].
+/// more than [`FEW_DELETES`] and over a fifth of the book, or more than [`MANY_DELETES`]. Those sent over the last day
+/// with no question count on both sides ([`LocalState::deletes_sent`]), so many a few at a time are many too.
 #[must_use]
 pub fn too_many(deletes: usize, cards: usize) -> bool {
     deletes > MANY_DELETES || (deletes > FEW_DELETES && deletes * 5 > cards)
@@ -161,6 +162,8 @@ pub struct LocalState {
     pub deletes_approved: Vec<i64>,
     /// Those the person said to bring back: the server's cards are written again.
     pub deletes_undone: Vec<i64>,
+    /// How many deletions of each book (its href) went to the server over the last day with no question.
+    pub deletes_sent: HashMap<String, usize>,
 }
 
 /// A group of the account: a book.
@@ -228,6 +231,8 @@ pub struct Plan {
     pub deletes: Vec<i64>,
     /// Raw contacts (`_ID`) deleted on the phone whose deletion was not sent, as there are many: the phone asks.
     pub held: Vec<i64>,
+    /// How many deletions of each book (its href) this sync sent with no question ([`LocalState::deletes_sent`]).
+    pub deletes_sent: BTreeMap<String, usize>,
     /// Cards to write.
     pub cards: Vec<CardWrite>,
     pub stats: Stats,
@@ -602,9 +607,11 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             .filter(|contact| contact.deleted && !undone.contains(&contact.id) && !approved.contains(&contact.id))
             .map(|contact| contact.id)
             .collect();
-        if too_many(deletes.len(), cards.len()) {
+        let lately = local.deletes_sent.get(&book.href).copied().unwrap_or(0);
+        if !deletes.is_empty() && too_many(deletes.len() + lately, cards.len() + lately) {
             tracing::warn!(
-                "contacts sync: {} of {} cards of a book were deleted on the phone: not sent before the person said so",
+                "contacts sync: {} of {} cards of a book were deleted on the phone, {lately} more over the last day: not \
+                 sent before the person said so",
                 deletes.len(),
                 cards.len()
             );
@@ -720,6 +727,9 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             match dav.delete(&href, etag) {
                 Ok(answer) if is_success(answer.status) || answer.status == 404 => {
                     out.stats.deleted_on_server += 1;
+                    if !approved.contains(&contact.id) {
+                        *out.deletes_sent.entry(book.clone()).or_default() += 1;
+                    }
                     work.delete(contact.id);
                 }
                 Ok(answer) if answer.status == 412 => work.put_back(&mut out, contact, &book, &href, true),

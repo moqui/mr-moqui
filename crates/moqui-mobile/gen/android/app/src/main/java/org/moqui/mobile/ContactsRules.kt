@@ -97,6 +97,22 @@ object ContactsRules {
     fun idsText(ids: Collection<Long>): String = ids.joinToString(",")
     fun idsOf(text: String?): List<Long> = text.orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
 
+    /** Deletions sent to the server with no question: when, how many, and of which book (its href). */
+    data class Deleted(val at: Long, val count: Int, val book: String)
+
+    private const val DAY_MS = 24 * 3_600_000L
+
+    /** The record of them, a line each (`at count book`), those of the last day alone. */
+    fun deletedOf(text: String?, now: Long): List<Deleted> = text.orEmpty().lines().mapNotNull { line ->
+        val parts = line.split(' ', limit = 3)
+        val at = parts[0].toLongOrNull() ?: return@mapNotNull null
+        val count = parts.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+        val book = parts.getOrNull(2) ?: return@mapNotNull null
+        Deleted(at, count, book).takeIf { at in (now - DAY_MS)..(now + DAY_MS) }
+    }
+
+    fun deletedText(list: List<Deleted>): String = list.joinToString("\n") { "${it.at} ${it.count} ${it.book}" }
+
     /** What the phone check says of a sync that failed, by the error of Rust's answer (`unauthorized`, `off`, other). */
     fun errorOf(error: String): String = when (error) {
         "unauthorized" -> "unauthorized"

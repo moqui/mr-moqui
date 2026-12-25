@@ -712,6 +712,12 @@ and `contact_names`.
   Delete on the server, or Bring them back. Left unanswered it asks again; turning the sync off and on brings them back
   too.
   No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
+- **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
+  are not sent by themselves, as any app the person let write the contacts can delete them; those sent over the last
+  day count with them (`deletesSent`). The rest of the sync goes on, the phone check counts them as not synced, and the
+  next time the app is in front it asks (`ContactsSync.askHeld`): Delete on the server, or Bring them back. Left
+  unanswered it asks again; turning the sync off and on brings them back too. Edits have no such limit: however many
+  contacts an app changed on the phone, the changes go to the server.
 - **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
 - **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with

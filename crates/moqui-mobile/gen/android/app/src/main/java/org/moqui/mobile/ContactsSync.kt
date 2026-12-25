@@ -185,6 +185,7 @@ object ContactsSync {
             .remove("lastSync.$accountId").remove("lastTry.$accountId").remove("error.$accountId")
             .remove("message.$accountId").remove("period.$accountId").remove("notSynced.$accountId")
             .remove("held.$accountId").remove("deletesApproved.$accountId").remove("deletesUndone.$accountId")
+            .remove("deletesSent.$accountId")
             .apply()
         try {
             val account = accountOf(app, accountId) ?: return
@@ -400,6 +401,12 @@ object ContactsSync {
         val undone = prefs(app).getString("deletesUndone.$accountId", null)
         local.json.put("deletesApproved", JSONArray(ContactsRules.idsOf(approved)))
             .put("deletesUndone", JSONArray(ContactsRules.idsOf(undone)))
+        // what went over the last day with no question counts with what goes now
+        val now = System.currentTimeMillis()
+        val sent = ContactsRules.deletedOf(prefs(app).getString("deletesSent.$accountId", null), now)
+        val byBook = JSONObject()
+        for ((book, list) in sent.groupBy { it.book }) byBook.put(book, list.sumOf { it.count })
+        local.json.put("deletesSent", byBook)
         val answer = try {
             JSONObject(Native.contactsSync(Native.dataDir(app), accountId, local.json.toString()) ?: "{}")
         } catch (err: Exception) {
@@ -423,6 +430,9 @@ object ContactsSync {
             result.stats.numParseExceptions++
             return
         }
+        val more = plan.optJSONObject("deletesSent") ?: JSONObject()
+        val lately = sent + more.keys().asSequence().map { ContactsRules.Deleted(now, more.optInt(it), it) }
+        prefs(app).edit().putString("deletesSent.$accountId", ContactsRules.deletedText(lately)).apply()
         val failed = apply(account, provider, local, plan, result)
         val stats = plan.optJSONObject("stats") ?: JSONObject()
         val held = longs(plan.optJSONArray("held"))

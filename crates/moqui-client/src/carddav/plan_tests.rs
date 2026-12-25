@@ -846,6 +846,15 @@ fn many_deletions_at_once_wait_for_the_persons_word() {
     }
     let few = super::plan(&fake, &local).unwrap();
     assert_eq!((few.stats.deleted_on_server, few.held.len()), (4, 0));
+    assert_eq!(few.deletes_sent.get(MINE), Some(&4));
+    // a few more the same day are asked about, as with the first ones they are many
+    let mut more = synced(&fake);
+    let next = contact_mut(&mut more, &format!("{MINE}c04.vcf"));
+    next.deleted = true;
+    let next = next.id;
+    more.deletes_sent = [(MINE.to_string(), 5)].into();
+    let plan = super::plan(&fake, &more).unwrap();
+    assert_eq!((plan.stats.deleted_on_server, plan.held), (0, vec![next]));
 
     let mut local = synced(&fake);
     let ids: Vec<i64> = (4..12)
