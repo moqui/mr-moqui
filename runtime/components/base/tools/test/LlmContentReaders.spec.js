@@ -29,7 +29,7 @@ spec({
             const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
             for (const [callId, userId] of [[OWN, "EX_JOHN_DOE"], [OTHERS, "SPEC_LCR_USER"]])
                 make("moqui.llm.LlmCall", {callId, userId, startDate: ec.user.nowTimestamp, httpStatus: 400, errorClass: "SpecErrorClass",
-                    errorText: "refused: " + callId + "-WORDS"})
+                    errorText: "refused: " + callId + "-WORDS", pairedNodeId: callId === OTHERS ? "SPEC_LCR_NODE" : null})
             make("moqui.agent.AgentConversation", {conversationId: CONVERSATION, userId: "SPEC_LCR_USER", agentId: "assist",
                 pageStateJson: "{\"path\": \"/spec\"}", lastMessageDate: ec.user.nowTimestamp})
         })
@@ -50,6 +50,20 @@ feature("a call's error is told by its class and status to an administrator, and
         own.output.includes(OWN + "-WORDS")
         !others.output.includes("-WORDS") && others.output.includes("needs the AgentAudit permission")
         others.output.includes("SpecErrorClass")
+    }
+})
+
+feature("a call names the paired node it was made for, and the calls of one node are found by it", {
+    when() {
+        return {
+            others: page("Calls/CallDetail", {callId: OTHERS}),
+            node: page("Calls/CallList", {pairedNodeId: "SPEC_LCR_NODE"})
+        }
+    },
+    then({others, node}) {
+        others.errors + node.errors == ""
+        others.output.includes("SPEC_LCR_NODE")
+        node.output.includes(OTHERS) && !node.output.includes(OWN)
     }
 })
 

@@ -460,7 +460,13 @@ fn a_call_agent_s_speech_calls_are_kept_and_its_quota_is_checked() {
             took: Duration::from_millis(300),
             outcome,
         };
-        record_speech_call(factory, &call);
+        // one of them for a paired node's call: its row names the node
+        if outcome.is_err() {
+            let node = moqui_core::edge::owner::Owner::paired("local-a");
+            moqui_core::edge::owner::with(node, || record_speech_call(factory, &call));
+        } else {
+            record_speech_call(factory, &call);
+        }
     }
     let calls = facade
         .find("moqui.llm.LlmCall")
@@ -483,6 +489,11 @@ fn a_call_agent_s_speech_calls_are_kept_and_its_quota_is_checked() {
     );
     assert!(calls.iter().all(|call| field(call, "userId") == "AGENT_SPEAKS"));
     assert!(calls.iter().any(|call| field(call, "errorClass") == "server"));
+    let nodes = |call| (field(call, "errorClass"), field(call, "pairedNodeId"));
+    assert!(calls
+        .iter()
+        .map(nodes)
+        .all(|(class, node)| node == if class == "server" { "local-a" } else { "" }));
     // the calls count against the user's quota (the conf's 50 tokens a day): spent, while another user is not
     assert_eq!(quota_exceeded(factory, "AGENT_FRESH").unwrap(), None);
     assert!(quota_exceeded(factory, "AGENT_SPEAKS").unwrap().is_some());
