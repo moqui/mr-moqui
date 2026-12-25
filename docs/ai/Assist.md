@@ -2035,7 +2035,8 @@ only a local one, and a conversation held to one endpoint asks that one or a loc
 `make_video` (`crates/moqui-llm/src/tools/make_video.rs`) asks for a few seconds of silent video with the model bound to `video`
 ([Built-In-Models, Making videos](Built-In-Models.md#making-videos)): `prompt`, and optional `size`, `seconds` and `seed`. It does
 not wait for the video, which takes from half a minute to minutes: the user gets a notification, and the file is in the Videos
-folder of their Files. An administrator can follow it, or cancel it, on the Videos page; Assist itself cannot cancel one. As it leaves a file there it is a write: it asks for approval, once it is known that the
+folder of their Files. An administrator can follow it on the Videos page. `cancel_video` (`crates/moqui-llm/src/tools/cancel_video.rs`) stops one
+of the user's own that waits or is being made, by its id or the only one under way; it is a write that asks, as this is. As it leaves a file there it is a write: it asks for approval, once it is known that the
 video can be made, Auto-approve's classifier judges it, and Plan refuses it. It is
 a lazy tool like `make_image`. The user needs `VideoGenerate`, and it counts against their `api` quota.
 
