@@ -582,47 +582,52 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         matches!(stanza.attr("id"), Some("g2" | "g3")) && stanza.attr("type") == Some("groupchat")
     }));
     assert_eq!(passed_on.attr("id"), Some("g2"), "its message first");
-    let is_retraction = |stanza: &Element| {
+    let is_retraction = |stanza: &Element, of: &str| {
         stanza.attr("from") == Some(&format!("{room_jid}/Friend"))
             && stanza
                 .get_child("retract", "urn:xmpp:message-retract:1")
                 .and_then(|it| it.attr("id"))
-                == Some("g2")
+                == Some(of)
     };
     let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g3")));
-    assert!(is_retraction(&passed_on), "{passed_on:?}");
+    assert!(is_retraction(&passed_on, "g2"), "{passed_on:?}");
     assert!(!room_timeline().contains("Too soon"), "{}", room_timeline());
-    // and so is one applied later, once its message's files are here
-    let map = |fields: &[(&str, &str)]| {
-        Value::Map(
-            fields
-                .iter()
-                .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
-                .collect(),
-        )
-    };
+    // and so is one applied by later work, as when its message's files were fetched first
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g5' from='friend@b.example/phone' to='{room_jid}'><body>Taken back</body><retract xmlns='urn:xmpp:message-retract:1' id='g4'/></message>"
+        )))
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !is_waiting() {
+        assert!(Instant::now() < deadline, "the retraction waits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     crate::xmpp::as_user(&factory, "xmpp.ann", || {
-        crate::xmpp::call(
-            "org.moqui.chat.XmppServices.send#RoomNotice",
-            &[
-                ("kind", Value::string("change")),
-                ("chatRoomId", Value::string(&federated)),
-                ("roomsDomain", Value::string("rooms.moqui.local")),
-                ("toList", Value::List(vec![map(&[("jid", "friend@b.example/phone")])])),
-                (
-                    "change",
-                    map(&[
-                        ("nick", "Friend"),
-                        ("id", "g4"),
-                        ("body", "Taken back"),
-                        ("retractId", "g2"),
-                    ]),
-                ),
-            ],
-        )
+        let facade = factory.entity().unwrap();
+        let _authz = moqui_core::context::ExecutionContext::with_current(|ec| ec.disable_authz());
+        let mut batch = facade.make_value("moqui.chat.ChatBridgeInbound").unwrap();
+        for (name, value) in [
+            ("chatBridgeId", "XMPP_FEDERATION"),
+            ("transactionId", "photo"),
+            ("statusId", "CbiReceived"),
+            ("outcomesJson", "{}"),
+        ] {
+            batch.set(name, Value::string(value));
+        }
+        batch.set("receivedDate", Value::I64(1_000));
+        batch.set(
+            "batchJson",
+            Value::string(format!(
+                r#"[{{"itemId":"m","type":"message","externalRoomId":"{room_jid}","externalEventId":"g4","externalUserId":"friend@b.example","displayName":"Friend","text":"A photo"}}]"#
+            )),
+        );
+        batch.create(&facade).unwrap();
+        crate::xmpp::call("org.moqui.chat.ChatBridgeServices.process#PendingInbound", &[])
     });
-    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g4")));
-    assert!(is_retraction(&passed_on), "{passed_on:?}");
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g5")));
+    assert!(is_retraction(&passed_on, "g4"), "{passed_on:?}");
+    assert!(!room_timeline().contains("A photo"), "{}", room_timeline());
 
     // Ann's JMP number (J3): a text from the gateway's outside number reaches the pair room, and her reply goes back
     remote
