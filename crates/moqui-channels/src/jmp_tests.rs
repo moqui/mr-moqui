@@ -647,7 +647,7 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         // two texts the account's archive gave, one from days ago: each with its own time
         for (id, body, ago) in [
             ("arch-1", "Days ago", 3 * 86_400_000),
-            ("arch-2", "A minute ago", 60_000),
+            ("arch-2", "Minutes ago", 11 * 60_000),
         ] {
             let archived = super::Stanza {
                 owner_echo: false,
@@ -657,19 +657,25 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
             super::take(&bed.facade, &bridge, &account, &archived).unwrap();
         }
     }
-    let sent_at = |body: &str| {
-        let millis = bed.field(
-            "moqui.chat.ChatEvent",
-            &[("chatRoomId", text(&room)), ("bodyText", text(body))],
-            "sentDate",
-        );
-        (now() - millis.parse::<i64>().unwrap()) / 60_000
+    let event = |body: &str, name: &str| -> i64 {
+        let of = [("chatRoomId", text(&room)), ("bodyText", text(body))];
+        bed.field("moqui.chat.ChatEvent", &of, name).parse().unwrap()
     };
-    assert_eq!(sent_at("Days ago"), 3 * 24 * 60);
-    assert_eq!(sent_at("A minute ago"), 0, "a new one has the time it came");
+    let read = bed.field(
+        "moqui.chat.ChatRoomMember",
+        &[("chatRoomId", text(&room)), ("userId", text("alice"))],
+        "lastReadEventSeq",
+    );
+    for (body, minutes, pushes) in [("Days ago", 3 * 24 * 60, 0), ("Minutes ago", 11, 1)] {
+        assert_eq!((now() - event(body, "sentDate")) / 60_000, minutes, "{body}");
+        let seq = event(body, "eventSeq");
+        assert!(read.parse::<i64>().unwrap() < seq, "{body} is unread: {read}");
+        let of = [("chatRoomId", text(&room)), ("eventSeq", Value::I64(seq))];
+        assert_eq!(bed.count("moqui.chat.ChatPushJob", &of), pushes, "{body}");
+    }
     assert_eq!(
         bed.messages(&room),
-        ["Hello", "Hi back", "On my way", "Days ago", "A minute ago"]
+        ["Hello", "Hi back", "On my way", "Days ago", "Minutes ago"]
     );
     let alice = bed.field(
         "moqui.chat.ChatActor",

@@ -62,7 +62,9 @@ along with this software (see the LICENSE.md file). If not, see
             bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
             with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
             text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
-            transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
+            transportVerified, else notVerified), archived (true: a message the network's archive gave after an outage, kept
+            at its originDate as the event's sentDate and unread as any other; one of more than a day ago gives no push; only
+            with transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
             posted and the server keeps (SimServices.receive#SimItems), only with transportVerified, else notVerified.
             transportVerified: the bridge's adapter
             checked the request's signature itself (its webhook, ChatBridgeAdapter::webhook), so no token is needed; honored
@@ -120,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the bridge's own transport (a SIM bridge's phone, checked by SimServices.receive#SimItems)
             const serverFile = (file) => file && typeof file === 'object' && /^sim:/.test(String(file.url || ''))
             if (transportVerified !== true && items.some((item) => item && typeof item === 'object' && ((item.backfill != null && item.backfill !== false)
+                    || (item.archived != null && item.archived !== false)
                     || (item.media != null && Array.from(item.media || []).some(serverFile))))) {
                 refuse('notVerified', 'Only a bridge\'s own transport sends this'); return }
 
@@ -500,12 +503,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (media.some((file) => !file || typeof file !== 'object' || !addressOk(String(file.url || '')))) {
                 reject('malformed', 'A file names its address'); return }
             if (item.backfill != null && typeof item.backfill !== 'boolean') { reject('malformed', 'backfill is true or false'); return }
+            if (item.archived != null && typeof item.archived !== 'boolean') { reject('malformed', 'archived is true or false'); return }
             if (type === 'edit' && !(text && text.trim())) { reject('malformed', 'A message or edit has text'); return }
             if (type === 'message' && !(text && text.trim()) && !media.length) { reject('malformed', 'A message or edit has text'); return }
             if (type !== 'message' && !relatesTo) { reject('malformed', 'An edit, reaction or redaction names what it is about'); return }
             if (type === 'reaction' && (!key || Array.from(key).length > 32 || /[<>]/.test(key))) { reject('malformed', 'A reaction is an emoji or a short word'); return }
             const originMillis = item.originDate != null && !Number.isNaN(Number(item.originDate)) ? Number(item.originDate) : null
             const now = ec.user.nowTimestamp
+            // an old message, or one an archive gave (ingest#Event let it in): kept at its own time
+            const ownMillis = item.backfill === true || item.archived === true ? originMillis : null
 
             const mapping = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', chatBridgeId)
                     .condition('externalRoomId', externalRoomId).condition('thruDate', null).list())[0]
@@ -608,8 +614,8 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!member && changes) { reject('notOwn', `Only its sender ${type === 'edit' ? 'edits' : 'deletes'} a message`); return }
                 const joined = member ? {removed: !!member.leftDate} : people.execute('ensureMember', {chatRoomId: chatRoomId, chatActorId: actor.chatActorId,
                         chatBridgeId: chatBridgeId,
-                        // an old message's sender joins at its time, so a backfill does not date the room now
-                        sentDate: item.backfill === true && originMillis != null ? originMillis : null})
+                        // the sender of a message with its own time joins at that time, so it does not date the room now
+                        sentDate: ownMillis})
                 if (joined.removed) { reject('notMember', 'The sender was taken out of the room'); return }
                 if (ec.message.hasError()) return
             }
@@ -645,11 +651,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (missed.length) bodyText = (bodyText ? bodyText + '\n' : '') + `[${missed.length === 1 ? 'A file' : missed.length + ' files'} not received: ${missed.join(', ')}]`
                 let body = bodyText.trim() ? htmlOf(bodyText) : null
                 if (body && mentions.includes('@room')) body = body.replace(/(^|[^\w@])(@(?:all|everyone))(?![\w])/i, '$1<span data-mention-id="@room">$2</span>')
-                // an old message (ingest#Event let it in): kept at its own time, notifying nobody
-                const backfill = item.backfill === true
+                // one an archive gave is no news after a day
+                const noNotices = item.archived === true && ownMillis != null && Number(now) - ownMillis > 86400000
                 out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters(Object.assign({body: body,
                     replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds, ownerEcho: !!ownerActorId,
-                    sentDate: backfill && originMillis != null ? originMillis : null, backfill: backfill}, common)).disableAuthz().call()
+                    sentDate: ownMillis, backfill: item.backfill === true, noNotices: noNotices}, common)).disableAuthz().call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
                 // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the

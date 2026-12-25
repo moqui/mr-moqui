@@ -857,7 +857,7 @@ function receive(p) {
     memberFilterMap: verdict.memberFilterMap } : { ourNumber: ours, theirNumber: pairTheirs, memberFilterMap: verdict.memberFilterMap })
   if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: theirs, displayName: theirs, text: note ? note + (p.text ? '\n' + p.text : '') : p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, backfill: p.backfill === true,
+    externalUserId: theirs, displayName: theirs, text: note ? note + (p.text ? '\n' + p.text : '') : p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null, fileName: file.fileName || null,
       maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   // RCS (the adapter's metadata): a place and a tapped suggestion kept on the message; a place with no words says where
@@ -934,7 +934,7 @@ function receiveOwn(p, ours, theirs) {
   if (ec.message.hasError()) return { outcome: 'failed', reasonCode: pair.reasonCode || 'failed' }
   if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, backfill: p.backfill === true,
+    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     ownerEcho: true, media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null,
       fileName: file.fileName || null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: p.chatBridgeId,
@@ -968,7 +968,7 @@ function memberText(p, ours, theirs, keyword, sub) {
     return { outcome: 'noted', reasonCode: null, message: null, duplicate: false, chatRoomId: mapping.chatRoomId, eventSeq: null }
   }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: mapping.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: theirs, displayName: theirs, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, backfill: p.backfill === true,
+    externalUserId: theirs, displayName: theirs, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null, fileName: file.fileName || null,
       maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   // a transaction of its own name, so a refused text can still go to the pair room as the provider's transaction

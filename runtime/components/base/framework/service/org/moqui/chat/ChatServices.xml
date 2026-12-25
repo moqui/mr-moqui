@@ -541,7 +541,7 @@ along with this software (see the LICENSE.md file). If not, see
                 than the room's last message does not become it, and it dates the room (lastEventDate) only up to itself,
                 never back past a newer event; the room's lastChangeDate is now, so the clients' heads see it</description></parameter>
             <parameter name="noDevicePush" type="Boolean" default="false"><description>No push to the members' devices (a
-                bridge's backfilled message, send#Message backfill): the socket's push and the feeds as usual</description></parameter>
+                bridge's old message, send#Message backfill or noNotices): the socket's push and the feeds as usual</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -625,7 +625,7 @@ along with this software (see the LICENSE.md file). If not, see
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
                 editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null,
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
-            // a bridge's old message (send#Message backfill): the clients neither chime for it nor take it as the room's newest
+            // a bridge's old message (send#Message backfill, noNotices): the clients neither chime for it nor take it as the room's newest
             if (noDevicePush && sentAt !== now) event.backfill = true
             // a view-once message's file is had only through open#ViewOnce
             if (expiry.viewOnce) { const type = String(((event.attachments || [])[0] || {}).contentType || ''); event.attachments = []
@@ -2901,6 +2901,9 @@ along with this software (see the LICENSE.md file). If not, see
                 sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
                 notifies nobody (no device push, no mention notification), and a member who had read every message before
                 it has read it too</description></parameter>
+            <parameter name="noNotices" type="Boolean" default="false"><description>Authorization disabled, with
+                sourceChatBridgeId only: a message of days ago, which a network's archive gave: no device push and no
+                mention notification, and it is unread as any other</description></parameter>
             <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
                 (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
                 RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
@@ -2954,7 +2957,8 @@ along with this software (see the LICENSE.md file). If not, see
             // a bridge's own time and backfill (ChatBridgeServices.process#InboundItem): only for what came in on a bridge
             const fromBridge = !!sourceChatBridgeId && ec.artifactExecution.authzDisabled()
             const bridgeSentDate = fromBridge && sentDate != null && !Number.isNaN(Number(sentDate)) ? Number(sentDate) : null
-            const quiet = fromBridge && backfill === true
+            const isImport = fromBridge && backfill === true
+            const quiet = isImport || (fromBridge && noNotices === true)
             let access
             if (externalActor) {
                 sender = null
@@ -3238,7 +3242,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (senderRow) { senderRow.set('lastReadEventSeq', eventSeq); senderRow.set('lastReadDate', now); senderRow.update() }
             // an old message a bridge brings in (backfill) is read by each member who had read every message before it: an
             // import adds no unread texts
-            if (quiet) for (const row of memberRows) {
+            if (isImport) for (const row of memberRows) {
                 if (!row.userId || row.leftDate || row === senderRow) continue
                 const lastRead = Number(row.lastReadEventSeq || 0)
                 if (lastRead >= eventSeq || ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage')
