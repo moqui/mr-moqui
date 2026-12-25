@@ -23,7 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{EntityFacade, EntityFind, EntityValue};
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
@@ -66,6 +66,16 @@ fn sealed_parts(params: &Params, vault: &EntityValue) -> Result<(String, String,
     check_hex("wrappedItemKey", &wrapped, MAX_WRAP_HEX)?;
     moqui_vault::text::unhex(&body).map_err(refused)?;
     Ok((wrapped, body, key_version))
+}
+
+/// Sets a row's sealed body with its size, which the owner's total counts.
+pub(crate) fn set_body(row: &mut EntityValue, body: String) {
+    // two characters a byte
+    row.set(
+        "bodyBytes",
+        Value::I64(i64::try_from(body.len() / 2).unwrap_or(i64::MAX)),
+    );
+    row.set("bodyCipher", Value::string(body));
 }
 
 /// An operational item's clear columns; a personal item has none.
@@ -145,7 +155,7 @@ fn create_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     row.set("wrappedItemKey", Value::string(wrapped));
     row.set("keyVersion", Value::I64(key_version));
     row.set("itemKeyVersion", Value::I64(key_version));
-    row.set("bodyCipher", Value::string(body));
+    set_body(&mut row, body);
     row.set("revision", Value::I64(1));
     for (name, given) in clear {
         row.set(name, Value::string(given));
@@ -156,6 +166,7 @@ fn create_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     row.set("lastModifiedByUserId", Value::string(&me));
     row.set("rotatedDate", now());
     row.create(facade)?;
+    crate::limits::check_items(facade, &vault, &me)?;
     bump_revision(facade, &mut vault)?;
     events::write(
         facade,
@@ -233,7 +244,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     row.set("wrappedItemKey", Value::string(wrapped));
     row.set("depositSignature", Value::Null);
     row.set("keyVersion", Value::I64(key_version));
-    row.set("bodyCipher", Value::string(body));
+    set_body(&mut row, body);
     row.set("revision", Value::I64(revision + 1));
     for (name, given) in clear {
         row.set(name, Value::string(given));
@@ -249,6 +260,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
         row.set("rotatedDate", now());
     }
     row.update(facade)?;
+    crate::limits::check_items(facade, &vault, &me)?;
     if new_item_key {
         let access = find(facade, crate::common::MACHINE_ACCESS)?
             .eq("vaultItemId", Value::string(&item_id))
@@ -289,6 +301,16 @@ fn item_json(row: &EntityValue, operational: bool, names: &[&str]) -> Value {
     Value::Map(map)
 }
 
+/// Reads only what [`item_json`] answers: an operational item's body stays in the database.
+fn selected(mut rows: EntityFind, operational: bool, names: &[&str]) -> EntityFind {
+    for name in names {
+        if !(operational && *name == "bodyCipher") {
+            rows = rows.select_field(name);
+        }
+    }
+    rows
+}
+
 const ITEM_FIELDS: &[&str] = &[
     "vaultItemId",
     "vaultId",
@@ -315,7 +337,7 @@ fn list_vault_items(params: &Params, facade: &EntityFacade) -> Out {
     let vault_id = required(params, "vaultId")?;
     let vault = vault_for(facade, &vault_id, &me, Access::Read, false)?;
     let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
-    let rows = find(facade, ITEM)?
+    let rows = selected(find(facade, ITEM)?, operational, ITEM_FIELDS)
         .eq("vaultId", Value::string(&vault_id))
         .order_by("createdDate", false)
         .list()?;
@@ -338,10 +360,6 @@ fn list_vault_item_history(params: &Params, facade: &EntityFacade) -> Out {
     let vault = vault_for(facade, &field(&row, "vaultId"), &me, Access::Read, false)
         .map_err(|_| fail(format!("No item {item_id}")))?;
     let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
-    let rows = find(facade, ITEM_HISTORY)?
-        .eq("vaultItemId", Value::string(&item_id))
-        .order_by("revision", true)
-        .list()?;
     let names = [
         "vaultItemId",
         "revision",
@@ -355,6 +373,10 @@ fn list_vault_item_history(params: &Params, facade: &EntityFacade) -> Out {
         "changedDate",
         "changedByUserId",
     ];
+    let rows = selected(find(facade, ITEM_HISTORY)?, operational, &names)
+        .eq("vaultItemId", Value::string(&item_id))
+        .order_by("revision", true)
+        .list()?;
     let history = rows.iter().map(|row| item_json(row, operational, &names)).collect();
     // a rotation's new value staged or kept (§4.7): wrapped to the deposit key, which a member opens to recover it
     let pending_names = [
@@ -478,8 +500,10 @@ fn set_vault_item_rotation(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("rotationDays", days.map_or(Value::Null, Value::I64))]))
 }
 
-/// Keeps an item's revision as it is now in `VaultItemHistory`, with its wrapped key and body as they were.
+/// Keeps an item's revision as it is now in `VaultItemHistory`, with its wrapped key and body as they were, and at most
+/// `vault@max-revisions` of them: the oldest goes.
 pub(crate) fn keep_history(facade: &EntityFacade, row: &EntityValue, by: Option<&str>) -> Result<(), LibError> {
+    crate::limits::trim_history(facade, &field(row, "vaultItemId"))?;
     let mut history = facade.make_value(ITEM_HISTORY)?;
     for name in [
         "vaultItemId",
@@ -489,6 +513,7 @@ pub(crate) fn keep_history(facade: &EntityFacade, row: &EntityValue, by: Option<
         "wrappedItemKey",
         "keyVersion",
         "bodyCipher",
+        "bodyBytes",
         "vaultItemTypeId",
         "bindingKey",
         "itemName",

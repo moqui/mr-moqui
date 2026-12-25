@@ -283,7 +283,7 @@ fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit, lease_key: &SigningKe
     );
     row.set("keyVersion", Value::I64(key_version));
     row.set("itemKeyVersion", Value::I64(key_version));
-    row.set("bodyCipher", Value::string(hex(&sealed)));
+    crate::items::set_body(&mut row, hex(&sealed));
     row.set("revision", Value::I64(1));
     row.set("vaultItemTypeId", Value::string(deposit.item_type));
     row.set("bindingKey", Value::string(deposit.binding));
@@ -495,9 +495,10 @@ pub fn promote_revision(
         let actor = moqui_core::user::current_user_id().ok().flatten();
         crate::items::keep_history(facade, &row, actor.as_deref())?;
         let next = expected + 1;
-        for name in ["itemKeyWrapEnumId", "wrappedItemKey", "depositSignature", "bodyCipher"] {
+        for name in ["itemKeyWrapEnumId", "wrappedItemKey", "depositSignature"] {
             row.set(name, pending.get(name).cloned().unwrap_or(Value::Null));
         }
+        crate::items::set_body(&mut row, field(&pending, "bodyCipher"));
         row.set("keyVersion", Value::I64(key_version));
         row.set("itemKeyVersion", Value::I64(key_version));
         row.set("revision", Value::I64(next));

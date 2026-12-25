@@ -51,6 +51,7 @@ pub mod device_memory;
 pub mod events;
 pub mod items;
 pub mod lease;
+mod limits;
 pub mod machine;
 pub mod members;
 pub mod personal;

@@ -41,7 +41,15 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
   signed by a manager of the one before, back to a signer whose key you checked, and `moqui vault` remembers the
   highest version and member list it accepted, so a server that hands back an older one is refused.
 - **Deliveries.** A value sealed to one person's key and signed by its sender. Only the recipient lists and files it,
-  and their client checks the signature against a key they checked first.
+  and their client checks the signature against a key they checked first. Filing takes it off the list and deletes a
+  user's sealed value, which is in the vault then; the record of who sent it stays, and so does an instance's share.
+- **How much a person keeps.** The `vault` conf element limits it, each 0 for no limit: `max-vaults` (100) personal
+  vaults one person owns, `max-items` (5,000) items in those and `max-megabytes` (100) of the sealed items with their
+  earlier revisions, whoever wrote them; `max-revisions` (50) earlier revisions of an item of any vault, the oldest
+  deleted first; `max-unfiled-deliveries` (20) values of one sender that wait unfiled with one recipient. Above a limit
+  a write that adds is refused and says what to delete; what is stored can be read and deleted. An operational vault
+  counts for nobody, since `VAULT_ADMIN` makes it. When a vault's owner is removed from it, it counts for the manager
+  who removed them.
 - **Events.** Every change writes a `VaultEvent` row in its own transaction: a vault made or deleted, a wrapped key
   fetched, a personal key set up, replaced or rewrapped, a member added or removed, a rotation and its acks, an item
   made, changed or deleted, a delivery sent or filed. A vault's members read its events; anyone reads their own.

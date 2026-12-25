@@ -2158,13 +2158,18 @@
         which signs each lease and which members check once by its fingerprint; at CHANGEME it is generated at its first
         read and kept in the seal's store (a SecretValue, Sealed-Secrets S4). A new value is a new lease key, which every
         approver checks again. device-memory-max-hours: the longest a desktop or mobile app may remember a user's open
-        personal key (§3.5, V5), at most 24; 0 offers no device memory. screen-names: the screen names whose paths under
+        personal key (§3.5, V5), at most 24; 0 offers no device memory. How much a person keeps, 0 for no limit of one: the
+        personal vaults they own (max-vaults), the items in those (max-items) and the megabytes of the sealed items with
+        their earlier revisions (max-megabytes); the earlier revisions kept of an item of any vault, the oldest going first
+        (max-revisions); and the deliveries of one sender that wait unfiled with one recipient (max-unfiled-deliveries). An
+        operational vault counts for nobody. What is stored stays readable and removable above a limit. screen-names: the screen names whose paths under
         /qapps/ and /apps/ are vault screens, comma-separated (the desktop and mobile apps' own list is the same and fixed);
         screen-policy: the directives the Content-Security-Policy of a request that resolves to a vault screen (the /qapps page's
         too) adds to the site's screen-render policy, where the response sets none of its own: a directive the site sets is kept,
         given only the worker's blob: and 'wasm-unsafe-eval'. No inline script; 'unsafe-eval' is the template compiler's. The
         shell loads a vault screen as a new page. Empty takes none. -->
     <vault key-fetch-max-age="300" lease-max-hours="4" lease-key="CHANGEME" device-memory-max-hours="8"
+            max-vaults="100" max-items="5000" max-revisions="50" max-megabytes="100" max-unfiled-deliveries="20"
             screen-names="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys"
             screen-policy="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"/>
 

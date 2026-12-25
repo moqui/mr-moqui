@@ -496,3 +496,18 @@ fn a_demoted_managers_wraps_are_remade_in_the_same_change() {
     let opened = open_vault(&mut carol, &vault_id).unwrap();
     assert_eq!(opened["key_version"], json!(1));
 }
+
+/// A vault whose owner is removed counts for the manager who removed them, who can make room in it.
+#[test]
+fn a_removed_owners_vault_goes_to_the_manager_who_removed_them() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "manage")]);
+    open_vault(&mut bob, &vault_id).unwrap();
+    let removal = rotation(&mut bob, &vault_id, "alice");
+    bob.call("remove#VaultMember", removal).unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
+}

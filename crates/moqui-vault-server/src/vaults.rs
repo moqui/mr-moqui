@@ -157,6 +157,7 @@ fn create_vault(params: &Params, facade: &EntityFacade) -> Out {
         }
         entry.members.len()
     };
+    crate::limits::check_vaults(facade, &vault)?;
     events::write(
         facade,
         Event {
@@ -296,7 +297,7 @@ fn update_vault_header(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("revision", Value::I64(revision))]))
 }
 
-fn vault_json(vault: &EntityValue, role: &str, item_count: usize) -> Value {
+fn vault_json(vault: &EntityValue, role: &str, item_count: i64) -> Value {
     let mut map = moqui_lib::object::ValueMap::default();
     for name in [
         "vaultId",
@@ -316,12 +317,12 @@ fn vault_json(vault: &EntityValue, role: &str, item_count: usize) -> Value {
         }
     }
     map.insert("roleEnumId".to_string(), Value::string(role));
-    map.insert("itemCount".to_string(), Value::I64(item_count as i64));
+    map.insert("itemCount".to_string(), Value::I64(item_count));
     Value::Map(map)
 }
 
-fn item_count(facade: &EntityFacade, vault_id: &str) -> Result<usize, moqui_lib::error::Error> {
-    Ok(find(facade, ITEM)?.eq("vaultId", Value::string(vault_id)).list()?.len())
+fn item_count(facade: &EntityFacade, vault_id: &str) -> Result<i64, moqui_lib::error::Error> {
+    find(facade, ITEM)?.eq("vaultId", Value::string(vault_id)).count()
 }
 
 /// `list#Vaults`: the vaults the caller is a member of at their current key version, and their single-secret vaults.

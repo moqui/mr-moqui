@@ -150,6 +150,8 @@ along with this software (see the LICENSE.md file). If not, see
             rotation rewraps the item key (keyVersion) and leaves this, so the item's first write after a key-version
             change makes a new item key (decision (c) of §9)</description></field>
         <field name="bodyCipher" type="text-very-long"/>
+        <field name="bodyBytes" type="number-integer"><description>The sealed body's size in bytes, for the owner's total
+            (vault@max-megabytes)</description></field>
         <field name="revision" type="number-integer"/>
         <field name="vaultItemTypeId" type="id"><description>Operational only</description></field>
         <field name="bindingKey" type="text-medium"><description>Operational only: AppInstance:&lt;id&gt;:dbPassword</description></field>
@@ -179,7 +181,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:data-statement/VaultRecord#dfhqj -->
     <entity entity-name="VaultItemHistory" package="moqui.security.vault" use="transactional" cache="never">
         <description>An earlier revision of an item, with its wrapped key and body as they were: a password's history, and
-            a rotation's way back (§4.7). Written by update#VaultItem; kept for a retention period.</description>
+            a rotation's way back (§4.7). Written with each new revision; the newest vault@max-revisions are
+            kept.</description>
         <field name="vaultItemId" type="id" is-pk="true"/>
         <field name="revision" type="number-integer" is-pk="true"/>
         <field name="vaultId" type="id"/>
@@ -187,6 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="wrappedItemKey" type="text-long"/>
         <field name="keyVersion" type="number-integer"/>
         <field name="bodyCipher" type="text-very-long"/>
+        <field name="bodyBytes" type="number-integer"/>
         <field name="vaultItemTypeId" type="id"/>
         <field name="bindingKey" type="text-medium"/>
         <field name="itemName" type="text-medium"/>
@@ -201,6 +205,26 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="changedByUserId" related="userId"/></relationship>
         <index name="VAULT_ITEM_HIST_VAULT"><index-field name="vaultId"/></index>
     </entity>
+    <view-entity entity-name="VaultOwnerItems" package="moqui.security.vault">
+        <description>How many items an owner's vaults hold, and the bytes of their sealed bodies (vault@max-items,
+            vault@max-megabytes).</description>
+        <member-entity entity-alias="VLT" entity-name="moqui.security.vault.Vault"/>
+        <member-entity entity-alias="ITM" entity-name="moqui.security.vault.VaultItem" join-from-alias="VLT">
+            <key-map field-name="vaultId"/></member-entity>
+        <alias entity-alias="VLT" name="ownerUserId"/>
+        <alias entity-alias="VLT" name="vaultKindEnumId"/>
+        <alias entity-alias="ITM" name="itemCount" field="vaultItemId" function="count"/>
+        <alias entity-alias="ITM" name="totalBytes" field="bodyBytes" function="sum"/>
+    </view-entity>
+    <view-entity entity-name="VaultOwnerHistory" package="moqui.security.vault">
+        <description>The bytes of the sealed earlier revisions in an owner's vaults (vault@max-megabytes).</description>
+        <member-entity entity-alias="VLT" entity-name="moqui.security.vault.Vault"/>
+        <member-entity entity-alias="HIS" entity-name="moqui.security.vault.VaultItemHistory" join-from-alias="VLT">
+            <key-map field-name="vaultId"/></member-entity>
+        <alias entity-alias="VLT" name="ownerUserId"/>
+        <alias entity-alias="VLT" name="vaultKindEnumId"/>
+        <alias entity-alias="HIS" name="totalBytes" field="bodyBytes" function="sum"/>
+    </view-entity>
 
     <entity entity-name="VaultItemPending" package="moqui.security.vault" use="transactional" cache="never">
         <description>A rotation's new value of an operational item (plans/archive/Vault-Instances.md §4.7), deposited before the
@@ -390,7 +414,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A value sealed to one user's personal key (HPKE), from a user (senderKind user: their signing key,
             senderKeyId the personal key the server checked the signature with) or an instance (instance: its link key, M6),
             with its purpose and the sender's signature (§3.3). Only the recipient lists it; their client checks the
-            signature and files the value into a vault (filedDate).</description>
+            signature and files the value into a vault (filedDate), which empties a user's
+            sealedValue.</description>
         <field name="vaultDeliveryId" type="id" is-pk="true"/>
         <field name="recipientUserId" type="id"/>
         <field name="recipientKeyId" type="id"/>

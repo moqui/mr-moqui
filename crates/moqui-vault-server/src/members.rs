@@ -479,7 +479,11 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
             return Err(fail("Each item key once, with its item_id and wrapped_item_key"));
         }
     }
-    let items = find(facade, ITEM)?.eq("vaultId", Value::string(&vault_id)).list()?;
+    // the keys are rewrapped with no body read
+    let items = find(facade, ITEM)?
+        .eq("vaultId", Value::string(&vault_id))
+        .select_field("vaultItemId,vaultId,wrappedItemKey,itemKeyWrapEnumId,depositSignature,keyVersion")
+        .list()?;
     let ids: BTreeSet<String> = items.iter().map(|row| field(row, "vaultItemId")).collect();
     if ids != rewrapped.keys().cloned().collect::<BTreeSet<String>>() {
         return Err(fail("Rewrap the key of every item of the vault"));
@@ -523,6 +527,10 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         row.update(facade)?;
     }
     vault.set("keyVersion", Value::I64(new_version));
+    // what the vault holds counts for its owner, who can no longer make room in it: the manager who removed them has it
+    if field(&vault, "ownerUserId") == removed {
+        vault.set("ownerUserId", Value::string(&me));
+    }
     vault.set("recoveryOn", Value::string(if recovery { "Y" } else { "N" }));
     if !header.is_empty() {
         vault.set("headerCipher", Value::string(&header));

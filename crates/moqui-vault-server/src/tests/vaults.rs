@@ -16,7 +16,9 @@
 
 use serde_json::json;
 
-use super::{add_item, all_text, event_kinds, new_id, open_vault, setup, shared_vault, Client};
+use moqui_lib::object::Value;
+
+use super::{add_item, all_text, event_kinds, new_id, open_vault, setup, shared_vault, sys, Client};
 
 /// No row of a personal vault holds an item's name, type or value in the clear: the body is sealed in the client,
 /// the vault's name is in its sealed header, and a write that gives a clear name or type is refused.
@@ -559,4 +561,82 @@ fn a_use_is_recorded_for_a_vault_others_share_and_never_for_ones_own() {
         )
         .unwrap_err();
     assert!(wrong.contains("VeItemFill or VeItemCopy"), "{wrong}");
+}
+
+/// How much a person keeps is limited by the conf: a write past a limit is refused, what is stored stays readable and
+/// removable, the oldest revisions of an item go first, and a delivery filed makes room for another.
+#[test]
+fn how_much_a_person_keeps_is_limited_by_the_conf() {
+    let (ctx, facade) = super::setup_with(
+        r#"<moqui-conf><vault max-vaults="2" max-items="2" max-revisions="2" max-megabytes="1" max-unfiled-deliveries="1"/></moqui-conf>"#,
+    );
+    let _guard = ctx.enter();
+    let alice = Client::new(&facade, "alice");
+    let vault = |id: &str| {
+        json!({ "vaultId": id, "vaultKindEnumId": "VkPersonal", "lockEnumId": "VlSingleSecret",
+                "secretKindEnumId": "VsGenerated", "secretWrap": { "sealed": "00" } })
+    };
+    let vaults = [new_id("vault"), new_id("vault")];
+    for id in &vaults {
+        alice.call("create#Vault", vault(id)).unwrap();
+    }
+    let over = alice.call("create#Vault", vault(&new_id("vault"))).unwrap_err();
+    assert!(over.contains("You have 2 vaults"), "{over}");
+
+    // the items count over all of the person's vaults
+    let item = |vault_id: &str, id: &str| {
+        alice.call(
+            "create#VaultItem",
+            json!({ "vaultId": vault_id, "vaultItemId": id, "keyVersion": 1, "wrappedItemKey": "aa", "bodyCipher": "bb" }),
+        )
+    };
+    let items = [new_id("item"), new_id("item")];
+    item(&vaults[0], &items[0]).unwrap();
+    item(&vaults[1], &items[1]).unwrap();
+    let over = item(&vaults[0], &new_id("item")).unwrap_err();
+    assert!(over.contains("Your vaults hold 2 items"), "{over}");
+
+    // an item keeps its newest revisions, and they count in the megabytes with it
+    let update = |revision: i64, kilobytes: usize| {
+        alice.call(
+            "update#VaultItem",
+            json!({ "vaultItemId": items[0], "expectedRevision": revision, "keyVersion": 1, "wrappedItemKey": "aa",
+                    "bodyCipher": "bb".repeat(kilobytes * 1024) }),
+        )
+    };
+    for revision in 1..=4 {
+        update(revision, 1).unwrap();
+    }
+    let kept = alice
+        .call("list#VaultItemHistory", json!({ "vaultItemId": items[0] }))
+        .unwrap();
+    let revisions: Vec<i64> = kept["historyList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["revision"].as_i64().unwrap())
+        .collect();
+    assert_eq!(revisions, [4, 3]);
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultItem")
+            .unwrap()
+            .eq("vaultItemId", Value::string(&items[1]))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("bodyBytes", Value::I64(1024 * 1024 - 4 * 1024));
+        row.update(&facade).unwrap();
+    });
+    update(5, 1).unwrap();
+    let over = update(6, 4).unwrap_err();
+    assert!(over.contains("Your vaults hold 1 MB"), "{over}");
+    super::strong_login("alice", 0);
+    super::call("delete#VaultItem", json!({ "vaultItemId": items[1] })).unwrap();
+    assert_eq!(
+        super::call("list#Vaults", json!({})).unwrap()["vaultList"]
+            .as_array()
+            .map_or(0, Vec::len),
+        2
+    );
 }

@@ -74,6 +74,7 @@ fn send_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     if taken || crate::common::id_has_history(facade, "vaultDeliveryId", &delivery.delivery_id)? {
         return Err(crate::common::id_not_available("Delivery", &delivery.delivery_id));
     }
+    crate::limits::check_deliveries(facade, &me, &delivery.recipient_user_id)?;
     let mut row = facade.make_value(DELIVERY)?;
     row.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
     row.set("recipientUserId", Value::string(&delivery.recipient_user_id));
@@ -163,7 +164,9 @@ fn list_incoming_deliveries(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("deliveryList", value(&Json::Array(listed)))]))
 }
 
-/// `file#VaultDelivery`: the recipient filed the value into a vault (in their client); an event.
+/// `file#VaultDelivery`: the recipient filed the value into a vault (in their client), or wants it off their list; an
+/// event. A user's sealed value goes: the vault holds it, and the row stays as the record of who sent it. An instance's
+/// share stays, for a holder who only wrote it down.
 fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -175,6 +178,9 @@ fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
         .ok_or_else(|| fail(format!("No delivery {delivery_id}")))?;
     if field(&row, "filedDate").is_empty() {
         row.set("filedDate", now());
+        if field(&row, "senderKind") == "user" {
+            row.set("sealedValue", Value::Null);
+        }
         row.update(facade)?;
         events::write(
             facade,

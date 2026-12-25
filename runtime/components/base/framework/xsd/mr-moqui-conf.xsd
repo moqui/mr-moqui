@@ -4384,6 +4384,22 @@ along with this software (see the LICENSE.md file). If not, see
                 The longest a desktop or mobile app may remember a user's open personal key (plans/archive/Vault-Instances.md
                 §3.5, V5), in hours, at most 24; 0 offers no device memory. A device asks for its time and gets the
                 shorter. Read at each remember#VaultDeviceMemory.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-vaults" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                personal vaults one user owns; 0 is no limit. An operational vault counts for nobody. Read at each
+                create#Vault.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-items" type="xs:string" default="5000"><xs:annotation><xs:documentation>The most items
+                in the personal vaults one user owns, whoever wrote them; 0 is no limit. Read at each write of an
+                item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-revisions" type="xs:string" default="50"><xs:annotation><xs:documentation>The most
+                earlier revisions kept of an item of any vault, the oldest deleted first; 0 is no limit. Read at each write
+                of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-megabytes" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                megabytes of sealed items and their earlier revisions in the personal vaults one user owns; 0 is no limit.
+                Above it a write of an item is refused, and what is stored stays readable and removable. Read at each write
+                of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unfiled-deliveries" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most deliveries of one sender that wait unfiled with one recipient; 0 is no limit. Read at each
+                send#VaultDelivery.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-names" type="xs:string" default="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys">
                 <xs:annotation><xs:documentation>The screen names, comma-separated, of the vault screens: a request whose
                 path resolves to one (not an extra-path name) gets screen-policy, and the /qapps shell loads a vault screen

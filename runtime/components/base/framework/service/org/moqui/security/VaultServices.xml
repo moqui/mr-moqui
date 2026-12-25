@@ -637,8 +637,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="deliveryList" type="List"/></out-parameters>
     </service>
     <service verb="file" noun="VaultDelivery" type="rust" location="moqui_vault_server::deliveries::file_vault_delivery">
-        <description>The recipient filed a delivery's value into a vault in their client. Only the recipient. An
-            event.</description>
+        <description>The recipient filed a delivery's value into a vault in their client. Only the recipient. A
+            user's sealed value is deleted then; the row stays. An event.</description>
         <in-parameters><parameter name="deliveryId" required="true"/></in-parameters>
         <out-parameters><parameter name="deliveryId"/></out-parameters>
     </service>
