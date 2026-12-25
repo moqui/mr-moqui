@@ -22,7 +22,7 @@
 //! out, both with no key, and then the login.
 //! Plain `http://` is refused except to this machine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -389,12 +389,23 @@ fn socket_text(frame: &serde_json::Value) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct Rooms {
     joined: BTreeMap<(String, String), serde_json::Value>,
+    /// The forms filled in together with others, by their keys. The session itself joins them again.
+    forms: BTreeSet<String>,
 }
 
 impl Rooms {
     /// Keep what a frame the client sends changes: a join, a leave.
     pub(crate) fn note(&mut self, frame: &serde_json::Value) {
         let field = |name: &str| frame[name].as_str().unwrap_or_default().to_string();
+        match frame["form"].as_str() {
+            Some("join") => {
+                self.forms.insert(field("key"));
+            }
+            Some("leave") => {
+                self.forms.remove(&field("key"));
+            }
+            _ => {}
+        }
         let key = (field("room"), field("client"));
         match frame["calc"].as_str() {
             Some("join") => {
@@ -407,6 +418,15 @@ impl Rooms {
         }
     }
 
+    /// How long the frames queued may wait for a read of the socket to end.
+    fn poll(&self) -> Duration {
+        if self.forms.is_empty() {
+            PUSH_POLL
+        } else {
+            FORM_POLL
+        }
+    }
+
     /// The frames that put the client back in its rooms on a new socket: the joins.
     pub(crate) fn again(&self) -> Vec<serde_json::Value> {
         self.joined.values().cloned().collect()
@@ -415,6 +435,8 @@ impl Rooms {
 
 /// How often a socket read gives up waiting so the push thread can see it was stopped, and send the frames queued.
 const PUSH_POLL: Duration = Duration::from_millis(200);
+/// The same while a form is filled in with others, who wait for what is typed, as a save does.
+const FORM_POLL: Duration = Duration::from_millis(20);
 
 /// A stream the notification socket reads: plain, or TLS for https.
 trait Duplex: std::io::Read + std::io::Write {}
@@ -457,7 +479,10 @@ impl Http {
         let https = url.scheme() == "https";
         let port = url.port().unwrap_or(if https { 443 } else { 80 });
         let tcp = std::net::TcpStream::connect((host.as_str(), port)).map_err(|err| err.to_string())?;
-        tcp.set_read_timeout(Some(PUSH_POLL)).map_err(|err| err.to_string())?;
+        let timed = tcp.try_clone().map_err(|err| err.to_string())?;
+        rooms.forms.clear();
+        let mut poll = rooms.poll();
+        timed.set_read_timeout(Some(poll)).map_err(|err| err.to_string())?;
         let stream: Box<dyn Duplex + Send> = if https {
             let mut roots = rustls::RootCertStore {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -501,6 +526,10 @@ impl Http {
                 socket
                     .send(tungstenite::Message::Text(socket_text(&frame).into()))
                     .map_err(|err| err.to_string())?;
+            }
+            if rooms.poll() != poll {
+                poll = rooms.poll();
+                timed.set_read_timeout(Some(poll)).map_err(|err| err.to_string())?;
             }
             match socket.read() {
                 Ok(tungstenite::Message::Text(text)) => {

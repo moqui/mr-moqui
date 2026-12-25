@@ -427,6 +427,9 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
         field("username", "co-edit=\"false\"", line),
         field("contentType", "", "<text-line disabled=\"true\"/>"),
         field("createdDate", "", "<date-time type=\"date-time\"/>"),
+        field("colorMode", "", "<date-time type=\"date\" format=\"dd/MM/yyyy\"/>"),
+        field("orientation", "", "<date-time type=\"time\"/>"),
+        field("pageRanges", "", "<text-line mask=\"999-9999\"/>"),
         field("comments", "", line),
     ]
     .concat();
@@ -471,7 +474,7 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     assert_eq!(forms.len(), 2, "{body}");
     assert_eq!(
         fields(0),
-        "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm"
+        "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm colorMode:date DD/MM/YYYY orientation:date HH:mm pageRanges:masked"
     );
     assert_eq!(fields(1), "jobName:text comments:long");
     for (_, form) in &forms {

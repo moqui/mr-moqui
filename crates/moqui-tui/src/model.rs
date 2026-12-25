@@ -1603,6 +1603,21 @@ pub fn prefix_ids(nodes: &mut [Node], prefix: &str) {
     });
 }
 
+/// Nodes whose ids begin with the dialog's, `from`, are of the dialog `to` now.
+pub fn rename_ids(nodes: &mut [Node], from: &str, to: &str) {
+    let rename = |id: &mut String| {
+        if let Some(rest) = id.strip_prefix(from).filter(|rest| rest.starts_with('/')) {
+            *id = format!("{to}{rest}");
+        }
+    };
+    walk_mut(nodes, &mut |node| {
+        rename(node.id_mut());
+        if let Node::Dialog { list, .. } | Node::Form { list, .. } = node {
+            rename(list);
+        }
+    });
+}
+
 /// The node with `id`, to change it.
 pub fn find_mut<'a>(nodes: &'a mut [Node], id: &str) -> Option<&'a mut Node> {
     for node in nodes {

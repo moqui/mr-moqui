@@ -69,6 +69,14 @@ fn a_new_socket_joins_the_rooms_again_and_frames_are_told_from_notifications() {
     rooms.note(&place);
     rooms.note(&frame("leave", "r2"));
     assert_eq!(rooms.again(), [frame("join", "r1")]);
+    // who fill in a form together wait for what is typed: it is sent sooner while one is joined
+    let form = |kind: &str| serde_json::json!({"form": kind, "key": "aa", "tab": "t1"});
+    let idle = rooms.poll();
+    rooms.note(&form("join"));
+    assert!(rooms.poll() < idle);
+    assert_eq!(rooms.again().len(), 1, "the session joins it again itself");
+    rooms.note(&form("leave"));
+    assert_eq!(rooms.poll(), idle);
     let changed = serde_json::json!({"topic": "calc:r1", "type": "changed", "seq": 4});
     let pushed = crate::tui::socket_push(&changed);
     assert!(pushed.frame && pushed.message == changed);

@@ -398,6 +398,21 @@ impl Watch {
             .min_by_key(|(_, at)| *at)
     }
 
+    /// The dialogs of a list's rows have these ids now; none for one that is gone.
+    pub(super) fn rename_bodies(&mut self, ids: &BTreeMap<&String, &Option<String>>) {
+        let renamed = |(key, part): (Key, Part)| match &key {
+            Key::Fragment(id) => match ids.get(id) {
+                Some(to) => to.as_ref().map(|to| (Key::Fragment(to.clone()), part)),
+                None => Some((key, part)),
+            },
+            _ => Some((key, part)),
+        };
+        self.parts = std::mem::take(&mut self.parts)
+            .into_iter()
+            .filter_map(renamed)
+            .collect();
+    }
+
     /// The bodies of dialogs and containers whose change waits for F5.
     fn changed_bodies(&self) -> impl Iterator<Item = &String> {
         self.parts.iter().filter_map(|(key, part)| match key {
@@ -1001,7 +1016,7 @@ impl Session {
             .edits
             .changed_under(fresh)
             .into_iter()
-            .filter(|key| !self.together_settled(key))
+            .filter(|key| !self.together_settled(key, fresh.get(key).map_or("", String::as_str)))
             .map(|key| {
                 let theirs = fresh.get(&key).map(String::as_str).unwrap_or_default();
                 self.typed_over(&key, self.edits.get(&key), theirs, false)

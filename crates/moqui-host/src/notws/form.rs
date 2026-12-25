@@ -300,12 +300,19 @@ impl At<'_> {
             .filter(|(field, _, entry)| shown.form.kind(field) == Some(entry.kind.as_str()))
             .map(|(field, value, entry)| (field, json!([value, entry.version.to_string()])))
             .collect();
+        // of what is saved the name: a tab that comes back is not to send it as unsaved
+        let saved: Vec<&str> = room
+            .draft
+            .entries()
+            .filter(|(field, entry)| entry.value.is_none() && shown.form.kind(field) == Some(entry.kind.as_str()))
+            .map(|(field, _)| field)
+            .collect();
         let peers: Vec<Json> = room
             .peers(Some(tab))
             .map(|(mark, field)| peer(&shown, mark, field))
             .collect();
         let frame = json!({
-            "form": "joined", "mark": form_text(room.members[at].mark), "fields": fields, "values": values, "peers": peers,
+            "form": "joined", "mark": form_text(room.members[at].mark), "fields": fields, "values": values, "saved": saved, "peers": peers,
             "saving": room.saving.map(|(mark, ..)| form_text(mark)), "had": room.edits.get(tab),
         });
         room.members[at].told = self.push(socket, tab, frame);

@@ -745,7 +745,8 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             if (attr(widget, "input-type") === "password") return "";
             if (attr(widget, "input-type") === "number") return '"plain"';
             const validated = attr(sub, "validate-service") || attr(sub, "validate-entity");
-            return validated ? `/\\bnumber\\b/.test(String((sri.getFieldValidation(${S.nodeLit(sub, false)}) || {}).classes || "")) ? "number" : "text"` : '"text"';
+            const text = attr(widget, "mask") ? '"masked"' : '"text"';
+            return validated ? `/\\bnumber\\b/.test(String((sri.getFieldValidation(${S.nodeLit(sub, false)}) || {}).classes || "")) ? "number" : ${text}` : text;
         }
         if (widget.name === "text-area") {
             return flag(widget, "read-only") || ["html", "rich", "rich-light"].includes(attr(widget, "editor-type")) ? "" : '"long"';
@@ -757,8 +758,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         if (widget.name === "check") return '"choices"';
         if (widget.name === "radio") return '"choice"';
         if (widget.name === "date-time") {
-            if (/^(date|time)$/.test(attr(widget, "type"))) return '"text"';
-            return jsString("instant " + S.dateTimeFormat(widget).replace(/a/g, "A").replace(/d/g, "D").replace(/y/g, "Y"));
+            return jsString((/^(date|time)$/.test(attr(widget, "type")) ? "date " : "instant ") + S.dateTimeFormat(widget).replace(/a/g, "A").replace(/d/g, "D").replace(/y/g, "Y"));
         }
         return "";
     };

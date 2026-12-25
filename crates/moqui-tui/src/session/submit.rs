@@ -135,6 +135,10 @@ impl Session {
                 return;
             }
         }
+        // what was typed a moment ago is to be in the draft first
+        if self.together_waits(form_id, save) {
+            return;
+        }
         let keys = form
             .fields
             .iter()
@@ -417,6 +421,8 @@ impl Session {
             .iter()
             .filter_map(|id| self.index.fields.get(id))
             .flat_map(forms::field_keys)
+            // what another typed here is not the user's to take back
+            .filter(|key| !self.is_anothers(key))
             .collect();
         self.edits.drop_keys(&keys);
         for key in &keys {
@@ -439,10 +445,14 @@ impl Session {
         }
     }
 
+    /// The form to save as the user leaves: the first with an edit of their own, not one that only others typed in.
     pub(super) fn first_dirty_form(&self) -> Option<String> {
-        let key = self.edits.dirty_keys().next()?;
-        let node = key.split('#').next().unwrap_or(key);
-        self.index.form_of(node).map(|form| form.id.clone())
+        let form = |key: &String| {
+            let node = key.split('#').next().unwrap_or(key);
+            self.index.form_of(node).map(|form| form.id.clone())
+        };
+        let own = self.own_edits().find_map(form);
+        own.or_else(|| self.edits.dirty_keys().find_map(form))
     }
 
     /// After a field changed: drop-downs that depend on it fetch their options, and fields shown by its value appear.

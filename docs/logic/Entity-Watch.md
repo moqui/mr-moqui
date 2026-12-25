@@ -72,11 +72,16 @@ field they are in, until they choose **Stop editing together** or leave the page
   what each types is kept: only what was changed is sent, it is put where it belongs in the text as it is by then, and the
   cursor stays after the same word. In a formatted text (`editor-type` `rich`, `rich-light` or `html`) the last text set
   stands, as in any other field. A name on a field is a word to the others and no lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
+  A date, a time or a text with a mask goes to the others when it is whole, or cleared.
 - **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
+- **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
+  others. What was saved meanwhile stays saved, and a long text is not there twice.
 - **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
-  is not saved is kept nowhere else.
+  is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
+  themselves.
+- **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told that the others do not see it.
 - A date and time shows in each user's own time zone, a number with their own separators.
 
 Which forms:
@@ -126,6 +131,10 @@ record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded 
   are at a browser or a terminal; Alt+E again stops. The title line says **Editing with Ana**, and a name stands after the field its
   user is in. It works as [above](#editing-a-form-together): one draft, one save, and what each types in a text area is kept. A
   field both typed in is asked about: **Keep mine** or **Take theirs**. A formatted text, which the terminal only shows, is left out.
+  Leaving asks about the user's own edits alone. **Discard** takes only these back: the draft of the others stays as it is, and a user
+  who stays on the screen edits the form alone from then on.
+- **Rows of a list** that move as the screen is read again take what was typed in them along, by the record of the row. Text of a row that is not shown any
+  more is kept while the user stays on the screen, which says so, and is in the row again when that is shown.
 - The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
   it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
 

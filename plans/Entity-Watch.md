@@ -232,6 +232,10 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 - **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
 - **In a form together** the terminal has the browser's part (`together.rs`, `session/together.rs`): `ScreenTui.js` names the same forms and the same kinds of values as `ScreenQvt.js`, which a test holds
   them to. Alt+E begins, joins and stops. What another typed is no edit of the user's: leaving the screen asks about their own alone. A formatted text is left out, as the terminal does not edit it.
+- **What is whose** (after a review of P12 and P13): each client keeps of every field the value its text was made of, and sends only the difference from that, over leaving, joining again, reading the screen again, a save
+  and a lost connection. `together.rs` says it in full, `WebrootTogether.js` does the same. The server says with `joined` which fields it knows to be saved: a field in neither list is of a draft that is gone, and
+  only the user's own edits go out again. A save waits up to 1.5 seconds until the others' draft has all of it; when it does not, the server is told of the rest as soon as that arrives.
+- **Kinds `date` and `masked`** are new names, so a page from before the update shares such a field with no newer one until it is read again: it would send half a date.
 
 ## Phases
 

@@ -43,6 +43,7 @@ mod dynamic;
 mod lists;
 mod mouse;
 mod overlays;
+mod rows;
 mod shell;
 mod shortcuts;
 mod structure;
@@ -475,6 +476,8 @@ pub struct Session {
     watch: watch::Watch,
     /// The forms of the screen filled in together with others.
     together: together::Together,
+    /// What was typed in rows of lists that are not shown now, by the keys of the edits.
+    rows_apart: BTreeMap<String, rows::Apart>,
 }
 
 impl Session {
@@ -569,6 +572,7 @@ impl Session {
             assist: crate::assist::Assist::default(),
             watch: watch::Watch::default(),
             together: together::Together::default(),
+            rows_apart: BTreeMap::new(),
         };
         session.reindex(false);
         session.show_model_messages();
@@ -2018,7 +2022,7 @@ impl Session {
             self.clear_message();
             return;
         }
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Nothing)));
         }
     }
@@ -2258,6 +2262,9 @@ impl Session {
 
     /// Ask for a screen; the request's id, unless its lane already holds the same request.
     fn request_level(&mut self, path: &str, parameters: BTreeMap<String, String>, intent: Intent) -> Option<u64> {
+        if matches!(intent, Intent::Navigate { .. }) {
+            self.together_go_now();
+        }
         self.last_location = Some(Location {
             path: path.to_string(),
             parameters: parameters.clone(),
@@ -2610,13 +2617,18 @@ impl Session {
     /// dirty stay, and one whose value changed underneath is asked about.
     fn reindex(&mut self, keep: bool) {
         self.apply_views();
-        self.index = Index::with_extras(self.nav.models(), &self.extras);
+        if keep {
+            self.together_before();
+        }
+        self.index_screen(keep);
         let fresh = self.index.initial_values();
         if keep {
             self.ask_typed_over(&fresh);
         }
         self.edits.load(fresh, keep);
-        if !keep {
+        if keep {
+            self.together_reread_values();
+        } else {
             self.together_remade();
             self.start_loads.clear();
         }
@@ -2637,6 +2649,17 @@ impl Session {
             *at = (*at).min(rows.saturating_sub(1));
         }
         self.rebuild_focus();
+    }
+
+    /// Index the levels on screen. With `keep` what was typed in a list goes with its rows.
+    fn index_screen(&mut self, keep: bool) {
+        let index = Index::with_extras(self.nav.models(), &self.extras);
+        let before = std::mem::replace(&mut self.index, index);
+        if keep {
+            self.follow_rows(&before);
+        } else {
+            self.rows_apart.clear();
+        }
     }
 
     // ---- messages ----

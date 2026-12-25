@@ -275,7 +275,7 @@ impl Edits {
         let old = std::mem::take(&mut self.buffers);
         let old_dirty = std::mem::take(&mut self.dirty);
         self.buffers.clone_from(&fresh);
-        self.originals = fresh;
+        let was = std::mem::replace(&mut self.originals, fresh);
         if keep {
             // a start the client chose stays while the server still sends the value it replaced
             self.starts
@@ -289,6 +289,10 @@ impl Edits {
         }
         if keep {
             for key in old_dirty {
+                // one that is not shown now may be shown again
+                if let (false, Some(was)) = (self.originals.contains_key(&key), was.get(&key)) {
+                    self.originals.insert(key.clone(), was.clone());
+                }
                 if let Some(value) = old.get(&key) {
                     if self.originals.get(&key) != Some(value) {
                         self.buffers.insert(key.clone(), value.clone());
@@ -320,10 +324,46 @@ impl Edits {
         }
     }
 
-    pub fn reset(&mut self) {
-        self.buffers.clone_from(&self.originals);
-        self.dirty.clear();
+    /// The edits of these fields are of others now, by the fields' ids.
+    pub fn rename(&mut self, ids: &BTreeMap<String, String>) {
+        let new = |key: &str| {
+            let (id, part) = key.split_at(key.find('#').unwrap_or(key.len()));
+            ids.get(id).map(|to| format!("{to}{part}"))
+        };
+        fn renamed<T>(values: &mut BTreeMap<String, T>, new: impl Fn(&str) -> Option<String>) {
+            let (moved, mut rest): (Vec<_>, BTreeMap<_, _>) = {
+                let all = std::mem::take(values).into_iter();
+                let (moved, rest): (Vec<_>, Vec<_>) = all.partition(|(key, _)| new(key).is_some());
+                (moved, rest.into_iter().collect())
+            };
+            // one that was there is of a field that shows what the screen came with
+            rest.extend(moved.into_iter().filter_map(|(key, value)| Some((new(&key)?, value))));
+            *values = rest;
+        }
+        renamed(&mut self.buffers, new);
+        renamed(&mut self.originals, new);
+        renamed(&mut self.marks, new);
+        renamed(&mut self.starts, new);
+        let dirty = std::mem::take(&mut self.dirty).into_iter();
+        self.dirty = dirty.map(|key| new(&key).unwrap_or(key)).collect();
+    }
+
+    /// Give up all edits but those of `kept`.
+    pub fn reset_but(&mut self, kept: &BTreeSet<String>) {
+        let given_up: Vec<String> = self.dirty.iter().filter(|key| !kept.contains(*key)).cloned().collect();
+        self.drop_keys(&given_up);
         self.marks.clear();
+    }
+
+    /// What a field came with is this now, as it was saved; the user typed on, which stays an edit.
+    pub fn came_with(&mut self, key: &str, value: String) {
+        self.starts.remove(key);
+        if self.buffers.get(key) == Some(&value) {
+            self.dirty.remove(key);
+        } else {
+            self.dirty.insert(key.to_string());
+        }
+        self.originals.insert(key.to_string(), value);
     }
 
     pub fn mark(&self, key: &str) -> Option<&str> {

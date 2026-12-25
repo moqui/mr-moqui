@@ -1,0 +1,699 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! What people type stays what they typed (docs/logic/Entity-Watch.md): in a form filled in with others over leaving it,
+//! coming back, a reload, a save and a lost connection, and in the rows of a list that came again in another order. The
+//! user here is Ben, and the other is Ana, whose words the tests say in the server's place.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use moqui_tui::{
+    Choice, ConfirmKind, Key, KeyPress, KeyScheme, LinkCall, LinkError, Look, Mark, Overlay, Push, Reply, ScreenLink,
+    ScreenModel, Session, ShellInfo, TabAsk, TransitionOutcome, Watched, WATCH_TOPIC,
+};
+use serde_json::{json, Value};
+
+const PATH: &str = "/apps/app/Task";
+
+/// A server with the screen of a task: a form of it others may fill in too, another form, a dialog with a form others may
+/// fill in, and a list with a form for each row.
+struct Server {
+    /// The task's own values, by field.
+    record: Mutex<BTreeMap<&'static str, String>>,
+    /// The rows of the list: the item of each, which its form posts, and its quantity.
+    items: Mutex<Vec<(&'static str, &'static str)>>,
+    /// The header of the last request for a part of the screen.
+    asked: Mutex<String>,
+    saved: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+    /// The screen a save answers with.
+    goes_to: Mutex<&'static str>,
+}
+
+impl Server {
+    fn new() -> Self {
+        Self {
+            record: Mutex::new(BTreeMap::from([
+                ("memo", "One".to_string()),
+                ("name", "Fence".to_string()),
+                ("due", String::new()),
+            ])),
+            items: Mutex::new(vec![("A", "1"), ("B", "2"), ("C", "3")]),
+            asked: Mutex::default(),
+            saved: Mutex::default(),
+            goes_to: Mutex::new(""),
+        }
+    }
+
+    fn set(&self, field: &'static str, value: &str) {
+        self.record.lock().unwrap().insert(field, value.to_string());
+    }
+
+    fn text(&self) -> String {
+        let record = self.record.lock().unwrap();
+        let line = |form: &str, name: &str, title: &str, kind: &str, more: Value| {
+            let mut w = json!({ "kind": kind, "value": record.get(name).cloned().unwrap_or_default() });
+            for (key, value) in more.as_object().into_iter().flatten() {
+                w[key] = value.clone();
+            }
+            json!({ "t": "field", "id": format!("{form}.{name}"), "name": name, "title": title, "w": w })
+        };
+        let button = |form: &str| json!({ "t": "field", "id": format!("{form}.save"), "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } });
+        let items = self.items.lock().unwrap();
+        let rows = items.iter().enumerate().map(|(at, (item, quantity))| {
+            json!({ "id": at.to_string(), "hidden": [{ "name": "itemId", "value": item }, { "name": "lastUpdatedStamp", "value": format!("{quantity}00") }],
+                "cells": [*item,
+                    { "t": "field", "id": format!("L.quantity.{at}"), "name": "quantity", "title": "Quantity", "w": { "kind": "textLine", "value": quantity } },
+                    { "t": "field", "id": format!("L.update.{at}"), "name": "update", "title": "Update", "w": { "kind": "submit", "text": "Update" } }] })
+        });
+        json!({
+            "v": 1, "screen": { "path": PATH, "pathList": ["apps", "app", "Task"], "title": "Task" },
+            "c": [
+                { "t": "form", "id": "F", "name": "F", "transitionUrl": "/apps/app/Task/update", "writes": true, "coEdit": "k1 Task T1", "c": [
+                    line("F", "memo", "Memo", "textArea", json!({ "editorType": "md" })), line("F", "name", "Name", "textLine", json!({})),
+                    line("F", "due", "Due", "dateTime", json!({ "type": "date", "format": "yyyy-MM-dd" })), button("F")] },
+                { "t": "form", "id": "G", "name": "G", "transitionUrl": "/apps/app/Task/comment", "writes": true,
+                    "c": [line("G", "comment", "Comment", "textLine", json!({})), button("G")] },
+                { "t": "dialog", "id": "Edit", "title": "Edit", "button": "Edit", "c": [
+                    { "t": "form", "id": "E", "name": "E", "transitionUrl": "/apps/app/Task/rename", "writes": true, "coEdit": "k2 Task T1",
+                        "c": [line("E", "memo", "Memo", "textArea", json!({ "editorType": "md" })), line("E", "name", "Name", "textLine", json!({})), button("E")] }] },
+                { "t": "formList", "id": "L", "name": "L", "transitionUrl": "/apps/app/Task/item", "writes": true,
+                    "columns": [{ "title": "Item" }, { "title": "Quantity" }, { "title": "" }], "rows": rows.collect::<Vec<Value>>() },
+                { "t": "link", "id": "Next", "text": "Next", "url": "/apps/app/Other" }
+            ]
+        })
+        .to_string()
+    }
+}
+
+impl ScreenLink for Server {
+    fn level(&self, _path: &str, _parameters: &BTreeMap<String, String>) -> Result<ScreenModel, LinkError> {
+        let text = self.text();
+        let mut model = ScreenModel::from_json(&text).map_err(LinkError::Model)?;
+        model.watched = Some(Box::new(Watched {
+            mark: Mark::Watched,
+            look: Look::of(&text),
+        }));
+        Ok(model)
+    }
+
+    fn transition(
+        &self,
+        url: &str,
+        _method: &str,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<TransitionOutcome, LinkError> {
+        self.saved.lock().unwrap().push((url.to_string(), fields.clone()));
+        for (name, value) in self.record.lock().unwrap().iter_mut() {
+            if let Some(posted) = fields.get(*name) {
+                value.clone_from(posted);
+            }
+        }
+        let mut outcome = TransitionOutcome::saved("Saved");
+        outcome.screen_url = (*self.goes_to.lock().unwrap()).to_string();
+        Ok(outcome)
+    }
+
+    fn json(&self, _url: &str, _method: &str, _parameters: &BTreeMap<String, String>) -> Result<Value, LinkError> {
+        Ok(json!({ "recordList": [] }))
+    }
+
+    fn options(&self, _url: &str, _parameters: &BTreeMap<String, String>) -> Result<Vec<Choice>, LinkError> {
+        Ok(Vec::new())
+    }
+
+    fn shell(&self, _path: &str) -> Result<ShellInfo, LinkError> {
+        Ok(ShellInfo {
+            entity_watch: Some(true),
+            ..ShellInfo::default()
+        })
+    }
+
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        if !tab.header.ends_with(';') {
+            self.asked.lock().unwrap().clone_from(&tab.header);
+        }
+        if tab.check {
+            return Reply::Looked(Ok(Watched {
+                mark: Mark::Watched,
+                look: Look::of(&self.text()),
+            }));
+        }
+        self.call(call)
+    }
+}
+
+/// Ben at his terminal.
+struct Ben {
+    server: Server,
+    session: Session,
+    tab: String,
+}
+
+impl Ben {
+    fn new() -> Self {
+        let server = Server::new();
+        let mut session = Session::start(PATH);
+        session.set_frames(true);
+        session.run_now(&server);
+        session.take_frames();
+        let tab = server.asked.lock().unwrap().split(';').next().unwrap().to_string();
+        Self { server, session, tab }
+    }
+
+    /// Editing the task together with Ana, whose draft has `values`, as `[value, version]` each.
+    fn together(values: Value) -> Self {
+        let mut ben = Self::new();
+        ben.alt_e();
+        assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+        ben.joined(values, &[]);
+        ben
+    }
+
+    fn press(&mut self, key: Key) {
+        self.session.press(&KeyPress::plain(key), &self.server);
+    }
+
+    fn typed(&mut self, field: &str, text: &str) {
+        assert!(
+            self.session.focus_key(field),
+            "{field}: {:?}",
+            self.session.focus_order()
+        );
+        self.press(Key::End);
+        for ch in text.chars() {
+            self.press(Key::Char(ch));
+        }
+    }
+
+    fn cleared(&mut self, field: &str) {
+        self.typed(field, "");
+        while !self.session.buffer(field).is_empty() {
+            self.press(Key::Backspace);
+        }
+    }
+
+    fn alt_e(&mut self) {
+        self.session.press(&KeyPress::with_alt(Key::Char('e')), &self.server);
+    }
+
+    fn shows(&self, field: &str) -> &str {
+        self.session.buffer(field)
+    }
+
+    /// What goes to the others by `millis` from now, but the field the user is in.
+    fn sent(&mut self, millis: u64) -> Vec<Value> {
+        self.sent_of("k1", millis)
+    }
+
+    fn sent_of(&mut self, form: &str, millis: u64) -> Vec<Value> {
+        let mut out = self.session.take_frames();
+        self.session.on_time(Instant::now() + Duration::from_millis(millis));
+        out.extend(self.session.take_frames());
+        let of_form = out
+            .into_iter()
+            .filter(|frame| frame["key"] == form && frame["form"] != "focus");
+        let bare = of_form.map(|mut frame| {
+            let fields = frame.as_object_mut().unwrap();
+            fields.remove("tab");
+            fields.remove("key");
+            frame
+        });
+        bare.collect()
+    }
+
+    fn told(&mut self, message: Value) {
+        self.told_of("k1", message);
+    }
+
+    fn told_of(&mut self, form: &str, mut message: Value) {
+        message["tab"] = json!(self.tab);
+        message["key"] = json!(form);
+        self.push(message);
+    }
+
+    fn push(&mut self, message: Value) {
+        self.session.on_push(&Push {
+            topic: WATCH_TOPIC.to_string(),
+            message,
+            frame: true,
+            ..Push::default()
+        });
+    }
+
+    /// The answer to a join: the unsaved `values` of the draft, and the fields of which it had some that are saved now.
+    fn joined(&mut self, values: Value, saved: &[&str]) {
+        self.joined_of("k1", values, saved);
+    }
+
+    fn joined_of(&mut self, form: &str, values: Value, saved: &[&str]) {
+        let fields = json!({ "memo": "long", "name": "text", "due": "date YYYY-MM-DD" });
+        self.told_of(
+            form,
+            json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]], "saving": null, "had": null }),
+        );
+    }
+
+    fn ana(&mut self, field: &str, value: &str, version: &str) {
+        self.told(json!({ "form": "set", "field": field, "value": value, "version": version, "by": "m2" }));
+    }
+
+    fn ana_saved(&mut self, fields: Value) {
+        self.told(json!({ "form": "saved", "ok": true, "by": "m2", "fields": fields }));
+    }
+
+    /// The last change that was sent is in the draft now, under `version`.
+    fn acked(&mut self, sent: &Value, version: &str) {
+        self.told(json!({ "form": "ack", "field": sent["field"], "no": sent["no"], "version": version }));
+    }
+
+    /// The connection was gone and is there again; Ben asks to be let in anew.
+    fn reconnected(&mut self) {
+        self.push(json!({ "watch": "open" }));
+        assert_eq!(self.sent(400), [json!({ "form": "join" })]);
+    }
+
+    /// The question about a field both typed in: whose text is which.
+    fn question(&self) -> Option<(String, String)> {
+        match self.session.top_overlay() {
+            Some(Overlay::Confirm(confirm)) => match &confirm.kind {
+                ConfirmKind::Changed(field) => Some((field.mine.clone(), field.theirs.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn asked_to_leave(&self) -> bool {
+        matches!(self.session.top_overlay(), Some(Overlay::Confirm(confirm)) if confirm.kind == ConfirmKind::Leave)
+    }
+
+    /// Answer the question on leaving with the choice that many to the right of Stay.
+    fn answer(&mut self, right: usize) {
+        for _ in 0..right {
+            self.press(Key::Right);
+        }
+        self.press(Key::Enter);
+    }
+}
+
+/// To discard the user's own edits puts nothing over what the others typed, though the next screen is slow to come.
+#[test]
+fn discard_leaves_the_others_text_alone() {
+    let mut ben = Ben::together(json!({ "name": ["Wall", "1-2"], "memo": ["One two", "2-2"] }));
+    ben.typed("F.due", "2026-01-05");
+    let sent = ben.sent(300);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    ben.acked(&sent[0], "3-1");
+    ben.session.focus_key("Next");
+    ben.press(Key::Enter);
+    assert!(ben.asked_to_leave());
+    ben.press(Key::Right);
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    assert_eq!(ben.sent(300), [json!({ "form": "leave" })]);
+
+    // one in a dialog, which closes as the user goes
+    let mut ben = Ben::new();
+    ben.session.focus_key("Edit");
+    ben.press(Key::Enter);
+    ben.alt_e();
+    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    ben.joined_of("k2", json!({ "memo": ["One two", "2-2"] }), &[]);
+    ben.typed("E.name", "!");
+    assert_eq!(ben.sent_of("k2", 300).len(), 1);
+    ben.session.on_key(&KeyPress::with_alt(Key::Left));
+    assert!(ben.asked_to_leave());
+    ben.press(Key::Right);
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    assert_eq!(ben.sent_of("k2", 300), [json!({ "form": "leave" })]);
+}
+
+/// Where Esc asks about the edits it does so for the user's own alone, and to discard them gives none back of the others'.
+#[test]
+fn esc_asks_about_the_users_own_edits_alone() {
+    let mut ben = Ben::together(json!({ "name": ["Wall", "1-2"] }));
+    ben.session.set_key_scheme_override(Some(KeyScheme::Classic));
+    ben.typed("F.name", "");
+    for _ in 0..3 {
+        ben.press(Key::Escape);
+        assert!(!ben.asked_to_leave());
+    }
+    ben.typed("F.due", "2026-01-05");
+    ben.sent(300);
+    ben.press(Key::Escape);
+    assert!(ben.asked_to_leave());
+    ben.answer(1);
+    assert_eq!((ben.shows("F.due"), ben.shows("F.name")), ("", "Fence"));
+    assert_eq!(ben.sent(300), [json!({ "form": "leave" })]);
+    assert!(ben.sent(900).is_empty() && !ben.session.any_dirty());
+}
+
+/// A date goes to the others when it is one: half of it would come back from a browser's control with its blanks.
+#[test]
+fn a_date_goes_out_whole() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.due", "2026-1");
+    assert!(ben.sent(300).is_empty());
+    ben.cleared("F.due");
+    ben.typed("F.due", "2026-10-05");
+    let sent = ben.sent(300);
+    assert_eq!((sent.len(), &sent[0]["value"]), (1, &json!("2026-10-05")), "{sent:?}");
+    ben.acked(&sent[0], "1-1");
+    ben.cleared("F.due");
+    assert_eq!(ben.sent(300)[0]["value"], "");
+}
+
+/// What the others typed is not the user's, who sends none of it when they are back after it was saved: neither after a
+/// lost connection nor after they left. What they typed themselves meanwhile goes to where it belongs.
+#[test]
+fn coming_back_sends_only_what_the_user_typed() {
+    for lost in [true, false] {
+        let mut ben = Ben::together(json!({}));
+        ben.ana("memo", "One two", "2-2");
+        ben.ana("name", "Wall", "3-2");
+        assert_eq!((ben.shows("F.memo"), ben.shows("F.name")), ("One two", "Wall"));
+        assert!(ben.sent(300).is_empty());
+        if lost {
+            ben.typed("F.memo", "!");
+            ben.reconnected();
+        } else {
+            ben.alt_e();
+            assert_eq!(ben.sent(0), [json!({ "form": "leave" })]);
+            ben.typed("F.memo", "!");
+            ben.alt_e();
+            assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+        }
+        // Ana saved it all, and more since
+        ben.server.set("name", "Gate");
+        ben.joined(json!({}), &["memo", "name"]);
+        let sent = ben.sent(300);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            (&sent[0]["from"], &sent[0]["edit"]),
+            (&json!("One two"), &json!([[7, 0, "!"]]))
+        );
+        // what she saved is no edit of anyone's: the form takes the record as it is now
+        assert!(!ben.session.is_dirty("F.name"));
+        ben.session.run_now(&ben.server);
+        assert_eq!((ben.shows("F.name"), ben.shows("F.memo")), ("Gate", "One two!"));
+    }
+}
+
+/// A text the user typed in stays theirs with what others put beside it, until it is saved, by whomever.
+#[test]
+fn a_text_of_both_is_the_users_until_it_is_saved() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " two");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "2-1");
+    ben.ana("memo", "Zero, One two", "3-2");
+    ben.session.focus_key("Next");
+    ben.press(Key::Enter);
+    assert!(ben.asked_to_leave(), "his words are in it");
+    ben.answer(0);
+    ben.server.set("memo", "Zero, One two");
+    ben.ana_saved(json!({ "memo": "3-2" }));
+    assert!(!ben.session.any_dirty());
+}
+
+/// A draft that is no more, as after all left it for a while, has what the user typed again, and not what the others did.
+#[test]
+fn a_draft_that_is_gone_gets_the_users_own_text_again() {
+    let mut ben = Ben::together(json!({}));
+    ben.ana("name", "Wall", "2-2");
+    ben.typed("F.memo", " two");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "3-1");
+    ben.reconnected();
+    ben.joined(json!({}), &[]);
+    let sent = ben.sent(300);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!((&sent[0]["field"], &sent[0]["from"]), (&json!("memo"), &json!("One")));
+    // hers is still no edit of his to keep
+    ben.session.focus_key("Next");
+    ben.session.on_key(&KeyPress::with_alt(Key::Char('e')));
+    assert_eq!(ben.shows("F.name"), "Wall");
+}
+
+/// A screen read again between leaving and coming back holds what the others saved: that is not put in a second time.
+#[test]
+fn a_text_read_again_is_not_doubled() {
+    let mut ben = Ben::together(json!({}));
+    ben.alt_e();
+    ben.sent(0);
+    ben.server.set("memo", "One two");
+    ben.press(Key::F(5));
+    assert_eq!(ben.shows("F.memo"), "One two");
+    ben.alt_e();
+    assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+    ben.joined(json!({ "memo": ["One two three", "5-2"] }), &[]);
+    assert_eq!(ben.shows("F.memo"), "One two three");
+    assert!(ben.sent(300).is_empty());
+}
+
+/// What is typed in a short field while the connection is down is sent when it is back, and when another typed there too
+/// the user is asked.
+#[test]
+fn a_name_typed_without_a_connection_is_kept() {
+    for (draft, asked) in [("Wall", false), ("Hedge", true)] {
+        let mut ben = Ben::together(json!({}));
+        ben.cleared("F.name");
+        ben.typed("F.name", "Wall");
+        let sent = ben.sent(300);
+        ben.acked(sent.last().unwrap(), "2-1");
+        // two changes that did not arrive
+        ben.typed("F.name", "a");
+        assert_eq!(ben.sent(300).len(), 1);
+        ben.typed("F.name", "ce");
+        assert_eq!(ben.sent(300).len(), 1);
+        ben.reconnected();
+        ben.joined(json!({ "name": [draft, "3-2"] }), &[]);
+        if asked {
+            assert_eq!(ben.question(), Some(("Wallace".to_string(), "Hedge".to_string())));
+            ben.press(Key::Enter);
+        }
+        assert_eq!((ben.question(), ben.shows("F.name")), (None, "Wallace"));
+        assert_eq!(ben.sent(300)[0]["value"], "Wallace");
+    }
+}
+
+/// What was typed in a row of a list goes with the row's record. When that is not shown it is kept apart, and none of it
+/// is in another row.
+#[test]
+fn what_was_typed_in_a_row_goes_with_its_record() {
+    let mut ben = Ben::new();
+    ben.session.focus_key("L");
+    ben.press(Key::Down);
+    ben.press(Key::Down);
+    ben.press(Key::Char('e'));
+    ben.typed("L.quantity.2", "7");
+    // another deleted the first row, and changed what the second has
+    *ben.server.items.lock().unwrap() = vec![("B", "5"), ("C", "3")];
+    ben.press(Key::F(5));
+    assert_eq!(ben.question(), None);
+    assert_eq!((ben.shows("L.quantity.0"), ben.shows("L.quantity.1")), ("5", "37"));
+    assert_eq!(ben.session.top_overlay(), Some(&Overlay::Row("L".to_string(), 1)));
+
+    // another changed the one typed in
+    *ben.server.items.lock().unwrap() = vec![("B", "5"), ("D", "6"), ("C", "4")];
+    ben.press(Key::F(5));
+    assert_eq!(ben.question(), Some(("37".to_string(), "4".to_string())));
+    ben.press(Key::Enter);
+    assert_eq!((ben.shows("L.quantity.1"), ben.shows("L.quantity.2")), ("6", "37"));
+
+    // the next page, and back
+    *ben.server.items.lock().unwrap() = vec![("E", "8"), ("F", "8"), ("G", "8")];
+    ben.press(Key::F(5));
+    assert!(ben.session.message().contains("37"), "{}", ben.session.message());
+    assert_eq!((ben.question(), ben.shows("L.quantity.2")), (None, "8"));
+    assert!(!matches!(ben.session.top_overlay(), Some(Overlay::Row(..))));
+    *ben.server.items.lock().unwrap() = vec![("C", "4"), ("H", "8")];
+    ben.press(Key::F(5));
+    assert_eq!((ben.shows("L.quantity.0"), ben.shows("L.quantity.1")), ("37", "8"));
+}
+
+/// To close a dialog leaves its form, and what the others typed there is not the user's to be asked about.
+#[test]
+fn a_closed_dialog_keeps_the_users_own_text_alone() {
+    let mut ben = Ben::new();
+    ben.session.focus_key("Edit");
+    ben.press(Key::Enter);
+    ben.alt_e();
+    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    ben.joined_of(
+        "k2",
+        json!({ "name": ["Wall", "1-2"], "memo": ["One two", "2-2"] }),
+        &[],
+    );
+    ben.typed("E.memo", "!");
+    let sent = ben.sent_of("k2", 300);
+    ben.told_of(
+        "k2",
+        json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "version": "3-1" }),
+    );
+    ben.press(Key::Escape);
+    assert_eq!(ben.sent_of("k2", 300), [json!({ "form": "leave" })]);
+    assert!(!ben.session.is_dirty("E.name"));
+    assert_eq!(ben.shows("E.memo"), "One two!");
+
+    ben.session.focus_key("Edit");
+    ben.press(Key::Enter);
+    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    ben.joined_of(
+        "k2",
+        json!({ "name": ["Wall street", "4-2"], "memo": ["One two! three", "5-2"] }),
+        &[],
+    );
+    assert_eq!((ben.question(), ben.shows("E.name")), (None, "Wall street"));
+    assert_eq!(ben.shows("E.memo"), "One two! three");
+    assert!(ben.sent_of("k2", 300).is_empty());
+}
+
+/// A save goes when all that was typed is in the draft, so the server is told of all of it that it is saved.
+#[test]
+fn a_save_is_of_all_that_was_typed() {
+    let mut ben = Ben::together(json!({}));
+    *ben.server.goes_to.lock().unwrap() = PATH;
+    ben.typed("F.memo", " two");
+    let first = ben.sent(300);
+    ben.typed("F.memo", " three");
+    ben.typed("F.name", "s");
+    ben.session.focus_key("F.save");
+    ben.press(Key::Enter);
+    let sent = ben.sent(0);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(
+        (&sent[0]["value"], &sent[1]["form"]),
+        (&json!("Fences"), &json!("saving"))
+    );
+    assert!(ben.server.saved.lock().unwrap().is_empty(), "the memo is on its way");
+    ben.acked(&sent[0], "2-1");
+    ben.acked(&first[0], "3-1");
+    let rest = ben.sent(0);
+    assert_eq!(rest[0]["edit"], json!([[7, 0, " three"]]));
+    ben.acked(&rest[0], "4-1");
+    let mut said = ben.sent(0);
+    ben.session.run_now(&ben.server);
+    said.extend(ben.sent(0));
+    assert_eq!(ben.server.saved.lock().unwrap()[0].1["memo"], "One two three");
+    assert!(
+        said.contains(&json!({ "form": "saved", "ok": true, "fields": { "memo": "4-1", "name": "2-1" } })),
+        "{said:?}"
+    );
+}
+
+/// With no answer from the draft a save goes all the same, and what it saved is not put back when the draft, which has
+/// only what came before it, is there again.
+#[test]
+fn a_draft_from_before_a_save_does_not_come_back() {
+    let mut ben = Ben::together(json!({}));
+    *ben.server.goes_to.lock().unwrap() = PATH;
+    ben.typed("F.name", "s");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "2-1");
+    ben.typed("F.name", "!");
+    ben.typed("F.memo", " two");
+    ben.sent(300);
+    ben.session.focus_key("F.save");
+    ben.press(Key::Enter);
+    ben.sent(3000);
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.server.saved.lock().unwrap()[0].1["name"], "Fences!");
+    ben.push(json!({ "watch": "open" }));
+    ben.sent(400);
+    // of the name the draft has what was there before the last change, of the memo what Ana typed since too
+    ben.joined(json!({ "name": ["Fences", "2-1"], "memo": ["One three", "4-2"] }), &[]);
+    assert_eq!(ben.shows("F.name"), "Fences!");
+    let sent = ben.sent(300);
+    assert!(
+        sent.contains(&json!({ "form": "saved", "ok": true, "fields": { "name": "2-1" } })),
+        "{sent:?}"
+    );
+    assert_eq!(ben.question(), None);
+}
+
+/// A text changed in more places than are taken at once goes as one change, and one that is not taken stays the user's.
+#[test]
+fn a_text_changed_in_many_places_goes_out() {
+    let old: Vec<String> = (0..400).map(|at| format!("old{at}")).collect();
+    let new: Vec<String> = (0..400).map(|at| format!("new{at}")).collect();
+    let mut ben = Ben::new();
+    ben.server.set("memo", &old.join(" "));
+    ben.press(Key::F(5));
+    ben.alt_e();
+    ben.sent(0);
+    ben.joined(json!({}), &[]);
+    ben.session.set_buffer("F.memo", new.join(" "));
+    let sent = ben.sent(5000);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["edit"].as_array().unwrap().len(), 1);
+
+    // refused, and again with the text it is made of: the others do not have it, which the user is told
+    ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
+    assert!(ben.session.message().contains("Memo"), "{}", ben.session.message());
+    assert!(ben.sent(5000).is_empty(), "not again and again");
+    ben.typed("F.memo", "!");
+    let sent = ben.sent(5000);
+    assert_eq!(sent[0]["from"], json!(old.join(" ")));
+
+    // one the server would not even read is not waited for
+    ben.acked(&sent[0], "2-1");
+    ben.session.set_buffer("F.memo", "long ".repeat(40_000));
+    assert!(ben.sent(20_000).is_empty());
+    assert!(ben.sent(20_000).is_empty());
+    assert!(ben.session.message().contains("Memo"), "{}", ben.session.message());
+    ben.session.set_buffer("F.memo", "short".to_string());
+    assert_eq!(ben.sent(5000).len(), 1, "the next is sent again");
+}
+
+/// What a screen shows when it is read again is of the record: the user did not type it.
+#[test]
+fn a_screen_read_again_sends_nothing() {
+    let mut ben = Ben::together(json!({}));
+    ben.ana("due", "2026-01-05", "2-2");
+    ben.server.set("name", "Gate");
+    ben.server.set("memo", "One four");
+    ben.press(Key::F(5));
+    assert_eq!((ben.shows("F.name"), ben.shows("F.memo")), ("Gate", "One four"));
+    assert_eq!(ben.shows("F.due"), "2026-01-05");
+    assert!(ben.sent(300).is_empty());
+    // the next change is made of what is shown now
+    ben.typed("F.memo", "!");
+    let sent = ben.sent(300);
+    assert_eq!(
+        (&sent[0]["from"], &sent[0]["edit"]),
+        (&json!("One four"), &json!([[8, 0, "!"]]))
+    );
+    // and one typed back to what it was goes out too
+    ben.cleared("F.name");
+    ben.typed("F.name", "Fence");
+    assert_eq!(ben.sent(300)[0]["value"], "Fence");
+}
+
+/// Save, when leaving, saves the form the user typed in, not one that only the others did.
+#[test]
+fn save_on_leaving_is_of_the_users_own_form() {
+    let mut ben = Ben::together(json!({ "name": ["Wall", "1-2"] }));
+    ben.typed("G.comment", "Seen");
+    ben.session.focus_key("Next");
+    ben.press(Key::Enter);
+    assert!(ben.asked_to_leave());
+    ben.answer(2);
+    let saved = ben.server.saved.lock().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        (saved[0].0.as_str(), saved[0].1["comment"].as_str()),
+        ("/apps/app/Task/comment", "Seen")
+    );
+}

@@ -139,9 +139,12 @@ impl Session {
     pub(super) fn finish_confirm(&mut self, confirm: &Confirm, choice: &str) {
         match (&confirm.kind, choice) {
             (ConfirmKind::Leave, "Discard") => {
-                self.edits.reset();
-                self.cursors.clear();
-                self.field_edits.clear();
+                if self.give_up_edits() && confirm.then == Then::Nothing {
+                    self.set_message(
+                        "The form is as it was read, and you edit it alone now".to_string(),
+                        false,
+                    );
+                }
                 self.run_then(confirm.then.clone());
             }
             (ConfirmKind::Leave, "Save") => {

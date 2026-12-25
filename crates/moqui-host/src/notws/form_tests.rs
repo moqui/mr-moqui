@@ -213,7 +213,7 @@ fn a_value_goes_to_those_who_may_edit_its_field() {
 }
 
 /// A save takes away what it saved, and leaves what was typed after it; the save of one who left, or who said nothing more,
-/// is not waited for.
+/// is not waited for. Who comes back is told which fields are saved, as a draft that knows nothing of them is a new one.
 #[test]
 fn a_save_ends_what_it_saved() {
     let server = Server::open();
@@ -238,7 +238,17 @@ fn a_save_ends_what_it_saved() {
     );
     let _ = bob.all();
     server.say(&bob, "join", json!({}));
-    assert_eq!(bob.told()[0]["values"]["name"][0], "two");
+    let told = bob.told();
+    assert_eq!(
+        (&told[0]["values"]["name"][0], &told[0]["saved"]),
+        (&json!("two"), &json!([]))
+    );
+    let version = &told[0]["values"]["name"][1];
+    server.say(&ada, "saved", json!({ "ok": true, "fields": { "name": version } }));
+    server.say(&bob, "join", json!({}));
+    let told = bob.all();
+    let joined = told.iter().find(|frame| frame["form"] == "joined").unwrap();
+    assert_eq!((&joined["values"], &joined["saved"]), (&json!({}), &json!(["name"])));
 
     let _ = ada.all();
     server.say(&bob, "saving", json!({}));

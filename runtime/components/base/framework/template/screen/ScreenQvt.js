@@ -680,8 +680,8 @@
             };
             Object.assign(attrs, defaultAttrs(n));
             w("<m-text-line" + A(Object.assign(attrs, bind(name, value))) + "></m-text-line>");
-            // the browser's own number input has one form for all
-            if (attrs.type !== "password") together(n, attrs.type === "number" ? "plain" : check.number ? "number" : "text", disabled);
+            // the browser's own number input has one form for all; a text with a mask is another's when it is whole
+            if (attrs.type !== "password") together(n, attrs.type === "number" ? "plain" : check.number ? "number" : mask ? "masked" : "text", disabled);
         };
 
         // The default-transition of a text line or a text area.
@@ -800,8 +800,8 @@
                 format: maskFormat(format), ...requiredAttrs(n, check), ":rules": at(n, "rules") ? "[" + at(n, "rules") + "]" : null,
                 "auto-year": at(n, "auto-year") || "true", ":minute-step": at(n, "minute-stepping") || "5", form: owner(), tooltip: tip(n)
             }, bindOnly(name, value))) + "></m-date-time>");
-            // a date and time is another text in another time zone; a date or a time alone is the same for all
-            together(n, /^(date|time)$/.test(at(n, "type")) ? "text" : "instant " + maskFormat(format));
+            // a date and time is another text in another time zone; a date or a time alone is the same for all, when it is whole
+            together(n, (/^(date|time)$/.test(at(n, "type")) ? "date " : "instant ") + maskFormat(format));
         };
 
         const timeRangeNames = (n) => [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
