@@ -343,18 +343,6 @@ impl LaidOut {
     }
 }
 
-/// Where the canvas is to be shown from, so that the reader has the same lines before them in `new` as in `old`, of which `rows`
-/// were shown from `top` on: by the first of these that is there still, the nearest one where several are alike.
-pub fn same_place(old: &[String], new: &[&str], top: usize, rows: usize) -> usize {
-    let says = |line: &str| line.chars().filter(|ch| ch.is_alphanumeric()).count() > 2;
-    let shown = old.iter().enumerate().skip(top).take(rows);
-    let found = shown.filter(|(_, line)| says(line)).find_map(|(at, line)| {
-        let alike = (0..new.len()).filter(|now| new[*now] == line);
-        alike.min_by_key(|now| now.abs_diff(at)).map(|now| (at, now))
-    });
-    found.map_or(top, |(at, now)| (top + now).saturating_sub(at))
-}
-
 /// Something drawn on the canvas, `w` columns wide.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {

@@ -14,6 +14,8 @@
 //! A page that others write, in the terminal (docs/logic/Entity-Watch.md, "The terminal"): its text is shown as they write it,
 //! with the reader where they are, and one who writes it in a dialog has their text merged with what others wrote meanwhile.
 
+#![cfg(feature = "ui")]
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
