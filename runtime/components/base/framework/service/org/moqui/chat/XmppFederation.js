@@ -56,7 +56,7 @@ const MAX_APPS = 10
 /** The most apps in a room, of everyone and of one server's people: each gets a copy of every message. */
 const MAX_OCCUPANTS = 2000
 const MAX_DOMAIN_OCCUPANTS = 1000
-/** How long a correction or retraction waits for the message it names, whose files may still be on their way. */
+/** How long a correction or retraction waits for the message it names; longer while that message waits for its files. */
 const CHANGE_WAIT_MINUTES = 10
 /** The most of them that wait: of one person, of one server's people (its subdomains' with them) and of everyone. */
 const MAX_CHANGES = 5

@@ -224,8 +224,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="process" noun="Inbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the items of a stored batch that have no final outcome yet, in order, each in a transaction
             of its own (process#InboundItem; one that fails is rejected with its error and the rest go on), passing again
-            while a pass maps something a waiting item needs. A waiting item older than a day, or than its waitMinutes, is
-            rejected (targetMissing). The
+            while a pass maps something a waiting item needs. A waiting item older than a day, or than its waitMinutes unless
+            what it is about waits for its files, is rejected (targetMissing). The
             outcomes are kept on the batch, which is done when nothing waits. A message's files are fetched before its
             transaction (store#BridgeMedia), within a time and a size for all of them; one that is not fetched is named in the
             message. Files of an item with filesLater are fetched only with fetchFiles (chat_bridge_files.rs, the threads for
@@ -291,6 +291,16 @@ along with this software (see the LICENSE.md file). If not, see
             let filesSource = null
             const DAY_MS = 86400000
             const waitOf = (item) => Number(item?.waitMinutes) > 0 ? Math.min(Number(item.waitMinutes) * 60000, DAY_MS) : DAY_MS
+            // whether what an item is about is in a batch of the same source that waits for its files
+            const waitsForFiles = (item) => item?.relatesToExternalEventId && Array.from(ec.entity.find('moqui.chat.ChatBridgeInbound')
+                    .condition('chatBridgeId', chatBridgeId).condition('filesSource', sourceOf(item)).condition('filesDate', 'is-not-null', null)
+                    .selectField('batchJson').limit(100).list()).some((batch) => parse(batch.batchJson, []).some((other) => other
+                        && String(other.externalRoomId) === String(item.externalRoomId) && String(other.externalEventId) === String(item.relatesToExternalEventId)))
+            // whether an item has waited as long as it may, asked before it is worked: its target may come meanwhile
+            const isOver = (item) => {
+                const waited = now - Number(row.receivedDate)
+                return waited > waitOf(item) && (waited > DAY_MS || !waitsForFiles(item))
+            }
             for (let pass = 0; pass < 3; pass++) {
                 let mapped = 0, waiting = 0
                 items.forEach((item, index) => {
@@ -298,9 +308,10 @@ along with this software (see the LICENSE.md file). If not, see
                     const before = outcomes[name]
                     if (before && before.outcome !== 'waiting') return
                     if (later.has(name)) { waiting++; return }
-                    let result = null
+                    let result = null, over = false
                     ec.message.pushErrors()
                     try {
+                        over = isOver(item)
                         result = work(item, null)
                         if (!ec.message.hasError() && result?.outcome === 'waiting' && result.reasonCode === 'files') {
                             const state = item.filesLater !== true || fetchFiles === true ? 'now' : ec.service.sync()
@@ -319,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                     result = {outcome: result?.outcome || 'rejected', reasonCode: result?.reasonCode ?? null, message: result?.message ?? null,
                         eventSeq: result?.eventSeq ?? null}
                     if (result.outcome === 'rejected') ec.logger.warn(`Chat bridge ${chatBridgeId} transaction ${transactionId} item ${name}: ${result.reasonCode} ${result.message || ''}`)
-                    if (result.outcome === 'waiting' && result.reasonCode !== 'files' && now - Number(row.receivedDate) > waitOf(item))
+                    if (result.outcome === 'waiting' && result.reasonCode !== 'files' && over)
                         result = {outcome: 'rejected', reasonCode: 'targetMissing', message: 'What it is about never arrived', eventSeq: null}
                     if (result.outcome === 'accepted') { mapped++; acceptedCount++ }
                     if (result.outcome === 'waiting') waiting++

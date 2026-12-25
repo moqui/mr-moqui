@@ -101,9 +101,19 @@ feature("a contact's message lands in one conversation with them; a stranger's i
         const waiting = () => sys(() => ec.entity.find("moqui.chat.ChatBridgeInbound").condition({chatBridgeId: "XMPP_FEDERATION", statusId: "CbiWaiting"})
             .condition("transactionId", "like", "xmpp-change:%").count())
         const waitingNow = waiting()
-        sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.process#PendingInbound").parameters({nowMillis: Date.now() + 11 * 60000}).call())
+        // one whose message is here and waits for its files waits as long
+        const minutesLater = () => sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.process#PendingInbound")
+            .parameters({nowMillis: Date.now() + 11 * 60000}).call())
+        const photo = {chatBridgeId: "XMPP_FEDERATION", transactionId: "fed-spec-photo"}
+        sys(() => ec.entity.makeValue("moqui.chat.ChatBridgeInbound").setAll(Object.assign({statusId: "CbiWaiting", receivedDate: new Date(),
+            filesDate: new Date(Date.now() + 3600000), filesSource: "remote.test", itemCount: 1, waitingCount: 1,
+            batchJson: JSON.stringify([{itemId: "m", type: "message", externalRoomId: LOCAL + "/friend@remote.test", externalEventId: "u1"}])}, photo)).create())
+        minutesLater()
+        const waitingForFiles = waiting()
+        sys(() => ec.entity.find("moqui.chat.ChatBridgeInbound").condition(photo).deleteAll())
+        minutesLater()
         const waitingLater = waiting()
-        const changes = {early, third, afterEarly, unknown, waitingNow, waitingLater}
+        const changes = {early, third, afterEarly, unknown, waitingNow, waitingForFiles, waitingLater}
         // an old message is not corrected any more, and may be taken back
         sys(() => ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, bodyText: "hello"})
             .updateAll({sentDate: new Date(Date.now() - 2 * 86400000)}))
@@ -141,6 +151,7 @@ feature("a contact's message lands in one conversation with them; a stranger's i
         changes.unknown.slice(0, 5).every((answer) => answer.outcome == "accepted")
         changes.unknown[5].outcome == "refused" && changes.unknown[5].reasonCode == "targetMissing"
         changes.waitingNow == 5
+        changes.waitingForFiles == 1
         changes.waitingLater == 0
         changes.late.outcome == "refused"
         changes.afterLate == ["hello", "Corrected", "Third, corrected"]
