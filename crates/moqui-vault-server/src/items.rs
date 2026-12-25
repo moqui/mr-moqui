@@ -23,7 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use moqui_core::entity::{EntityFacade, EntityFind, EntityValue};
+use moqui_core::entity::{Condition, EntityFacade, EntityFind, EntityValue};
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
@@ -356,25 +356,98 @@ fn stored_body(facade: &EntityFacade, item_id: &str) -> Result<Option<Vec<u8>>, 
     Ok(row.and_then(|row| moqui_vault::text::unhex(&field(&row, "bodyCipher")).ok()))
 }
 
-/// `list#VaultItems`: a vault's items, to a member.
+/// The most characters of sealed bodies in one answer of `list#VaultItems`: a vault may hold more than a client should
+/// take at once.
+const LISTED_BODIES: i64 = 8 * 1024 * 1024;
+
+/// The most items `list#VaultItems` takes by id.
+const MAX_ASKED: usize = 100;
+
+/// The ids of `rows` whose bodies one answer carries: the first of them up to `most` characters, and always one.
+fn bodies_carried(rows: &[EntityValue], most: i64) -> Vec<String> {
+    let mut carried = Vec::new();
+    let mut total = 0_i64;
+    for row in rows {
+        // a row stored before its size was counted as the largest
+        let size = match row.get("bodyBytes") {
+            None | Some(Value::Null) => i64::try_from(MAX_BODY_HEX).unwrap_or(i64::MAX),
+            Some(_) => int_field(row, "bodyBytes").saturating_mul(2),
+        };
+        total = total.saturating_add(size);
+        if total > most && !carried.is_empty() {
+            break;
+        }
+        carried.push(field(row, "vaultItemId"));
+    }
+    carried
+}
+
+/// `list#VaultItems`: a vault's items, to a member; with `itemIds`, those of them. The bodies of one answer have a limit:
+/// a row past it says `bodyLeftOut`, and the client asks for those by id.
 fn list_vault_items(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
     let vault_id = required(params, "vaultId")?;
     let vault = vault_for(facade, &vault_id, &me, Access::Read, false)?;
     let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
-    let rows = selected(find(facade, ITEM)?, operational, ITEM_FIELDS)
-        .eq("vaultId", Value::string(&vault_id))
-        .order_by("createdDate", false)
-        .list()?;
+    let asked = text(params, "itemIds");
+    let asked: Vec<Value> = asked
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(Value::string)
+        .collect();
+    if asked.len() > MAX_ASKED {
+        return Err(fail(format!("Ask for at most {MAX_ASKED} items by id")));
+    }
+    let light: Vec<&str> = ITEM_FIELDS
+        .iter()
+        .copied()
+        .filter(|name| *name != "bodyCipher")
+        .collect();
+    let mut found = selected(find(facade, ITEM)?, operational, &light)
+        .select_field("bodyBytes")
+        .eq("vaultId", Value::string(&vault_id));
+    if !asked.is_empty() {
+        found = found.condition(Condition::is_in("vaultItemId", asked));
+    }
+    let rows: Vec<EntityValue> = found.order_by("createdDate", false).list()?.into_values();
+    let carried = if operational {
+        Vec::new()
+    } else {
+        bodies_carried(&rows, LISTED_BODIES)
+    };
+    // each row again with its body, so that the body and the key it is read with are of one revision
+    let mut whole = BTreeMap::new();
+    for ids in carried.chunks(500) {
+        let ids = ids.iter().map(Value::string).collect();
+        let read = selected(find(facade, ITEM)?, operational, ITEM_FIELDS)
+            .eq("vaultId", Value::string(&vault_id))
+            .condition(Condition::is_in("vaultItemId", ids))
+            .list()?;
+        for row in read.iter() {
+            whole.insert(field(row, "vaultItemId"), item_json(row, operational, ITEM_FIELDS));
+        }
+    }
     let mut items = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
-        let mut item = item_json(row, operational, ITEM_FIELDS);
-        // a deposit's signature is over its body, which goes to no client: its hash, of the body as stored now
-        if field(row, "itemKeyWrapEnumId") == "VwDeposit" {
-            if let (Value::Map(item), Some(body)) = (&mut item, stored_body(facade, &field(row, "vaultItemId"))?) {
-                let hash = moqui_vault::vault::body_hash(&body);
-                item.insert("bodyHash".to_string(), Value::string(moqui_vault::text::hex(&hash)));
+    for (at, row) in rows.iter().enumerate() {
+        let item_id = field(row, "vaultItemId");
+        if at < carried.len() {
+            // one deleted meanwhile is left out
+            items.extend(whole.remove(&item_id));
+            continue;
+        }
+        let mut item = item_json(row, operational, &light);
+        if let Value::Map(item) = &mut item {
+            if !operational {
+                item.insert("bodyLeftOut".to_string(), Value::Bool(true));
+            }
+            // a deposit's signature is over its body, which goes to no client: its hash, of the body as stored now
+            if field(row, "itemKeyWrapEnumId") == "VwDeposit" {
+                if let Some(body) = stored_body(facade, &item_id)? {
+                    let hash = moqui_vault::vault::body_hash(&body);
+                    item.insert("bodyHash".to_string(), Value::string(moqui_vault::text::hex(&hash)));
+                }
             }
         }
         items.push(item);
@@ -670,3 +743,7 @@ pub fn backfill_rotated_dates(factory: &moqui_core::context::ExecutionContextFac
         Err(err) => tracing::error!("Vaults: the rotation dates of older items were not set: {err}"),
     }
 }
+
+#[cfg(test)]
+#[path = "items_tests.rs"]
+mod tests;

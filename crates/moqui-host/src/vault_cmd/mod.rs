@@ -604,14 +604,21 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
     Ok(())
 }
 
+/// Every item of a vault, the bodies one answer leaves out asked for by id.
+fn all_items(remote: &mut Remote, vault_id: &str) -> Result<Vec<Value>, Error> {
+    let path = format!("/vaults/{}/items", segment(vault_id));
+    let mut first = remote.get(&path, &[])?;
+    moqui_vault::listed::whole_items(&mut first, |ids| remote.get(&path, &[("itemIds", ids)]))
+}
+
 /// `open <vaultId>`: the vault key opened through the vault's chain (checked against this user's checks and what was
 /// remembered), each item's name and type, or one item's body.
 fn open(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, item_id: &str) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
-    let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let items = all_items(remote, vault_id)?;
     let path = state::state_file()?;
     let mut state = State::read(&path);
-    for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    for item in &items {
         let id = text(item, "vaultItemId");
         if !item_id.is_empty() && id != item_id {
             continue;
@@ -666,11 +673,11 @@ struct CodeRow {
 /// each made by the module from the item's seed, which is never printed; with `--watch` redrawn each second.
 fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: bool) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
-    let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let items = all_items(remote, vault_id)?;
     let path = state::state_file()?;
     let mut state = State::read(&path);
     let mut rows = Vec::new();
-    for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    for item in &items {
         let id = text(item, "vaultItemId");
         let args = item_args(vault_id, item);
         // one item that does not open, or whose seed does not read, is told and the others still listed

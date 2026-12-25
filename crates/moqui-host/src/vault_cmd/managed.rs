@@ -162,18 +162,12 @@ fn filed_shares(
     instance_id: &str,
 ) -> Result<Vec<FiledShare>, Error> {
     open_personal(remote, client, vault_id)?;
-    let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let items = super::all_items(remote, vault_id)?;
     let path = state::state_file()?;
     let mut state = State::read(&path);
     let mut filed = Vec::new();
     // listed by the time they were made
-    for item in items["itemList"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .rev()
-    {
+    for item in items.iter().rev() {
         let opened = open_item(
             client,
             &mut state,

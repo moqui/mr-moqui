@@ -595,6 +595,12 @@ fn how_much_a_person_keeps_is_limited_by_the_conf() {
     item(&vaults[1], &items[1]).unwrap();
     let over = item(&vaults[0], &new_id("item")).unwrap_err();
     assert!(over.contains("Your vaults hold 2 items"), "{over}");
+    // asked for by id, a vault's own items only, with their bodies
+    let ids = json!({ "vaultId": vaults[0], "itemIds": items.join(",") });
+    let listed = alice.call("list#VaultItems", ids).unwrap()["itemList"].clone();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["vaultItemId"], json!(items[0]));
+    assert_eq!(listed[0]["bodyCipher"], json!("bb"));
 
     // an item keeps its newest revisions, and they count in the megabytes with it
     let update = |revision: i64, kilobytes: usize| {

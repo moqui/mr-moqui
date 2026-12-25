@@ -621,11 +621,16 @@ impl Vaults {
                 }
             }
             if vault.open {
-                match rest.send("GET", &format!("/vaults/{}/items", segment(&vault.id)), None) {
-                    Ok(answer) => {
-                        let rows = answer["itemList"].as_array().map(Vec::as_slice).unwrap_or_default();
-                        let older = self.older_rows(account, &vault.id, rows);
-                        for row in rows {
+                let path = format!("/vaults/{}/items", segment(&vault.id));
+                let listed = rest.send("GET", &path, None).and_then(|mut answer| {
+                    moqui_vault::listed::whole_items(&mut answer, |ids| {
+                        rest.send("GET", &format!("{path}?itemIds={}", segment(ids)), None)
+                    })
+                });
+                match listed {
+                    Ok(rows) => {
+                        let older = self.older_rows(account, &vault.id, &rows);
+                        for row in &rows {
                             if row["vaultItemId"].as_str().is_some_and(|id| older.contains(id)) {
                                 vault.older += 1;
                                 continue;

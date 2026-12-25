@@ -288,8 +288,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="list" noun="VaultItems" type="rust" location="moqui_vault_server::items::list_vault_items">
         <description>A vault's items, to a member: each wrapped item key, its key version and revision, and a personal
             item's sealed body; an operational item's type, binding and name, and no body (a reveal is by role,
-            V2).</description>
-        <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
+            V2). The bodies of one answer are at most 8 MB: a personal item's row past them has bodyLeftOut instead, and
+            the client asks for those by id (itemIds) until it has them all.</description>
+        <in-parameters>
+            <parameter name="vaultId" required="true"/>
+            <parameter name="itemIds"><description>Only these items, their ids with commas between, at most
+                100</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="itemList" type="List"/>
             <parameter name="keyVersion" type="Long"/>
