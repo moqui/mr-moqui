@@ -34,7 +34,8 @@ use crate::link::Identity;
 pub enum KeyStore {
     /// The seed itself, mode 0600.
     File,
-    /// A credential of `systemd-creds encrypt --with-key=tpm2`, run as `command` (empty: the first there is).
+    /// A credential of `systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7`, run as `command` (empty: the first there
+    /// is).
     SystemdCreds { command: String },
 }
 
@@ -52,6 +53,15 @@ impl KeyStore {
             )),
         }
     }
+}
+
+/// Why the credential in `file` is of no use, and what to do.
+fn not_opened(file: &Path, err: &moqui_core::context::Error) -> String {
+    format!(
+        "the manager link key {} does not open: {err}. After a change of Secure Boot or of the firmware remove it to \
+         make a new one, and pair again",
+        file.display()
+    )
 }
 
 /// The name `systemd-creds` binds into the credential.
@@ -99,7 +109,7 @@ impl LinkKey {
                     KeyStore::File => Zeroizing::new(kept.to_vec()),
                     KeyStore::SystemdCreds { command } => {
                         moqui_core::seal::methods::tpm::decrypt_credential(command, CREDENTIAL_NAME, &kept)
-                            .map_err(|err| format!("the manager link key {} does not open: {err}", file.display()))?
+                            .map_err(|err| not_opened(file, &err))?
                     }
                 };
                 let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| {

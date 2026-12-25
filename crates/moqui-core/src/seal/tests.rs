@@ -764,14 +764,15 @@ fn a_bootstrap_secret_moved_to_another_name_does_not_open() {
     assert!(keeper.bootstrap_secret("a").is_err(), "sealed: no bootstrap secret");
 }
 
-/// A stub of `systemd-creds` in `dir`: base64 for encrypt and decrypt, failing while `fail` is in `dir`.
+/// A stub of `systemd-creds` in `dir`: base64 for encrypt and decrypt, failing while `fail` is in `dir`; the arguments
+/// of each call are a line of `calls` there.
 #[cfg(unix)]
 fn stub_systemd_creds(dir: &std::path::Path) -> String {
     let path = dir.join("systemd-creds");
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\n[ -e '{}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) base64 ;;\n  decrypt) base64 -d ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/calls'\n[ -e '{0}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) base64 ;;\n  decrypt) base64 -d ;;\n  *) exit 2 ;;\nesac\n",
             dir.display()
         ),
     )
@@ -835,6 +836,12 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
     assert!(!first.status().shares_waiting);
     let seal = file::load(&scratch.seal_path()).unwrap().unwrap();
     assert_eq!((seal.method_kind(), seal.method_text("command")), ("tpm", None));
+    let calls = std::fs::read_to_string(scratch.0.join("calls")).unwrap();
+    assert_eq!(
+        calls.lines().next(),
+        Some("encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=moqui-seal - -"),
+        "bound to the Secure Boot state"
+    );
 
     // an unattended reboot of the same host unseals itself
     let reboot = Keeper::open(&scratch.seal_path(), conf.clone()).unwrap();
@@ -847,7 +854,11 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
     assert!(
         matches!(failed.start(Mode::Operator).unwrap(), Start::Waiting(reason) if reason.starts_with("auto-unseal failed"))
     );
-    assert!(failed.status().reason.contains("no TPM"));
+    let reason = failed.status().reason;
+    assert!(
+        reason.contains("no TPM") && reason.contains("moqui operator unseal --recovery"),
+        "{reason}"
+    );
     let unattended = Keeper::open(&scratch.seal_path(), conf).unwrap();
     assert!(unattended.start(Mode::Unattended).is_err());
     for share in &shares[..3] {

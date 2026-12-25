@@ -4416,7 +4416,7 @@ along with this software (see the LICENSE.md file). If not, see
                 within 15 minutes, for that instance only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="key-store" type="xs:string" default="file"><xs:annotation><xs:documentation>Where the
                 link key is kept: file (runtime/db/manage_link_key, mode 0600) or systemd-creds (a credential bound to
-                the host's TPM2). It works while the server is sealed, so it is not under the root
+                the host's TPM2 and its Secure Boot state). It works while the server is sealed, so it is not under the root
                 key.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="bootstrap-wait-seconds" type="xs:string" default="120"><xs:annotation>
                 <xs:documentation>How long a managed instance's first start, once unsealed, waits for its bootstrap

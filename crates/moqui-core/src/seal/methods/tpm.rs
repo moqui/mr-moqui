@@ -13,10 +13,11 @@
  */
 
 //! The `tpm` method (plans/archive/Sealed-Secrets.md §3.3, the default for BOSS): the root key encrypted by `systemd-creds`
-//! with the host's TPM2, bound to its PCRs, so the server unseals itself at an unattended reboot of the same host and
-//! nowhere else. The program is never taken from `seal.json`, which a restored bundle supplies: it is
-//! `seal@systemd-creds-command`, an absolute path read only from the conf files ([`SealConf::from_gate`]), else the
-//! first of [`PROGRAMS`] there is. A call that takes longer than a minute is ended.
+//! with the host's TPM2 and bound to its PCR 7 ([`PCRS`]), so the server unseals itself at an unattended reboot of
+//! the same host, under the Secure Boot state it was sealed in, and nowhere else. The program is never taken from
+//! `seal.json`, which a restored bundle supplies: it is `seal@systemd-creds-command`, an absolute path read only from
+//! the conf files ([`SealConf::from_gate`]), else the first of [`PROGRAMS`] there is. A call that takes longer
+//! than a minute is ended.
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
@@ -32,6 +33,12 @@ use crate::seal::{encode, RootKey, SealConf};
 
 /// The credential's name, which `systemd-creds` binds into it.
 const NAME: &str = "moqui-seal";
+
+/// The PCRs a credential is bound to, always named, as what `systemd-creds` binds without it differs by its version: 7,
+/// the Secure Boot state (on or off, its keys and lists, and the authority that signed what was booted), so the TPM
+/// gives it up to no system another authority signed, or none. An update of the kernel does not change it; a change of
+/// Secure Boot, and some updates of the firmware and the boot loader, do.
+const PCRS: &str = "--tpm2-pcrs=7";
 
 /// Where `systemd-creds` is when `seal@systemd-creds-command` is empty.
 pub const PROGRAMS: [&str; 2] = ["/usr/bin/systemd-creds", "/bin/systemd-creds"];
@@ -124,26 +131,28 @@ fn program_of(command: &str) -> Result<String, Error> {
     program(&conf)
 }
 
-/// `data` as a credential named `name`, encrypted by `systemd-creds` with the host's TPM2: for a key that must open
-/// while the server is sealed and only on this host (the manager link's key, plans/archive/Vault-Instances.md §4.4).
+/// The arguments that encrypt a credential, whose name is the argument `name`, from standard input to standard output.
+fn encrypt_args(name: &str) -> [&str; 6] {
+    ["encrypt", "--with-key=tpm2", PCRS, name, "-", "-"]
+}
+
+/// `data` as a credential named `name`, encrypted by `systemd-creds` with the host's TPM2 and bound to its Secure Boot
+/// state ([`PCRS`]): for a key that must open while the server is sealed and only on this host (the manager link's key,
+/// plans/archive/Vault-Instances.md §4.4).
 ///
 /// # Errors
 ///
 /// No `systemd-creds`, or it failed.
 pub fn encrypt_credential(command: &str, name: &str, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let name = format!("--name={name}");
-    run(
-        &program_of(command)?,
-        &["encrypt", "--with-key=tpm2", &name, "-", "-"],
-        data,
-    )
+    run(&program_of(command)?, &encrypt_args(&name), data)
 }
 
 /// A credential [`encrypt_credential`] made, opened.
 ///
 /// # Errors
 ///
-/// No `systemd-creds`, or the credential does not open on this host.
+/// No `systemd-creds`, or the credential does not open on this host, or not under its Secure Boot state now.
 pub fn decrypt_credential(command: &str, name: &str, credential: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let name = format!("--name={name}");
     run(&program_of(command)?, &["decrypt", &name, "-", "-"], credential)
@@ -156,11 +165,7 @@ impl Method for Tpm {
 
     fn wrap(&self, root: &RootKey, conf: &SealConf) -> Result<Map<String, Value>, Error> {
         let name = format!("--name={NAME}");
-        let credential = run(
-            &program(conf)?,
-            &["encrypt", "--with-key=tpm2", &name, "-", "-"],
-            root.expose(),
-        )?;
+        let credential = run(&program(conf)?, &encrypt_args(&name), root.expose())?;
         let Value::Object(metadata) = json!({
             "name": NAME,
             "credential": encode(&credential),
@@ -176,7 +181,14 @@ impl Method for Tpm {
             &program(conf)?,
             &["decrypt", &name, "-", "-"],
             &bytes_field(metadata, "credential")?,
-        )?;
+        )
+        .map_err(|err| {
+            Error::new(format!(
+                "{err}. The TPM opens this seal only on this host and under the Secure Boot state it was made in: after a \
+                 change of Secure Boot or of the firmware, open it with the recovery shares (`moqui operator unseal \
+                 --recovery`), then bind it again (`moqui operator rekey --method tpm`)"
+            ))
+        })?;
         RootKey::from_slice(&root)
     }
 }

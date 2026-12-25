@@ -285,7 +285,7 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\necho \"$1\" >> '{}'\nLC_ALL=C exec tr 'A-Za-z' 'N-ZA-Mn-za-m'\n",
+                "#!/bin/sh\necho \"$*\" >> '{}'\nLC_ALL=C exec tr 'A-Za-z' 'N-ZA-Mn-za-m'\n",
                 log.display()
             ),
         )
@@ -298,7 +298,11 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
         let made = LinkKey::load_or_create(&tpm_file, &store, "i").unwrap();
         let again = LinkKey::load_or_create(&tpm_file, &store, "i").unwrap();
         assert_eq!(made.fingerprint(), again.fingerprint());
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "encrypt\ndecrypt\n");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=moqui-manage-link - -\n\
+             decrypt --name=moqui-manage-link - -\n"
+        );
         // the bytes the stub wrote are not taken as a plain file's seed
         let plain = LinkKey::load_or_create(&tpm_file, &KeyStore::File, "i").unwrap();
         assert_ne!(plain.fingerprint(), made.fingerprint());

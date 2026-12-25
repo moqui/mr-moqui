@@ -2017,12 +2017,25 @@ removing their `UserPreferenceKey` enumeration rows.
 
 | Method | Unattended reboot | For |
 |---|---|---|
-| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path); it protects the key on a copied disk; against someone who holds the whole host, use Secure Boot and a firmware password too, or another method | A home or office server; the default for BOSS |
+| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path), bound to the TPM's PCR 7, the Secure Boot state (below); it protects the key on a copied disk, and with Secure Boot on, from a system of another signer started on the same host; against someone who holds the whole host, set a firmware password too, or use another method | A home or office server; the default for BOSS |
 | `passphrase` | No: Argon2id at m=256 MiB, t=3; a production instance refuses less | A laptop, or the highest care |
 | `shamir` | No: `seal@threshold` of `seal@shares` operators each enter a share | Separation of duties |
 | `kms` | Yes: a cloud KMS key wraps the root key, and unwraps it at each start (below) | A cloud host; the default for an edge node in the cloud |
 | `transit` | Yes: an OpenBao or Vault Transit key wraps it (below) | Where an OpenBao or Vault runs already; a managed instance, whose manager keeps its transit key |
 | `dev` | Yes: the key is in `seal.json` itself, so its recovery bundle carries the root key in the clear | Development and tests only; a production server waits with it for `rekey` off it (below), and other commands refuse it |
+
+**`tpm` and Secure Boot.** The TPM opens the root key only while its PCR 7 is as it was when the seal was made: Secure
+Boot on or off, its keys and its allow and deny lists, and the authority that signed what was booted. So a system
+that another authority signed, or none, or one started with Secure Boot turned off, does not get the key. An install
+medium of the same distribution can be signed by the same authority, and get it: set a firmware password, so nobody
+starts the host from other media. With Secure Boot off when the seal is made the binding says only that: turn it on
+first. An update of the kernel or of MR Moqui does not change it. These do, and the next start then waits sealed with
+`STATUS=sealed: auto-unseal failed`: turning Secure Boot on or off, enrolling or removing one of its keys, an update of
+its deny list (`dbx`, which `fwupd` installs too) or of the boot loader's (SBAT), a boot loader signed by another
+authority, and some firmware updates. **Before such a change have the threshold of recovery shares at
+hand**, and someone at the console or on ssh. After it run `moqui operator unseal --recovery`, then
+`moqui operator rekey --method tpm`, which binds the root key to the new state. A manager link key kept with
+`manage@key-store="systemd-creds"` is bound the same way: remove `runtime/db/manage_link_key` and pair again.
 
 **`kms` and `transit`.** No cloud SDK: each is a few HTTPS calls (S11). `seal.json` keeps only the wrapped root key;
 where it is sent and whose credential goes with it are `seal` attributes read from the conf files only (an environment
@@ -2393,6 +2406,11 @@ memory for each build and some 20 GB of the container engine's disk for each of 
 first. On a shared dev server it is used once an administrator sets `dev-aide@agent-container` to `true`.
 
 ### Upgrading
+
+**The `tpm` method is bound to the Secure Boot state** (PCR 7) in a seal, and in a manager link key, made since late
+December 2026. One made before keeps what `systemd-creds` bound it to, and opens as before: bind it with
+`moqui operator rekey --method tpm` and the recovery shares, and read first what then needs the shares
+([Sealed start](#sealed-start)).
 
 **`seal.json` names the stored secrets' generations** since late December 2026 (`secret_generations`, recorded as the
 server reads each secret). An earlier build does not know the field, takes the file for a changed one and refuses it: put
@@ -3921,7 +3939,8 @@ every package; the manager's end needs `instances` too). The instance opens no p
   refused, on either end. The key must work while the instance is sealed, so it is not under the root key: without a
   TPM it is a usable key on disk, which the plan names as the limit of the link key (§4.4). On a host with a TPM2,
   `moqui_conf__manage__key_store=systemd-creds` keeps it as a `systemd-creds` credential bound to the host (the seal's
-  `tpm` helper and `seal@systemd-creds-command`); it opens on no other host.
+  `tpm` helper and `seal@systemd-creds-command`); it opens on no other host, nor on this one after a change of its
+  Secure Boot state ([Sealed start](#sealed-start)), and is then removed and the instance paired again.
 - **The manager's address.** `manage@link-url` on the manager is what its instances dial: its HTTPS listener. An edge
   node's own HTTPS listener takes no manager links. A provision sets `moqui_conf__manage__url` and
   `moqui_conf__manage__pin` (the manager's fingerprint) in a new MR Moqui instance's settings; neither is a secret.
