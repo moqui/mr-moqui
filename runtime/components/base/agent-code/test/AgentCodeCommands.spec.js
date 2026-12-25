@@ -17,6 +17,7 @@ const PREFERENCE = "moqui.server.InstancePreference"
 const FETCH_KEY = "code.server.automaticGitFetchInterval"
 const POLICY_KEY = "code.policy.limits.maxRuntimeMode"
 const DEFAULT_MODE_KEY = "code.server.defaultRuntimeMode"
+const EFFECT = "moqui.agent.code.AgentCodeEffect"
 const SEALED = "user-facade/authz@sealed-permissions"
 const THREAD = "agcspec-thread-1"
 const THREAD2 = "agcspec-thread-2"
@@ -61,7 +62,7 @@ function clean() {
     sys(() => {
         for (const entity of ["moqui.agent.code.AgentRunOutput", "moqui.agent.code.AgentRunRecord"])
             ec.entity.find(entity).condition("runId", "like", "agcspec-%").deleteAll()
-        for (const entity of ["moqui.agent.code.AgentCodeChange", "moqui.agent.code.AgentConversationUser"])
+        for (const entity of ["moqui.agent.code.AgentCodeChange", EFFECT, "moqui.agent.code.AgentConversationUser"])
             ec.entity.find(entity).condition("conversationId", "in", [THREAD, THREAD2, "agcspec-run-thread"]).deleteAll()
         ec.entity.find("moqui.agent.code.AgentCodeCommand").condition("commandId", "like", "agcspec-%").deleteAll()
         ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "in", [THREAD, THREAD2, "agcspec-run-thread"]).deleteAll()
@@ -109,23 +110,55 @@ feature("a command writes once and replays its receipt; another user's thread is
         const first = as(OWNER, CMD, {command: create})
         const again = as(OWNER, CMD, {command: create})
         const changes = sys(() => ec.entity.find("moqui.agent.code.AgentCodeChange").condition("conversationId", THREAD).count())
+        const numbered = as(OWNER, CMD, {command: {type: "thread.create", commandId: "agcspec-create-5", threadId: "987654321"}})
+        const retitle = as(OWNER, CMD, {
+            command: {type: "thread.metadata.update", commandId: "agcspec-title-1", threadId: THREAD, regenerateTitle: true}
+        })
+        const effects = sys(() => ec.entity.find(EFFECT).condition("conversationId", THREAD).count())
         const pinByOther = as(OTHER, CMD, {command: {type: "thread.pin", commandId: "agcspec-pin-1", threadId: THREAD}})
         const sameIdByOther = as(OTHER, CMD, {command: create})
         const stranger = as(STRANGER, CMD, {command: {type: "thread.create", commandId: "agcspec-create-2"}})
         const snapshot = as(OWNER, "org.moqui.code.ShellServices.get#ShellSnapshot", {})
-        return {first, again, changes, pinByOther, sameIdByOther, stranger, snapshot}
+        return {first, again, changes, numbered, retitle, effects, pinByOther, sameIdByOther, stranger, snapshot}
     },
-    then({first, again, changes, pinByOther, sameIdByOther, stranger, snapshot}) {
+    then({first, again, changes, numbered, retitle, effects, pinByOther, sameIdByOther, stranger, snapshot}) {
         first.errors == ""
         first.result.result.threadId == THREAD
         first.result.replayed == false
         again.result.replayed == true
         again.result.sequence == first.result.sequence
         changes == 1
+        // a number is the server's to give, and an effect no handler runs is not queued
+        numbered.result.errorCode == "invalid_command"
+        retitle.result.errorCode == "invalid_command"
+        retitle.errors.includes("give the title")
+        effects == 0
         pinByOther.result.errorCode == "not_found"
         sameIdByOther.result.errorCode == "conflict"
         stranger.errors != ""
         snapshot.result.snapshot.threads.some(thread => thread.id == THREAD && thread.title == "Spec thread")
+    }
+})
+
+feature("the daily clean deletes an effect that failed for good 30 days after its last try, and keeps a later one", {
+    when() {
+        const day = 24 * 60 * 60 * 1000
+        return sys(() => {
+            for (const [effectId, days] of [["agcspec-old", 31], ["agcspec-new", 29]]) {
+                const row = ec.entity.makeValue(EFFECT)
+                row.setFields({effectId, conversationId: THREAD, effectType: "agcspec", statusId: "AgceFailed",
+                    lastAttemptDate: String(Date.now() - days * day)}, true, null, null)
+                row.create()
+            }
+            ec.service.sync().name("org.moqui.code.EffectServices.clean#AgentCodeFeed").call()
+            const errors = ec.message.errorsString
+            const left = Array.from(ec.entity.find(EFFECT).condition("conversationId", THREAD).list()).map(row => row.effectId)
+            return {errors, left: left.join(",")}
+        })
+    },
+    then({errors, left}) {
+        errors == ""
+        left == "agcspec-new"
     }
 })
 
