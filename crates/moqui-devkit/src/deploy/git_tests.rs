@@ -1375,8 +1375,12 @@ fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
         let factory = std::sync::Arc::clone(factory);
         std::thread::spawn(move || super::lock_component(&factory, "site", std::time::Duration::ZERO).map(|_| ()))
     };
-    let refused = another.join().unwrap().unwrap_err().to_string();
-    assert!(refused.contains("another deploy of site is under way"), "{refused}");
+    let refused = another.join().unwrap().unwrap_err();
+    assert_eq!(refused.kind(), moqui_core::context::ErrorKind::Conflict);
+    assert!(
+        refused.to_string().contains("another deploy of site is under way"),
+        "{refused}"
+    );
     drop(held);
 }
 

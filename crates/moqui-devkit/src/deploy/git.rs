@@ -445,9 +445,15 @@ fn lock_component(
         moqui_git::lock_named(&facade, &format!("component-deploy:{name}"), wait)
     })
     .map_err(|err| {
+        if err.to_string().contains("GitLeaseBusy") {
+            return refused(
+                ErrorKind::Conflict,
+                format!("another deploy of {name} is under way: try again when it has ended"),
+            );
+        }
         Error::of_kind(
             ErrorKind::of(&err),
-            format!("another deploy of {name} is under way: {err}"),
+            format!("the lock of {name}'s deploys was not taken: {err}"),
         )
     })
 }
@@ -845,6 +851,13 @@ fn update_from(
             return report;
         }
     };
+    if text(&row, "statusId") != "DcpDeployed" {
+        report.fail(
+            ErrorKind::Conflict,
+            format!("{name} is not deployed any more: it was removed or staged again meanwhile"),
+        );
+        return report;
+    }
     let now_at = text(&row, "commitId");
     if now_at != preview.from {
         report.fail(
