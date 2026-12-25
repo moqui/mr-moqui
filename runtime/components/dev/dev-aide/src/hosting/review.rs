@@ -954,6 +954,12 @@ fn checkout_merge_request(
             short_id(&expected)
         )));
     }
+    // kept, so the files its author wrote are known as theirs while the tree holds them (crate::agent::agents_file)
+    let kept = format!("{}{number}/{head}", crate::agent::agents_file::REVIEWED);
+    context
+        .git()
+        .run(&root.path, Mode::Write, &["update-ref", &kept, &head], &[], None)?
+        .checked("update-ref")?;
     if exists {
         let ahead = context
             .git()
