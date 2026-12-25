@@ -199,7 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="disableUserAccount" text="Disable Account" parameter-map="{userId:userId}" condition="userAccount.disabled != 'Y'"/>
                 <link url="resetPassword" text="Reset Password" parameter-map="{userId:userAccount.userId}" condition="userAccount.emailAddress"
                         confirmation="Generate reset password and send by email to ${userAccount.emailAddress}?"/>
-                <label condition="adminResetOnly" type="p" text="${userAccount.emailAddress ? 'Administrators choose no password here: Reset Password mails the user one of their own.' : 'Administrators choose no password here, and this account has no email address for a reset password: add one first.'}"/>
+                <label condition="adminResetOnly" type="p" text="${userAccount.emailAddress ? ec.l10n.localize('Administrators choose no password here: Reset Password mails the user one of their own.') : ec.l10n.localize('Administrators choose no password here, and this account has no email address for a reset password: add one first.')}"/>
                 <link url="loginAs" text="Login As" confirmation="Login as ${userAccount.username}?"
                         condition="canLoginAs"
                         parameter-map="{loginAsUsername:userAccount.username}"/>

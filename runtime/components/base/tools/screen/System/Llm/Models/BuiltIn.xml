@@ -228,7 +228,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="sizeText"><default-field title="Size"><display/></default-field></field>
                 <field name="dtypeText"><default-field title="Dtype"><display/></default-field></field>
                 <field name="deviceText"><default-field title="Device"><display/></default-field></field>
-                <field name="loadedLabel"><default-field title="Loaded"><display text="${loadedLabel}${memoryText ? ' (' + memoryText + ')' : ''}${asideText ? '. ' + asideText : ''}${failureText ? '. Last failure: ' + failureText : ''}"/></default-field></field>
+                <field name="loadedLabel"><default-field title="Loaded"><display text="${loadedLabel}${memoryText ? ' (' + memoryText + ')' : ''}${asideText ? '. ' + asideText : ''}${failureText ? '. ' + ec.l10n.localize('Last failure') + ': ' + failureText : ''}"/></default-field></field>
                 <field name="fit"><default-field title="Fit">
                     <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip><div class="text-caption m-muted">${fitText}</div>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span> <small>${fitText}</small>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitText ? fitLabel + " · " + fitText : fitLabel})}]]></text></render-mode>
                 </default-field></field>

@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="vaultId"><default-field title="Vault"><display/></default-field></field>
             <field name="approverUserGroupId"><default-field title="Approver group">
-                <container-dialog id="Approvers_${environmentId}" button-text="${approverUserGroupId || 'None'}">
+                <container-dialog id="Approvers_${environmentId}" button-text="${approverUserGroupId || ec.l10n.localize('None')}">
                     <label type="p" text="A change by a member of the group waits for another member. When nobody in the group could act any more, a member of ADMIN names another group here."/>
                     <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
                     <form-single name="StoreApprovers" transition="storeEnvironment">
