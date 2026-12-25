@@ -1274,12 +1274,23 @@ fn link_codes_and_more_are_limited() {
         "another radio reads its codes"
     );
     // more: the rest of a room's message only while the room is followed
-    inner.keep_more("k3", Some("the rest".to_string()), Some("R1"));
-    assert_eq!(inner.take_more("k3", &["R2".to_string()]), None);
-    inner.keep_more("k3", Some("the rest".to_string()), Some("R1"));
-    assert_eq!(inner.take_more("k3", &["R1".to_string()]).as_deref(), Some("the rest"));
-    inner.keep_more("k3", None, None);
-    assert_eq!(inner.take_more("k3", &[]), None, "a message not cut keeps nothing");
+    inner.keep_more("b1", "k3", Some("the rest".to_string()), Some("R1"));
+    assert_eq!(inner.take_more("b1", "k3", &["R2".to_string()]), None);
+    inner.keep_more("b1", "k3", Some("the rest".to_string()), Some("R1"));
+    // the same key through another bridge has its own
+    inner.keep_more("b2", "k3", Some("the other rest".to_string()), None);
+    inner.drop_more("b2", "k4");
+    assert_eq!(
+        inner.take_more("b1", "k3", &["R1".to_string()]).as_deref(),
+        Some("the rest")
+    );
+    assert_eq!(inner.take_more("b2", "k3", &[]).as_deref(), Some("the other rest"));
+    inner.keep_more("b1", "k3", None, None);
+    assert_eq!(
+        inner.take_more("b1", "k3", &[]),
+        None,
+        "a message not cut keeps nothing"
+    );
 }
 
 #[test]

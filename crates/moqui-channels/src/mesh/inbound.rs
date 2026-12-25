@@ -152,7 +152,7 @@ impl Incoming<'_> {
             }
         }
         if whole {
-            self.inner.keep_more(&self.hex, fitted.rest, None);
+            self.inner.keep_more(self.bridge(), &self.hex, fitted.rest, None);
         }
     }
 
@@ -299,7 +299,7 @@ impl Incoming<'_> {
                     self.reply(&list.join(", "));
                 }
             }
-            Line::More => match self.inner.take_more(&self.hex, &self.follow_rooms()) {
+            Line::More => match self.inner.take_more(self.bridge(), &self.hex, &self.follow_rooms()) {
                 Some(rest) => self.reply(&rest),
                 None => self.reply("Nothing more."),
             },
@@ -318,7 +318,7 @@ impl Incoming<'_> {
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag}),
             ) {
                 Ok(out) if word(&out, "reasonCode").is_none() => {
-                    self.inner.drop_more(&self.hex);
+                    self.inner.drop_more(self.bridge(), &self.hex);
                     self.reply(&format!("Unfollowed {tag} {}", word(&out, "roomName").unwrap_or_default()));
                 }
                 Ok(_) => self.reply(&format!("No room {tag}: send rooms")),
@@ -690,7 +690,7 @@ pub fn direct(
         line.dispatch(parsed);
     } else {
         // linked to no one and in no room: nothing kept for it stays
-        inner.drop_more(&line.hex);
+        inner.drop_more(bridge, &line.hex);
         if session.row.strangers && inner.stranger_due(&line.hex, &session.row.chat_bridge_id) {
             line.reply(STRANGER_HELP);
         }
