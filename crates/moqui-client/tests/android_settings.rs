@@ -3984,3 +3984,358 @@ fn every_gradle_dependency_of_the_android_app_is_pinned_to_one_release() {
         "a version catalog this test does not read: {catalogs:?}"
     );
 }
+
+/// Every permission a manifest of the app or of the phone APK's libraries asks for: the source set, the permission
+/// (`android.permission.` left out), the last Android it is asked on when it has one, and what it is for.
+const PERMISSIONS: &[(&str, &str, &str, &str)] = &[
+    ("main", "INTERNET", "", "the user's server, over TLS"),
+    (
+        "main",
+        "POST_NOTIFICATIONS",
+        "",
+        "messages, mentions and calls told with the app closed",
+    ),
+    (
+        "main",
+        "USE_FULL_SCREEN_INTENT",
+        "",
+        "an incoming call over the lock screen",
+    ),
+    (
+        "main",
+        "MANAGE_OWN_CALLS",
+        "",
+        "the app's calls told to Telecom, so they do not cross the phone's own",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE",
+        "",
+        "what each service type below needs too",
+    ),
+    ("main", "FOREGROUND_SERVICE_PHONE_CALL", "", "an ongoing call"),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "",
+        "a call's microphone when the app is left",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_CAMERA",
+        "",
+        "a call's camera when the app is left",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "",
+        "the screen shared in a call",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "",
+        "a page's audio or video in the background",
+    ),
+    ("main", "WAKE_LOCK", "", "the screen off at the ear in a voice call"),
+    (
+        "main",
+        "RECORD_AUDIO",
+        "",
+        "calls, and what a page of the app's records",
+    ),
+    ("main", "CAMERA", "", "video calls, and photos and videos taken to send"),
+    (
+        "main",
+        "MODIFY_AUDIO_SETTINGS",
+        "",
+        "a call's speaker, earpiece or headset",
+    ),
+    (
+        "main",
+        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        "",
+        "pushes that arrive while the phone sleeps, from the user's tap",
+    ),
+    ("main", "ACCESS_NETWORK_STATE", "", "a call moved to another network"),
+    (
+        "main",
+        "CHANGE_WIFI_MULTICAST_STATE",
+        "",
+        "the server found on the local network",
+    ),
+    (
+        "main",
+        "READ_CONTACTS",
+        "",
+        "names and search on the phone, and the contacts sync",
+    ),
+    (
+        "main",
+        "WRITE_CONTACTS",
+        "",
+        "the contacts sync, once the user turns it on",
+    ),
+    ("main", "READ_SYNC_SETTINGS", "", "the contacts sync's schedule"),
+    ("main", "WRITE_SYNC_SETTINGS", "", "the contacts sync's schedule"),
+    ("main", "READ_SYNC_STATS", "", "the contacts sync's last run"),
+    (
+        "main",
+        "READ_PHONE_NUMBERS",
+        "34",
+        "whether the app's calling account is on, which Android 12 to 14 tell only with it",
+    ),
+    (
+        "main",
+        "ACCESS_COARSE_LOCATION",
+        "",
+        "a place or a live location the user shares",
+    ),
+    (
+        "main",
+        "ACCESS_FINE_LOCATION",
+        "",
+        "the same, exact; and a Bluetooth scan before Android 12",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_LOCATION",
+        "",
+        "a live location share while it lasts",
+    ),
+    (
+        "main",
+        "ACCESS_BACKGROUND_LOCATION",
+        "",
+        "a share resumed after the phone restarts",
+    ),
+    (
+        "main",
+        "RECEIVE_BOOT_COMPLETED",
+        "",
+        "a share resumed after the phone restarts",
+    ),
+    (
+        "main",
+        "HIDE_OVERLAY_WINDOWS",
+        "",
+        "no other app's window over the live location confirmation",
+    ),
+    (
+        "main",
+        "USE_BIOMETRIC",
+        "",
+        "the vault's device memory opened with the phone's lock",
+    ),
+    ("main", "VIBRATE", "", "a page's vibration"),
+    ("main", "BLUETOOTH", "30", "the user's mesh radio, before Android 12"),
+    (
+        "main",
+        "BLUETOOTH_ADMIN",
+        "30",
+        "the scan for the user's mesh radio, before Android 12",
+    ),
+    (
+        "main",
+        "BLUETOOTH_SCAN",
+        "",
+        "the scan for the user's mesh radio, never for the location",
+    ),
+    (
+        "main",
+        "BLUETOOTH_CONNECT",
+        "",
+        "the connection to the user's mesh radio",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "",
+        "a mesh radio the user keeps in the background",
+    ),
+    (
+        "main",
+        "CHANGE_NETWORK_STATE",
+        "",
+        "what Android 14 asks of the service of a Wi-Fi mesh radio",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "CALL_PHONE",
+        "",
+        "a call placed on the SIM",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "READ_CALL_LOG",
+        "",
+        "the phone's calls in the app",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "WRITE_CALL_LOG",
+        "",
+        "the phone's calls in the app",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "READ_PHONE_STATE",
+        "",
+        "the SIMs to call from",
+    ),
+    ("tauri-plugin-sim-sms/main", "SEND_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "READ_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_MMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_WAP_PUSH", "", "the SMS role"),
+    (
+        "tauri-plugin-sim-sms/main",
+        "READ_PHONE_STATE",
+        "",
+        "the SIMs a text goes from",
+    ),
+];
+
+/// The permissions of the manifest `xml`, `android.permission.` left out, with their `maxSdkVersion` or empty; one a
+/// library asks for and the manifest takes out (`tools:node="remove"`) is none.
+fn permissions_of(xml: &str) -> Vec<(String, String)> {
+    ["uses-permission", "uses-permission-sdk-23"]
+        .iter()
+        .flat_map(|element| start_tags(xml, element))
+        .filter(|tag| attribute_values(tag, "tools:node") != ["remove"])
+        .map(|tag| {
+            let one = |name: &str| attribute_values(tag, name).into_iter().next().unwrap_or_default();
+            let name = one("android:name");
+            let short = name.strip_prefix("android.permission.").unwrap_or(&name).to_string();
+            (short, one("android:maxSdkVersion"))
+        })
+        .collect()
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-1 (docs/security/proofs/clients/README.md), static: the app's
+/// manifests and the phone APK's libraries' ask for the permissions of [`PERMISSIONS`] and no other, so a new one is
+/// listed there with its reason first. The scan for Bluetooth radios stays declared as never for the location. What
+/// the Maven libraries' own manifests add to a built APK is not seen here (docs/Build-Test.md, the merged manifest).
+#[test]
+fn the_android_app_asks_for_no_permission_but_those_listed_here_with_their_reason() {
+    let mut asked = Vec::new();
+    for (set, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if !path.exists() {
+            continue;
+        }
+        let xml = without_xml_comments(&read(&path));
+        for tag in start_tags(&xml, "uses-permission") {
+            if attribute_values(tag, "android:name") == ["android.permission.BLUETOOTH_SCAN"] {
+                assert_eq!(
+                    attribute_values(tag, "android:usesPermissionFlags"),
+                    ["neverForLocation"]
+                );
+            }
+        }
+        asked.extend(
+            permissions_of(&xml)
+                .into_iter()
+                .map(|(name, max)| (set.clone(), name, max)),
+        );
+    }
+    // the links' manifest is written by the build
+    assert!(!lex(&read(&android().join("app/build.gradle.kts")))
+        .code
+        .contains("uses-permission"));
+    asked.sort();
+    let mut listed: Vec<(String, String, String)> = PERMISSIONS
+        .iter()
+        .map(|(set, name, max, _)| (set.to_string(), name.to_string(), max.to_string()))
+        .collect();
+    listed.sort();
+    let unlisted: Vec<_> = asked.iter().filter(|one| !listed.contains(one)).collect();
+    assert!(
+        unlisted.is_empty(),
+        "asked for and not in PERMISSIONS with a reason: {unlisted:?}"
+    );
+    let gone: Vec<_> = listed.iter().filter(|one| !asked.contains(one)).collect();
+    assert!(gone.is_empty(), "in PERMISSIONS and not asked for: {gone:?}");
+}
+
+/// Android's runtime permissions (protection level `dangerous`), `android.permission.` left out, from the platform's own
+/// manifest at API 37 (`aapt2 dump xmltree <sdk>/platforms/android-37.0/android.jar --file AndroidManifest.xml`).
+const RUNTIME_PERMISSIONS: [&str; 44] = [
+    "READ_CONTACTS",
+    "WRITE_CONTACTS",
+    "READ_CALENDAR",
+    "WRITE_CALENDAR",
+    "SEND_SMS",
+    "RECEIVE_SMS",
+    "READ_SMS",
+    "RECEIVE_WAP_PUSH",
+    "RECEIVE_MMS",
+    "READ_CELL_BROADCASTS",
+    "READ_EXTERNAL_STORAGE",
+    "READ_MEDIA_AUDIO",
+    "READ_MEDIA_VIDEO",
+    "READ_MEDIA_IMAGES",
+    "READ_MEDIA_VISUAL_USER_SELECTED",
+    "WRITE_EXTERNAL_STORAGE",
+    "ACCESS_MEDIA_LOCATION",
+    "ACCESS_FINE_LOCATION",
+    "ACCESS_COARSE_LOCATION",
+    "ACCESS_BACKGROUND_LOCATION",
+    "READ_CALL_LOG",
+    "WRITE_CALL_LOG",
+    "PROCESS_OUTGOING_CALLS",
+    "READ_PHONE_STATE",
+    "READ_PHONE_NUMBERS",
+    "CALL_PHONE",
+    "com.android.voicemail.permission.ADD_VOICEMAIL",
+    "USE_SIP",
+    "ANSWER_PHONE_CALLS",
+    "ACCEPT_HANDOVER",
+    "RECORD_AUDIO",
+    "ACTIVITY_RECOGNITION",
+    "CAMERA",
+    "BODY_SENSORS",
+    "BODY_SENSORS_BACKGROUND",
+    "POST_NOTIFICATIONS",
+    "BLUETOOTH_SCAN",
+    "BLUETOOTH_CONNECT",
+    "BLUETOOTH_ADVERTISE",
+    "UWB_RANGING",
+    "NEARBY_WIFI_DEVICES",
+    "ACCESS_LOCAL_NETWORK",
+    "RANGING",
+    "GET_ACCOUNTS",
+];
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-3 (docs/security/proofs/clients/README.md), static: each
+/// permission the default APK asks the person for (Android's `dangerous` ones) is named in what the project declares to
+/// Google Play, the Declarations and Data safety entries of docs/Build-Test.md, which say what it reads and what is sent.
+#[test]
+fn each_permission_the_person_is_asked_for_is_named_in_the_play_declarations() {
+    let guide = read(&root().join("docs/Build-Test.md"));
+    let entry = |name: &str| {
+        let start = format!("\n- **{name}");
+        let (_, rest) = guide.split_once(&start).unwrap_or_else(|| panic!("no {name} entry"));
+        rest.split("\n- **").next().unwrap_or_default().to_string()
+    };
+    let declared = entry("Declarations:**") + &entry("Data safety**");
+    let mut runtime = 0;
+    for (name, dir) in source_sets() {
+        let path = dir.join("AndroidManifest.xml");
+        if !path.exists() {
+            continue;
+        }
+        for (permission, _) in permissions_of(&without_xml_comments(&read(&path))) {
+            // health data's are runtime permissions too, in a group of their own
+            if RUNTIME_PERMISSIONS.contains(&permission.as_str()) || permission.starts_with("health.") {
+                runtime += 1;
+                assert!(
+                    declared.contains(&format!("`{permission}`")),
+                    "{name}: {permission} is not named in docs/Build-Test.md, Declarations or Data safety"
+                );
+            }
+        }
+    }
+    assert!(runtime >= 11, "the runtime permissions were found: {runtime}");
+}
