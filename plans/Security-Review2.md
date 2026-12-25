@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 114 Medium findings listed from it are fixed, and 124 Low ones are fixed or accepted, each with its row;
-> 108 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 136 Low ones are fixed or accepted, each with its row;
+> 96 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 108, by area ([below](#open-low-findings)), and about 72 smaller points from the
+- **The open Low findings**: 96, by area ([below](#open-low-findings)), and about 72 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -862,7 +862,7 @@ is added later, and the counts with it.
 | CLI | | 4 | 1 | 22 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
-| DAT | | 5 | 13 | 13 | 17 | 48 |
+| DAT | | 5 | 25 | 1 | 17 | 48 |
 | DEV | 1 | 4 | 2 | 10 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
 | GIT | | 7 | 7 | 1 | 2 | 17 |
@@ -876,7 +876,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **114** | **124** | **108** | **122** | **483** |
+| **All** | **15** | **114** | **136** | **96** | **122** | **483** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -1121,6 +1121,18 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-DAT-217 | `moqui-core/src/seal/methods/tpm.rs` | `systemd-creds` was started with the server's environment | Low | confirmed, fixed 2026-12-24: it gets the few variables it needs (K1a-9) |
 | SEC-DAT-218 | `moqui-host/src/operator/commands.rs` | Exports of the recovery bundle and refused commands left no record, and the others did not name the operator | Low | confirmed, fixed 2026-12-24: each command is recorded with the user that ran it, however it ends (K1c-3) |
 | SEC-DAT-219 | `moqui-host/src/operator/client.rs` | An export into a file that was there kept that file's mode | Low | confirmed, fixed 2026-12-24: it is written to a new file of the operator's own and moved there (K1c-4) |
+| SEC-DAT-220 | `moqui-vault/src/keyversion.rs` | A check of a person's key counted for any user id a member list gave that key | Low | confirmed, fixed 2026-12-25: the user id, the key's id and the key are compared, and a replaced key anchors no later entry (K1b-3) |
+| SEC-DAT-221 | `moqui-vault/src/vault.rs`, `moqui-client/src/vault` | An older copy of an item was taken under any revision number | Low | confirmed, fixed 2026-12-25: the revision is in what is sealed, and the page, the apps and the command remember the newest they opened and say when an older one comes (K1b-4) |
+| SEC-DAT-222 | `moqui-vault/src/vault.rs`, `moqui-git/src/ops.rs` | A value the server deposits in an operational vault named no sender | Low | confirmed, fixed 2026-12-25: the server signs its revision and its body, and a member's client says what is proved before it takes one in (K1b-6) |
+| SEC-DAT-223 | `moqui-vault/src/ops.rs` | A changed item could be sealed under an item key the server had held | Low | confirmed, fixed 2026-12-25: a key the server made or opened is used for no later write (K1b-5) |
+| SEC-DAT-224 | `moqui-vault/src/managed.rs` | A share holder had only the manager's word for which link key is the instance's | Low | confirmed, fixed 2026-12-25: its fingerprint is inside the sealed share, and the client refuses another (K1b-2) |
+| SEC-DAT-225 | `moqui-vault/src/fill/app.rs`, `moqui-mobile/src/autofill.rs` | On Android 8 a login saved for an https site was offered on its http page | Low | confirmed, fixed 2026-12-25: where the browser does not state the scheme the picker warns before a pick, and what is saved names no website (K1b-7) |
+| SEC-DAT-226 | `moqui-vault-server/src/recovery/sessions.rs` | A recovery's holder got the vault's key wrap at its start, and from an ended session | Low | confirmed, fixed 2026-12-25: it comes once enough shares are in, from an open session, after a recent sign-in (K2b-1) |
+| SEC-DAT-227 | `moqui-vault-server/src/limits.rs` | No limit on vaults, items, revisions, deliveries and waiting leases, and lists with every body | Low | confirmed, fixed 2026-12-25: the conf's `vault` element limits them, and a list gives at most 8 MB of bodies at once (K2b-2) |
+| SEC-DAT-228 | `moqui-vault-server/src/vaults.rs` | Deleting a vault left its leases and machine access | Low | confirmed, fixed 2026-12-25: they end with it, and the answer names what to change at its source (K2b-3) |
+| SEC-DAT-229 | `moqui-host/src/echo.rs`, `vault_cmd/` | Where a terminal could not hide what is typed, secrets were read with it shown | Low | confirmed, fixed 2026-12-25: they are hidden on Windows too, or not read (K2b-4) |
+| SEC-DAT-230 | `moqui-vault-server/src/recovery` | Any signed-in user could list the recovery keys with their holders | Low | confirmed, fixed 2026-12-25: holders are named to them, the key's maker and `VAULT_RECOVERY`; others get those of their vaults, or the unused ones they may choose, without the holders (K1c-6) |
+| SEC-DAT-231 | `moqui-vault-server/src/recovery/sessions.rs` | A recovery cancelled or run out after its shares came left the key as not used | Low | confirmed, fixed 2026-12-25: shares count across a holder's sessions, and the key is marked used, its owners told to replace it (P3a-10) |
 | SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
 | SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
 | SEC-DEV-203 | `moqui-host/src/devtools_cmd.rs`; `moqui-core/src/context/factory.rs` | Commands that only read another project did more of its start than reading | High | confirmed, fixed 2026-12-23: they start it for its files only (N9-1) |
@@ -1332,7 +1344,7 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-108 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+96 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
 about 72 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
@@ -1343,14 +1355,14 @@ them up. When one is fixed in master its row joins the table above, and its area
 | CLI | The browser pages, the desktop app and the phone app | 22 |
 | CLU | Managed instances and links between servers | 7 |
 | COM | Chat, calls, location sharing and mesh radios | 14 |
-| DAT | The seal, vaults and stored credentials | 13 |
+| DAT | The seal, vaults and stored credentials | 1 |
 | DEV | Dev AIDE and components | 10 |
 | FIL | Files, shares and the terminal | 9 |
 | GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
 | SCR | Reading data files | 1 |
 | TLS | Maps, workbooks, co-editing and the data tools | 6 |
-| **All** | | **108** |
+| **All** | | **96** |
 
 ### Info findings of December 23
 
