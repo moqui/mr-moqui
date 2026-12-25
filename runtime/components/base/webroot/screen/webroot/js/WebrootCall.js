@@ -1277,6 +1277,9 @@
                 if (screen) call.screenTx = pc.addTransceiver(screen, { direction: "sendonly", streams: [call.screenStream] });
                 if (screenAudio) call.screenAudioTx = pc.addTransceiver(screenAudio, { direction: "sendonly", streams: [call.screenStream] });
             }
+            // with no microphone and no camera an offer has nothing in it, which no browser takes (max-bundle): one empty
+            // audio line, so the page hears and sees the others
+            if (!pc.getTransceivers().length) pc.addTransceiver("audio", { direction: "inactive" });
             call.audioCodecs(audioTx, id);
             // W8: what an encrypted call's page sends goes through its SFrame worker
             if (call.keysOn(id)) {
@@ -4200,6 +4203,8 @@
                     const query = (this.$root && this.$root.currentParameters) || {};
                     if (String(query.answer) === "true" && !this.answered) {
                         this.answered = true;
+                        // with the camera or not as answered: this screen may have shown a call answered the other way
+                        this.video = String(query.video) !== "false";
                         const id = this.callSessionId;
                         moqui.call.takeHostAnswer(id).then((taken) => {
                             if (!taken) return;

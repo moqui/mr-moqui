@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ComponentName
@@ -64,6 +65,8 @@ object CallManager {
         /** The nonce of the Answer's link: the app shows over the lock screen for this call only. */
         var answerNonce: String? = null
         var answeredAt = 0L
+        /** The permissions the person refused at this call's Answer: the page does not ask for them again to join. */
+        var refused: Set<String> = emptySet()
         /** The page joined its media. */
         var joined = false
         /** The caller's photo from the phone's contacts (a phone leg's number, [PhoneBook.lookup]), or null. */
@@ -327,14 +330,17 @@ object CallManager {
         CallService.refresh(context)
     }
 
-    /** Answer, from the ring screen, its notification, or Telecom (a headset, a watch). */
-    fun answer(activity: Activity?, context: Context, id: String) {
+    /** Answer, from the ring screen, its notification, or Telecom (a headset, a watch). [refused]: the permissions the
+     *  person refused at this Answer; without the camera a video call is answered with sound alone. */
+    fun answer(activity: Activity?, context: Context, id: String, refused: Set<String> = emptySet()) {
         val call = calls[id]
         if (call == null || call.state != State.RINGING) {
             Log.i(TAG, "Answer of $id, which no longer rings")
             return
         }
         val app = context.applicationContext
+        call.refused = refused
+        if (Manifest.permission.CAMERA in refused) call.video = false
         val nonce = if (Native.ensure(app)) Native.callLink(call.id, call.account, call.video, false) else null
         if (nonce == null) {
             Log.e(TAG, "No link for the answer of $id: it is not opened")
@@ -361,10 +367,31 @@ object CallManager {
         Log.i(TAG, "Answered $id; the app joins it")
     }
 
+    /** The page's question for the camera or the microphone is open (MainActivity). */
+    private var asking = false
+
+    /** The page asks the person for the camera or the microphone ([open]), or they answered: a call answered on the phone
+     *  waits for it, and has its time to join again from the answer. */
+    fun askedPage(open: Boolean) {
+        asking = open
+        if (open) return
+        val now = System.currentTimeMillis()
+        for (call in calls.values) if (call.state == State.ANSWERED && !call.joined) call.answeredAt = now
+    }
+
+    /** Whether the person refused one of [wanted] at the Answer of a call the page is still joining. */
+    fun refusedAtAnswer(wanted: Collection<String>): Boolean =
+        calls.values.any { it.state == State.ANSWERED && CallRules.refusedAtAnswer(it.refused, it.joined, wanted) }
+
     /** An answered call the page has not joined by now is given up: the phone is not left in a call. */
     private fun watchdog(context: Context, call: Call) {
-        if (calls[call.id] !== call) return
-        if (!CallRules.watchdogEnds(call.state == State.ANSWERED, call.joined, call.answeredAt, System.currentTimeMillis())) return
+        if (calls[call.id] !== call || call.state != State.ANSWERED || call.joined) return
+        val now = System.currentTimeMillis()
+        if (!CallRules.watchdogEnds(true, false, call.answeredAt, now, asking)) {
+            // a question to the person is open, or was until a moment ago ([askedPage])
+            main.postDelayed({ watchdog(context, call) }, maxOf(1_000L, call.answeredAt + CallRules.joinWait(asking) - now))
+            return
+        }
         Log.w(TAG, "The page did not join ${call.id}: the call here ends")
         calls.remove(call.id)
         end(call, DisconnectCause.LOCAL)
@@ -406,6 +433,7 @@ object CallManager {
         }
         if (!CallRules.ringEndedEnds(call.state == State.ANSWERED, call.joined, reason)) return
         calls.remove(id)
+        ringScreen?.get()?.ringOver(id, reason)
         val cause = when (reason) {
             "answered" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) DisconnectCause.ANSWERED_ELSEWHERE else DisconnectCause.OTHER
             "declined" -> DisconnectCause.REJECTED
@@ -646,6 +674,8 @@ object CallManager {
 
     fun appScreenShown(activity: MainActivity?) {
         appScreen = activity?.let { WeakReference(it) }
+        // a question of the activity before it has no answer to come
+        asking = false
     }
 
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
@@ -663,7 +693,7 @@ object CallManager {
     }
 
     private fun closeRingScreen() {
-        ringScreen?.get()?.finish()
+        ringScreen?.get()?.close()
         ringScreen = null
     }
 

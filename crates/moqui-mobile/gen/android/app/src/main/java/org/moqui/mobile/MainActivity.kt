@@ -222,6 +222,19 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  /**
+   * The page asks for the camera or the microphone: a call answered on the phone waits for the person's answer, and one
+   * they refused at that Answer is not asked a second time to join it ([CallManager.askedPage]).
+   */
+  override fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    if (CallManager.refusedAtAnswer(permissions.asList())) return listener(false)
+    CallManager.askedPage(true)
+    super.requestPermissions(permissions) { granted ->
+      CallManager.askedPage(false)
+      listener(granted)
+    }
+  }
+
   /** The system's permission dialog has gone: the full-screen intent's question may come now. */
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)

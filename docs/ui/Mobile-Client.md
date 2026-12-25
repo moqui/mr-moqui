@@ -368,6 +368,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   joins through WebrootCall.js only when the host hands it the answer, once (`moquiDesktop.takeAnswer`,
   `call_take_answer`), so a link to a call screen on the web or in a page never answers. A process that was dead
   starts the activity cold: the link waits for the host, the shell starts signed in from the store and then joins.
+- **An Answer that has to ask first** (`IncomingCallActivity`, `CallRules.afterAsked`) is one press: when the person has
+  answered Android's question for the camera or the microphone, the call is answered by itself. Without the camera a
+  video call is answered with sound alone. Without the microphone the page joins, to hear and see the others, and says
+  that they do not hear it. What was refused at the Answer is not asked again to join (`MainActivity.requestPermissions`).
+  When the ring ended while the question was open, the ring screen stays to say so (ended, or answered or declined on
+  another device).
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
@@ -380,7 +386,8 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
   `screen` and `offScreen` as its call screen shows and goes, and `held` when call waiting puts it on hold (the native
   code keeps its call; mapping it to Telecom's hold is the Android part of plans/archive/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while
-  the page has the call; one the page has not joined in 30 seconds is given up, and a `ringEnded` (timed out,
+  the page has the call; one the page has not joined in 30 seconds is given up (while the page's own question for the
+  camera or the microphone is open, as on a locked phone until its unlock, in two minutes), and a `ringEnded` (timed out,
   declined, canceled) ends one not yet joined. Over the lock screen the app shows only the call screen of a call
   answered on the ring screen: leaving it (another screen, a server page) shows the lock screen, which asks for the
   unlock, and the app stops showing over it when no such call is left. The ongoing call's Hang up, and a headset's or

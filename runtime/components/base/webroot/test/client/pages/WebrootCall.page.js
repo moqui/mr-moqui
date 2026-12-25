@@ -324,7 +324,8 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
         if (name === "callState" && held[id]) return new Promise((resolve) => { held[id] = () => resolve(answer()); });
         return Promise.resolve(name === "callState" ? answer() : {});
     };
-    call.answer = (id) => { answered.push(id); return Promise.resolve({ callLegId: "L-" + id }); };
+    const videos = {};
+    call.answer = (id, video) => { answered.push(id); videos[id] = video; return Promise.resolve({ callLegId: "L-" + id }); };
     call.loadRecording = () => {};
     const screen = moqui.qvtComponents["m-call"];
     const vm = Object.assign(screen.data.call({ $root: { currentParameters: {} } }), { callSessionId: "A1", $root: { currentParameters: { answer: "true" } },
@@ -333,13 +334,16 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     const open = (id) => { vm.callSessionId = id; screen.watch.callSessionId.call(vm); };
     try {
+        vm.$root.currentParameters.video = "false";
         vm.load();
         await settle();
         assert.deepEqual(answered, ["A1"], "the call answered on the phone is answered here");
         // left, its screen still showing: the phone answers the next call, which opens on the same screen
+        delete vm.$root.currentParameters.video;
         open("A2");
         await settle();
         assert.deepEqual(answered, ["A1", "A2"], "the next call answered on the phone is answered too");
+        assert.deepEqual(videos, { A1: false, A2: true }, "with sound alone when the camera was refused, and the next with video");
         vm.load();
         await settle();
         assert.deepEqual(answered, ["A1", "A2"], "a load again answers nothing twice");
@@ -414,6 +418,26 @@ test("the mobile app's native call: its audio routes, picture-in-picture, Teleco
         window.moquiDesktop = host;
         reset();
         Object.assign(state, { hostAudio: null, hostPip: false });
+    }
+});
+
+// The microphone refused at the Answer on the phone, or a computer with none: the page still joins, to hear and see
+test("a page with no microphone and no camera still offers a connection and joins", async () => {
+    reset();
+    const send = call.send, frames = [];
+    call.send = (frame) => frames.push(frame);
+    try {
+        Object.assign(state, { current: "C1", legId: "L1", phase: "joining", calls: { C1: view("C1") } });
+        await call.connectWith(null, []);
+        const join = frames.find((frame) => frame.rtc === "join");
+        assert.ok(join, "joined");
+        assert.match(join.sdp, /^m=audio /m);
+        assert.match(join.sdp, /^a=inactive/m);
+    } finally {
+        call.send = send;
+        if (call.pc) call.pc.close();
+        call.pc = call.unsubscribe = null;
+        reset();
     }
 });
 

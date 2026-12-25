@@ -155,6 +155,10 @@
         <item quantity="one">%d hour</item>
         <item quantity="other">%d hours</item>
     </plurals>
+    <!-- a call over before its Answer was allowed the camera or the microphone (IncomingCallActivity.kt) -->
+    <string name="call_over">The call ended before it was answered.</string>
+    <string name="call_over_answered">The call was answered on another device.</string>
+    <string name="call_over_declined">The call was declined on another device.</string>
     <!-- the account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10) -->
     <string name="ask_bluetooth_title">Your mesh radio</string>
     <string name="ask_bluetooth_reason">Allow nearby devices so the app can find your mesh radio over Bluetooth and connect to it. The app looks only for mesh radios, never for where you are. When the radio asks to pair, type the PIN it shows, or its default 123456.</string>

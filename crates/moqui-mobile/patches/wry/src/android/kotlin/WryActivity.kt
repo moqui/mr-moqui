@@ -47,7 +47,8 @@ abstract class WryActivity : AppCompatActivity() {
     // so `canGoBack()` may have changed.
     open fun onWebViewHistoryChanged(webView: WebView) { }
 
-    fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    // MR Moqui patch: open, so the app knows of a page's question while it is open (a call answered waits for it)
+    open fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
         permissionListener = listener
         permissionLauncher.launch(permissions)
     }

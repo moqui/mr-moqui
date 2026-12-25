@@ -25,6 +25,35 @@ class CallRulesTest {
         assertFalse(CallRules.watchdogEnds(false, false, 0, CallRules.JOIN_WATCHDOG_MS * 10))
     }
 
+    /** A question to the person (on a locked phone, after its PIN) is not a page that failed to join. */
+    @Test
+    fun anAnsweredCallWaitsWhileThePageAsksForTheCamera() {
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.JOIN_WATCHDOG_MS, true))
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS - 1, true))
+        assertTrue(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS, true))
+    }
+
+    /** One press of Answer: after Android's question the call is answered by itself, or the person told. */
+    @Test
+    fun anAnswerGoesOnByItselfAfterTheQuestion() {
+        assertEquals(CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, true, true))
+        assertEquals("no camera: sound alone", CallRules.Asked.ANSWER_SOUND, CallRules.afterAsked(true, false, true, false))
+        assertEquals("a voice call needs none", CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, false, false))
+        assertEquals("it ended meanwhile", CallRules.Asked.OVER, CallRules.afterAsked(false, false, true, true))
+        assertEquals(CallRules.Asked.OVER, CallRules.afterAsked(false, true, true, true))
+        assertEquals("nobody answered the question", CallRules.Asked.RING, CallRules.afterAsked(true, true, true, true))
+    }
+
+    @Test
+    fun aPermissionRefusedAtTheAnswerIsNotAskedAgainToJoin() {
+        val camera = "android.permission.CAMERA"
+        val microphone = "android.permission.RECORD_AUDIO"
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(microphone)))
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(camera, microphone)))
+        assertFalse("the microphone was allowed", CallRules.refusedAtAnswer(setOf(camera), false, listOf(microphone)))
+        assertFalse("in the call the camera may be asked again", CallRules.refusedAtAnswer(setOf(camera), true, listOf(camera)))
+    }
+
     @Test
     fun aRingsEndEndsWhatThePageDoesNotHold() {
         assertTrue(CallRules.ringEndedEnds(false, false, "answered"))

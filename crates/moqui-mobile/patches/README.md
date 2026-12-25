@@ -55,7 +55,8 @@ Only the main frame can invoke the app's commands.
   in portrait at once; it takes its own orientation again when the phone is upright (an OrientationEventListener).
 - `src/android/kotlin/WryActivity.kt`: `keepWebViewRunning()` (false unless the app says so): while it is true the
   activity's pause does not pause the webview, so a page's audio and its timers go on in the background
-  (`MediaPlayback.kt`, src/media.rs).
+  (`MediaPlayback.kt`, src/media.rs). `requestPermissions` is open, so the app knows while a page's question for the
+  camera or the microphone is open, and answers one just refused itself (`MainActivity.kt`).
 - `src/android/main_pipe.rs`: a `GetUrl` answer to a caller that stopped waiting is dropped. wry unwrapped the send,
   so a URL asked from the main thread (it times out, then the main thread answers) aborted the app.
 
