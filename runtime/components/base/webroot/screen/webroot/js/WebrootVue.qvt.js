@@ -5363,13 +5363,71 @@
     // strict security unless the config says otherwise; one call at a time, as initialize is global.
     let mermaidQueue = Promise.resolve();
     const mermaidSources = new WeakMap();
+    // Drawing a diagram asks nothing of another host, by m-markdown's rule (moqui.markdown.remote, localLinks). Mermaid loads
+    // what a diagram names while it draws it, so it is taken out before: source() of the text, html() of each label as
+    // Mermaid cleans it, and refused() is whether something is left in what Mermaid read, which is then not drawn.
+    const mermaidLocal = {
+        plain(css) {
+            return String(css || "").replace(/\\([0-9a-f]{1,6})\s?/gi, (all, hex) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff))).replace(/\\(.)/g, "$1");
+        },
+        // whether a CSS value would load something of another host
+        css(value) {
+            const plain = mermaidLocal.plain(value);
+            const quoted = (text) => (text.match(/"[^"]*"|'[^']*'/g) || []).map((part) => part.slice(1, -1));
+            return Array.from(plain.matchAll(/(url|src|image|image-set|cross-fade)\(\s*([^)]*)|@import([^;]*)/gi)).some(([, name, args, sheet]) => {
+                const found = quoted(args || sheet || "");
+                return (found.length || !/^url$/i.test(name || "") ? found : [args]).some(moqui.markdown.remote);
+            });
+        },
+        source(text) {
+            const remote = moqui.markdown.remote;
+            return String(text)
+                // a node's picture: a@{ img: "address", label: "words" } is a node with its words
+                .replace(/@\{(?:"[^"]*"|[^"}])*\}/g, (data) => data.replace(/([{,\n]\s*(["']?)img\2\s*:\s*)("[^"\n]*"|'[^'\n]*'|[^\s,}"']+)/g,
+                    (all, key, quote, value) => (remote(value.replace(/^["']|["']$/g, "")) ? key + '""' : all)))
+                // a participant's: properties a: {"icon": "address"}; an @name is a symbol of the page
+                .replace(/^\s*properties\b.*$/gim, (line) => line.replace(/("icon"\s*:\s*)"([^"]*)"/g,
+                    (all, key, value) => (!value.trim().startsWith("@") && remote(value) ? key + '""' : all)))
+                // a style's: its function becomes none(...), which CSS leaves out
+                .replace(/\b(?:style|classDef|linkStyle|rect|box|Update\w+Style)\b.*/gi, (line) => line.replace(/(?:\\[0-9a-f]{1,6}[ \t]?|\\?[\w-])+(?=(\([^)\n]*))/gi,
+                    (name, args) => (/^(url|src|image|image-set|cross-fade)$/i.test(mermaidLocal.plain(name)) && mermaidLocal.css(name + args) ? "none" : name)));
+        },
+        html(html) {
+            // Mermaid's own marks for an entity (#58;) until it is drawn
+            const text = String(html).replace(/\uFB02\u00B0\u00B0/g, "&#").replace(/\uFB02\u00B0/g, "&").replace(/\u00B6\u00DF/g, ";");
+            if (!text.includes("<")) return html;
+            const body = new root.DOMParser().parseFromString(text, "text/html").body;
+            const was = body.innerHTML;
+            moqui.markdown.localLinks(body);
+            body.querySelectorAll("image, use, feImage, input").forEach((el) => ["href", "xlink:href", "src"].forEach((name) => {
+                if (moqui.markdown.remote(el.getAttribute(name))) el.removeAttribute(name);
+            }));
+            body.querySelectorAll("*").forEach((el) => ["style", "fill", "stroke", "filter", "mask", "clip-path", "cursor"].forEach((name) => {
+                if (mermaidLocal.css(el.getAttribute(name))) el.removeAttribute(name);
+            }));
+            return body.innerHTML === was ? html : body.innerHTML;
+        },
+        async refused(text) {
+            const api = root.mermaid.mermaidAPI;
+            const strings = (value) => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : []);
+            // what the text itself sets (its init directive or front matter), CSS among it
+            if (strings((await api.parse(text)).config).some(mermaidLocal.css)) return true;
+            const db = (await api.getDiagramFromText(text)).db;
+            const all = (name) => (db && db[name] ? Array.from(db[name]().values()) : []);
+            return all("getVertices").some((node) => node && moqui.markdown.remote(node.img)) ||
+                all("getActors").some((actor) => actor && actor.properties && !String(actor.properties.icon || "").trim().startsWith("@") && moqui.markdown.remote(actor.properties.icon));
+        },
+        // Mermaid cleans each label's HTML with DOMPurify, which hands it to this policy first; the text cannot change it (secure)
+        config: { secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "dompurifyConfig"],
+            dompurifyConfig: { FORBID_TAGS: ["style"], TRUSTED_TYPES_POLICY: { createHTML: (html) => mermaidLocal.html(html), createScriptURL: (url) => url } } }
+    };
     moqui.mermaid = {
         load() { return moqui.loadScript("/libs/mermaid/mermaid.min.js", null, () => !!root.mermaid); },
         run(nodes, config, redraw) {
             if (redraw) nodes.forEach((node) => {
                 if (!mermaidSources.has(node)) mermaidSources.set(node, node.textContent);
             });
-            const next = mermaidQueue.then(() => moqui.mermaid.load()).then(() => {
+            const next = mermaidQueue.then(() => moqui.mermaid.load()).then(async () => {
                 // Reset inside the queue: a theme change must not replace a diagram another run is still drawing.
                 if (redraw) nodes = nodes.filter((node) => {
                     if (!node.isConnected) return false;
@@ -5379,7 +5437,12 @@
                     return true;
                 });
                 if (!nodes.length) return;
-                root.mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: "strict" }, config));
+                root.mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: "strict" }, config, mermaidLocal.config));
+                for (const node of nodes.filter((one) => !one.getAttribute("data-processed"))) {
+                    const text = mermaidLocal.source(node.textContent);
+                    if (await mermaidLocal.refused(text)) throw new Error("The diagram loads something of another host");
+                    if (text !== node.textContent) node.textContent = text;
+                }
                 return root.mermaid.run({ nodes });
             });
             mermaidQueue = next.catch(() => {});
