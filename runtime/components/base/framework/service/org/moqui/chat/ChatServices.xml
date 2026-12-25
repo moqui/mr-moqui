@@ -5608,7 +5608,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="search" noun="ChatEvents">
         <description>Search the messages of the rooms the current user may read: the rooms they are in, the public rooms,
             and with chatRoomId one room they may read (a record room by its record). With search, the MoquiChatEvent
-            document (filtered to those rooms: the user's rooms by id, the public ones by roomVisibilityEnumId), ranked by
+            document (filtered to those rooms by id, as they are now), ranked by
             relevance; without search, the text of the messages (newest first). A room out of the user's sight (a member
             filter: spam, blocked, a held text) is left out unless includeFiltered (the Spam view's search) or chatRoomId
             names it. Each found message: chatRoomId, eventSeq, roomName, senderUserId, senderName, sentDate, snippet and
@@ -5644,6 +5644,7 @@ along with this software (see the LICENSE.md file). If not, see
             const offset = Math.max(0, Number(pageIndex) || 0) * size
             let myRooms = []
             let includePublic = true
+            const outOfSight = new Set()
             if (chatRoomId) {
                 const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
                 if (ec.message.hasError()) return
@@ -5656,7 +5657,11 @@ along with this software (see the LICENSE.md file). If not, see
                 // a room the user has out of sight (spam, blocked, held: its filterEnumId) only when asked (SEC-COM-91)
                 const directOrCurrent = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('userId', me).selectField('chatRoomId')
                         .selectField('leftDate').selectField('filterEnumId').list())
-                        .filter((row) => includeFiltered === true || !row.filterEnumId)
+                        .filter((row) => {
+                            if (includeFiltered === true || !row.filterEnumId) return true
+                            outOfSight.add(row.chatRoomId)
+                            return false
+                        })
                 const ids = directOrCurrent.map((row) => row.chatRoomId)
                 const directIds = new Set(ids.length ? Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids)
                         .condition('roomTypeEnumId', 'CrtDirect').selectField('chatRoomId').list()).map((row) => row.chatRoomId) : [])
@@ -5688,12 +5693,19 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 myRooms = myRooms.filter((id) => !hiddenIds.has(id))
             }
+            // the rooms that are public now, by id: a document's visibility is of when its message was indexed
+            if (includePublic) {
+                const known = new Set(myRooms)
+                for (const room of ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers').selectField('chatRoomId').list())
+                    if (!known.has(room.chatRoomId) && !outOfSight.has(room.chatRoomId)) myRooms.push(room.chatRoomId)
+            }
             // the encrypted rooms (C7) are left out: the server has no text of them
             if (myRooms.length) {
                 const sealed = new Set(Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', myRooms).condition('encrypted', 'Y')
                         .selectField('chatRoomId').list()).map((row) => row.chatRoomId))
                 if (sealed.size) myRooms = myRooms.filter((id) => !sealed.has(id))
             }
+            if (!myRooms.length) return
             const names = {}
             const roomNames = {}
             const finish = () => {
@@ -5711,16 +5723,12 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             if (ec.search.isAvailable() && ec.search.indexExists({documentType: 'MoquiChatEvent'})) {
-                const allowed = []
-                if (myRooms.length) allowed.push({field: {name: 'chatRoomId', op: 'in', values: myRooms}})
-                if (includePublic) allowed.push({field: {name: 'roomVisibilityEnumId', op: 'eq', value: 'CrvUsers'}})
-                if (!allowed.length) return
                 let result
                 try {
                     // by meaning too only when asked, on an install that has it; the rooms stay the filter of every branch
                     const capabilities = retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
                     const request = {documentType: 'MoquiChatEvent', query: {text: {terms: text, fields: 'all', match: 'prefix'}},
-                        filter: {bool: {any: allowed}}, offset: offset, limit: size, highlight: ['bodyText']}
+                        filter: {field: {name: 'chatRoomId', op: 'in', values: myRooms}}, offset: offset, limit: size, highlight: ['bodyText']}
                     if (capabilities.includes('hybrid') && capabilities.includes('semantic')) { request.retrieval = 'hybrid'; request.text = text }
                     result = ec.search.search(request)
                 } catch (err) {
@@ -5743,14 +5751,10 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             // without search: the text of the messages, in the rooms the user may read
-            let roomIds = myRooms.slice()
-            if (includePublic) for (const room of ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers')
-                    .selectField('chatRoomId').list()) if (!roomIds.includes(room.chatRoomId)) roomIds.push(room.chatRoomId)
-            if (!roomIds.length) return
             const words = text.split(/\s+/).filter((word) => word)
             const find = () => {
                 // an expiring message is found while it stands, never after its time (phase 16)
-                let found = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', roomIds).condition('eventTypeEnumId', 'CetMessage')
+                let found = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', myRooms).condition('eventTypeEnumId', 'CetMessage')
                         .condition('redactedDate', null).condition(cf.makeCondition([cf.makeCondition('expireDate', 'equals', null),
                             cf.makeCondition('expireDate', 'greater', new Date(Number(ec.user.nowTimestamp)))], 'or'))
                 // and never by an agent, as the search index has none
