@@ -450,7 +450,8 @@ is the page.
 - A root's **AGENTS.md** at its top is followed by the agents of Dev Assist as the repository owner's instructions when
   Settings › Roots says AGENTS.md Followed. An administrator sets it: Followed, Information, or As found, the default,
   which follows a repository of the loaded components (the instance found it itself) and not a root added in Settings,
-  whether it is developed here or not. A worktree has its main tree's. See [Dev Assist](#dev-assist).
+  whether it is developed here or not. A worktree has its main tree's. Followed now, beside it, names the branch whose text
+  that is. See [Dev Assist](#dev-assist).
 - The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
   **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
   Drag the divider beside the tree, or focus it and press Left or Right. Double-click it or press Enter to
@@ -723,7 +724,10 @@ has not), the text followed is the default branch's, and the merge request's own
 out ask the server of the merge requests kept and delete the refs of those that went into the default branch, and of those
 that were closed or went into another branch once no branch here holds them. After a squash or a rebase the default branch
 has none of the merge request's own commits: delete the local `mr/<number>` then, for the owner's text to be followed in a
-branch made from it. Another root's is
+branch made from it. The same is so of a repository developed in a branch that is not its default: with `main` the default
+and work in `develop`, a merge request that went into `develop` has commits `main` has not, so `main`'s text is followed until
+`main` has them. Where `develop` is the branch the owner keeps, make it the default branch on the server. Settings › Roots
+says beside AGENTS.md (Followed now) which branch's text is followed and why. Another root's is
 a line that it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
 conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row

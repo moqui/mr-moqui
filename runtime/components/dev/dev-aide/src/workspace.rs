@@ -513,8 +513,15 @@ fn get_roots(
         out.insert("fileRootId".into(), Value::string(&file.root.id));
         out.insert("filePath".into(), Value::string(&file.relative));
     }
-    out.insert("roots".into(), json_value(&context.roots));
-    out.insert("gitAvailable".into(), Value::Bool(context.git().available()));
+    let git_available = context.git().available();
+    let mut roots = serde_json::to_value(&context.roots).unwrap_or_default();
+    if flag(parameters, "instructions") && git_available {
+        for (row, root) in roots.as_array_mut().into_iter().flatten().zip(&context.roots) {
+            row["followed"] = crate::agent::agents_file::followed(&context, root).unwrap_or_default();
+        }
+    }
+    out.insert("roots".into(), json_value(&roots));
+    out.insert("gitAvailable".into(), Value::Bool(git_available));
     out.insert("tier".into(), Value::string(context.tier.name()));
     out.insert("siteComponents".into(), json_value(&context.settings.site_components));
     out.insert("upstreamEdits".into(), Value::Bool(context.upstream_edits()));

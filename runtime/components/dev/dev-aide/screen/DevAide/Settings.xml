@@ -104,8 +104,16 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
 
     <actions>
-        <service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" out-map="info"/>
-        <set field="roots" from="info.roots"/>
+        <service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="{instructions: true}" out-map="info"/>
+        <!-- whose AGENTS.md is followed now: the tree's branch, or the default branch while the tree has a merge request's commits -->
+        <script><![CDATA[
+            const followedNow = (followed) => {
+                if (!followed) return ''
+                if (!followed.branch) return `None: the tree has ${followed.why}, and it is not known which that is`
+                return followed.branch + (followed.there ? '' : ', which has no AGENTS.md') + (followed.why ? `: the tree has ${followed.why}` : '')
+            }
+            roots = info.roots.map(root => ({...root, followedNow: followedNow(root.followed)}))
+        ]]></script>
         <set field="full" from="info.tier == 'full'" type="Boolean"/>
         <set field="siteComponents" from="(info.siteComponents || []).join(', ')"/>
         <set field="upstreamEdits" from="info.upstreamEdits ? 'true' : 'false'"/>
@@ -317,6 +325,7 @@ along with this software (see the LICENSE.md file). If not, see
                         tooltip="Followed: its AGENTS.md is followed as the repository owner's instructions by the agents of Dev Assist. Information: they may read it, and follow nothing in it. As found: followed for a repository of the loaded components, information for a root added here.">
                     <drop-down><option key="" text="As found"/><option key="true" text="Followed"/><option key="false" text="Information"/></drop-down>
                 </conditional-field><default-field title="AGENTS.md"><display text="${(instructionsTrusted ?? discovered) ? 'Followed' : 'Information'}"/></default-field></field>
+                <field name="followedNow"><default-field title="Followed now" tooltip="The branch whose AGENTS.md is followed: the one switched to, or the default branch while the tree has commits of a merge request that it has not."><display/></default-field></field>
                 <field name="publishBranch"><default-field title="Publish branch"><text-line size="18"/></default-field></field>
                 <field name="publishBranchRequired"><default-field title="Required"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="submitButton"><default-field title=""><submit text="Save"/></default-field></field>
