@@ -1688,18 +1688,25 @@ module.exports = {
         },
         serverName() { return (this.config.server && this.config.server.name) || (this.config.shell && this.config.shell.title) || 'MR Moqui'; },
         userName() { return this.config.userFullName || this.config.username || ''; },
-        // the shell's counts as m-qapps-root shows them (its keys chat, email, messages, notifications), each opening its
-        // screen: here when the shell shows it (setUrl), else in an app window
+        // the header's counts: chat, mail with messages, and notifications of the shell's counts (m-qapps-root has more buttons, in
+        // an order of its own), each opening its screen: here when the shell shows it (setUrl), else in an app window. As
+        // there, one button is for mail and messages where the theme has both screens: it opens the mail screen, the unified
+        // inbox, its badge is the two counts added up and its label tells each. With one of the two the button is that one's
         countItems() {
             const shell = (this.shellData && this.shellData.shell) || {};
             const commsRoot = String((this.config.calls && this.config.calls.appRoot) || '/qapps/BasicComms');
-            const items = [
-                { key: 'chat', icon: 'sym_o_chat', label: t('Chat'), link: commsRoot + '/Chat' },
-                { key: 'email', icon: 'sym_o_mail', label: t('Mail'), link: shell.mailScreen || commsRoot + '/Inbox' },
-                shell.messagesScreen ? { key: 'messages', icon: 'sym_o_forum', label: t('Messages'), link: shell.messagesScreen } : null,
-                { key: 'notifications', icon: 'sym_o_notifications', label: t('Notifications'), link: commsRoot }
+            const count = (key) => countOf(this.shellCounts, key);
+            const counted = (key, label) => (count(key) ? label + ': ' + count(key) : label);
+            const item = (key, icon, label, link) => ({ key, icon, label, link, count: count(key), name: counted(key, label) });
+            const both = counted('email', t('Mail')) + ', ' + counted('messages', t('Messages'));
+            return [
+                item('chat', 'sym_o_chat', t('Chat'), commsRoot + '/Chat'),
+                shell.mailScreen && shell.messagesScreen
+                    ? { key: 'mail', icon: 'sym_o_mail', label: both, link: shell.mailScreen, count: count('email') + count('messages'), name: both }
+                    : shell.messagesScreen ? item('messages', 'sym_o_forum', t('Messages'), shell.messagesScreen)
+                        : item('email', 'sym_o_mail', t('Mail'), shell.mailScreen || commsRoot + '/Inbox'),
+                item('notifications', 'sym_o_notifications', t('Notifications'), commsRoot)
             ];
-            return items.filter((item) => item).map((item) => Object.assign(item, { count: countOf(this.shellCounts, item.key) }));
         }
     },
     watch: {
@@ -1745,19 +1752,32 @@ module.exports = {
     },
     methods: {
         // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
-        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back,
+        // or the home. A message left in Compose comes back as the draft it was saved as, once that save is answered
         onBrowse(event) {
             const detail = (event && event.detail) || {};
             if (detail.column) {
-                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                // the counts of mail and of messages are the mail view's, together (mail) or each alone; the missed calls the Dialer's
+                const key = { email: 'mail', messages: 'mail', calls: 'dialer' }[detail.tab] || detail.tab;
+                const item = key ? this.commsItems.find((one) => one.key === key) : null;
                 if (item && this.view !== item.view) {
-                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    if (this.browseLeft == null) {
+                        this.browseLeft = { url: this.view ? this.currentLinkUrl : '', compose: this.view === 'compose' ? this.$refs.view : null };
+                    }
                     this.setUrl(item.link);
                 }
             } else if (this.browseLeft != null) {
-                const back = this.browseLeft;
+                const { url, compose } = this.browseLeft;
                 this.browseLeft = null;
-                if (back) this.setUrl(back);
+                // the server's start page is not opened again for this (goHome), but for one that still waits
+                if (!url) { this.goHome(this.startWaiting); return; }
+                if (!compose) { this.setUrl(url); return; }
+                const now = this.currentLinkUrl;
+                Promise.resolve(compose.leaving).then(() => {
+                    if (this.currentLinkUrl !== now) return;
+                    const id = compose.mode === 'email' && !compose.sent ? compose.draft.emailMessageId : null;
+                    this.setUrl(id ? this.commsLink + '/Inbox/Compose?emailMessageId=' + encodeURIComponent(id) : url);
+                });
             }
         },
         // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
@@ -2034,8 +2054,8 @@ module.exports = {
         },
         // the home: the chat panel, or the build's start screen, in place or as the server's page. The server's page waits
         // while the server is out of reach (its load would fail, with no way back to the shell): the shell says so, and
-        // opens it when the server answers again (startOnline).
-        goHome() {
+        // opens it when the server answers again (startOnline). open false: the home as it is, without that page opened again.
+        goHome(open = true) {
             this.view = null; this.currentPathList = []; this.currentParameters = {}; this.backStack = []; this.activeContainers = {};
             this.startReplaced = null;
             if (this.isOffline && this.mapsOn && isMapsApp({ path: this.startPath })) {
@@ -2044,7 +2064,7 @@ module.exports = {
                 return;
             }
             this.startWaiting = !!this.startPath && !this.route(this.startPath) && this.isOffline;
-            if (this.startPath && !this.startWaiting) this.setUrl(this.startPath, null, null, false);
+            if (this.startPath && !this.startWaiting && (open || this.route(this.startPath))) this.setUrl(this.startPath, null, null, false);
         },
         // the server answers again (the socket open, or a request of the shell's answered by it): the server's start page
         // that waited opens, once; startWaiting is the one guard of every way here, and the offline start's reload waits
@@ -2906,7 +2926,7 @@ module.exports = {
                                   dense: "",
                                   "no-caps": "",
                                   icon: item.icon,
-                                  "aria-label": item.count ? item.label + ': ' + item.count : item.label,
+                                  "aria-label": item.name,
                                   onClick: $event => (_ctx.setUrl(item.link))
                                 }, {
                                   default: _withCtx(() => [
@@ -35168,7 +35188,7 @@ module.exports = {
     name: 'Dialer',
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
+        return { loaded: false, loadFailed: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
@@ -35241,8 +35261,27 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadFailed = !!json.errors;
                 this.loadLines();
-            }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+            }, (err) => { this.loaded = this.loadFailed = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+        },
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers, and whether
+        // and from which numbers the user can call now (a provider turned on, a number given or taken, a first load that
+        // failed). What the user typed and chose stays, and so does the focus: the number to call from changes only when it is
+        // not theirs (any more), and Hide my number takes the user's setting only when no load brought it yet. The phone app
+        // shows its own Recents and lines, not these.
+        shellRefresh() {
+            if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
+            return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
+                const json = result.json || {};
+                if (json.errors || !Array.isArray(json.callerIdList)) return;
+                this.data = Object.assign({ recentList: [] }, json);
+                if (!json.callerIdList.some((n) => n.phoneNumber === this.fromNumber)) {
+                    this.fromNumber = json.callerIdList.length ? json.callerIdList[0].phoneNumber : null;
+                }
+                if (this.loadFailed) this.hideCallerId = this.hideCallerId || !!json.hideCallerId;
+                this.loadFailed = false;
+            }, () => null);
         },
         press(key, event) {
             // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click

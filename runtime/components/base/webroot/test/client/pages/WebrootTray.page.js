@@ -16,8 +16,11 @@ const reloads = [];
 const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
 const host = document.createElement("div");
 document.body.appendChild(host);
+// the drawers docked beside the page, as the menu's and Assist's: their widths, 0 for one that is shut
+const beside = Vue.reactive({ left: 0, right: 0 });
 const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs}, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header>' +
+        '<q-drawer v-for="side in [\'left\', \'right\']" :key="side" :side="side" :model-value="beside[side] > 0" :width="beside[side] || 100" :breakpoint="0"></q-drawer>' +
         '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayTabs.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
 app.use(Quasar);
 Object.keys(qvt.components).forEach((name) => app.component(name, qvt.components[name]));
@@ -29,6 +32,7 @@ app.component("m-dynamic-container", {
     template: '<div :id="id"><input class="m-test-draft" v-model="draft"><div v-for="n in 60" :key="n" style="height:24px">Row {{n}}</div></div>'
 });
 app.config.globalProperties.moqui = moqui;
+app.config.globalProperties.beside = beside;
 const vm = app.mount(host);
 vm.shellData = { apps: [], shell: { trayToday: "/qapps/Hub/Panel/Today", trayChat: "/qapps/Mail/Panel/Chat", trayNotifications: "/qapps/Hub/Panel/Notifications" }, counts: {} };
 vm.shellCounts = { chat: 2 };
@@ -43,7 +47,7 @@ const body = (key) => $("[data-tray-tab=" + key + "]");
 test("docked, the tray is as it was, with Undock in its strip; Undock floats the current tab with its label and count", async () => {
     vm.openTray("chat");
     await settle();
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal($("#m-tray-undock") !== null, true);
     const input = body("chat").querySelector(".m-test-draft");
     input.value = "half a message";
@@ -68,6 +72,130 @@ test("docked, the tray is as it was, with Undock in its strip; Undock floats the
     await settle();
     assert.deepEqual(tabs(), ["Today", "Alerts"]);
     assert.equal(body("chat").style.display, "", "a floated tab shows whatever the tray's tab");
+});
+
+test("its left border is dragged or moved by the arrow keys for its width, kept as the user's preference; a window of its own has none", async () => {
+    const saved = [];
+    const request = moqui.request;
+    moqui.request = (url, options) => { saved.push([options.params.preferenceKey, options.params.preferenceValue]); return Promise.resolve({}); };
+    const view = vm.$q.screen.width;
+    const max = Math.min(720, Math.floor(view * 2 / 3));
+    const border = () => $("#m-tray .m-tray-resize");
+    const width = () => Math.round($("#m-tray").getBoundingClientRect().width);
+    const pointer = (type, x, extra) => border().dispatchEvent(new PointerEvent(type, Object.assign({ pointerId: 5, pointerType: "mouse", button: 0,
+        clientX: x, clientY: 300, bubbles: true, cancelable: true }, extra)));
+    try {
+        assert.ok(view >= 1000, "a wide page");
+        assert.equal(width(), 400);
+        const separator = ["role", "aria-orientation", "tabindex", "aria-label", "aria-valuemin", "aria-valuemax", "aria-valuenow"];
+        assert.deepEqual(separator.map((name) => border().getAttribute(name)), ["separator", "vertical", "0", "Resize the drawer", "360", String(max), "400"]);
+        const right = $("#m-tray").getBoundingClientRect().right;
+        // the other mouse button does not drag
+        pointer("pointerdown", right - 400, { button: 2 });
+        pointer("pointermove", right - 600);
+        assert.equal(vm.trayWidth, 400);
+        pointer("pointerdown", right - 400);
+        pointer("pointermove", right - 500);
+        await settle();
+        assert.deepEqual([width(), vm.trayResizing, saved.length], [500, true, 0], "it follows the pointer, and is saved once it is let go");
+        pointer("pointerup", right - 500);
+        await settle();
+        assert.deepEqual([vm.trayResizing, document.body.classList.contains("m-drawer-resizing")], [false, false]);
+        assert.deepEqual(saved, [["QUASAR_TRAY_WIDTH", "500"]]);
+        // its limits
+        for (const [x, limit] of [[-200, max], [right - 40, 360], [right + 40, 360]]) {
+            pointer("pointerdown", right - width());
+            pointer("pointermove", x);
+            pointer("pointerup", x);
+            await settle();
+            assert.equal(width(), limit);
+        }
+        // a floated tab dragged home is outlined as wide as the tray is
+        assert.equal(floats.kinds.tray.home("chat").rect.w, 360);
+        // left widens it, right narrows it, saved once the keys stop
+        saved.length = 0;
+        for (const key of ["ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowUp"]) border().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await settle();
+        assert.deepEqual([width(), border().getAttribute("aria-valuenow"), saved.length], [392, "392", 0]);
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        assert.deepEqual(saved, [["QUASAR_TRAY_WIDTH", "392"]]);
+        // as a window it is as wide as the window, with nothing to drag, and docked again it has its width
+        vm.undockTrayGroup();
+        await settle();
+        assert.equal(border(), null);
+        assert.equal(width(), 418);
+        floats.dock(vm.trayGroup.id);
+        await settle();
+        assert.equal(width(), 392);
+    } finally {
+        moqui.request = request;
+        vm.trayWidth = 400;
+        vm.closeTray();
+        await settle();
+    }
+});
+
+test("beside docked drawers it is as wide as the page's space lets it, its border in reach, and the user's width comes back", async () => {
+    const saved = [];
+    const request = moqui.request;
+    moqui.request = (url, options) => { saved.push(options.params.preferenceValue); return Promise.resolve({}); };
+    const view = document.documentElement.clientWidth;
+    const border = () => $("#m-tray .m-tray-resize");
+    const box = () => { const rect = $("#m-tray").getBoundingClientRect(); return { left: Math.round(rect.left), width: Math.round(rect.width) }; };
+    // drawers of these widths, once the page's space has followed them
+    const dock = async (left, right) => {
+        Object.assign(beside, { left, right });
+        for (let i = 0; i < 100 && !(vm.trayRoom && vm.trayRoom.right === view - right && vm.trayRoom.width === view - right - left); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await settle();
+        assert.deepEqual(Object.assign({}, vm.trayRoom), { width: view - right - left, right: view - right });
+    };
+    const drag = async (by) => {
+        const x = box().left;
+        for (const [type, at] of [["pointerdown", x], ["pointermove", x + by], ["pointerup", x + by]]) {
+            border().dispatchEvent(new PointerEvent(type, { pointerId: 6, pointerType: "mouse", button: 0, clientX: at, clientY: 300, bubbles: true, cancelable: true }));
+        }
+        await settle();
+    };
+    try {
+        vm.trayWidth = 640;
+        vm.openTray("today");
+        await dock(0, 0);
+        assert.deepEqual(box(), { left: view - 640, width: 640 });
+        // a drawer at the right that leaves 600: two thirds of that
+        await dock(0, view - 600);
+        assert.deepEqual(box(), { left: 200, width: 400 });
+        assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map((name) => border().getAttribute(name)), ["360", "400", "400"]);
+        // the outline of a floated tab dragged home is where it docks: beside the drawer at the right, not over it
+        const home = floats.kinds.tray.home("chat").rect;
+        assert.deepEqual([home.x, home.w], [200, 400]);
+        // dragged wider than there is room for, the user's width stays; dragged narrower, that is the user's
+        await drag(-150);
+        assert.deepEqual([box().width, vm.trayWidth, saved.length], [400, 640, 0]);
+        await dock(0, 0);
+        assert.equal(box().width, 640, "the room is back, and so is the width");
+        // the menu's drawer takes of the page's space too; with less than its least width there it lies over that drawer
+        await dock(300, view - 600);
+        assert.deepEqual(box(), { left: 240, width: 360 });
+        assert.ok($("#m-tray").contains(document.elementFromPoint(270, 300)), "over the menu's drawer, not under it");
+        // no room in the window for its least width: narrower, its border still in the window
+        await dock(0, view - 300);
+        assert.deepEqual(box(), { left: 8, width: 292 });
+        assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map((name) => border().getAttribute(name)), ["292", "292", "292"]);
+        const at = border().getBoundingClientRect();
+        assert.equal(document.elementFromPoint(at.left + at.width / 2, 300), border());
+        assert.deepEqual([vm.trayWidth, saved.length], [640, 0]);
+        await dock(0, view - 600);
+        await drag(20);
+        assert.deepEqual([box().width, vm.trayWidth, saved], [380, 380, ["380"]]);
+    } finally {
+        moqui.request = request;
+        await dock(0, 0);
+        vm.trayWidth = 400;
+        vm.closeTray();
+        await settle();
+    }
 });
 
 test("a floated tab refreshes as a docked one: shellCounts, its own topic and reloadTrayTab; its count follows", async () => {
@@ -127,7 +255,7 @@ test("Dock puts a tab back and opens the tray on it; Close puts it back in the s
     await settle();
     assert.equal(vm.trayOpen, true);
     assert.equal(vm.trayTab, "chat");
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal(body("chat").closest("#m-tray") !== null, true);
     assert.equal(body("chat").querySelector(".m-test-draft"), input);
     assert.equal(input.value, "half a message");
@@ -139,7 +267,7 @@ test("Dock puts a tab back and opens the tray on it; Close puts it back in the s
     await settle();
     assert.equal(vm.trayOpen, true);
     assert.equal(vm.trayTab, "today", "as it was");
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     vm.closeTray();
     floats.close(floats.find("tray", "chat") ? floats.find("tray", "chat").id : "");
 });
@@ -215,6 +343,24 @@ test("the last tab leaving hides the empty group, Dock revives it, a changed the
     await settle();
 });
 
+test("the Call tab counts the missed calls and links to them while there are some", async () => {
+    const shell = vm.shellData.shell, counts = vm.shellCounts;
+    vm.shellData.shell = Object.assign({}, shell, { trayDialer: "/qapps/Mail/Panel/Dialer", callsScreen: "/qapps/Mail/Calls?outcome=missed" });
+    vm.shellCounts = { calls: 3 };
+    vm.openTray("dialer");
+    await settle();
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat", "Call"]);
+    assert.equal($("#m-tray .q-tab--active .q-badge").textContent, "3");
+    assert.equal(body("dialer").querySelector("#m-tray-missed-calls .q-badge").textContent, "3");
+    vm.onShellNotification({ topic: "shellCounts", message: { calls: 0 } });
+    await settle();
+    assert.equal($("#m-tray-missed-calls"), null);
+    vm.closeTray();
+    vm.shellData.shell = shell;
+    vm.shellCounts = counts;
+    await settle();
+});
+
 test("restored at a load: a floated tab floats again; the tray's own open state stays in sessionStorage", async () => {
     vm.undockTrayTab("notifications");
     vm.openTray("today");
@@ -237,6 +383,6 @@ test("restored at a load: a floated tab floats again; the tray's own open state 
     await settle();
     assert.equal($("#m-tray-undock"), null);
     assert.equal(floats.find("tray", "notifications"), null);
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal(vm.undockTrayTab("chat"), false);
 });

@@ -91,7 +91,7 @@ module.exports = {
     name: 'Dialer',
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
+        return { loaded: false, loadFailed: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
@@ -164,8 +164,27 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadFailed = !!json.errors;
                 this.loadLines();
-            }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+            }, (err) => { this.loaded = this.loadFailed = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+        },
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers, and whether
+        // and from which numbers the user can call now (a provider turned on, a number given or taken, a first load that
+        // failed). What the user typed and chose stays, and so does the focus: the number to call from changes only when it is
+        // not theirs (any more), and Hide my number takes the user's setting only when no load brought it yet. The phone app
+        // shows its own Recents and lines, not these.
+        shellRefresh() {
+            if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
+            return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
+                const json = result.json || {};
+                if (json.errors || !Array.isArray(json.callerIdList)) return;
+                this.data = Object.assign({ recentList: [] }, json);
+                if (!json.callerIdList.some((n) => n.phoneNumber === this.fromNumber)) {
+                    this.fromNumber = json.callerIdList.length ? json.callerIdList[0].phoneNumber : null;
+                }
+                if (this.loadFailed) this.hideCallerId = this.hideCallerId || !!json.hideCallerId;
+                this.loadFailed = false;
+            }, () => null);
         },
         press(key, event) {
             // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click

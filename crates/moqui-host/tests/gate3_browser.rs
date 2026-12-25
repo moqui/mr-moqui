@@ -326,16 +326,16 @@ fn the_suite_shell_palette_quick_create_and_keys_work_in_chromium() {
         !crumbs.contains("Applications") && !crumbs.contains("Gallery"),
         "{crumbs}"
     );
-    // Comms is a framework component (basic-comms), so its counters (chat, mail, missed calls) and its tray tabs (Chat and
-    // the Dialer) are there without BOSS; BOSS's own (Today, the notifications tab) are not.
+    // Comms is a framework component (basic-comms), so its counters (Chat, Call, mail) and its tray tabs (Chat and Call) are
+    // there without BOSS; BOSS's own (Today, Alerts) are not.
     assert_eq!(
         browser.eval(
             "JSON.stringify({launcher: !!document.getElementById('m-launcher'), search: !!document.getElementById('m-search'), \
              counters: [...document.querySelectorAll('[id^=m-counter-]')].map((el) => el.id), tray: !!document.getElementById('m-tray'), \
-             trayTabs: (moqui.webrootVue.trayTabs || []).map((tab) => tab.name || tab.id || tab.title)})"
+             trayTabs: (moqui.webrootVue.trayTabs || []).map((tab) => tab.label)})"
         ),
-        "{\"launcher\":true,\"search\":true,\"counters\":[\"m-counter-chat\",\"m-counter-email\",\"m-counter-calls\"],\
-         \"tray\":false,\"trayTabs\":[\"Chat\",\"Dialer\"]}"
+        "{\"launcher\":true,\"search\":true,\"counters\":[\"m-counter-chat\",\"m-counter-dialer\",\"m-counter-email\"],\
+         \"tray\":false,\"trayTabs\":[\"Chat\",\"Call\"]}"
     );
     // the launcher opens the AppList, and back is the record again
     browser.click("the launcher", "document.getElementById('m-launcher')");
@@ -593,15 +593,15 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
     browser.wait_for(
         "the counters",
         "!!document.getElementById('m-counter-today') && !!document.getElementById('m-counter-notifications') \
-         && !!document.getElementById('m-counter-email') && !!document.getElementById('m-counter-messages')",
+         && !!document.getElementById('m-counter-mail')",
         WAIT,
     );
-    // Comms' Chat and Dialer tabs (basic-comms, a framework component) beside the theme's Today and Notifications, and the
-    // notify history gives way to the Notifications tab
+    // the theme's Today and Alerts tabs before Comms' Chat and Call (basic-comms, a framework component), and the notify
+    // history gives way to the Alerts tab
     assert_eq!(
         browser.eval("!!document.getElementById('m-counter-chat') && !document.querySelector('#top .q-btn i.q-icon[class*=notifications]') \
              && moqui.webrootVue.trayTabs.map((tab) => tab.key).join(',')"),
-        "today,chat,notifications,dialer"
+        "today,notifications,chat,dialer"
     );
     browser.click("Today", "document.getElementById('m-counter-today')");
     browser.wait_for(
@@ -619,7 +619,7 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
         400
     );
     // the other tab, then back: Today was loaded once and kept
-    browser.click("the Notifications tab", &by_text("#m-tray .q-tab", "Alerts"));
+    browser.click("the Alerts tab", &by_text("#m-tray .q-tab", "Alerts"));
     browser.wait_for(
         "the Landing archetype in the tray",
         "document.getElementById('m-tray').innerText.indexOf('Archetype 3.1') >= 0",
@@ -632,16 +632,16 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
         "!!document.querySelector('#m-tray .m-tray-body > [data-kept=yes]') && document.querySelector('#m-tray .m-tray-body > [data-kept=yes]').offsetParent !== null",
         WAIT,
     );
-    // a shellCounts message sets the badges
+    // a shellCounts message sets the badges; mail and messages have one button, its badge their sum
     browser.eval("moqui.webrootVue.onShellNotification({topic: 'shellCounts', message: {today: 4, email: 120, messages: 2, notifications: 0, updates: 9}}), true");
     browser.wait_for(
         "the badges",
-        "(document.querySelector('#m-counter-today .q-badge') || {}).innerText === '4' && (document.querySelector('#m-counter-email .q-badge') || {}).innerText === '99+' \
-         && (document.querySelector('#m-counter-messages .q-badge') || {}).innerText === '2' && !document.querySelector('#m-counter-notifications .q-badge')",
+        "(document.querySelector('#m-counter-today .q-badge') || {}).innerText === '4' && (document.querySelector('#m-counter-mail .q-badge') || {}).innerText === '99+' \
+         && !document.querySelector('#m-counter-notifications .q-badge')",
         WAIT,
     );
-    // the tray stays open across navigation; Esc closes it; the Mail and Messages counts are links
-    // (a link of the canvas goes through setUrl)
+    // the tray stays open across navigation; Esc closes it; the mail button is a link to the mail screen (a link of the canvas
+    // goes through setUrl)
     browser.eval("moqui.webrootVue.setUrl('/qapps/gallery/Landing'), true");
     browser.wait_for(
         "the Landing screen",
@@ -660,22 +660,14 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
         "document.getElementById('m-tray').offsetParent === null",
         WAIT,
     );
-    // each screen is shown before the next click, so no load is aborted
-    browser.click("the Messages count", "document.getElementById('m-counter-messages')");
-    browser.wait_for(
-        "the Messages screen",
-        "location.pathname === '/qapps/gallery/Split' && moqui.webrootVue.loading === 0 \
-         && document.getElementById('m-canvas').innerText.indexOf('Archetype 3.8') >= 0",
-        WAIT,
-    );
-    browser.click("the Mail count", "document.getElementById('m-counter-email')");
+    browser.click("the mail button", "document.getElementById('m-counter-mail')");
     browser.wait_for(
         "the Mail screen",
         "location.pathname === '/qapps/gallery/List' && moqui.webrootVue.loading === 0 \
          && document.getElementById('m-canvas').innerText.indexOf('Archetype 3.2') >= 0",
         WAIT,
     );
-    // below 600 px Mail and Messages are one button to the mail screen, its badge their sum
+    // it is the same button below 600 px
     browser.call(
         "Emulation.setDeviceMetricsOverride",
         serde_json::json!({"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}),
@@ -683,9 +675,8 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
     browser
         .eval("moqui.webrootVue.onShellNotification({topic: 'shellCounts', message: {email: 3, messages: 2}}), true");
     browser.wait_for(
-        "one mail button",
-        "!!document.getElementById('m-counter-mail') && !document.getElementById('m-counter-email') && !document.getElementById('m-counter-messages') \
-         && (document.querySelector('#m-counter-mail .q-badge') || {}).innerText === '5'",
+        "the mail button",
+        "(document.querySelector('#m-counter-mail .q-badge') || {}).innerText === '5'",
         WAIT,
     );
     browser.eval("moqui.webrootVue.setUrl('/qapps/gallery/Landing'), true");
@@ -695,7 +686,7 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
          && document.getElementById('m-canvas').innerText.indexOf('Archetype 3.1') >= 0",
         WAIT,
     );
-    browser.click("the one mail button", "document.getElementById('m-counter-mail')");
+    browser.click("the mail button", "document.getElementById('m-counter-mail')");
     browser.wait_for(
         "the Mail screen",
         "location.pathname === '/qapps/gallery/List' && moqui.webrootVue.loading === 0 \
@@ -4382,7 +4373,9 @@ module.exports = {
         );
         browser.click(
             "Save on the write's confirm",
-            "[...document.querySelectorAll('.q-dialog button')].find((b) => b.innerText.trim() === 'Save')",
+            // the frame's confirm stays under it while it saves, with a Save of its own
+            "[...document.querySelector('.q-dialog [data-assist-canvas-confirm-parameters]').closest('.q-dialog').querySelectorAll('button')]\
+             .find((b) => b.innerText.trim() === 'Save')",
         );
         let start = std::time::Instant::now();
         while field_of(

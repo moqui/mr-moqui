@@ -813,9 +813,11 @@ function storeValues(p) {
 
     const given = givenValues(p.values)
     const names = new Set(Object.keys(p.values))
-    const fields = new Map(fieldsFor(entityName, screenPath, record, true).map(field => [field.key, field]))
+    const typed = p.recordValues ? Object.assign({}, record.getMap(), p.recordValues) : record
+    const fields = new Map(fieldsFor(entityName, screenPath, typed, true).map(field => [field.key, field]))
     const values = record.customFields || {}
     const patch = {}
+    const asks = field => field.required && !p.skipRequired
     for (const [key, raw] of given) {
         const field = fields.get(key)
         const name = PREFIX + key
@@ -836,7 +838,7 @@ function storeValues(p) {
         const now = values[key] ?? null
         if (isSame(field.type, empty ? null : valueOfType(field.type, raw).value ?? raw, now)) {
             // it is so already; only a new record must have what it requires
-            if (p.isCreate && empty && field.required && field.ofType) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
+            if (p.isCreate && empty && asks(field) && field.ofType) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
         } else if (start !== undefined && !isSame(field.type, start, now)) {
             refuseValue(name, say("Not saved, as this changed meanwhile: ${changes}",
                 {changes: `${localize(field.label)} (${changedText(entityName, record, field, now)})`}))
@@ -845,7 +847,7 @@ function storeValues(p) {
             if (!empty) refuseValue(name, field.ended ? localize("This field has ended") : localize("This field is not for this type of record"))
             else if (now != null && field.ended) patch[field.typedKey] = null
         } else if (empty) {
-            if (field.required) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
+            if (asks(field)) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
             else if (now != null) patch[field.typedKey] = null
         } else {
             const checked = checkValue(field, raw, now)
@@ -864,16 +866,18 @@ function storeValues(p) {
                 if (!checked.error) patch[field.typedKey] = checked.value
             }
             // only what the user may give is asked for
-            if (field.required && field.mayChange && patch[field.typedKey] == null) refuseValue(field.name, say("${label} is required", {label: localize(field.label)}))
+            if (asks(field) && field.mayChange && patch[field.typedKey] == null) refuseValue(field.name, say("${label} is required", {label: localize(field.label)}))
         }
     }
     if (ec.message.hasError()) return {changedNames: []}
     const changedNames = Object.keys(patch).filter(typed => !sameValue(patch[typed], values[typed.split(":")[0]]))
     if (!changedNames.length) return {changedNames: []}
+    const seen = changedNames.map(typed => typed.split(":")[0]).filter(key => fields.get(key).maySee)
+    if (p.checkOnly) return {changedNames: seen.map(key => PREFIX + key), changedValues: Object.fromEntries(seen.map(key => [key, patch[fields.get(key).typedKey]]))}
     const changed = Object.fromEntries(changedNames.map(typed => [typed, patch[typed]]))
     ec.service.sync().name("update#" + entityName).parameters(Object.assign({}, record.getPrimaryKeys(), {customFields: changed})).call()
     if (ec.message.hasError()) return {changedNames: []}
-    return {changedNames: changedNames.map(typed => typed.split(":")[0]).filter(key => fields.get(key).maySee).map(key => PREFIX + key)}
+    return {changedNames: seen.map(key => PREFIX + key)}
 }
 
 const sameValue = (a, b) => (Array.isArray(a) ? JSON.stringify(a) === JSON.stringify(list(b)) : String(a ?? "") === String(b ?? ""))
@@ -885,4 +889,4 @@ function execute(operation, parameters) {
     return operations[operation](parameters || {}) || {}
 }
 
-;({execute, givenValues})
+;({execute, givenValues, valueText, checkValue})

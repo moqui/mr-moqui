@@ -40,12 +40,14 @@ something was left out.
 - The search in the header (Ctrl+K, or Cmd+K on a Mac) finds messages and chat rooms; type `#` first for rooms alone.
 - The + menu of the header writes an email or a chat message from any screen.
 - `g i` goes to the Inbox. The Inbox has its own keys, listed in its help.
-- The header's tray keeps a smaller Chat (and, with phone numbers, the Dialer) at hand on any screen.
+- The header's Chat and Call buttons open a smaller Chat and the Dialer in the drawer at the right, on any screen. Drag
+  the drawer's left border to make it wider.
 - A call keeps going in a small window when you go to another screen.
 
 ### Notifications
 
-A chat mention and new mail are notifications; the header's Missed calls badge counts the calls you missed. Turn on
-desktop notifications in the account menu to have them on this device too. A chat message read on one device stops
-notifying on the others, and a muted room notifies only of mentions. During do not disturb, chat notifications wait
-and come as one summary per room when it ends.
+A chat mention and new mail are notifications; the header's Call badge counts the calls you missed, and
+**Missed calls** at the top of its drawer opens the list of them. Turn on desktop notifications in the account menu to
+have them on this device too. A chat message read on one device stops notifying on the others, and a muted room
+notifies only of mentions. During do not disturb, chat notifications wait and come as one summary per room when it
+ends.

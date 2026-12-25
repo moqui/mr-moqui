@@ -655,6 +655,90 @@ fn the_widget_shows_a_records_fields_and_a_dialog_that_changes_them() {
     assert!(none.contains("after") && !none.contains("Extra"), "{none}");
 }
 
+/// What one render says of the fields: a mark, text for an input, the input that has the record's type, and none at all.
+#[test]
+fn a_form_says_for_one_render_which_fields_are_required_and_read_only() {
+    let screen = r#"<screen require-authentication="false">
+        <parameter name="testId"/><parameter name="marked"/><parameter name="locked"/><parameter name="hidden"/>
+        <actions><entity-find-one entity-name="moqui.test.TestCustomLocked" value-field="record"><field-map field-name="testId"/></entity-find-one></actions>
+        <widgets><form-single name="Edit" map="record">
+            <field name="testId"><default-field><hidden/></default-field></field>
+            <field name="kind"><conditional-field condition="true" title="Kind"><drop-down><option key="KA"/><option key="KB"/></drop-down></conditional-field>
+                <default-field><ignored/></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked" condition="hidden != 'Y'" type-field="kind"
+                    required-fields="${marked}" read-only-fields="${locked}"/>
+        </form-single></widgets></screen>"#;
+    let site = Site::of("marks", screen, define);
+    let edit = |query: &[(&str, &str)]| part(&site.get("ada", "html", query), "Edit", "</form>").to_string();
+    let plain = edit(&[("testId", "R2")]);
+    assert!(!plain.contains(" *</label>"), "{plain}");
+    let form = edit(&[
+        ("testId", "R2"),
+        ("marked", "customFields.due, weight,nosuch"),
+        ("locked", "customFields.severity"),
+    ]);
+    let due = part(&form, "Edit_customFields.due", "</div>");
+    assert!(form.contains("Due *</label>") && !due.contains(" required"), "{form}");
+    assert!(
+        !form.contains("name=\"customFields.severity\"") && form.contains("Low"),
+        "{form}"
+    );
+    // a field that is only shown is none that the form gives back
+    let read = part(&form, "Edit_customFieldsRead", ">");
+    assert!(read.contains("weight") && !read.contains("severity"), "{read}");
+    // the notes are for another type than the record's: its input shows them
+    let rule = r#"&quot;field&quot;:&quot;kind&quot;,&quot;operator&quot;:&quot;equals&quot;,&quot;values&quot;:[&quot;KA&quot;]"#;
+    assert!(
+        form.contains("name=\"customFields.notes\"") && form.contains(rule),
+        "{form}"
+    );
+    let none = edit(&[("testId", "R2"), ("hidden", "Y")]);
+    assert!(!none.contains("customFields"), "{none}");
+}
+
+/// The form of an action on the selected rows of a list is there with the custom fields and without any, also in a list that
+/// is made anew for its user, as one with custom fields of its own is.
+#[test]
+fn the_form_of_a_row_selection_has_custom_fields() {
+    let screen = |of_list: &str| {
+        format!(
+            r#"<screen require-authentication="false">
+        <transition name="change"><default-response url="."/></transition>
+        <actions><script>rows = [{{testId: 'R1'}}]; many = {{testId: '_many'}}</script></actions>
+        <widgets><form-list name="Rows" list="rows" skip-form="true">
+            <row-selection id-field="testId" parameter="ids" list-mode="true">
+                <action><dialog button-text="Change all"/><form-single name="Bulk" transition="change" map="many">
+                    <field name="testMedium"><default-field title="Medium"><text-line/></default-field></field>
+                    <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
+                </form-single></action>
+            </row-selection>
+            <field name="testId"><default-field title="Record"><display/></default-field></field>{of_list}
+        </form-list></widgets></screen>"#
+        )
+    };
+    let columns = r#"<auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>"#;
+    // one world at a time
+    for (name, of_list) in [("bulk", ""), ("bulk-columns", columns)] {
+        let site = Site::of(name, &screen(of_list), define);
+        for mode in ["qvt", "tui"] {
+            let page = site.get("ada", mode, &[]);
+            // what a form of one record started from is in none of a list
+            assert!(
+                page.contains("customFieldsRead") && page.contains("customFields.due") && page.contains("Medium"),
+                "{name} {mode}: {page}"
+            );
+        }
+    }
+    let site = Site::of("bulk-none", &screen(columns), |_| {});
+    for mode in ["qvt", "tui"] {
+        let page = site.get("ada", mode, &[]);
+        assert!(
+            page.contains("Medium") && !page.contains("customFields"),
+            "{mode}: {page}"
+        );
+    }
+}
+
 /// Of a field limited to a group that may not change it, its members and an administrator of the fields get the value and
 /// no Edit, and others nothing.
 #[test]

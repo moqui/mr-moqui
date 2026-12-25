@@ -589,6 +589,100 @@ test("a quick-create kind whose screen a palette action already names is offered
         ["Create: Note", null]]);
 });
 
+test("the header's buttons: Today, Alerts, a divider, Chat, Call, and one for mail and messages with the two counts added up", () => {
+    const all = { trayToday: "/qapps/Hub/Today", trayChat: "/qapps/Comms/Chat", trayNotifications: "/qapps/Hub/Alerts", trayDialer: "/qapps/Comms/Dialer",
+        mailScreen: "/qapps/Comms/Inbox", messagesScreen: "/qapps/Comms/Inbox?view=internal", callsScreen: "/qapps/Comms/Calls/History?outcome=missed" };
+    const vm = makeRoot({ linkBasePath: "/qapps", basePath: "/apps" });
+    const shown = (theme) => { vm.shellData = { apps: [], shell: Object.assign({}, all, theme), counts: {} }; return vm.headerCounters; };
+    const brief = (list) => list.map((counter) => (counter.dividerBefore ? "| " : "") + counter.key + (counter.tray ? "" : " " + counter.url));
+    vm.shellCounts = { today: 1, notifications: 2, chat: 4, email: 3, messages: 2, calls: 1 };
+    assert.deepEqual(brief(shown()), ["today", "notifications", "| chat", "dialer", "mail /qapps/Comms/Inbox"]);
+    // the drawer's tabs are in the same order, with the same names, icons and counts
+    assert.deepEqual(vm.trayTabs.map((tab) => tab.key), ["today", "notifications", "chat", "dialer"]);
+    assert.deepEqual(vm.trayTabs.map((tab) => [tab.label, tab.icon]), [["Today", "sym_o_today"], ["Alerts", "sym_o_notifications"], ["Chat", "sym_o_chat"], ["Call", "sym_o_call"]]);
+    assert.deepEqual(vm.headerCounters.slice(0, 4).map((counter) => vm.counterText(counter)), vm.trayTabs.map((tab) => vm.countText(tab.key)));
+    assert.deepEqual(vm.headerCounters.map((counter) => counter.label), ["Today", "Alerts", "Chat", "Call, Missed calls: 1", "Mail: 3, Messages: 2"]);
+    assert.equal(vm.counterText(vm.headerCounters[4]), "5");
+    // the counts of a later push, and none
+    vm.onShellNotification({ topic: "shellCounts", message: { email: { total: 120 }, messages: 1 } });
+    assert.equal(vm.counterText(vm.headerCounters[4]), "99+");
+    assert.equal(vm.headerCounters[4].label, "Mail: 99+, Messages: 1");
+    vm.shellCounts = {};
+    assert.deepEqual(vm.headerCounters.slice(3).map((counter) => [counter.label, vm.counterCount(counter)]), [["Call", 0], ["Mail, Messages", 0]]);
+    // a user who may see one of the two gets that one's screen, name and count
+    vm.shellCounts = { email: 3, messages: 2, calls: 5 };
+    const last = (theme) => { const counter = shown(theme).slice(-1)[0]; return [counter.key, counter.label, counter.url, vm.counterCount(counter)]; };
+    assert.deepEqual(last({ messagesScreen: null }), ["email", "Mail", "/qapps/Comms/Inbox", 3]);
+    assert.deepEqual(last({ mailScreen: null }), ["messages", "Messages", "/qapps/Comms/Inbox?view=internal", 2]);
+    // Call with no screen of the missed calls counts none; missed calls with no Call tab are a link to them
+    assert.deepEqual(last({ mailScreen: null, messagesScreen: null, callsScreen: null }), ["dialer", "Call", undefined, 0]);
+    assert.deepEqual(last({ mailScreen: null, messagesScreen: null, trayDialer: null }), ["calls", "Missed calls", all.callsScreen, 5]);
+    // the divider is only between two groups
+    assert.deepEqual(brief(shown({ trayToday: null, trayNotifications: null, messagesScreen: null })), ["chat", "dialer", "email /qapps/Comms/Inbox"]);
+    // on a phone the tray's buttons are one, and Call is there while there are missed calls; its tab links to them, closing the
+    // drawer, which covers the page there
+    vm.$q = { screen: { width: 390, lt: { sm: true } } };
+    assert.deepEqual(brief(shown()), ["tray", "| dialer", "mail /qapps/Comms/Inbox"]);
+    assert.equal(vm.headerCounters[0].label, "Today, Alerts, Chat");
+    assert.deepEqual(vm.missedCalls, { url: all.callsScreen, count: "5" });
+    const went = [];
+    vm.setUrl = (url) => went.push(url);
+    vm.toggleTray("dialer");
+    assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "dialer"]);
+    vm.openMissedCalls();
+    assert.deepEqual([went, vm.trayOpen], [[all.callsScreen], false]);
+    vm.shellCounts = {};
+    assert.deepEqual(brief(vm.headerCounters), ["tray", "| mail /qapps/Comms/Inbox"]);
+    assert.equal(vm.missedCalls, null);
+    // where Call is the drawer's only tab no other button opens it, so it stays
+    assert.deepEqual(brief(shown({ trayToday: null, trayNotifications: null, trayChat: null })), ["dialer", "mail /qapps/Comms/Inbox"]);
+});
+
+test("beside a web tab of the desktop app a count opens its tab of the drawer or its screen, and the whole window has its page and drawer back", () => {
+    const all = { trayToday: "/qapps/Hub/Today", trayChat: "/qapps/Comms/Chat", trayNotifications: "/qapps/Hub/Alerts", trayDialer: "/qapps/Comms/Dialer",
+        mailScreen: "/qapps/Comms/Inbox", messagesScreen: "/qapps/Comms/Inbox?view=internal", callsScreen: "/qapps/Comms/Calls/History?outcome=missed" };
+    const vm = makeRoot({ linkBasePath: "/qapps", basePath: "/apps" }, { currentPathList: ["Hub", "Contacts"], $q: { screen: { width: 400, lt: { sm: true } } } });
+    const theme = (change) => { vm.shellData = { apps: [], shell: Object.assign({}, all, change), counts: {} }; };
+    const went = [];
+    vm.setUrl = (url) => went.push(url);
+    const press = (tab) => vm.onBrowse({ detail: { column: true, tab } });
+    const column = (on) => vm.onBrowse({ detail: { column: on } });
+    theme();
+    vm.shellCounts = { today: 1, calls: 2, email: 3, messages: 1 };
+    // the tab of a count is the one of its key, or the one that shows it
+    column(true);
+    assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "today"]);
+    assert.deepEqual(["chat", "calls", "updates", "overdue", "approvals", "today"].map((key) => { press(key); return vm.trayTab; }),
+        ["chat", "dialer", "notifications", "today", "notifications", "today"]);
+    column(false);
+    assert.deepEqual([vm.trayOpen, went], [false, []]);
+    // mail and messages have no tab: the screen of their button, with the drawer that would cover it shut
+    column(true);
+    press("mail");
+    assert.deepEqual([went, vm.trayOpen], [[all.mailScreen], false]);
+    column(false);
+    assert.deepEqual([went.slice(1), vm.trayOpen], [["/qapps/Hub/Contacts"], false]);
+    // the drawer the user had open is open again, and the page is the one before the first press
+    vm.openTray("chat");
+    column(true);
+    press("mail");
+    vm.currentPathList = ["Comms", "Inbox"];
+    press("messages");
+    press("today");
+    column(false);
+    assert.deepEqual([went.slice(-1), vm.trayOpen, vm.trayTab], [["/qapps/Hub/Contacts"], true, "chat"]);
+    // once
+    const before = went.length;
+    column(true);
+    column(false);
+    assert.deepEqual([went.length, vm.trayOpen], [before, true]);
+    vm.closeTray();
+    // the missed calls without a Call tab: their screen, as the header's button
+    theme({ trayDialer: null });
+    press("calls");
+    assert.deepEqual([went.slice(-1), vm.trayOpen], [[all.callsScreen], false]);
+});
+
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {
     const vm = makeRoot({ shell: { title: "Theme title" } }, { currentPathList: ["gallery", "Detail"] });
     assert.equal(vm.headerTitle, "Theme title", "no shell data yet");
@@ -635,44 +729,39 @@ test("the root's shell: the current app and its title, the + menu, the account m
     vm.quickCreateShow = false;
     // the tray: a tab for each screen the theme names, loaded from /apps; the counters in the header's order
     assert.deepEqual(vm.trayTabs.map((tab) => [tab.key, tab.loadUrl]), [["today", "/apps/Hub/Panel/Today"], ["notifications", "/apps/Hub/Panel/Notifications"]]);
-    // the tray's buttons first, in its tab order, then a divider and the links to screens
+    // Today and Alerts, a divider, then Mail with Messages (Chat and Call are not in this theme)
     assert.deepEqual(vm.headerCounters.map((counter) => [counter.key, counter.tray, counter.url || null, !!counter.dividerBefore]), [["today", true, null, false],
-        ["notifications", true, null, false], ["email", false, "/qapps/Mail/Inbox", true], ["messages", false, "/qapps/Mail/Messages", false]]);
-    // the tray tab has the short name, the header button the full one
+        ["notifications", true, null, false], ["mail", false, "/qapps/Mail/Inbox", true]]);
+    // one name for one thing: the header button has its tray tab's
     assert.deepEqual(vm.trayTabs.map((tab) => tab.label), ["Today", "Alerts"]);
-    assert.equal(vm.headerCounters[1].label, "Notifications");
+    assert.deepEqual(vm.headerCounters.slice(0, 2).map((counter) => counter.label), ["Today", "Alerts"]);
     assert.equal(vm.countOf("today"), 3);
     assert.equal(vm.countText("email"), "99+");
-    assert.deepEqual(vm.headerCounters.map((counter) => vm.counterText(counter)), ["3", "0", "99+", "2"]);
+    assert.deepEqual(vm.headerCounters.map((counter) => vm.counterText(counter)), ["3", "0", "99+"]);
     assert.equal(vm.countOf("notifications"), 0);
     assert.equal(vm.countOf("chat"), 0);
-    // below 800 px Mail and Messages are one button to the mail screen with the counts summed, and the tray tabs one tray button
-    // with theirs; the updates have no button
+    // below 800 px the tray tabs are one tray button with their counts summed; the updates have no button
     vm.$q = { screen: { lt: { sm: true } } };
     vm.shellCounts = { email: 3, messages: 2, today: 1, notifications: 4 };
     assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail"]);
     assert.deepEqual(vm.headerCounters[0].counts, ["today", "notifications"]);
-    assert.equal(vm.headerCounters[0].label, "Today, Notifications");
+    assert.equal(vm.headerCounters[0].label, "Today, Alerts");
     assert.equal(vm.headerCounters[0].icon, "sym_o_notifications");
     assert.equal(vm.counterText(vm.headerCounters[0]), "5");
     assert.equal(vm.counterText(vm.headerCounters[1]), "5");
-    assert.equal(vm.headerCounters[1].url, "/qapps/Mail/Inbox");
-    vm.shellData.shell.mailScreen = null;
-    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "messages"], "Messages alone stays");
-    vm.shellData.shell.mailScreen = "/qapps/Mail/Inbox";
-    // the missed calls (the calls count) link to the theme's calls screen; below 600 px only while there are some
+    // the missed calls (the calls count) without a Call tab: a link to the theme's calls screen; below 600 px only while there are some
     vm.shellData.shell.callsScreen = "/qapps/Comms/Calls/History?outcome=missed";
     vm.$q = { screen: { width: 700, lt: { sm: false } } };
-    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail", "calls"], "a narrow toolbar keeps Calls");
+    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "calls", "mail"], "a narrow toolbar keeps Calls");
     vm.$q = { screen: { lt: { sm: true } } };
     assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail"], "no missed calls: no button on a phone");
     vm.shellCounts = Object.assign({}, vm.shellCounts, { calls: 2 });
-    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail", "calls"]);
-    assert.equal(vm.headerCounters[2].url, "/qapps/Comms/Calls/History?outcome=missed");
-    assert.equal(vm.counterText(vm.headerCounters[2]), "2");
+    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "calls", "mail"]);
+    assert.equal(vm.headerCounters[1].url, "/qapps/Comms/Calls/History?outcome=missed");
+    assert.equal(vm.counterText(vm.headerCounters[1]), "2");
     vm.$q = { screen: { lt: { sm: false } } };
     vm.shellCounts = Object.assign({}, vm.shellCounts, { calls: 0 });
-    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["today", "notifications", "email", "messages", "calls"], "always on a wide screen");
+    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["today", "notifications", "calls", "mail"], "always on a wide screen");
     vm.$q = { screen: { lt: { sm: true } } };
     vm.shellData.shell.callsScreen = null;
     vm.shellCounts = { email: 3, messages: 2, today: 1, notifications: 4 };
@@ -1492,6 +1581,20 @@ test("a drag of the drawer's border sets its width within the limits, and under 
     assert.equal(moqui.drawerWidth("abc", 1600), sizes.width);
     assert.equal(moqui.drawerWidth("320", 1600), 320);
     assert.equal(moqui.drawerWidth(90, 1600), sizes.min);
+});
+
+test("the drawer at the right has limits of its own: two thirds of the window at most, which leaves it its default from 600 px", () => {
+    const sizes = moqui.traySizes;
+    const width = (saved, viewport) => moqui.drawerWidth(saved, viewport, sizes);
+    assert.deepEqual([width(0, 1600), width(560, 1600), width(100, 1600), width(5000, 1600)], [400, 560, 360, 720]);
+    assert.equal(width(0, 600), 400);
+    assert.equal(width(720, 900), 600);
+    assert.equal(width(560), 560, "a saved width before the window is known");
+    // the user's preference, at a load and when it is set
+    const vm = makeRoot({ trayWidth: 520 });
+    assert.deepEqual([vm.trayWidth, makeRoot({}).trayWidth], [520, 400]);
+    moqui.preferenceAppliers.QUASAR_TRAY_WIDTH("640", vm);
+    assert.equal(vm.trayWidth, 640);
 });
 
 test("a menu whose root has no subscreens starts with the root as its app", () => {

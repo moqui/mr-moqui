@@ -92,10 +92,11 @@ feature("Terminal and Assist share the lower edge while the drawer moves between
         page.evaluate(() => {
             moqui.floats.setEdge("bottom", 420)
             moqui.assist.undock(false)
-            for (const [kind, x] of [["terminal", 3], ["assist", innerWidth - 3]]) {
+            // in the open strip each half has its landing zone around its middle
+            for (const [kind, x] of [["terminal", innerWidth / 4], ["assist", innerWidth * 3 / 4]]) {
                 const tool = moqui.floats.state.floats.find(f => f.kind === kind)
                 const move = moqui.floats.beginMove(tool.id, tool.x + 100, tool.y + 15)
-                move.end(x, innerHeight - 3)
+                move.end(x, innerHeight - 200)
             }
             return true
         })

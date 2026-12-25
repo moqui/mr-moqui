@@ -80,6 +80,7 @@ function build(ec, sri, options) {
         locale: localeTag, timeZone: ec.user.timeZone, quasarLang: quasarLang.replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()),
         darkMode: darkPref == 'auto' ? 'auto' : darkPref == 'true', leftOpen: ec.user.getPreference('QUASAR_LEFT_OPEN') == 'true',
         leftMini: ec.user.getPreference('QUASAR_LEFT_MINI') == 'true', leftWidth: Number(ec.user.getPreference('QUASAR_LEFT_WIDTH')) || 0,
+        trayWidth: Number(ec.user.getPreference('QUASAR_TRAY_WIDTH')) || 0,
         density: density, startApp: startApp,
         // Entity Watch (js/WebrootWatch.js): whether this server has it on, and whether the user (or a group of theirs) left it on
         entityWatchOffered: watchOffered, entityWatch: watchOffered && ec.user.getPreference('ENTITY_WATCH') !== 'false',
@@ -113,7 +114,8 @@ function build(ec, sri, options) {
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),
             quickCreate: ec.l10n.localize('Create'), paletteCreate: ec.l10n.localize('Create: {label}'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),
-            chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), notifications: ec.l10n.localize('Notifications'), close: ec.l10n.localize('Close'),
+            chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), close: ec.l10n.localize('Close'),
+            trayNotifications: ec.l10n.localize('Alerts'), trayDialer: ec.l10n.localize('Call'), missedCalls: ec.l10n.localize('Missed calls'),
             closeTopmost: ec.l10n.localize('Close the dialog, menu or panel'), keyboardShortcuts: ec.l10n.localize('Keyboard shortcuts'),
             keysEverywhere: ec.l10n.localize('Everywhere'), keysScreen: ec.l10n.localize('This screen'), recent: ec.l10n.localize('Recent'), screens: ec.l10n.localize('Screens'),
             // a list's row keys (plans/archive/MR-Upgrade-Framework.md F3)
@@ -161,6 +163,8 @@ function build(ec, sri, options) {
             pushFailed: ec.l10n.localize('Could not turn on notifications on this device'),
             // the drawer's rail toggle
             expandMenu: ec.l10n.localize('Expand the menu'), collapseMenu: ec.l10n.localize('Collapse the menu'), resizeMenu: ec.l10n.localize('Resize the menu'),
+            // the border of the drawer at the right (the tray)
+            resizeTray: ec.l10n.localize('Resize the drawer'),
             // Assist (js/WebrootAssist.js; its other texts are moqui.assist.labels); {name} is the agent's name as the user
             // knows it (their own name for Assist), filled in the page
             assist: ec.l10n.localize('Assist'), askAssist: ec.l10n.localize('Ask {name}') }

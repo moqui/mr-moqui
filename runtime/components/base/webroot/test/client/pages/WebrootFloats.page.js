@@ -430,9 +430,9 @@ test("top and bottom keep free windows independent, resize their snaps, and rest
     await settle();
     const bar = win(a).querySelector("[data-float-bar]");
     pointer(bar, "pointerdown", 400, 310);
-    pointer(bar, "pointermove", 5, 848);
+    pointer(bar, "pointermove", 300, 720);
     assert.deepEqual(floats.state.snap.rect, {x: 0, y: 590, w: 600, h: 260});
-    pointer(bar, "pointerup", 5, 848);
+    pointer(bar, "pointerup", 300, 720);
     assert.equal(floats.snapTo(b, "bottom-right"), true);
     assert.equal(floats.snapTo(free, "top"), false);
     floats.setEdge("bottom", 280);
@@ -466,6 +466,84 @@ test("top and bottom keep free windows independent, resize their snaps, and rest
     floats.setEdge("top", 0);
     floats.setEdge("bottom", 0);
     assert.ok(!document.body.classList.contains("m-layout-open"));
+    await reset();
+});
+
+test("an open strip tiles a half around the middle of each side and the full width around its center; elsewhere a window stays free", async () => {
+    const id = floats.open("note", "a", {rect: {x: 400, y: 320, w: 400, h: 230}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    const own = {x: 400, y: 320, w: 400, h: 230};
+    // where a drag of the title bar from (600, 330) to (x, y) leaves the window
+    const drop = (x, y) => {
+        Object.assign(floats.get(id), own, {snap: null, restoreRect: null});
+        drag(bar, [600, 330], [x, y]);
+        return rect(floats.get(id));
+    };
+    // each strip: the top of a tile, and a height in the strip clear of its edges where the window does not rest on one
+    for (const [side, y, mid] of [["top", 50, 200], ["bottom", 590, 660]]) {
+        floats.setEdge(side === "top" ? "bottom" : "top", 0);
+        floats.setEdge(side, 260);
+        const half = {x: 0, y, w: 600, h: 260}, right = {...half, x: 600}, full = {...half, w: 1200};
+        // each landing zone is 150 of the 1200 px wide, around 300, 600 and 900
+        for (const [x, tile, snap] of [[226, half, side + "-left"], [374, half, side + "-left"], [526, full, side], [674, full, side],
+                [826, right, side + "-right"], [974, right, side + "-right"]]) {
+            assert.deepEqual(drop(x, mid), tile, side + " at " + x);
+            assert.equal(floats.get(id).snap, snap);
+        }
+        // between them and at both ends it keeps its size, where it was dragged
+        for (const x of [224, 376, 524, 676, 824, 976]) {
+            assert.deepEqual(drop(x, mid), {x: Math.min(800, x - 200), y: Math.min(620, mid - 10), w: 400, h: 230}, side + " free at " + x);
+            assert.equal(floats.get(id).snap, null);
+        }
+        // all the way to the outer edge and into the corners, also past them, in line with a landing zone or not
+        const at = side === "top" ? 50 : 620, past = side === "top" ? 40 : 860;
+        for (const [x, left] of [[300, 100], [600, 400], [900, 700], [3, 0], [1197, 800]]) {
+            assert.deepEqual(drop(x, past), {x: left, y: at, w: 400, h: 230}, side + " edge at " + x);
+        }
+    }
+    // a window lower than the strip rests on the bottom edge with its bar at a landing zone's height: it stays free there, and
+    // tiles once the pointer is pushed on
+    assert.deepEqual(drop(300, 640), {x: 100, y: 620, w: 400, h: 230});
+    assert.deepEqual(drop(300, 700), {x: 0, y: 590, w: 600, h: 260});
+    // a drag out of the tile takes its own size back, also along the edge it was tiled at
+    drag(bar, [300, 600], [320, 600]);
+    assert.deepEqual([floats.get(id).w, floats.get(id).h, floats.get(id).snap], [400, 230, null]);
+    // beside the page the left and right edges snap as ever
+    assert.deepEqual(drop(3, 450), {x: 0, y: 50, w: 600, h: 800});
+    // the closed strip keeps its edge and corners
+    assert.deepEqual(drop(600, 52), {x: 0, y: 50, w: 1200, h: 400});
+    assert.deepEqual(drop(3, 60), {x: 0, y: 50, w: 600, h: 400});
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("a window dragged from one tile into another keeps its own place inside the screen", async () => {
+    const id = floats.open("note", "a", {rect: {x: 200, y: 200, w: 760, h: 440}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    drag(bar, [500, 210], [3, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 0, y: 50, w: 600, h: 800}, {x: 200, y: 200, w: 760, h: 440}]);
+    // held at the middle of the narrower tile's bar
+    drag(bar, [300, 60], [1195, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 600, y: 50, w: 600, h: 800}, {x: 0, y: 50, w: 760, h: 440}]);
+    await reset();
+});
+
+test("a home at the top or bottom edge is at that edge while its strip is closed; an open strip tiles in its middle", async () => {
+    floats.register("foot", {title: "Foot", defaultSize: {w: 400, h: 230}, dock: (shown) => docked.push(["foot", shown]),
+        home: () => ({edge: "top", rect: {x: 0, y: 50, w: 1200, h: 200}})});
+    const id = floats.open("foot", "", {rect: {x: 400, y: 320, w: 400, h: 230}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    floats.setEdge("top", 260);
+    drag(bar, [600, 330], [600, 200]);
+    assert.deepEqual([rect(floats.get(id)), floats.get(id).snap, docked], [{x: 0, y: 50, w: 1200, h: 260}, "top", []]);
+    floats.setEdge("top", 0);
+    await settle();
+    Object.assign(floats.get(id), {x: 400, y: 320, w: 400, h: 230, snap: null, restoreRect: null});
+    drag(bar, [600, 330], [600, 52]);
+    assert.deepEqual([floats.get(id), docked], [null, [["foot", true]]]);
     await reset();
 });
 

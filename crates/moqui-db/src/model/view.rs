@@ -828,7 +828,8 @@ impl EntityModel {
     /// A member's join as (join-from field, member field) pairs, with the fallback the SQL join takes: a `related`
     /// that is not a member field is the member's single primary key when there is one key map (as Java's
     /// `appendJoinConditions`).
-    fn join_pairs(&self, member: &MemberEntity) -> Vec<(String, String)> {
+    #[must_use]
+    pub fn join_pairs(&self, member: &MemberEntity) -> Vec<(String, String)> {
         let entity = self.entity(&member.entity_name).ok();
         let fallback_pk = entity.and_then(
             |entity| match (entity.pk_field_names().as_slice(), member.key_map.len()) {

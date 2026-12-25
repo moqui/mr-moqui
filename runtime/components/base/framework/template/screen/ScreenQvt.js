@@ -3065,7 +3065,7 @@
         if (selection) {
             const actions = childrenNamed(selection, "action").map((action) => {
                 const dialog = child(action, "dialog");
-                const form = child(action, "form-single");
+                const form = S.actionForm(action);
                 const rendered = `{"dialog": ${dialog ? bareLit(dialog) : "null"}, "render": () => {\n${form ? form.source : ""}}}`;
                 const condition = attr(action, "condition");
                 return condition ? `(${S.heldCode(condition, `action of form-list ${attr(node, "name")}`)} ? ${rendered} : null)` : rendered;

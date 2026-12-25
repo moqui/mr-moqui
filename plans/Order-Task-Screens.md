@@ -109,12 +109,14 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T11. Workflow by type and role (2026-12-24, recommended in the design; the user may change them): a project's manager passes the role limits
   of a move, nobody passes the flow; the roles on a field rule are those it leaves out; new statuses are open ones only; flows are shared by
   all organizations; a person makes an item in a first status of its flow, an import in any; the Default flow gets no roles or field rules.
-- T12. Commands (2026-12-24, recommended in the design; the user may change them): one refused line of a mail refuses all its commands and keeps
+- T12. Commands (2026-12-24, recommended in the design; the user may change them; what is said of mail is for after 0.1.0): one refused line of a mail refuses all its commands and keeps
   the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
   on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; a private note is answered
   on the page and not by mail, and no mail is deleted; a word may name several items.
 - F11. Custom fields on BOSS's screens (2026-12-24): an employee's fields belong to the employment, not the person (the user agreed); recommended, and the user may change them: fields of an
   approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
+- F12. Accounting fills in the custom fields of the customers it sees without the right to edit the customer's record (the user, 2026-12-24): who has
+  `RECEIVABLE_EDIT` for an organization of the customer, and of a limited field only its groups. Name and contact information stay with who edits the record.
 
 ## Context
 
@@ -390,14 +392,14 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
 | 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
-| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail built, in review |
-| 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import and orders built, not reviewed; demo fields last ([handoff](Order-Task-Handoff.md)) |
+| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail are past 0.1.0 (the user, 2026-12-24; [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail)) |
+| 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import, orders and the demo fields merged the same day |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
 | 15 | Orders: a new card through the processor's vault (O12) | merged 2026-12-24: each entry has a customer record of its own at the gateway; PayTrace's fields stay off in production until they have a host name of their own; sandbox checks in Testing-Needed |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
-| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | being built, with one order of locks for an order's records |
+| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | built, with one order of locks for an order's records; reviewed, fixes in the works |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | merged 2026-12-24, with Un-approve (O15) |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its

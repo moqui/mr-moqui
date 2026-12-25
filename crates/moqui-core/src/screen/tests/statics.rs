@@ -1370,7 +1370,8 @@ fn a_server_static_template_names_its_client_libraries() {
     .unwrap();
     std::fs::write(
         dir.join("Root/Plain.xml"),
-        "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"plain\"/></widgets></screen>",
+        "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"plain\"/>\
+         <section name=\"Terminal\" condition=\"sri.getRenderMode() === 'tui'\"><widgets><label text=\"typed\"/></widgets></section></widgets></screen>",
     )
     .unwrap();
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
@@ -1394,6 +1395,8 @@ fn a_server_static_template_names_its_client_libraries() {
     let plain = get("/Plain.qvt");
     assert_eq!(header(&plain, "X-Moqui-Qvt"), "static-template");
     assert_eq!(plain.header("X-Moqui-Libraries"), None);
+    // the browser has no render to ask: the mode of a static template is written into its conditions
+    assert!(!plain.body_text().contains("getRenderMode"), "{}", plain.body_text());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

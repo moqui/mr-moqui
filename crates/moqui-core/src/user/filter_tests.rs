@@ -103,6 +103,13 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="ownerPartyId" entity-alias="PROD" type="id" default-select="false">
             <complex-alias expression="CAST('_NA_' AS VARCHAR(40))"/></alias>
     </view-entity>
+    <view-entity entity-name="PlanMaybeProduct" package="test.product">
+        <member-entity entity-alias="PLAN" entity-name="test.product.ProductPlan"/>
+        <member-entity entity-alias="PROD" entity-name="test.product.Product" join-from-alias="PLAN" join-optional="true">
+            <key-map field-name="planId"/></member-entity>
+        <alias name="planId" entity-alias="PLAN"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+    </view-entity>
     <view-entity entity-name="ProductFirstBook" package="test.product">
         <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook" join-from-alias="PROD" join-optional="true"
@@ -274,6 +281,23 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     assert_eq!(on("test.product.ProductBooks", &Default::default()), own);
     assert_eq!(on("test.product.ProductMaybeBooks", &books), own);
     assert_eq!(on("test.product.Product", &books), own);
+}
+
+/// A record of the filter's entity that a view need not have is told from one that the filter hides by the column that the
+/// join is on: the member's key, where the key map names a field the member does not have.
+#[test]
+fn an_optional_member_joined_by_its_key_is_told_missing_by_the_key() {
+    let (facade, _model_dir) = product_facade();
+    let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
+    let model = facade.shared_model();
+    let condition = facade
+        .with_entity("test.product.PlanMaybeProduct", |entity, _, _| {
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
+        })
+        .unwrap();
+    let none = Condition::is_null(FieldRef::aliased("PROD", "productId"));
+    let held = Condition::equals("ownerPartyId", Value::string("ME"));
+    assert_eq!(condition, Some(Condition::or(vec![none, held])));
 }
 
 /// A view that counts the records of a filtered field counts those the filter lets through: the condition is on the view's

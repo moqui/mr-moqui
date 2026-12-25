@@ -1038,6 +1038,8 @@
             const form = el && el.closest ? watch.formOf(el) : null;
             const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", field: form ? el.getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
+            // a button or a link has no field's name: found again as after a save, but for one of the notice, which goes
+            if (!at.field && moqui.focusBack && el && el.closest && !el.closest(".m-watch-notice")) moqui.focusBack.keep(el);
             return at;
         },
         putBack(at) {

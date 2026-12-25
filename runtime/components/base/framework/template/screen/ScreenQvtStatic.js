@@ -132,9 +132,10 @@
         // ---- expressions ----
 
         // An expression the template will evaluate. The host parses it and reports what a browser cannot do. The text is
-        // written in parentheses so it is one operand wherever it lands.
+        // written in parentheses so it is one operand wherever it lands. The render mode is known here, so a part for the
+        // terminal or for print, which a screen includes from a shared file, does not keep the screen from being static.
         const X = (expr, n, attrName) => {
-            const text = String(expr).trim();
+            const text = String(expr).trim().replace(/\bsri\.getRenderMode\(\)/g, "'qvt'");
             sri.staticCheck(JSON.stringify([{ expr: text, element: n ? n.name : "", attr: attrName || "" }]));
             return "(" + text + ")";
         };

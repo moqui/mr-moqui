@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
     </section>
     <section id="s9k57" title="Tray">
-        <element id="e2mos" kind="button" label="Today, Chat, Notifications">
+        <element id="e2mos" kind="button" label="Today, Alerts, Chat, Call">
             <shows>each with its count, beside the page</shows>
             <link type="designs" ref="story/FindTheWay#arl96"/>
             <link type="designs" ref="framework:story/Notify#aoepi"/>

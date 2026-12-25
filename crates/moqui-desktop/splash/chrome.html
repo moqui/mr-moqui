@@ -275,12 +275,19 @@
             chip.append(name, when, mic, leave);
             box.appendChild(chip);
         }
-        // the shell's counts: a badge opens the app beside the page on that tab of its tray
-        for (const [key, count] of Object.entries(state.counts || {})) {
+        // the shell's counts: a badge opens the app beside the page on that tab of its tray. Mail and messages, where the app
+        // counts both, are one badge as in its header: the two added up, and the mail screen
+        const counts = Object.assign({}, state.counts);
+        const added = (key) => (counts[key] > 0 ? counts[key] : 0);
+        const both = "email" in counts && "messages" in counts;
+        for (const each of Object.keys(counts)) {
+            if (both && each === "messages") continue;
+            const key = both && each === "email" ? "mail" : each;
+            const count = key === "mail" && both ? added("email") + added("messages") : counts[each];
             if (!(count > 0)) continue;
             const badge = el("button", null);
             badge.append(el("span", key + " "), el("span", count > 99 ? "99+" : String(count), "badge"));
-            badge.title = "Show " + key + " beside the page";
+            badge.title = "Show " + (key === "mail" && both ? "mail: " + added("email") + ", messages: " + added("messages") : key) + " beside the page";
             badge.addEventListener("click", () => {
                 if (state.front == null) quiet("browser_select", { id: null });
                 else quiet("browser_panel", { on: true, tab: key });

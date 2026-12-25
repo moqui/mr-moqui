@@ -48,6 +48,8 @@ const CALLERS = {
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#store#Record": "the record is there (a test's service)",
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records",
     "component://mr-boss/service/ironstone/shared/RecordFields.js#store#CustomFieldValues": "the place's requireChange, the rule of the record's own changes",
+    "component://mr-boss/service/ironstone/projects/WorkItemCustom.js#store#CustomFieldValues": "update#WorkItem's get#TaskAccess, or the item create#WorkItem just made",
+    "component://mr-mantle/service/mantle/work/WorkCustomFields.js#store#CustomFieldValues": "create#Task's own new task, or the row that an import made or changes",
     "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#get#CustomFieldValues": "get#TaskAccess, or a sub-item the user sees",
     "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#store#CustomFieldValues": "the copy that the user just made"
 }

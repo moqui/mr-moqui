@@ -1454,7 +1454,7 @@ try {
         const selection = child(node, "row-selection");
         const actionDialogs = selection ? childrenNamed(selection, "action").map((action, index) => {
             const dialog = child(action, "dialog");
-            const form = child(action, "form-single");
+            const form = S.actionForm(action);
             if (!form) return "";
             if (!dialog) {
                 const open = '$openChildren({t:"form",';
