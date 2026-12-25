@@ -248,10 +248,10 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     let keeper = opened(&scratch, "dev");
     let facade = crate::testing::open();
     let first = make(CLUSTER_CERT, Made::ClusterPair).unwrap();
-    assert!(create_rows(&keeper, &facade, &first).unwrap());
+    assert!(create_rows(&keeper, &facade, &first).unwrap().is_some());
     // the second member's pair finds the rows there and writes neither half
     let second = make(CLUSTER_KEY, Made::ClusterPair).unwrap();
-    assert!(!create_rows(&keeper, &facade, &second).unwrap());
+    assert!(create_rows(&keeper, &facade, &second).unwrap().is_none());
     let ctx = ExecutionContextFactory::test_context_with_conf(
         r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#,
     );
@@ -650,6 +650,10 @@ fn the_secrets_in_memory_are_used_while_the_rows_cannot_be_read() {
         assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
     });
     lock(&keeper.secret_values).retry_at = None;
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
+    // of two puts at once the later generation stays, whichever thread is here last
+    let earlier = Zeroizing::new("the first".to_string());
+    keep(&keeper, &facade, "ops-token", 1, Some(earlier));
     assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
     assert_eq!(recorded(&keeper, "ops-token"), Some(2));
     assert!(!lock(&keeper.secret_values).late);
