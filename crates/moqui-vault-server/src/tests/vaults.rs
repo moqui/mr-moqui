@@ -31,7 +31,7 @@ fn no_row_of_a_personal_vault_holds_an_items_name_type_or_value_in_the_clear() {
     let item_id = add_item(&mut alice, &vault_id, 1, &body);
     let sealed = alice
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": 1,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": 1,
                     "body": body.to_string().replace("hunter2", "hunter3") }),
         )
         .unwrap();
@@ -243,20 +243,19 @@ fn a_single_secret_vault_refuses_members_and_recovery_and_an_operational_vault_n
         row.set("vaultItemTypeId", moqui_lib::object::Value::string("login"));
         row.create(&facade).unwrap();
     });
-    let mut item =
-        |binding: &str| {
-            let item_id = new_id("item");
-            let label = json!({ "item_type": "login", "binding": binding, "name": binding });
-            let sealed = alice
-            .op(json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
+    let mut item = |binding: &str| {
+        let item_id = new_id("item");
+        let label = json!({ "item_type": "login", "binding": binding, "name": binding });
+        let sealed = alice
+            .op(json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
                         "body": "{}" }))
             .unwrap();
-            let create = json!({ "vaultId": vault_id, "vaultItemId": item_id, "keyVersion": 1,
+        let create = json!({ "vaultId": vault_id, "vaultItemId": item_id, "keyVersion": 1,
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"],
                              "vaultItemTypeId": "login", "bindingKey": binding, "itemName": binding });
-            alice.call("create#VaultItem", create.clone()).unwrap();
-            (item_id, create)
-        };
+        alice.call("create#VaultItem", create.clone()).unwrap();
+        (item_id, create)
+    };
     let (_, first) = item("b1");
     let (second_id, second) = item("b2");
     let mut moved = second.clone();
@@ -391,7 +390,7 @@ fn a_rotation_keeps_the_header_an_old_item_key_is_replaced_and_a_secret_wrap_is_
         (Some(2), Some(1))
     );
     let seal = |alice: &mut Client, made_at: Option<i64>| {
-        let mut request = json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": 2,
+        let mut request = json!({ "op": "item_seal", "revision": 2, "vault_id": vault_id, "item_id": item_id, "key_version": 2,
                                   "body": "{}", "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 2 });
         if let Some(made_at) = made_at {
             request["item_key_version"] = json!(made_at);

@@ -36,9 +36,19 @@ test("an item seals and opens in the worker, and a lock forgets every key", asyn
     await vault.vaultKeyNew({ vault_id: "v", key_version: 1 });
     const label = { item_type: "login", binding: "b", name: "n" };
     const item = { vault_id: "v", item_id: "i", key_version: 1, label };
-    const sealed = await vault.itemSeal(Object.assign({ body: '{"v":1}' }, item));
+    const sealed = await vault.itemSeal(Object.assign({ revision: 2, body: '{"v":1}' }, item));
     const open = Object.assign({ wrapped_item_key: sealed.wrapped_item_key, sealed_body: sealed.sealed_body }, item);
     assert.equal((await vault.itemOpen(open)).body, '{"v":1}');
+    // a browser keeps the highest revision it opened, as the body holds it: an older copy is told, unless it is opened as an
+    // earlier version, until the user has it forgotten
+    assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 1 }] })).older, ["i"]);
+    assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 3 }] })).older, []);
+    const first = await vault.itemSeal(Object.assign({ revision: 1, body: '{"v":0}' }, item));
+    const earlier = Object.assign({}, open, { wrapped_item_key: first.wrapped_item_key, sealed_body: first.sealed_body });
+    assert.equal((await vault.itemOpen(earlier)).older, true);
+    assert.equal((await vault.itemOpen(Object.assign({ current: false }, earlier))).older, undefined);
+    assert.equal((await vault.forgetSeen({ vault_id: "v" })).forgotten, true);
+    assert.equal((await vault.itemOpen(earlier)).older, undefined);
     const moved = Object.assign({}, open, { label: Object.assign({}, label, { binding: "other" }) });
     await assert.rejects(vault.itemOpen(moved), /does not open/);
 
@@ -99,11 +109,9 @@ test("in the desktop or mobile app the client calls the app's native vault and l
         assert.equal(calls[3][1].forget, true);
         assert.deepEqual(await app.remember(30), { action: "remember", minutes: 30 });
         assert.equal(fetched.filter((url) => /\/js\/vault\//.test(url)).length, 0, "no worker or module fetched");
-        // in a browser there is no device memory, and an older item revision is told for this client's life
+        // what the app has seen is not forgotten on a page's word; in a browser there is no device memory
+        assert.equal((await app.forgetSeen({ vault_id: "v" })).forgotten, false);
         assert.equal((await vault.deviceMemory()).available, false);
-        const list = (revision) => ({ vault_id: "v", items: [{ item_id: "i", revision }] });
-        assert.deepEqual((await vault.revisionsSeen(list(3))).older, []);
-        assert.deepEqual((await vault.revisionsSeen(list(2))).older, ["i"]);
     } finally {
         delete window.moquiDesktop;
         window.fetch = pageFetch;

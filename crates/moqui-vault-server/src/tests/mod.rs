@@ -242,7 +242,7 @@ pub(super) fn add_item(client: &mut Client, vault_id: &str, key_version: u64, bo
     let item_id = new_id("item");
     let sealed = client
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
                     "body": body.to_string() }),
         )
         .unwrap();

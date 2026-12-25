@@ -22,6 +22,7 @@
 //! - `key show`: this user's key fingerprint.
 //! - `key check <username>`: compare a user's fingerprint, then store the check signed by this user's key.
 //! - `list`: this user's vaults.
+//! - `forget-seen <vaultId>`: forget what this client remembers of a vault, once its server was restored from a backup.
 //! - `open <vaultId> [--item <id>]`: open a vault through its member-list chain and list its items, or print one.
 //! - `recovery ...`: an organization recovery holder's steps, and turning recovery on ([`recovery`]).
 //! - `export-open FILE [--item <id>]`: open an encrypted export file of Commons › Vault here, with its password.
@@ -68,6 +69,7 @@ Usage: moqui vault --server URL --user USERNAME <command>
                             As a manager: list a new recovery key in place of a used one (rotates the vault key)
   export-open FILE [--item ID]
                             Open an encrypted export file (Commons › Vault) here, with its password: no server
+  forget-seen <vaultId>     After the server was restored from a backup: forget what this client has seen of a vault
   leases [--vault ID]       Leases waiting for your approval and those you asked for, or one vault's leases
   approve <leaseId>         Show what a lease names and approve it here, with your personal key
   shares [--vault ID]       As a managed instance's recovery holder: check each share an instance delivered to you,
@@ -78,8 +80,8 @@ Usage: moqui vault --server URL --user USERNAME <command>
 
 Each run signs in with your password, and your second factor's code when your account has one: the server sends your
 wrapped personal key only after such a sign-in. The key passphrase never leaves this process. What this client has
-seen of each vault's member list is kept in ~/.config/moqui/vault/state.json, and a server that hands back an older
-one is refused.";
+seen of each vault's member list and items is kept in ~/.config/moqui/vault/state.json, and a server that hands back
+an older one is refused.";
 
 /// `moqui vault ...`.
 pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
@@ -120,6 +122,9 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
         return Err(Error::new(USAGE));
     }
     let mut remote = Remote::new(&server)?;
+    if let ["forget-seen", vault_id] = words.as_slice() {
+        return forget_seen(remote.base(), vault_id);
+    }
     sign_in(&mut remote, &user)?;
     let mut client = VaultClient::default();
     match words.as_slice() {
@@ -402,7 +407,7 @@ fn open_shared(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, va
             json!({ "entries": vault["entries"], "key_checks": checks["keyCheckList"],
                     "remembered": state.remembered(remote.base(), vault_id), "wrap": wrap }),
         )
-        .map_err(vault_err)?;
+        .map_err(|err| older_err(&err, vault_id))?;
     state.remember(remote.base(), vault_id, &opened["remembered"]);
     state.write(&path)?;
     if vault["wraps"].as_array().is_some_and(|wraps| wraps.len() > 1) {
@@ -411,6 +416,68 @@ fn open_shared(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, va
             &json!({ "keyVersion": key_version }),
         )?;
     }
+    Ok(())
+}
+
+/// The module's refusal, with what the person can do when it is of a vault older than this client has seen: only they
+/// can know that the server was restored from a backup.
+fn older_err(err: &str, vault_id: &str) -> Error {
+    use moqui_vault::keyversion::{OLDER_CHAIN, OTHER_CHAIN};
+    if [OLDER_CHAIN, OTHER_CHAIN, moqui_vault::ops::OLDER_ITEM]
+        .iter()
+        .any(|older| err.contains(older))
+    {
+        return Error::new(format!(
+            "{err}. If the server was restored from a backup, run `moqui vault forget-seen {}` and open it again",
+            shown(vault_id)
+        ));
+    }
+    Error::new(err)
+}
+
+/// One of the module's calls that open an item (`item_open`, `item_summary`) for an item's current row: an older body
+/// than this client opened before is refused, and the highest revision opened is kept in `state`, which the caller
+/// writes.
+fn open_item(
+    client: &mut VaultClient,
+    state: &mut State,
+    server: &str,
+    op: &str,
+    mut args: Value,
+) -> Result<Value, Error> {
+    let (vault_id, item_id) = (text(&args, "vault_id"), text(&args, "item_id"));
+    args["seen_revision"] = json!(state.item(server, &vault_id, &item_id));
+    let opened = client.call(op, args).map_err(|err| older_err(&err, &vault_id))?;
+    if let Some(revision) = opened["revision"].as_u64() {
+        state.raise_item(server, &vault_id, &item_id, revision);
+    }
+    Ok(opened)
+}
+
+/// `forget-seen <vaultId>`: on the person's yes, what this client remembers of the vault goes, so the older copy a
+/// restored server has opens and is remembered from then on.
+fn forget_seen(server: &str, vault_id: &str) -> Result<(), Error> {
+    println!(
+        "This client then takes whatever the server has of vault {}, also an old copy. Do this only when you know that \
+         the server was restored from a backup: ask its operator.",
+        shown(vault_id)
+    );
+    let yes = ask("Forget what this client has seen of the vault? [y/N]", false)?;
+    if !matches!(yes.trim(), "y" | "Y" | "yes") {
+        return Err(Error::new("Nothing forgotten"));
+    }
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
+    if !state.forget(server, vault_id) {
+        println!(
+            "Nothing is remembered of vault {} on {}.",
+            shown(vault_id),
+            shown(server)
+        );
+        return Ok(());
+    }
+    state.write(&path)?;
+    println!("Forgotten: open the vault again");
     Ok(())
 }
 
@@ -521,15 +588,23 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
 fn open(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, item_id: &str) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
     let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
     for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let id = text(item, "vaultItemId");
         if !item_id.is_empty() && id != item_id {
             continue;
         }
-        let body: Value = match client.call("item_open", item_args(vault_id, item)) {
+        let body: Value = match open_item(
+            client,
+            &mut state,
+            remote.base(),
+            "item_open",
+            item_args(vault_id, item),
+        ) {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),
             Err(err) => {
-                eprintln!("{}: {}", shown(&id), shown(&err));
+                eprintln!("{}: {}", shown(&id), shown(&err.to_string()));
                 continue;
             }
         };
@@ -544,7 +619,7 @@ fn open(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, item_id: 
             println!("{}", shown_json(&body));
         }
     }
-    Ok(())
+    state.write(&path)
 }
 
 /// The module's arguments that name an item row of `vault_id`, as `item_open` and the calls like it take them.
@@ -571,15 +646,17 @@ struct CodeRow {
 fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: bool) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
     let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
     let mut rows = Vec::new();
     for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let id = text(item, "vaultItemId");
         let args = item_args(vault_id, item);
         // one item that does not open, or whose seed does not read, is told and the others still listed
-        let summary = match client.call("item_summary", args.clone()) {
+        let summary = match open_item(client, &mut state, remote.base(), "item_summary", args.clone()) {
             Ok(summary) => summary,
             Err(err) => {
-                eprintln!("{}: {}", shown(&id), shown(&err));
+                eprintln!("{}: {}", shown(&id), shown(&err.to_string()));
                 continue;
             }
         };
@@ -608,6 +685,7 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
             args,
         });
     }
+    state.write(&path)?;
     if rows.is_empty() {
         println!("No item of this vault has a one-time code seed.");
         return Ok(());
@@ -710,15 +788,15 @@ fn open_vault_key(remote: &mut Remote, client: &mut VaultClient, vault_id: &str)
     Ok(())
 }
 
-/// `export-open FILE`: an encrypted export file of Commons › Vault (`{"format": "moqui-vault-export", "v": 1,
+/// `export-open FILE`: an encrypted export file of Commons › Vault (`{"format": "moqui-vault-export", "v": 2,
 /// "export_id", "key_version", "wrap", "items"}`: a vault key wrapped by the export's password, each item sealed under
 /// it), opened here with its password: each item's type and name, or one item's body.
 fn export_open(file: &str, item_id: &str) -> Result<(), Error> {
     let text_of = std::fs::read_to_string(file).map_err(|err| Error::new(format!("{file}: {err}")))?;
     let export: Value = serde_json::from_str(&text_of).map_err(|_| Error::new(format!("{file} is not JSON")))?;
-    if export["format"] != json!("moqui-vault-export") || export["v"] != json!(1) {
+    if export["format"] != json!("moqui-vault-export") || export["v"] != json!(2) {
         return Err(Error::new(format!(
-            "{file} is not a vault export (moqui-vault-export, v 1)"
+            "{file} is not a vault export (moqui-vault-export, v 2)"
         )));
     }
     let export_id = text(&export, "export_id");
@@ -739,7 +817,7 @@ fn export_open(file: &str, item_id: &str) -> Result<(), Error> {
         let opened = client.call(
             "item_open",
             json!({ "vault_id": export_id, "item_id": id, "key_version": key_version,
-                    "wrapped_item_key": row["wrapped_item_key"], "sealed_body": row["sealed_body"] }),
+                    "wrapped_item_key": row["wrapped_item_key"], "sealed_body": row["sealed_body"], "current": false }),
         );
         let body: Value = match opened {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),

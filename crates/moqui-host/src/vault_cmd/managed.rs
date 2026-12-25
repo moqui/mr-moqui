@@ -32,7 +32,8 @@ use zeroize::Zeroizing;
 
 use super::client::VaultClient;
 use super::remote::Remote;
-use super::{open_key, open_shared, segment, shown, shown_field, text, vault_err};
+use super::state::{self, State};
+use super::{item_args, open_item, open_key, open_shared, segment, shown, shown_field, text, vault_err};
 
 /// Opens a personal vault of this user's (shared-key) in `client`; its key version.
 fn open_personal(remote: &mut Remote, client: &mut VaultClient, vault_id: &str) -> Result<u64, Error> {
@@ -137,7 +138,8 @@ fn file_share(
     let sealed = client
         .call(
             "item_seal",
-            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "body": body.as_str() }),
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "revision": 1,
+                    "body": body.as_str() }),
         )
         .map_err(vault_err)?;
     remote.post(
@@ -157,13 +159,25 @@ fn filed_share(
 ) -> Result<(Zeroizing<String>, String), Error> {
     open_personal(remote, client, vault_id)?;
     let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
     for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let opened = client.call(
+        let opened = open_item(
+            client,
+            &mut state,
+            remote.base(),
             "item_open",
-            json!({ "vault_id": vault_id, "item_id": text(item, "vaultItemId"), "key_version": item["keyVersion"],
-                    "label": Value::Null, "wrapped_item_key": item["wrappedItemKey"], "sealed_body": item["bodyCipher"] }),
+            item_args(vault_id, item),
         );
-        let Ok(opened) = opened else { continue };
+        let opened = match opened {
+            Ok(opened) => opened,
+            // another item than the share may not open; what is said of it helps when it is the share
+            Err(err) => {
+                eprintln!("{}: {}", shown_field(item, "vaultItemId"), shown(&err.to_string()));
+                continue;
+            }
+        };
+        state.write(&path)?;
         let mut body: Value = serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null);
         let fields = &body["fields"];
         if text(&body, "type") != "recovery-share" || text(fields, "instance") != instance_id {

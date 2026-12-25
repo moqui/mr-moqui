@@ -259,16 +259,57 @@ pub fn unwrap_item_key(vault_key: &Key32, wrapped: &[u8], item: ItemRef) -> Resu
     Key32::from_slice(&aead::open(vault_key, &refs(&parts), wrapped)?)
 }
 
-/// Seals an item's JSON body under its item key, padded, at most 64 KiB.
-pub fn seal_item_body(item_key: &Key32, item: ItemRef, body: &[u8], rng: &mut dyn Rng) -> Result<Vec<u8>, Error> {
-    let parts = item.body_names().parts(&[]);
-    aead::seal_body(item_key, &refs(&parts), body, rng)
+/// The last part of a body's names: the body starts with its revision.
+const BODY_WITH_REVISION: &[u8] = b"revision";
+
+/// An opened body: the item's revision it was sealed as, by who sealed it, and its JSON. `Debug` shows no bytes.
+pub struct OpenedBody {
+    pub revision: u64,
+    pub json: Zeroizing<Vec<u8>>,
 }
 
-/// Opens a body; `item.key_version` is not part of a body's names, so a body opens across a rotation.
-pub fn open_item_body(item_key: &Key32, item: ItemRef, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let parts = item.body_names().parts(&[]);
-    aead::open_body(item_key, &refs(&parts), sealed)
+impl std::fmt::Debug for OpenedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedBody")
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Seals an item's JSON body as the item's `revision` (from 1: the one this write makes) under its item key, padded,
+/// at most 64 KiB with the revision, which is sealed in front of the JSON. So a client that keeps the highest revision
+/// it opened tells an older copy by the body itself, whatever revision the server's row names.
+pub fn seal_item_body(
+    item_key: &Key32,
+    item: ItemRef,
+    revision: u64,
+    body: &[u8],
+    rng: &mut dyn Rng,
+) -> Result<Vec<u8>, Error> {
+    if revision == 0 {
+        return Err(Error::Format("an item's revision is from 1"));
+    }
+    let mut sealed = Zeroizing::new(Vec::with_capacity(REVISION_LEN + body.len()));
+    sealed.extend_from_slice(&revision.to_be_bytes());
+    sealed.extend_from_slice(body);
+    let parts = item.body_names().parts(&[BODY_WITH_REVISION]);
+    aead::seal_body(item_key, &refs(&parts), &sealed, rng)
+}
+
+const REVISION_LEN: usize = 8;
+
+/// Opens a body and the revision sealed in it; `item.key_version` is not part of a body's names, so a body opens
+/// across a rotation. The item's row may name a later revision: taking a deposit in moves the row's and leaves the body.
+pub fn open_item_body(item_key: &Key32, item: ItemRef, sealed: &[u8]) -> Result<OpenedBody, Error> {
+    let parts = item.body_names().parts(&[BODY_WITH_REVISION]);
+    let opened = aead::open_body(item_key, &refs(&parts), sealed)?;
+    let Some((revision, json)) = opened.split_first_chunk::<REVISION_LEN>() else {
+        return Err(Error::Format("a body starts with its revision"));
+    };
+    Ok(OpenedBody {
+        revision: u64::from_be_bytes(*revision),
+        json: Zeroizing::new(json.to_vec()),
+    })
 }
 
 /// Seals a personal vault's header (its name, as the client writes it) under the vault key of `key_version`, padded:

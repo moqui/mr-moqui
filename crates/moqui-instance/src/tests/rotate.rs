@@ -211,7 +211,7 @@ fn with_notes(fleet: &mut Fleet, facade: &EntityFacade, binding: &str) {
         .vault
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
+            json!({ "op": "item_seal", "revision": 2, "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
                     "label": label, "body": body.to_string() }),
         )
         .unwrap();

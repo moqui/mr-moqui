@@ -73,7 +73,7 @@ spec({
         if (created.status >= 400 || created.errors) throw new Error(`create#Vault: ${JSON.stringify(created)}`)
         const itemId = `vls-item-${RUN}`
         const label = { item_type: "login", binding: BINDING, name: "Demo database" }
-        const sealed = d.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, label, body: JSON.stringify(BODY) })
+        const sealed = d.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 1, label, body: JSON.stringify(BODY) })
         const item = api(d, "POST", `/vaults/${vaultId}/items`, { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key,
             bodyCipher: sealed.sealed_body, vaultItemTypeId: "login", bindingKey: BINDING, itemName: "Demo database" })
         if (item.status >= 400 || item.errors) throw new Error(`create#VaultItem: ${JSON.stringify(item)}`)

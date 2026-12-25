@@ -99,7 +99,7 @@ fn a_removed_member_has_no_wrap_and_a_write_at_the_old_key_version_is_refused() 
         .unwrap()
         .clone();
     let resealed = bob
-        .op(json!({ "op": "item_seal", "vault_id": vault_id, "item_id": first, "key_version": 1, "body": body.to_string() }))
+        .op(json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": first, "key_version": 1, "body": body.to_string() }))
         .unwrap();
     assert_eq!(resealed["new_item_key"], json!(true));
     bob.call(
@@ -159,7 +159,7 @@ fn a_removed_member_has_no_wrap_and_a_write_at_the_old_key_version_is_refused() 
 
     // a write at the old key version is refused, a new item too; at the new one it gets a new item key
     let old = alice
-        .op(json!({ "op": "item_seal", "vault_id": vault_id, "item_id": first, "key_version": 1, "body": "{}" }))
+        .op(json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": first, "key_version": 1, "body": "{}" }))
         .unwrap();
     let write = json!({ "vaultItemId": first, "expectedRevision": 2, "keyVersion": 1,
                         "wrappedItemKey": old["wrapped_item_key"], "bodyCipher": old["sealed_body"] });

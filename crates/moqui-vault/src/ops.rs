@@ -72,6 +72,24 @@ struct Me {
     key: PersonalKey,
 }
 
+/// An item opened for one call ([`Session::opened_item`]).
+struct OpenedItem<'a> {
+    item: ItemRef<'a>,
+    item_key: Key32,
+    /// The revision sealed in the body.
+    revision: u64,
+    body: zeroize::Zeroizing<Vec<u8>>,
+}
+
+/// Why an item's body is refused when the client opened a later one before (`seen_revision`).
+pub const OLDER_ITEM: &str = "an older copy of the item than one already seen";
+
+/// Whether a call names an item's current row, which the client's memory of its revisions is of; not with
+/// `current: false`.
+pub fn is_current(args: &Value) -> bool {
+    args.get("current").and_then(Value::as_bool) != Some(false)
+}
+
 /// A recovery key combined for one session, and the vault key version it opened.
 struct Pending {
     session_id: String,
@@ -450,17 +468,9 @@ impl Session {
             }
             "item_seal" => self.item_seal(args, rng),
             "item_open" => {
-                let item = ItemRef {
-                    vault_id: str_of(args, "vault_id")?,
-                    item_id: str_of(args, "item_id")?,
-                    key_version: u64_of(args, "key_version")?,
-                    label: label_of(args)?,
-                };
-                let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-                let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-                let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
-                let text = std::str::from_utf8(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
-                Ok(json!({ "body": text }))
+                let opened = self.opened_item(args)?;
+                let text = std::str::from_utf8(&opened.body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
+                Ok(json!({ "body": text, "revision": opened.revision }))
             }
             "lease_approve" => self.lease_approve(args, rng),
             "recovery_make" => self.recovery_make(args, rng),
@@ -732,8 +742,35 @@ impl Session {
         }))
     }
 
-    /// Seals an item body. The supplied item key is used again only when its wrap is of the current key version;
-    /// after a key-version change the item gets a new item key at this write (decision (c)).
+    /// An item's body opened, with its item key: `{vault_id, item_id, key_version, label, wrapped_item_key,
+    /// sealed_body}`. `seen_revision`, the highest revision of the item's body the client has opened, refuses an older
+    /// copy: the revision compared is the one sealed in the body, never the server's word. `current: false` says the
+    /// body is not the item's current row (its history, a pending value, an export), which has nothing to compare with.
+    fn opened_item<'a>(&self, args: &'a Value) -> Result<OpenedItem<'a>, Error> {
+        let item = ItemRef {
+            vault_id: str_of(args, "vault_id")?,
+            item_id: str_of(args, "item_id")?,
+            key_version: u64_of(args, "key_version")?,
+            label: label_of(args)?,
+        };
+        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
+        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
+        let opened = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
+        let seen = args.get("seen_revision").and_then(Value::as_u64).unwrap_or(0);
+        if is_current(args) && opened.revision < seen {
+            return Err(Error::Refused(OLDER_ITEM));
+        }
+        Ok(OpenedItem {
+            item,
+            item_key,
+            revision: opened.revision,
+            body: opened.json,
+        })
+    }
+
+    /// Seals an item body as the item's `revision` (the one this write makes: 1 for a new item, else the one after the
+    /// row's). The supplied item key is used again only when its wrap is of the current key version; after a
+    /// key-version change the item gets a new item key at this write (decision (c)).
     fn item_seal(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
@@ -790,7 +827,7 @@ impl Session {
             None
         };
         let body = rewrapped.map_or(body, zeroize::Zeroizing::new);
-        let sealed = vault::seal_item_body(&item_key, item, body.as_bytes(), rng)?;
+        let sealed = vault::seal_item_body(&item_key, item, u64_of(args, "revision")?, body.as_bytes(), rng)?;
         Ok(json!({ "wrapped_item_key": hex(&wrapped), "sealed_body": hex(&sealed), "new_item_key": new_item_key }))
     }
 
@@ -799,15 +836,7 @@ impl Session {
     /// account, digits, period; the seed from the page's `otp_fields`, else `totp`), never the seed. A field is masked when its type says so (the
     /// page passes the type's masked field names, `masked`) or when its name says it holds a secret.
     fn item_summary(&self, args: &Value) -> Result<Value, Error> {
-        let item = ItemRef {
-            vault_id: str_of(args, "vault_id")?,
-            item_id: str_of(args, "item_id")?,
-            key_version: u64_of(args, "key_version")?,
-            label: label_of(args)?,
-        };
-        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-        let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
+        let OpenedItem { revision, body, .. } = self.opened_item(args)?;
         let mut parsed: Value = serde_json::from_slice(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
         let masked: Vec<&str> = args
             .get("masked")
@@ -829,6 +858,7 @@ impl Session {
             "tags": parsed.get("tags").cloned().unwrap_or(Value::Null),
             "fields": fields,
             "otp": otp_ops::otp_header(&parsed, args).unwrap_or(Value::Null),
+            "revision": revision,
         });
         scrub(&mut parsed);
         Ok(summary)

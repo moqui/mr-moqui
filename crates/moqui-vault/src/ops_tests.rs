@@ -186,7 +186,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     let mut rng = TestRng::new("ops-items");
     let mut s = shared(&mut rng);
     let label = json!({ "item_type": "login", "binding": "b", "name": "n" });
-    let seal = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{\"v\":1}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{\"v\":1}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
     assert_eq!(sealed["new_item_key"], json!(true));
     let open = json!({ "op": "item_open", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label,
@@ -198,7 +198,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     let mut moved = open.clone();
     moved["label"]["binding"] = json!("other");
     assert!(call(&mut s.alice, &mut rng, moved).is_err());
-    let again = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}",
+    let again = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}",
                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, again).unwrap()["new_item_key"],
@@ -226,7 +226,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     after["wrapped_item_key"] = rotated["item_keys"][0]["wrapped_item_key"].clone();
     assert_eq!(call(&mut s.alice, &mut rng, after).unwrap()["body"], json!("{\"v\":1}"));
     // The first write after the change makes a new item key, not the old one under the new version.
-    let stale = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 2, "label": label, "body": "{}",
+    let stale = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 2, "label": label, "body": "{}",
                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, stale).unwrap()["new_item_key"],
@@ -237,13 +237,47 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     assert!(call(&mut s.alice, &mut rng, open).unwrap_err().contains("locked"));
 }
 
+/// The revision an item was written as is in its sealed body: an open answers it, and a client that names the highest
+/// it has opened is refused an older copy, but for one it opens as an earlier version.
+#[test]
+fn an_items_revision_is_in_its_body_and_an_older_copy_is_refused() {
+    let mut rng = TestRng::new("ops-revision");
+    let mut s = shared(&mut rng);
+    let mut seal = |revision: u64, body: &str| {
+        let args = json!({ "op": "item_seal", "revision": revision, "vault_id": "v", "item_id": "i", "key_version": 1,
+                           "body": body });
+        call(&mut s.alice, &mut rng, args)
+    };
+    let second = seal(2, "{\"n\":2}").unwrap();
+    let third = seal(3, "{\"n\":3}").unwrap();
+    assert!(seal(0, "{}").is_err());
+    let open = |sealed: &Value| {
+        json!({ "op": "item_open", "vault_id": "v", "item_id": "i", "key_version": 1,
+                "wrapped_item_key": sealed["wrapped_item_key"], "sealed_body": sealed["sealed_body"] })
+    };
+    let opened = call(&mut s.alice, &mut rng, open(&third)).unwrap();
+    assert_eq!((&opened["revision"], &opened["body"]), (&json!(3), &json!("{\"n\":3}")));
+    let mut again = open(&third);
+    again["seen_revision"] = json!(3);
+    assert!(call(&mut s.alice, &mut rng, again).is_ok());
+    let mut older = open(&second);
+    older["seen_revision"] = json!(3);
+    older["revision"] = json!(4);
+    for op in ["item_open", "item_summary"] {
+        older["op"] = json!(op);
+        let refused = call(&mut s.alice, &mut rng, older.clone()).unwrap_err();
+        assert_eq!(refused, format!("refused: {OLDER_ITEM}"));
+    }
+    older["current"] = json!(false);
+    assert_eq!(call(&mut s.alice, &mut rng, older).unwrap()["revision"], json!(2));
+}
+
 #[test]
 fn a_lease_is_approved_only_under_a_checked_lease_key_and_its_time_limit() {
     let mut rng = TestRng::new("ops-lease");
     let mut s = shared(&mut rng);
     let label = json!({ "item_type": "database-credential", "binding": "AppInstance:1:dbPassword", "name": "db" });
-    let seal =
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
     let server = SigningKey::random(&mut rng);
     let (_, public) = lease::new_lease_key(&mut rng).unwrap();
@@ -315,7 +349,7 @@ fn check_as(session: &mut Session, rng: &mut TestRng, user: &str, key_id: &str, 
 fn a_recovery_of_k_holders_combines_in_the_module_and_rewraps_to_the_new_key() {
     let mut rng = TestRng::new("ops-recovery");
     let mut s = shared(&mut rng);
-    let seal = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{\"x\":1}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{\"x\":1}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
 
     // Three holders; h0 makes the recovery key, split 2 of 3, after checking the other two.
@@ -641,7 +675,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
     let sealed = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": body.to_string() }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": body.to_string() }),
     )
     .unwrap();
     let summary = call(
@@ -657,7 +691,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
 
     // the same key version with an item key made at it is kept; one made at an earlier version is replaced
     let reseal = |made_at: u64| {
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
                 "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": made_at })
     };
     assert_eq!(
@@ -845,7 +879,7 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     let sealed = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "o", "key_version": 1, "body": body.to_string() }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "o", "key_version": 1, "body": body.to_string() }),
     )
     .unwrap();
     let item = |op: &str| {
@@ -869,7 +903,7 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     let plain = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "n", "key_version": 1, "body": "{\"v\":1,\"fields\":{}}" }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "n", "key_version": 1, "body": "{\"v\":1,\"fields\":{}}" }),
     )
     .unwrap();
     let mut no_seed = item("item_otp");
@@ -1015,7 +1049,7 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
         .unwrap_err()
         .contains("relying party"));
     // a passkey body with no item key of its own to move from: refused, never a key the module did not make
-    let forged = json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk2", "key_version": 1,
+    let forged = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "pk2", "key_version": 1,
                          "body": json!({ "v": 1, "type": "passkey", "fields": { "rpId": "example.com",
                                          "privateKey": body["fields"]["privateKey"] } }).to_string() });
     assert!(call(&mut session, &mut rng, forged)
@@ -1027,7 +1061,7 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     let resealed = call(
         &mut session,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
                 "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": 1 }),
     )
     .unwrap();

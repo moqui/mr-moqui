@@ -292,8 +292,8 @@ const REVEAL_ROLE: &str = "VrReveal";
 const SHARED_KEY: &str = "VlSharedKey";
 const SINGLE_SECRET: &str = "VlSingleSecret";
 
-/// The module's arguments that name an item row of `vault_id` (`list#VaultItems`), as `item_open` takes them, with its
-/// revision, which the rollback memory checks.
+/// The module's arguments that name an item row of `vault_id` (`list#VaultItems`), as `item_open` takes them, with the
+/// revision the server names for it, which the next write follows.
 pub fn item_args(vault_id: &str, row: &Value) -> Value {
     let text = |name: &str| row[name].as_str().unwrap_or("").to_string();
     let label = match text("itemName") {
@@ -1069,7 +1069,8 @@ impl Vaults {
             account,
             HOST_PAGE,
             "item_seal",
-            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "body": body.as_str() }),
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "revision": 1,
+                    "body": body.as_str() }),
         )?;
         let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
@@ -1096,6 +1097,7 @@ impl Vaults {
             return Err("An operational item is changed in its vault, not from here".to_string());
         }
         let args = self.held_args(account, vault_id, item_id)?;
+        let next = args["revision"].as_u64().unwrap_or(0) + 1;
         let mut opened = self.call(account, HOST_PAGE, "item_open", args.clone())?;
         let text = Zeroizing::new(opened["body"].as_str().unwrap_or("").to_string());
         moqui_vault::ops::shapes::scrub(&mut opened);
@@ -1109,7 +1111,7 @@ impl Vaults {
             HOST_PAGE,
             "item_seal",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": args["key_version"],
-                    "body": body.as_str() }),
+                    "revision": next, "body": body.as_str() }),
         )?;
         let update = json!({ "expectedRevision": args["revision"], "keyVersion": args["key_version"],
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });

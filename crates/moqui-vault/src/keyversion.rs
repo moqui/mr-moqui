@@ -459,6 +459,11 @@ impl<'a> Chain<'a> {
     }
 }
 
+/// Why a chain is refused that ends before the entry the client remembers ([`check_remembered`]).
+pub const OLDER_CHAIN: &str = "an older key version than one already seen";
+/// Why a chain is refused that does not hold the entry the client remembers.
+pub const OTHER_CHAIN: &str = "the member list does not continue the one already seen";
+
 /// What a client with memory keeps of a vault: the highest entry it accepted and the hash of its member list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Remembered {
@@ -479,7 +484,7 @@ pub fn check_remembered(chain: &Chain, remembered: Option<&Remembered>) -> Resul
     };
     if let Some(before) = remembered {
         if (now.version, now.revision) < (before.version, before.revision) {
-            return Err(Error::Refused("an older key version than one already seen"));
+            return Err(Error::Refused(OLDER_CHAIN));
         }
         let held = chain
             .entries
@@ -487,7 +492,7 @@ pub fn check_remembered(chain: &Chain, remembered: Option<&Remembered>) -> Resul
             .find(|entry| (entry.version, entry.revision) == (before.version, before.revision));
         match held {
             Some(entry) if entry.member_list_hash() == before.member_list_hash => {}
-            _ => return Err(Error::Refused("the member list does not continue the one already seen")),
+            _ => return Err(Error::Refused(OTHER_CHAIN)),
         }
     }
     Ok(now)

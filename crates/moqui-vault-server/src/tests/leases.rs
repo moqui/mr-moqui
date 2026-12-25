@@ -158,7 +158,7 @@ fn item(client: &mut Client, vault_id: &str, binding: &str, fields: &Json) -> St
     let body = json!({ "v": 1, "type": "login", "name": binding, "fields": fields });
     let sealed = client
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
                     "body": body.to_string() }),
         )
         .unwrap();
@@ -575,7 +575,7 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     let sealed = fixture
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fixture.vault_id, "item_id": fixture.password, "key_version": 1,
+            json!({ "op": "item_seal", "revision": 2, "vault_id": fixture.vault_id, "item_id": fixture.password, "key_version": 1,
                     "label": label, "body": body.to_string() }),
         )
         .unwrap();
@@ -719,7 +719,7 @@ fn control_characters_are_refused_in_operations_and_item_names() {
     let sealed = fixture
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fixture.vault_id, "item_id": item_id, "key_version": 1,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": fixture.vault_id, "item_id": item_id, "key_version": 1,
                     "label": label, "body": "{}" }),
         )
         .unwrap();

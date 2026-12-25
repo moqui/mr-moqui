@@ -13,9 +13,11 @@
  */
 
 //! What `moqui vault` remembers between runs (plans/archive/Vault-Instances.md §9, decision (d)): for each server and vault,
-//! the highest key version and member-list revision its client accepted and the hash of that member list. The next
-//! open hands it to the vault module, which refuses a chain that does not hold that entry with that member list (a
-//! rollback, or a fork however high it goes). Kept in `~/.config/moqui/vault/state.json` (or under
+//! the highest key version and member-list revision its client accepted and the hash of that member list, and the
+//! highest revision of each item it opened, as the item's body holds it. The next open hands them to the vault module,
+//! which refuses a chain that does not hold that entry with that member list (a rollback, or a fork however high it
+//! goes) and an older body of an item. `forget-seen` starts a vault again, on the person's word that its server was
+//! restored from a backup. Kept in `~/.config/moqui/vault/state.json` (or under
 //! `XDG_CONFIG_HOME`), readable by its owner only. It holds no key and no secret.
 
 use std::path::{Path, PathBuf};
@@ -55,13 +57,55 @@ impl State {
         }
     }
 
-    /// What is remembered of `vault_id` on `server`, in the vault module's shape (`remembered`), or null.
+    fn vault(&self, server: &str, vault_id: &str) -> Option<&Value> {
+        self.servers.get(server).and_then(|vaults| vaults.get(vault_id))
+    }
+
+    fn vault_mut(&mut self, server: &str, vault_id: &str) -> Option<&mut serde_json::Map<String, Value>> {
+        let vaults = self.servers.entry(server.to_string()).or_insert_with(|| json!({}));
+        let vault = vaults
+            .as_object_mut()?
+            .entry(vault_id.to_string())
+            .or_insert_with(|| json!({}));
+        vault.as_object_mut()
+    }
+
+    /// What is remembered of `vault_id`'s member list on `server`, in the vault module's shape (`remembered`), or null.
     pub(crate) fn remembered(&self, server: &str, vault_id: &str) -> Value {
-        self.servers
-            .get(server)
-            .and_then(|vaults| vaults.get(vault_id))
+        self.vault(server, vault_id)
+            .and_then(|vault| vault.get("chain"))
             .cloned()
             .unwrap_or(Value::Null)
+    }
+
+    /// The highest revision of `item_id` opened, as its body holds it.
+    pub(crate) fn item(&self, server: &str, vault_id: &str, item_id: &str) -> Option<u64> {
+        self.vault(server, vault_id)?.get("items")?.get(item_id)?.as_u64()
+    }
+
+    /// Keeps the revision of an item opened: never lower than what is kept. Whether it changed.
+    pub(crate) fn raise_item(&mut self, server: &str, vault_id: &str, item_id: &str, revision: u64) -> bool {
+        if self
+            .item(server, vault_id, item_id)
+            .is_some_and(|kept| kept >= revision)
+        {
+            return false;
+        }
+        let items = self
+            .vault_mut(server, vault_id)
+            .map(|vault| vault.entry("items").or_insert_with(|| json!({})));
+        if let Some(items) = items.and_then(Value::as_object_mut) {
+            items.insert(item_id.to_string(), json!(revision));
+        }
+        true
+    }
+
+    /// Forgets what is remembered of `vault_id`. Whether there was anything.
+    pub(crate) fn forget(&mut self, server: &str, vault_id: &str) -> bool {
+        self.servers
+            .get_mut(server)
+            .and_then(Value::as_object_mut)
+            .is_some_and(|vaults| vaults.remove(vault_id).is_some())
     }
 
     /// Keeps what the module answered to remember: never lower than what is kept (the module refused a lower one).
@@ -71,9 +115,8 @@ impl State {
         if !kept.is_null() && key(&kept) > key(remembered) {
             return;
         }
-        let vaults = self.servers.entry(server.to_string()).or_insert_with(|| json!({}));
-        if let Some(vaults) = vaults.as_object_mut() {
-            vaults.insert(vault_id.to_string(), remembered.clone());
+        if let Some(vault) = self.vault_mut(server, vault_id) {
+            vault.insert("chain".to_string(), remembered.clone());
         }
     }
 

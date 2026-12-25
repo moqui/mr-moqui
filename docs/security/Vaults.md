@@ -352,6 +352,7 @@ second factor and keeps nothing of the sign-in.
 | `key show` | Your key's fingerprint |
 | `key check <username>` | Shows a user's fingerprint to compare with them; on yes, stores your signed check |
 | `list` | Your vaults |
+| `forget-seen <vaultId>` | Once you know that the server was restored from a backup: forgets, on yes, what this client has seen of the vault, so the older copy opens. No sign-in |
 | `open <vaultId> [--item ID]` | Opens a vault through its member list and lists its items, or prints one |
 | `codes <vaultId> [--watch]` | Opens a vault and prints the one-time codes of its items with a seed (each made here, the seeds never printed); `--watch` redraws them each second, the seconds left in yellow from 10 and red from 5 |
 | `leases [--vault ID]` | The leases waiting for your approval and those you asked for, or one vault's |
@@ -366,7 +367,8 @@ second factor and keeps nothing of the sign-in.
 | `shares [--vault ID]` | As a managed instance's recovery holder: checks each share an instance delivered to you against its link key as the manager pinned it, files it into your personal vault ID as a `recovery-share` item with that link key's fingerprint (else prints both once), and sends your signed confirmation ([Run-Deploy](../Run-Deploy.md#managed-sealed-start)) |
 | `seal-share <appInstanceId> --vault ID` | As a recovery holder: takes the share you filed for the instance in vault ID, checks the key the sealed instance made for this unseal against the link key fingerprint filed with it (not one the manager gives) and its expiry, and seals the share to it; the manager relays only the ciphertext |
 
-What it has accepted of each vault's member list is kept in `~/.config/moqui/vault/state.json` (mode 0600, no keys).
+What it has accepted of each vault's member list, and the highest revision it opened of each item, is kept in
+`~/.config/moqui/vault/state.json` (mode 0600, no keys); an older list or body is refused.
 
 ## The crypto
 
@@ -377,7 +379,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 |---|---|
 | Symmetric | AES-256-GCM with a random 96-bit nonce: `nonce ‖ ciphertext ‖ tag`. The associated data is a list of parts, each with a 4-byte length, so no two lists give the same bytes |
 | Names | Every associated data and HPKE `info` starts with `moqui-vault/1`, then the purpose (`vault-key`, `item-key`, `body`, `deposit-key`, `lease`, `machine` and the others in `names.rs`), the vault id, the item id, the key version, and a byte that says whether an operational item's type, binding and clear name follow (so names with no label never encode as labelled ones). A value copied to another row, vault, version or purpose, or an operational item whose clear columns changed, does not open |
-| Bodies | Padded to 256-byte steps (`0x80` then zeros); at most 64 KiB before padding. A body's names carry no key version (it is 0): a rotation rewraps item keys, not bodies, and the item key's wrap names the version |
+| Bodies | The item's revision and its JSON, padded to 256-byte steps (`0x80` then zeros); at most 64 KiB before padding. A body's names carry no key version (it is 0): a rotation rewraps item keys, not bodies, and the item key's wrap names the version |
 | Text | Base32 and hex of keys, shares and codes are encoded and decoded in constant time: arithmetic on masks, no table indexed by a secret, and a bad character refused only after the whole text |
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
@@ -408,6 +410,12 @@ What each wrap carries and who signs it:
   the lease key) and the time. A check covers one key; nothing is wrapped to a personal key, and no chain is anchored
   in one, before a check signed by the user's own key covers it. A check of the lease key serves to approve a lease
   alone: that key is the server's, which signs no member list, so it anchors no chain.
+- **Item bodies**: the item's revision (8 bytes, the one the write makes) and then the JSON, sealed together, so a
+  client learns the revision from who wrote the item and not from the server's row. A client tells an older copy by it
+  once it has opened a later one: a client that never opened the item cannot. Taking a deposit in, or a removal's
+  rotation, leaves the body as it is, so an item's row may name a later revision than its body, never an earlier.
+  A body or an export (now `v` 2) written by a build from before this form does not open: there is no conversion before
+  0.1.0.
 - **Items**: an item key by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
   deposit key, which is accepted only for the current key version and only with a manager's signature of that version
   on it. A rotation (§3.9, Remove) rewraps every item key, wraps to each remaining member and makes a new deposit key;
@@ -562,11 +570,15 @@ process.
   it accepted with the hash of that member list (`vault/<account>.seen.json` in the client's directory, owner-only),
   and hands it to `chain_verify`, `vault_key_open`, `key_version_next`, `vault_rotate`, `recovery_open_vault` and
   `recovery_rekey` in place of the page's `remembered`: an older chain, or one that went another way, is refused
-  across restarts. It also keeps the highest revision seen of each item (at most 20,000 items of each of 1,000 vaults):
-  `item_open` and `item_summary` given a `revision` lower than one seen are refused before the module opens anything,
-  and `revisionsSeen({vault_id, items})` answers a list's older ones. A kept value is never lowered. In a browser
-  `revisionsSeen` keeps the highest revisions in `localStorage` per user (the client's `userId`) and vault, which tells
-  an older copy but does not refuse it.
+  across restarts. It also keeps the highest revision opened of each item (at most 20,000 items of each of 1,000
+  vaults), which it hands to the calls that open an item as `seen_revision`: a body sealed as an earlier revision is
+  refused, whatever revision the server's row names ([What each wrap carries](#the-crypto)), and
+  `revisionsSeen({vault_id, items})` answers the items of a list whose row is older. An earlier version of the history,
+  a pending value or an export is opened with `current: false`: nothing is compared or kept. A kept value is never
+  lowered. A server restored from a backup gives older copies too, which only a person can know: the app's refusal says
+  to remove the account from the app and add it again, which starts its memory anew. In a browser `VaultClient.js` keeps
+  the highest revisions in `localStorage` per user (the client's `userId`) and vault, which tells an older copy but does
+  not refuse it; the warning has *The server was restored from a backup*, which forgets them once the user confirms.
 - **Device memory** (§3.5). With the personal key open, the user may have the app remember it for a time
   (`remember(minutes)`, at most 24 hours and at most `vault@device-memory-max-hours`, 8 by default; 0 offers none). It
   goes on only once the person confirms in the app's own native dialog ("Remember your vault key on this computer?",

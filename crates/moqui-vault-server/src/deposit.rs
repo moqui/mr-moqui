@@ -266,7 +266,7 @@ fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit) -> Result<(), LibErro
     };
     let item_key = vault::new_item_key(&mut OsRng);
     let wrapped = vault::wrap_item_key_to_deposit(&public, &signer, &item_key, item, &mut OsRng).map_err(refused)?;
-    let sealed = vault::seal_item_body(&item_key, item, deposit.body, &mut OsRng).map_err(refused)?;
+    let sealed = vault::seal_item_body(&item_key, item, 1, deposit.body, &mut OsRng).map_err(refused)?;
     let actor = moqui_core::user::current_user_id().ok().flatten();
     let mut row = facade.make_value(ITEM)?;
     row.set("vaultItemId", Value::string(deposit.item_id));
@@ -424,7 +424,9 @@ pub fn stage_revision(facade: &EntityFacade, staged: &Staged) -> Result<String, 
         let item_key = vault::new_item_key(&mut OsRng);
         let wrapped =
             vault::wrap_item_key_to_deposit(&public, &signer, &item_key, item, &mut OsRng).map_err(refused)?;
-        let sealed = vault::seal_item_body(&item_key, item, staged.body, &mut OsRng).map_err(refused)?;
+        // sealed as the revision it becomes when it is promoted
+        let next = u64::try_from(staged.expected_revision + 1).map_err(|_| fail("a revision out of range"))?;
+        let sealed = vault::seal_item_body(&item_key, item, next, staged.body, &mut OsRng).map_err(refused)?;
         let mut tag = [0_u8; 8];
         moqui_vault::rng::Rng::fill(&mut OsRng, &mut tag);
         let pending_id = format!("rot-{}", hex(&tag));

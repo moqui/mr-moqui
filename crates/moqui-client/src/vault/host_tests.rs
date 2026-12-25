@@ -127,7 +127,7 @@ fn server(vaults: &Vaults) -> FakeRest {
                     ACCOUNT,
                     maker,
                     "item_seal",
-                    json!({ "vault_id": "v1", "item_id": id, "key_version": 1, "body": body.to_string() }),
+                    json!({ "vault_id": "v1", "item_id": id, "key_version": 1, "revision": 1, "body": body.to_string() }),
                 )
                 .unwrap();
             json!({ "vaultItemId": id, "keyVersion": 1, "revision": 1, "wrappedItemKey": sealed["wrapped_item_key"],
@@ -220,7 +220,7 @@ fn the_host_reads_its_vaults_again_past_an_age() {
             ACCOUNT,
             other,
             "item_seal",
-            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "body": body.to_string() }),
+            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "revision": 1, "body": body.to_string() }),
         )
         .unwrap();
     moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": "i-later", "keyVersion": 1, "revision": 1,
@@ -305,7 +305,7 @@ fn add_item(vaults: &Vaults, rest: &FakeRest, item_id: &str) {
             ACCOUNT,
             other,
             "item_seal",
-            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "body": body.to_string() }),
+            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "revision": 1, "body": body.to_string() }),
         )
         .unwrap();
     moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": item_id, "keyVersion": 1, "revision": 1,
@@ -769,7 +769,7 @@ fn ops_server(vaults: &Vaults) -> OpsRest {
             alice,
             a,
             "item_seal",
-            json!({ "vault_id": "ops", "item_id": "o-admin", "key_version": 1, "label": label,
+            json!({ "vault_id": "ops", "item_id": "o-admin", "key_version": 1, "revision": 1, "label": label,
                     "body": body.to_string() }),
         )
         .unwrap();

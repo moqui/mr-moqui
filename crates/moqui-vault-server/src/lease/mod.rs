@@ -659,7 +659,7 @@ impl LeaseRegistry {
         let sealed = unhex(&field(&item_row, "bodyCipher")).map_err(refused)?;
         let body = moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed).map_err(refused)?;
         let parsed: Json =
-            serde_json::from_slice(&body).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;
+            serde_json::from_slice(&body.json).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;
         Ok((item, item_row, parsed))
     }
 
