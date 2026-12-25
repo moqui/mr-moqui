@@ -1517,7 +1517,7 @@ fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clo
     let worker = worker(factory);
     let bridges = read_bridges(factory, &worker, facade)?;
     for (id, bridge) in &bridges {
-        if lock(&worker.jobs).begin(id) {
+        if lock(&worker.jobs).begin(id, &bridge.owner) {
             lifecycle(factory, facade, &worker, bridge, clock.now());
             lock(&worker.jobs).done(id, Duration::ZERO, false);
         }
@@ -1527,7 +1527,8 @@ fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clo
     }
     let mut worked = Worked::default();
     for (id, mappings) in pending_mappings(facade, None)? {
-        if !lock(&worker.jobs).begin(&id) {
+        let owner = bridges.get(&id).map_or("", |bridge| bridge.owner.as_str());
+        if !lock(&worker.jobs).begin(&id, owner) {
             worked.report.waiting += mappings.len();
             continue;
         }
