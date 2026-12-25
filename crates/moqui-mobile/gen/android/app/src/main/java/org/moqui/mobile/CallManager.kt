@@ -77,6 +77,8 @@ object CallManager {
     private val calls = LinkedHashMap<String, Call>()
     /** Calls whose ring's end came, with until when a ring of them is not shown ([CallRules.endedMemory]). */
     private val ended = LinkedHashMap<String, Long>()
+    /** Calls declined here, with until when the server's word of it is waited for: they rang, so the next ring shows. */
+    private val declined = LinkedHashMap<String, Long>()
     /** Declines, and leaves of a page that went, still being sent: the foreground service stays until they are. */
     private var sending = 0
     private var ringScreen: WeakReference<IncomingCallActivity>? = null
@@ -414,6 +416,7 @@ object CallManager {
         val app = context.applicationContext
         val call = calls[id]?.takeIf { it.state == State.RINGING } ?: return
         calls.remove(id)
+        declined["${call.account}/$id"] = System.currentTimeMillis() + CallRules.ENDED_MEMORY_MS
         end(call, DisconnectCause.REJECTED)
         sending++
         changed(app)
@@ -441,7 +444,9 @@ object CallManager {
         if (account != null) {
             val now = System.currentTimeMillis()
             ended.values.removeAll { it <= now }
-            val until = now + CallRules.endedMemory(reason, call != null)
+            declined.values.removeAll { it <= now }
+            val rang = call != null || declined.remove("$account/$id") != null
+            val until = now + CallRules.endedMemory(reason, rang)
             if (until > now) ended["$account/$id"] = maxOf(until, ended["$account/$id"] ?: 0L)
         }
         if (call == null) return
