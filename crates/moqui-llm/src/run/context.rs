@@ -441,13 +441,15 @@ pub struct Spill<'a> {
 }
 
 impl Spill<'_> {
-    /// `text` within the result cap, cut with a note: what a result comes to when it cannot be stored.
+    /// `text` within the result cap, cut with a note: what a result comes to when it cannot be stored. Untrusted text in
+    /// it stays marked to its end ([`crate::marks`]).
     pub fn fit(&self, text: &str) -> String {
         let count = text.chars().count();
         if count <= self.result_cap || self.result_cap == 0 {
             return text.to_string();
         }
-        let kept: String = text.chars().take(self.result_cap).collect();
+        let marked = crate::marks::Marked::of(text);
+        let kept = marked.within(self.result_cap, |room| marked.text.chars().take(room).collect());
         format!("{kept}\n…(cut at {} of {count} characters)", self.result_cap)
     }
 

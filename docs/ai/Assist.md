@@ -2867,7 +2867,9 @@ Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the work
 - **Large results** (plan 7.7, `tools/spill.rs`). A result over the model's `result-cap-chars` is stored whole for the
   conversation and the model gets its start with `artifact A12 (...)`, which `data artifact=A12` reads on by `offset` or
   `grep`. It is read by lines: a service's JSON as `path: value` lines, a text in it (a file's) as its own lines, a line
-  over 600 characters in pieces. A page is what fits the cap, so reading an artifact never stores another.
+  over 600 characters in pieces. A page is what fits the cap, so reading an artifact never stores another. Untrusted
+  text in a result keeps its marks (`llm::marks`) in the preview, on every page, among the lines `grep` finds and in the
+  result's later digest.
 - **Images** (`llm::images`). A message or a tool's result names its images and never holds one: each is a part of an
   `AgentArtifact` (kind `image`, or the attached file's own) with its media type, width, height, size and SHA-256. It is
   stored once, upright, with none of its metadata and with its long side at most 2576 pixels: a PNG when it came

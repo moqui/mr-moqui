@@ -18,13 +18,15 @@
 //! says how to read on: `artifact A12 (312 rows, 48,210 chars): data artifact=A12 offset=40, or grep=text`. The run
 //! writes it after the tool returns, outside the read fence. `data` reads an artifact back by lines ([`lines_of`],
 //! [`read_lines`]), only one of the same conversation: a page fits the result cap, so reading an artifact never makes
-//! another one.
+//! another one. The untrusted parts of a result are stored with their markers, and what a preview or a page gives of them
+//! is marked again ([`Marked`]).
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::Value as Json;
 
 use super::format;
+use crate::marks::Marked;
 use moqui_core::context::ResourceFacade;
 use moqui_core::entity::EntityFacade;
 
@@ -163,7 +165,12 @@ pub fn lines_of(text: &str) -> Vec<String> {
 
 /// The preview of `text` within `cap` characters, for the artifact `artifact`.
 pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
-    let lines = lines_of(text);
+    let marked = Marked::of(text);
+    let lines = marked.lines(lines_of(&marked.text));
+    marked.within(cap, |room| preview_of(&marked.text, &lines, room, artifact))
+}
+
+fn preview_of(text: &str, lines: &[String], cap: usize, artifact: &str) -> String {
     let chars = text.chars().count();
     let footer_of = |offset: usize| {
         format!(
@@ -179,7 +186,7 @@ pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
     }
     let mut kept: Vec<String> = Vec::new();
     let mut used = 0;
-    for line in &lines {
+    for line in lines {
         let size = line.chars().count() + 1;
         if used + size > budget {
             if kept.is_empty() {
@@ -293,6 +300,16 @@ pub struct Page<'a> {
     pub grep: Option<&'a str>,
     /// The most characters of the answer; 0 is no limit.
     pub budget: usize,
+}
+
+/// A page of the artifact `artifact`, whose stored text is `text`: [`read_lines`] of its [`lines_of`], its untrusted parts
+/// marked.
+pub fn read_page(text: &str, artifact: &str, page: &Page<'_>) -> String {
+    let marked = Marked::of(text);
+    let lines = marked.lines(lines_of(&marked.text));
+    marked.within(page.budget, |budget| {
+        read_lines(&lines, artifact, &Page { budget, ..*page })
+    })
 }
 
 /// A page of an artifact's `lines`: those from `offset`, or the lines that hold `grep` from the `offset`th match with

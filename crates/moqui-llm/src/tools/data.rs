@@ -341,8 +341,8 @@ fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) 
     let text = crate::run::quietly(|| spill::read(resources, &facade, &run.conversation_id, artifact))
         .map_err(|error| ToolError::new("read_failed", format!("The artifact could not be read: {error}")))?
         .ok_or_else(missing)?;
-    Ok(spill::read_lines(
-        &spill::lines_of(&text),
+    Ok(spill::read_page(
+        &text,
         &spill::artifact_id(spill::tool_call_of(artifact)),
         page,
     ))
