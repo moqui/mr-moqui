@@ -371,7 +371,6 @@ left:
 | People | A screen to move the end of a fixed term: after the hire only `EmploymentServices.update#Employment` does, and a renewal is a new hire from the end date (2026-12-24) | mr-boss, People |
 | Accounting | Ending for good the payments of a cancelled bank file: a payment of a run that is authorized and posted is on no page that cancels it, so a run that is not finished stays open until a new file is written or the payment is ended through its services (2026-12-24) | mr-mantle `account/PaymentRuns.js` |
 | Customer Service | Home for an agent with very many cases: 0.6 s with 5,000 assigned to them, 1.9 s with 20,000. `Cases.js` reads the ids of the cases assigned to a person and puts them in its finds, which also meets PostgreSQL's 65,535 parameters; an exists on `RequestParty`, as the rule of `Request` has, would end both (2026-12-24) | mr-boss `customerservice/Cases.js` |
-| Translations | The texts that the second security review added, in Spanish and in Chinese (mr-l10n) | [Security-Review2](Security-Review2.md) |
 
 ### IronStone framework asks
 
