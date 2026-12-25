@@ -41,6 +41,17 @@ fn a_request_names_a_package_its_certificates_and_a_site_only_a_browser_gives() 
     .unwrap();
     assert_eq!(app.site(), None, "an app's web domain is not taken");
     assert_eq!(app.web_scheme, None);
+    assert_eq!(app.connection(), None);
+    // a known browser that says no scheme: its page's connection is not known, never taken as https
+    for (scheme, connection) in [
+        (json!("https"), "https"),
+        (json!("http"), "http"),
+        (json!(null), "unknown"),
+    ] {
+        let page = json!({ "package": "com.android.chrome", "certificates": [CHROME], "webDomain": "bank.example",
+                           "webScheme": scheme });
+        assert_eq!(Request::of(&page).unwrap().connection(), Some(connection));
+    }
     for bad in [
         json!({ "package": "evil", "certificates": [APP] }),
         json!({ "package": "com.evil.app", "certificates": [] }),

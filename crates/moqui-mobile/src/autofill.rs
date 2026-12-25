@@ -85,6 +85,12 @@ impl Request {
         })
     }
 
+    /// What a known browser that names its site says of the page's connection; `None` for an app.
+    pub(crate) fn connection(&self) -> Option<&'static str> {
+        self.site()
+            .map(|_| moqui_vault::fill::app::Connection::of(self.web_scheme.as_deref()).as_str())
+    }
+
     /// The site the request is for, when a known browser names it.
     pub(crate) fn site(&self) -> Option<String> {
         moqui_vault::fill::app::trusted_web_domain(&self.package, &self.certificates, self.web_domain.as_deref())
@@ -255,7 +261,7 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
                     "insecure": candidate.insecure })
         })
         .collect();
-    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(),
+    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(), "connection": request.connection(),
             "vaults": open_vaults(&vaults.host_status(&account)) })
 }
 

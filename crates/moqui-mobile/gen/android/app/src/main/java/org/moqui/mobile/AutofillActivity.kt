@@ -199,7 +199,12 @@ class AutofillActivity : Activity() {
             if (site == null) showOthers()
             return
         }
-        note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "")
+        note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "") + when (answer.optString("connection")) {
+            // said before the pick: over http, or where the browser does not say, others on the network may read it
+            "http" -> "\n" + getString(R.string.autofill_connection_http)
+            "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
+            else -> ""
+        }
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             list.addView(button(itemLabel(item)) { pick(item.optString("vaultId"), item.optString("itemId")) })
