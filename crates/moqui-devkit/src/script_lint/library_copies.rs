@@ -93,6 +93,8 @@ const HELPERS: &[Helper] = &[
         &["\"Y\"", "'Y'", "\"true\"", "'true'"],
     ),
     helper(&["likeText"], (1, 1), &[]),
+    helper(&["maskedAddress"], (1, 2), &[]),
+    helper(&["maskedAddresses"], (1, 1), &[]),
     helper(&["unique"], (1, 1), &["Set"]),
     helper(&["checkedFind"], (1, 2), &["ec.entity.find"]),
     helper(&["checkedOne"], (1, 2), &[".one()"]),
