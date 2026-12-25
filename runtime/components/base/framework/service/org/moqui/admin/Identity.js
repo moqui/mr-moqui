@@ -202,27 +202,43 @@ function moments(proposed) {
         for (const date of [ms(row.fromDate), ms(row.thruDate)]) if (date != null && date > now) dates.add(date)
     return Array.from(dates).sort((a, b) => a - b)
 }
+// The later moments an administrator is one no more already: the end date of the account or of the ADMIN membership.
+function departures(proposed) {
+    const now = nowMs()
+    const dates = new Set()
+    for (const userId of candidates(proposed)) {
+        const ends = ms(one("moqui.security.UserAccount", {userId})?.terminateDate)
+        // the account works through its end date (unusable)
+        if (ends != null && ends >= now) dates.add(ends + 1)
+        for (const row of rows(MEMBER, {userGroupId: ADMIN_GROUP, userId})) if (ms(row.thruDate) > now) dates.add(ms(row.thruDate))
+    }
+    return Array.from(dates).sort((a, b) => a - b)
+}
 
 // Whether the change keeps a usable administration path: allowed, with the paths before and after (counts only, no names), or
-// refused with ADMINISTRATION_PATH and the reason. A change on an instance that had no path is not refused for it.
+// refused with ADMINISTRATION_PATH and the reason. A change on an instance that had no path is not refused for it. It keeps one
+// also after each administrator leaves whose end is set already, where there would be one without the change.
 function administrationPath(proposed = {}) {
     const context = {clientIp: String(ec.user.getClientIp() || ""), flows: enabledFlows(proposed), groups: new Map()}
-    const before = countPaths(nowMs(), {}, Object.assign({}, context, {flows: enabledFlows(), groups: new Map()}))
+    const stored = Object.assign({}, context, {flows: enabledFlows(), groups: new Map()})
+    const before = countPaths(nowMs(), {}, stored)
+    const refusal = at => ({
+        allowed: false,
+        reasonCode: "ADMINISTRATION_PATH",
+        reason:
+            "This change would leave no administrator who can sign in" +
+            (at > nowMs() ? " from " + new Date(at).toISOString() : "") +
+            ": keep another member of ADMIN who is enabled, can authenticate, meets the factor requirement and is admitted from your address",
+        pathsBefore: before,
+        pathsAfter: 0
+    })
     let after = before
     for (const at of moments(proposed)) {
         after = countPaths(at, proposed, context)
-        if (before > 0 && after === 0)
-            return {
-                allowed: false,
-                reasonCode: "ADMINISTRATION_PATH",
-                reason:
-                    "This change would leave no administrator who can sign in" +
-                    (at > nowMs() ? " from " + new Date(at).toISOString() : "") +
-                    ": keep another member of ADMIN who is enabled, can authenticate, meets the factor requirement and is admitted from your address",
-                pathsBefore: before,
-                pathsAfter: 0
-            }
+        if (before > 0 && after === 0) return refusal(at)
     }
+    for (const at of departures(proposed))
+        if (countPaths(at, proposed, context) === 0 && countPaths(at, {}, stored) > 0) return refusal(at)
     return {allowed: true, reasonCode: null, reason: null, pathsBefore: before, pathsAfter: after}
 }
 
