@@ -56,9 +56,11 @@ needs nothing more: the next post keeps the new key, and the bridge and its room
 Turning it off disables the bridge. The user chooses whether to keep the synced rooms or delete them. Deleted rooms are
 left by their owner, archived, unmapped, and their texts removed by retention within a day.
 
-`chat@sim-sync` false refuses the check-in and every post (`syncOff`); an administrator's disable of a user's SIM bridge
-(System, Chat Bridges) refuses its phone's, and a check-in of a new install of that user's, until it is enabled again; and the client config's `features.simSync` is
+`chat@sim-sync` false refuses the check-in and every post (`syncOff`), and the client config's `features.simSync` is
 false, so the phone offers nothing.
+
+While an administrator keeps a user's SIM bridge disabled (System, Chat Bridges), its phone's check-in and posts, and the
+check-in of a new install of that user's, are refused the same way.
 
 ## Which threads
 

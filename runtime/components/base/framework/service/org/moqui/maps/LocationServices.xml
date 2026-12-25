@@ -276,8 +276,8 @@ along with this software (see the LICENSE.md file). If not, see
             session/geoloc.rs), so a client that connects after a share's last report shows it
             (plans/archive/Location-Sharing.md §3.6): each active share of another owner with the user as an XMPP contact,
             its last stored position as its push had it. That is its LocationLatest, or an approximate share's cell from
-            the owner's XMPP app (LocationXmppLatest), the newer received, and only one received since the user's XMPP
-            entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
+            the owner's XMPP app (LocationXmppLatest), the newer received, and only one taken and received since the
+            user's XMPP entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
             sent.</description>
         <out-parameters>
             <parameter name="positionList" type="List"><description>Each a push's fields: shareId, ownerUserId, event
