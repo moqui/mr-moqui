@@ -21,9 +21,11 @@ use tauri::Url;
 
 /// Whether a web tab's frame may make a request to `url` (any request: a navigation, a subresource, a fetch). The
 /// app's own origins are out of reach: no `*.localhost` name (the app's schemes, `tauri.localhost`, the dev server's
-/// name), and not the node's loopback port (`node_port`, the sidecar's) on any loopback address. The web's own
-/// schemes pass; `file:`, `chrome:` and the like do not.
-pub(crate) fn request_allowed(url: &Url, node_port: Option<u16>) -> bool {
+/// name), and none of the ports the app's node listens on (`node_ports`, [`super::node_ports`]) at any address that is
+/// this computer's own ([`own_computer`]). The web's own schemes pass; `file:`, `chrome:` and the like do not. A DNS
+/// name is not looked up here: Chromium asks before a page of the web reaches a name at a local address, which a tab
+/// refuses ([`super::site::decide`]).
+pub(crate) fn request_allowed(url: &Url, node_ports: &[u16]) -> bool {
     match url.scheme() {
         "http" | "https" | "ws" | "wss" => {}
         "data" | "blob" => return true,
@@ -38,14 +40,25 @@ pub(crate) fn request_allowed(url: &Url, node_port: Option<u16>) -> bool {
     if host.ends_with(".localhost") {
         return false;
     }
-    // localhost itself, or a loopback address, is a developer's own server, but not the node's port
-    let loopback = host == "localhost"
+    // localhost itself, or a loopback address, is a developer's own server, but not the node's
+    !(own_computer(&host)
+        && url
+            .port_or_known_default()
+            .is_some_and(|port| node_ports.contains(&port)))
+}
+
+/// Whether `host` (a URL's, in lower case) is this computer by its loopback: `localhost`, a loopback address, one
+/// written as IPv6 (`::ffff:127.0.0.1`), or the unspecified address, which a connection takes to the loopback.
+fn own_computer(host: &str) -> bool {
+    host == "localhost"
         || host
             .trim_start_matches('[')
             .trim_end_matches(']')
             .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    !(loopback && node_port.is_some_and(|port| url.port_or_known_default() == Some(port)))
+            .is_ok_and(|ip| {
+                let ip = ip.to_canonical();
+                ip.is_loopback() || ip.is_unspecified()
+            })
 }
 
 /// Where a web tab's page goes when it navigates its main frame.
@@ -59,9 +72,9 @@ pub(crate) enum TabGoes {
     Nowhere,
 }
 
-pub(crate) fn tab_goes(url: &Url, node_port: Option<u16>) -> TabGoes {
+pub(crate) fn tab_goes(url: &Url, node_ports: &[u16]) -> TabGoes {
     match url.scheme() {
-        "http" | "https" if request_allowed(url, node_port) => TabGoes::Here,
+        "http" | "https" if request_allowed(url, node_ports) => TabGoes::Here,
         "about" if url.as_str() == "about:blank" => TabGoes::Here,
         "mailto" | "tel" | "sip" => TabGoes::App,
         _ => TabGoes::Nowhere,

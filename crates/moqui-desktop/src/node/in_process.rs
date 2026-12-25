@@ -66,6 +66,14 @@ impl Node {
                     None => events(Event::Failed("the node has no app in process".to_string())),
                 }
                 loop {
+                    // the listeners start, stop and bind again while the node runs
+                    super::set_listening(
+                        ["HTTP", "HTTPS", "gRPC", "SSH"]
+                            .iter()
+                            .filter_map(|name| server.listener_address(name))
+                            .map(|address| address.port())
+                            .collect(),
+                    );
                     match stopped.recv_timeout(Duration::from_millis(500)) {
                         // The app is quitting: dropping the server stops it, then Postgres.
                         Ok(()) | Err(RecvTimeoutError::Disconnected) => return,

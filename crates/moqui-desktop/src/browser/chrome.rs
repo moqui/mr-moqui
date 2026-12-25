@@ -212,7 +212,7 @@ pub(crate) async fn browser_select(app: AppHandle, webview: Webview, id: Option<
 pub(crate) async fn browser_navigate(app: AppHandle, webview: Webview, id: u32, address: String) -> Result<(), String> {
     caller(&webview)?;
     let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
-    if guard::tab_goes(&url, super::node_port(&app)) != guard::TabGoes::Here {
+    if guard::tab_goes(&url, &super::node_ports(&app)) != guard::TabGoes::Here {
         return Err("A tab does not open that address".to_string());
     }
     let tab = super::webview_of(&app, id).ok_or("No such tab")?;

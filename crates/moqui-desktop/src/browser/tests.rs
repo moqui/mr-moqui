@@ -36,7 +36,7 @@ fn url(text: &str) -> Url {
 /// §3.2 rule 3: a web tab reaches none of the app's origins, and not the node's loopback port, by any request.
 #[test]
 fn a_web_tab_reaches_none_of_the_app_s_origins() {
-    let node = Some(18080);
+    let node = [18080, 8443];
     for (text, allowed) in [
         ("https://example.com/a?b#c", true),
         ("http://example.com/", true),
@@ -59,16 +59,23 @@ fn a_web_tab_reaches_none_of_the_app_s_origins() {
         ("ws://127.0.0.1:18080/notws", false),
         ("http://127.0.0.2:18080/", false),
         ("http://[::1]:18080/", false),
+        ("https://localhost:8443/qapps", false),
+        ("http://[::ffff:127.0.0.1]:18080/", false),
+        ("http://0.0.0.0:18080/", false),
+        ("http://[::]:18080/", false),
+        // the same port of another computer
+        ("https://shop.example:8443/", true),
+        ("http://192.168.1.10:18080/", true),
         // other schemes
         ("file:///etc/passwd", false),
         ("chrome://settings", false),
         ("devtools://devtools/inspector.html", false),
         ("about:settings", false),
     ] {
-        assert_eq!(request_allowed(&url(text), node), allowed, "{text}");
+        assert_eq!(request_allowed(&url(text), &node), allowed, "{text}");
     }
-    // the node in process has no port: loopback is the developer's own
-    assert!(request_allowed(&url("http://127.0.0.1:18080/"), None));
+    // the node in process with no listener on: loopback is the developer's own
+    assert!(request_allowed(&url("http://127.0.0.1:18080/"), &[]));
 }
 
 /// A tab's main frame goes to the web; mail, phone and SIP links go to the app; anything else nowhere.
@@ -86,7 +93,7 @@ fn a_tab_goes_to_the_web_and_hands_mail_and_phone_links_to_the_app() {
         ("javascript:alert(1)", TabGoes::Nowhere),
         ("data:text/html,<p>x</p>", TabGoes::Nowhere),
     ] {
-        assert_eq!(tab_goes(&url(text), Some(18080)), goes, "{text}");
+        assert_eq!(tab_goes(&url(text), &[18080]), goes, "{text}");
     }
 }
 

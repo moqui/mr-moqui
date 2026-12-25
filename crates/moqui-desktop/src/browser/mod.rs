@@ -20,8 +20,8 @@
 //! A web tab holds content nobody chose to trust (§3.2): a profile of its own (`web-<profile>` beside the app's, a
 //! direct child of the runtime's cache folder, or off the record for a private tab); the runtime's `web_content`
 //! (no initialization script, no IPC in any frame, none of the app's schemes, no drag-drop bridge, certificate errors
-//! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, not the node's
-//! loopback port); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
+//! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, none of
+//! the node's ports on this computer); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
 //! capability. Where Chromium runs without its sandbox, or the user turned them off, there are no web tabs and links go
 //! to the system browser.
 //!
@@ -242,11 +242,16 @@ pub(crate) fn profile(app: &AppHandle) -> String {
     "node".to_string()
 }
 
-/// The node's loopback port (the sidecar's), which a web tab may not reach.
-pub(crate) fn node_port(app: &AppHandle) -> Option<u16> {
-    crate::node_origin(app)
-        .filter(|origin| origin.scheme() == "http")
-        .and_then(|origin| origin.port())
+/// The ports of this computer the app's node listens on now, which a web tab may not reach: the sidecar's, and those a
+/// person turned on for the node in process (Services and ports).
+pub(crate) fn node_ports(app: &AppHandle) -> Vec<u16> {
+    let mut ports = crate::node::listening();
+    ports.extend(
+        crate::node_origin(app)
+            .filter(|origin| origin.scheme() == "http")
+            .and_then(|origin| origin.port()),
+    );
+    ports
 }
 
 /// Whether this run has web tabs: Chromium's sandbox is on and the user has not turned them off.
@@ -313,7 +318,7 @@ pub(crate) fn open(app: &AppHandle, url: &Url, private: bool) -> Result<u32, Str
     if !tabs_allowed(app) {
         return Err("Web tabs are off in this app".to_string());
     }
-    if guard::tab_goes(url, node_port(app)) != guard::TabGoes::Here {
+    if guard::tab_goes(url, &node_ports(app)) != guard::TabGoes::Here {
         return Err(match url.scheme() {
             "http" | "https" => "A web tab does not open the app's own pages".to_string(),
             scheme => format!("A web tab does not open {scheme}: addresses"),
@@ -376,7 +381,7 @@ fn tab_builder(
     private: bool,
     profile: &str,
 ) -> WebviewBuilder<tauri::DynRuntime> {
-    let port = node_port(app);
+    let requesting = app.clone();
     let navigating = app.clone();
     let opening = app.clone();
     let titles = app.clone();
@@ -385,9 +390,9 @@ fn tab_builder(
     let frame_label = label.to_string();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
         .web_content()
-        .request_filter(move |url| guard::request_allowed(url, port))
+        .request_filter(move |url| guard::request_allowed(url, &node_ports(&requesting)))
         .devtools(false)
-        .on_navigation(move |url| match guard::tab_goes(url, node_port(&navigating)) {
+        .on_navigation(move |url| match guard::tab_goes(url, &node_ports(&navigating)) {
             guard::TabGoes::Here => true,
             guard::TabGoes::App => {
                 crate::os::opened(&navigating, vec![url.clone()]);
@@ -488,7 +493,7 @@ fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
 }
 
 fn request_allowed_here(webview: &Webview, url: &Url) -> bool {
-    guard::request_allowed(url, node_port(webview.app_handle()))
+    guard::request_allowed(url, &node_ports(webview.app_handle()))
 }
 
 /// The tab of `label`, as it is now.
