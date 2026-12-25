@@ -188,7 +188,10 @@ A lease is how the server uses operational items (§3.7):
    signature on the lease and the approver's, and stores the approval with its event in one transaction, on any
    cluster member; the member that holds the lease is woken by the `vault-lease` cluster topic and also reads the row
    every two seconds. Before it opens the sealed keys, that member checks again that the approver's key is their
-   active one and that they hold the approve role at the lease's key version. Two people for a lease: its requester
+   active one and that they hold the approve role at the lease's key version, by their member row and by the member
+   list its managers signed. That stops an approval by a role changed in the member's row alone. It is no proof against
+   somebody who writes the whole database: the server takes the first signer's key from the same database, where a
+   member's client anchors the list at a key its user compared. Two people for a lease: its requester
    does not approve it while another member holds the approve role (the dialog says so); a vault with one approver
    lets that approver approve their own.
 3. The operation reads a value by binding: in Rust through the lease registry, in a kind's script service run under

@@ -815,8 +815,8 @@ fn an_approver_does_not_approve_their_own_lease_and_a_demoted_approver_does_not_
     assert!(demoted.message().contains("approve role"), "{demoted}");
 }
 
-/// The member that holds a lease takes the approver's role from the member list the managers signed: a role that stands
-/// in the member's row alone opens nothing.
+/// The approver's role is the one of the member list the managers signed: with a role in the member's row alone an approval
+/// is refused, and one written past the service opens nothing.
 #[test]
 fn an_approvers_role_is_the_one_the_signed_member_list_gives() {
     let (ctx, facade) = setup();
@@ -844,11 +844,31 @@ fn an_approvers_role_is_the_one_the_signed_member_list_gives() {
         .unwrap();
     let approval = approve_in_client(&mut fixture.revealer, &got["lease"], &got["wrappedItemKeys"]).unwrap();
     strong_login(&fixture.revealer.user, 0);
-    call(
+    let told = call(
         "approve#VaultLease",
         json!({ "leaseId": lease_id, "approval": approval }),
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(told.contains("signed member list"), "{told}");
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultLease")
+            .unwrap()
+            .eq("leaseId", Value::string(&lease_id))
+            .one()
+            .unwrap()
+            .unwrap();
+        for (name, given) in [
+            ("sealedItemKeys", approval["sealed"].to_string()),
+            ("approvedByUserId", fixture.revealer.user.clone()),
+            ("approverKeyId", fixture.revealer.key_id.clone()),
+            ("approvalSignature", super::text(&approval, "signature")),
+            ("statusId", "VlsOpen".to_string()),
+        ] {
+            row.set(name, Value::string(given));
+        }
+        row.update(&facade).unwrap();
+    });
     let refused = registry
         .wait_open(&facade, &lease_id, Duration::from_secs(1))
         .unwrap_err();

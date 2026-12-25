@@ -366,8 +366,10 @@ fn approve_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("An approval is signed by its approver, the caller"));
     }
     let mine = crate::personal::my_key(facade, &me)?;
-    let verify = crate::personal::public_of(&mine)?.verify;
-    approval.verify(&lease, &verify).map_err(refused)?;
+    let public = crate::personal::public_of(&mine)?;
+    approval.verify(&lease, &public.verify).map_err(refused)?;
+    // as the member that holds the lease checks again: the approver hears it now, not the operation later
+    super::require_listed_approver(facade, &vault_id, lease.key_version, &mine, &public)?;
     let named: Vec<&str> = lease.items.iter().map(|item| item.item_id.as_str()).collect();
     let mut sealed: Vec<&str> = approval.sealed.iter().map(|s| s.item_id.as_str()).collect();
     sealed.sort_unstable();

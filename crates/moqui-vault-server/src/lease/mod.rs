@@ -552,19 +552,7 @@ impl LeaseRegistry {
             return Err(fail("The lease's approver does not hold the approve role in its vault"));
         }
         let public = crate::personal::public_of(&approver_key)?;
-        let entries = crate::members::chain_entries(facade, &vault_id)?;
-        crate::members::verify_chain(&entries)?;
-        let listed = entries
-            .iter()
-            .rev()
-            .find(|entry| entry.version == key_version)
-            .and_then(|entry| entry.member(&approval.approver_user_id, &field(row, "approverKeyId")))
-            .is_some_and(|member| member.role == moqui_vault::keyversion::Role::Approve && member.public == public);
-        if !listed {
-            return Err(fail(
-                "The vault's signed member list does not give the lease's approver the approve role",
-            ));
-        }
+        require_listed_approver(facade, &vault_id, key_version, &approver_key, &public)?;
         let verify = public.verify;
         let mut held = lock(&self.held);
         let Some(entry) = held.get_mut(lease_id) else {
@@ -1087,6 +1075,32 @@ pub(crate) fn approval_json(approval: &Approval) -> Json {
         .collect();
     json!({ "lease_id": approval.lease_id, "sealed": sealed, "approver_user_id": approval.approver_user_id,
             "signature": hex(&approval.signature) })
+}
+
+/// Refuses an approver's key (its row and public halves) that the member list its managers signed does not give the approve
+/// role at `key_version`. The list is read from the database, as the keys are, so this holds against a changed row and not
+/// against somebody who writes the whole database.
+fn require_listed_approver(
+    facade: &EntityFacade,
+    vault_id: &str,
+    key_version: u64,
+    key: &EntityValue,
+    public: &moqui_vault::personal::PersonalPublic,
+) -> Result<(), LibError> {
+    let entries = crate::members::chain_entries(facade, vault_id)?;
+    crate::members::verify_chain(&entries)?;
+    let listed = entries
+        .iter()
+        .rev()
+        .find(|entry| entry.version == key_version)
+        .and_then(|entry| entry.member(&field(key, "userId"), &field(key, "personalKeyId")))
+        .is_some_and(|member| member.role == moqui_vault::keyversion::Role::Approve && member.public == *public);
+    if listed {
+        return Ok(());
+    }
+    Err(fail(
+        "The vault's signed member list does not give the approver's key the approve role: a manager gives it access first",
+    ))
 }
 
 fn approval_of_row(row: &EntityValue) -> Result<Approval, LibError> {
