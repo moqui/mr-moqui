@@ -16,7 +16,8 @@
 //! reach the UDP media port, tried before a TURN relay. Each connection carries ICE and DTLS-SRTP datagrams framed as
 //! RFC 4571 says (a two-byte length before each). A thread per connection reads and hands each datagram to the driver, on
 //! a queue of their own ([`Frame`], at most [`QUEUE`]) that the driver takes a few of a turn, so signaling and the UDP
-//! media go on whatever a connection sends; the driver writes back through the connection's stream. A connection is read
+//! media go on whatever a connection sends. The driver writes back through the connection's stream and never waits for it
+//! ([`Writer`]): what does not fit in its send buffer is dropped, as a full UDP buffer would. A connection is read
 //! no faster than [`RATE`] datagrams a second and with at most [`WAITING`] of its own in the queue (past either its
 //! sender waits, as TCP has it), and closed once [`REFUSED`] of its datagrams in a row were no leg's. At most [`MAX_CONNECTIONS`] connections, [`PER_SOURCE`] of
 //! them from one source (an IPv6 /64 is one), and one that sends nothing for [`IDLE`] is closed (a browser's ICE
@@ -26,8 +27,8 @@
 //! [`PROVE_WITHIN`] after it opened.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{ErrorKind, Read};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -115,18 +116,84 @@ impl Frame {
     }
 }
 
-/// The writing half of each connection, by the browser's address.
-pub(crate) type Streams = Arc<Mutex<HashMap<SocketAddr, TcpStream>>>;
+/// The writing half of a connection.
+pub(crate) struct Writer {
+    stream: TcpStream,
+    /// The end of a frame of which the send buffer took the start: it goes before any other, or the browser would read
+    /// the next frame's bytes as this one's.
+    rest: Vec<u8>,
+}
 
-/// Writes one datagram to the browser at `to`, framed; a connection that fails is dropped.
+impl Writer {
+    fn new(stream: TcpStream) -> Self {
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(1)));
+        Writer {
+            stream,
+            rest: Vec::new(),
+        }
+    }
+
+    /// Writes `data` framed, as far as the send buffer takes it now; false when it has no room and the datagram is
+    /// dropped.
+    fn send(&mut self, len: u16, data: &[u8]) -> std::io::Result<bool> {
+        if !self.rest.is_empty() {
+            let written = write_now(&self.stream, &self.rest)?;
+            self.rest.drain(..written);
+            if !self.rest.is_empty() {
+                return Ok(false);
+            }
+        }
+        let mut frame = Vec::with_capacity(data.len() + 2);
+        frame.extend_from_slice(&len.to_be_bytes());
+        frame.extend_from_slice(data);
+        let written = write_now(&self.stream, &frame)?;
+        if written > 0 {
+            frame.drain(..written);
+            self.rest = frame;
+        }
+        Ok(written > 0)
+    }
+}
+
+/// How much of `data` the stream's send buffer took at once. The flag is the call's own, as the connection's reader waits
+/// on the same socket.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn write_now(stream: &TcpStream, data: &[u8]) -> std::io::Result<usize> {
+    match socket2::SockRef::from(stream).send_with_flags(data, libc::MSG_DONTWAIT) {
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(0),
+        written => written,
+    }
+}
+
+/// As on Linux, but for the stream's write timeout, a millisecond: elsewhere no flag of one call keeps a write from
+/// waiting (macOS takes `MSG_DONTWAIT` for reads alone).
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn write_now(mut stream: &TcpStream, data: &[u8]) -> std::io::Result<usize> {
+    match std::io::Write::write(&mut stream, data) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(0)
+        }
+        written => written,
+    }
+}
+
+/// The writing half of each connection, by the browser's address.
+pub(crate) type Streams = Arc<Mutex<HashMap<SocketAddr, Writer>>>;
+
+/// Writes one datagram to the browser at `to`, framed, without waiting for it; a connection that fails is closed.
 pub(crate) fn send(streams: &Streams, to: SocketAddr, data: &[u8]) {
     let Ok(len) = u16::try_from(data.len()) else { return };
     let mut all = lock(streams);
-    let Some(stream) = all.get_mut(&to) else { return };
-    let mut frame = Vec::with_capacity(data.len() + 2);
-    frame.extend_from_slice(&len.to_be_bytes());
-    frame.extend_from_slice(data);
-    if stream.write_all(&frame).is_err() {
+    let Some(writer) = all.get_mut(&to) else { return };
+    if writer.send(len, data).is_err() {
+        // its reader too: a browser that hears nothing more tries again
+        let _ = writer.stream.shutdown(Shutdown::Both);
         all.remove(&to);
     }
 }
@@ -162,9 +229,8 @@ fn start_within(
                         };
                         let _ = stream.set_nodelay(true);
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
                         let Ok(writer) = stream.try_clone() else { continue };
-                        lock(&streams).insert(peer, writer);
+                        lock(&streams).insert(peer, Writer::new(writer));
                         let (conn_streams, conn_frames, conn_stop) =
                             (Arc::clone(&streams), frames.clone(), Arc::clone(&stop));
                         let spawned = std::thread::Builder::new()
@@ -298,7 +364,44 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::{start, start_within, Pace, Streams, RATE};
+    use super::{start, start_within, Pace, Streams, Writer, RATE};
+
+    /// A browser that reads slowly: the driver never waits for it, and every frame it reads is whole and one that was
+    /// sent, in order.
+    #[test]
+    fn a_connection_that_is_full_drops_whole_datagrams_and_goes_on() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let mut writer = Writer::new(server);
+        let datagram = |n: u32| {
+            let mut data = vec![7u8; 1_200];
+            data[..4].copy_from_slice(&n.to_be_bytes());
+            data
+        };
+        // sent until one is dropped
+        let mut sent = 0u32;
+        while writer.send(1_200, &datagram(sent)).unwrap() {
+            sent += 1;
+            assert!(sent < 1_000_000, "the send buffer never filled");
+        }
+        let dropped = sent;
+        browser.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut last = None;
+        let mut frame = [0u8; 1_202];
+        // the browser reads again, and later ones come
+        while last.is_none_or(|last| last < dropped) {
+            browser.read_exact(&mut frame).unwrap();
+            assert_eq!(frame[..2], 1_200u16.to_be_bytes());
+            let n = u32::from_be_bytes([frame[2], frame[3], frame[4], frame[5]]);
+            assert_ne!(n, dropped);
+            assert!(frame[6..].iter().all(|byte| *byte == 7));
+            assert!(last.is_none_or(|last| last < n), "{last:?} then {n}");
+            last = Some(n);
+            sent += 1;
+            writer.send(1_200, &datagram(sent)).unwrap();
+        }
+    }
 
     /// A connection whose datagram a leg took stays open past the time it had for that.
     #[test]

@@ -237,7 +237,8 @@ nothing for a time is closed, and so is one of which no peer soon took a frame (
 the leg's password); those that wait for that are limited too, in all and from one source. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. The frames
 have a queue of their own with a share for each connection (`rtc/tcp.rs`), of which the media thread takes a few a turn, and some
-signaling commands, before it runs the media and reads UDP again. A connection is read at a limited rate
+signaling commands, before it runs the media and reads UDP again; it writes to a connection without waiting, and
+drops what the connection has no room for. A connection is read at a limited rate
 and closed after many in a row that no peer took. A port that
 did not bind as call media started is opened by the listener registry's retry once it is free, on the running node with
 the same limits ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC11-c).
