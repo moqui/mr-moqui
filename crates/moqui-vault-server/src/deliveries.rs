@@ -171,6 +171,7 @@ fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
     let delivery_id = required(params, "deliveryId")?;
+    let removed = crate::common::flag(params, "removed").unwrap_or(false);
     let mut row = find(facade, DELIVERY)?
         .eq("vaultDeliveryId", Value::string(&delivery_id))
         .one()?
@@ -187,6 +188,7 @@ fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
             Event {
                 kind: "VeDeliveryFiled",
                 delivery_id: Some(&delivery_id),
+                detail: removed.then(|| "removed, not filed".to_string()),
                 ..Event::default()
             },
         )?;

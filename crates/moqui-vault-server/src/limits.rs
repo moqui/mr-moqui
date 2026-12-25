@@ -100,7 +100,7 @@ pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str, 
     if let Some(most) = limit("max-items", 5000).filter(|_| write == Write::New) {
         if total(facade, OWNER_ITEMS, &owner, "itemCount")? > most {
             return Err(fail(format!(
-                "{whose} hold {most} items, the most one person keeps here: {who}"
+                "{whose} hold {most} items, the most one person keeps here: {who} (reasonCode vaultLimit)"
             )));
         }
     }
@@ -129,7 +129,7 @@ pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str, 
     if over > 0 {
         return Err(fail(format!(
             "{whose} hold {most} MB of items and their earlier versions, the most one person keeps here: {who} (an \
-             item's earlier versions go with it)"
+             item's earlier versions go with it) (reasonCode vaultLimit)"
         )));
     }
     Ok(())
