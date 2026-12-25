@@ -75,6 +75,8 @@ object ScreenShare {
     @Volatile private var lastKeyMs = 0L
     @Volatile private var state = "idle"
 
+    private val asks = ScreenRules.Asks()
+
     /** Ask the system's consent (Rust's `screen_start`); the share starts when it is given. */
     @JvmStatic
     fun request(context: Context): Boolean {
@@ -88,12 +90,17 @@ object ScreenShare {
         lastKeyMs = 0L
         askedMs = System.currentTimeMillis()
         state = "asking"
-        val intent = Intent(context, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        CallManager.openOver(context, Intent(context, ScreenConsentActivity::class.java)
+            .putExtra(ScreenConsentActivity.EXTRA_ASK, asks.begin()))
         return true
     }
 
-    internal fun consented(context: Context, resultCode: Int, data: Intent?) {
+    /** The consent of `ask` answered: the capture starts when the page still wants it ([ScreenRules.Asks]). */
+    internal fun consented(context: Context, ask: Long, resultCode: Int, data: Intent?) {
+        if (!asks.wanted(ask)) {
+            Log.i(TAG, "Screen share: consent answered after the share ended")
+            return
+        }
         if (resultCode != Activity.RESULT_OK || data == null) {
             Log.i(TAG, "Screen share: consent refused")
             state = "refused"
@@ -104,11 +111,16 @@ object ScreenShare {
         val service = Intent(context, ScreenShareService::class.java)
             .putExtra(ScreenShareService.EXTRA_CODE, resultCode)
             .putExtra(ScreenShareService.EXTRA_DATA, data)
+            .putExtra(ScreenShareService.EXTRA_ASK, ask)
         ContextCompat.startForegroundService(context, service)
     }
 
     /** In the foreground service, once it is in the foreground: the projection, the encoder and the display. */
-    internal fun begin(service: Service, resultCode: Int, data: Intent) {
+    internal fun begin(service: Service, ask: Long, resultCode: Int, data: Intent) {
+        if (!asks.wanted(ask)) {
+            end(service)
+            return
+        }
         val manager = service.getSystemService(MediaProjectionManager::class.java)
         val mp = manager.getMediaProjection(resultCode, data) ?: run {
             Log.w(TAG, "Screen share: no projection")
@@ -158,6 +170,8 @@ object ScreenShare {
         displayManager = displays
         state = "sharing"
         Log.i(TAG, "Screen share: capturing $size with $codecName")
+        // the page ended its share while the capture was being made, when there was none to stop yet
+        if (!asks.wanted(ask)) end(service)
     }
 
     /** The default display's whole size, as the projection mirrors it. */
@@ -289,9 +303,10 @@ object ScreenShare {
         encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps) })
     }
 
-    /** The page ends the share. */
+    /** The page ends the share, or the ask for one. */
     @JvmStatic
     fun stop() {
+        asks.stop()
         projection?.stop() ?: run { state = "idle" }
     }
 
@@ -389,6 +404,7 @@ class ScreenShareService : Service() {
     companion object {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
+        const val EXTRA_ASK = "ask"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -417,7 +433,7 @@ class ScreenShareService : Service() {
             return START_NOT_STICKY
         }
         try {
-            ScreenShare.begin(this, code, data)
+            ScreenShare.begin(this, intent.getLongExtra(EXTRA_ASK, 0L), code, data)
         } catch (err: Throwable) {
             Log.e("moqui-mobile", "Screen share: the capture did not start", err)
             ScreenShare.end(this)

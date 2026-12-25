@@ -616,7 +616,8 @@ plans/archive/Comms-Whiteboard.md §3.6, the spike's numbers in plans/archive/MM
   never reach the page's own connection. The commands are the shell's (`moquiDesktop.screenStart` and the rest of
   `src/bridge.js`).
 - **The end.** Stop (in the call or the notification), a take over or a host's Stop, the page leaving the call, its
-  hold, or its socket gone end the share: the page sends the leg's `leave` and stops the app's capture, and the server
+  hold, or its socket gone end the share, also one whose system dialog is still up (a consent given after that starts
+  nothing, `ScreenRules.Asks`): the page sends the leg's `leave` and stops the app's capture, and the server
   ends a screen leg with its page leg in any case (the WebView is paused while the app is in the background, so the
   page cannot be relied on then). The app's leg ends by itself when its connection is lost for 10 s, and tells the page
   (`moqui.call.nativeScreen`).
