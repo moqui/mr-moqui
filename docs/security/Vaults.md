@@ -378,6 +378,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 | Symmetric | AES-256-GCM with a random 96-bit nonce: `nonce ‖ ciphertext ‖ tag`. The associated data is a list of parts, each with a 4-byte length, so no two lists give the same bytes |
 | Names | Every associated data and HPKE `info` starts with `moqui-vault/1`, then the purpose (`vault-key`, `item-key`, `body`, `deposit-key`, `lease`, `machine` and the others in `names.rs`), the vault id, the item id, the key version, and a byte that says whether an operational item's type, binding and clear name follow (so names with no label never encode as labelled ones). A value copied to another row, vault, version or purpose, or an operational item whose clear columns changed, does not open |
 | Bodies | Padded to 256-byte steps (`0x80` then zeros); at most 64 KiB before padding. A body's names carry no key version (it is 0): a rotation rewraps item keys, not bodies, and the item key's wrap names the version |
+| Streams | Chunked AES-256-GCM (`stream.rs`) for large binary objects: a 40-byte header (`MQVSTRM\0`, version 1, flags, chunk size 4 KiB..=4 MiB default 64 KiB, 16-byte random base nonce, optional 64-bit plaintext length), per-stream HKDF-SHA256 subkey and 96-bit base IV, per-chunk nonce `base_iv XOR chunk_index`, and length-prefixed AAD over `(domain, header, external_aad, chunk_index, is_final)` |
 | Text | Base32 and hex of keys, shares and codes are encoded and decoded in constant time: arithmetic on masks, no table indexed by a secret, and a bad character refused only after the whole text |
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
@@ -424,6 +425,31 @@ What each wrap carries and who signs it:
   An entry of a member list signed by the recovery key may only give one person a new key.
 - **Delivery**: a value by HPKE to one user, signed by the sending user or instance. A delivery carries no freshness,
   so a client files each `delivery_id` once in an unlocked session and drops a repeat (`delivery::Filed`).
+
+### Chunked streaming cipher
+
+`moqui_vault::stream` encrypts and decrypts binary objects larger than the 64 KiB item-body limit in bounded memory,
+with random-access byte-range decryption for seekable reads (such as HTTP `Range` requests on encrypted binary objects):
+
+- **Header (40 bytes)**: `magic` (`MQVSTRM\0`, 8 bytes), `version` (`1`, 1 byte), `flags` (`0x01` when
+  `total_plaintext_len` is committed, 1 byte), `reserved` (`0x0000`, 2 bytes), `chunk_size` (`u32` big-endian,
+  4 KiB..=4 MiB, default 64 KiB), `base_nonce` (16 random bytes), and `total_plaintext_len` (`u64` big-endian, 0 in
+  streaming mode).
+- **Per-stream key and per-chunk nonce**: HKDF-SHA256 with salt `base_nonce` derives a dedicated 256-bit stream key
+  (`moqui-vault/stream/v1/key`) and a 96-bit base IV (`moqui-vault/stream/v1/nonce`). Chunk `i` encrypts under
+  `base_iv XOR (0u32 || i.to_be_bytes())`, so no two chunks ever reuse a nonce.
+- **Per-chunk authentication**: every chunk binds the length-prefixed associated data
+  `("moqui-vault/stream/v1/chunk", header_bytes, external_aad, chunk_index, is_final)`. Reordering chunks, truncating
+  before the final chunk, appending extra chunks after the final chunk, modifying the header or external AAD, flipping
+  any ciphertext byte, or using the wrong key all fail authentication. An empty 0-byte stream emits one authenticated
+  0-byte final chunk (16-byte tag), so a truncated empty stream fails authentication.
+- **Random-access ranges**: every non-final chunk has exact ciphertext stride `chunk_size + 16`.
+  `ciphertext_range_for_plaintext_range(header, offset, len)` translates any plaintext range to
+  `(first_chunk, last_chunk, byte_offset_start, byte_offset_end)`, and `decrypt_chunk_at` / `decrypt_plaintext_range`
+  decrypt and verify only the touched chunks.
+- **JSON / WASM ops**: `ops::Session` exposes `stream_header_new`, `stream_header_parse`, `stream_range`,
+  `stream_encrypt`, `stream_decrypt`, `stream_encrypt_chunk`, and `stream_decrypt_chunk`, accepting either a direct
+  32-byte hex `key` or an open vault item reference (`vault_id`, `key_version`, `item_id`, `wrapped_item_key`).
 
 ## The browser module
 
