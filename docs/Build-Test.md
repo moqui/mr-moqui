@@ -865,6 +865,8 @@ Prerequisites, beyond those of the server build:
   `./moq desktop` downloads CMake 4.4.4 and Ninja 1.13.2 into `%USERPROFILE%\.moqui` when they are not on
   `PATH` (`MOQUI_CMAKE` or `MOQUI_NINJA` is a directory that contains the executable, or the executable itself, and
   nothing is downloaded). The C++ compiler stays the Visual Studio Build Tools workload ([Windows](#windows)).
+- **macOS:** the app runs on macOS 13.0 and later (`bundle.macOS.minimumSystemVersion`), which the CEF framework in it
+  needs ([README](../crates/moqui-desktop/README.md)).
 - **Linux:** the GTK 4 development packages and pkg-config (gtk4-sys); `patchelf` for the AppImage; and `cc`, which
   quick-sharun uses while bundling.
 - **Network on the first build and for each AppImage:** the first build downloads the CEF binary distribution, about
