@@ -2530,7 +2530,21 @@ impl Session {
             return;
         }
         let len = self.focus.len() as isize;
-        self.focus_at = (self.focus_at as isize + delta).rem_euclid(len) as usize;
+        let from = if self.focus().is_some() {
+            self.focus_at as isize
+        } else {
+            // on a text: its first link is next, and what is before that link is before it
+            let first = crate::layout::ref_id(&self.focus_kept, 1);
+            let first = self.focus.iter().position(|item| item.key == first).unwrap_or(0) as isize;
+            first - delta.max(0)
+        };
+        self.focus_at = (from + delta).rem_euclid(len) as usize;
+    }
+
+    /// The focus on the text `node`, on none of its links: nothing has it that Enter would follow.
+    fn focus_text(&mut self, node: &str) {
+        self.focus_at = self.focus.len();
+        self.focus_kept = node.to_string();
     }
 
     fn focus_first_in_scope(&mut self) {

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value as Json};
 
 use super::{Overlay, Session, Timer};
-use crate::forms::FormInfo;
+use crate::forms::{FormInfo, LinkInfo};
 use crate::keys::Action;
 use crate::link::{LinkCall, LinkError, Reply};
 use crate::model::{Node, ScreenModel};
@@ -812,8 +812,17 @@ impl Session {
             Ok(model) => Ok(model.watched.take().map(|watched| *watched).unwrap_or_default()),
             Err(_) => Err(LinkError::Missing(flown.scope.clone())),
         };
+        // one that has no place for a text typed in it is told of, and read with F5
+        let keeps = match (&flown.key, &result) {
+            (Key::Fragment(id), Ok(model)) => {
+                let mut nodes = model.c.clone();
+                crate::model::prefix_ids(&mut nodes, &format!("{id}/"));
+                !self.loses_typed(id, &nodes)
+            }
+            _ => false,
+        };
         let part = self.watch.parts.get_mut(&flown.key);
-        let part = part.filter(|part| Some(part.load) == flown.looks);
+        let part = part.filter(|part| keeps && Some(part.load) == flown.looks);
         if let (
             Some(part),
             Key::Fragment(id),
@@ -831,12 +840,39 @@ impl Session {
             if !same {
                 self.watch.followed += 1;
                 self.rereading.insert(id.clone());
+                let focused = self.focused_text();
                 self.fragment_reply(id, Ok(model));
+                if let Some((node, link)) = focused.filter(|(node, _)| node.starts_with(&format!("{id}/"))) {
+                    self.focus_text_again(&node, link);
+                }
             }
         } else {
             self.watch_compare(&flown, watched);
         }
         self.watch_schedule();
+    }
+
+    /// The text that has the focus, by its node: on one of its numbered links, or on none.
+    fn focused_text(&self) -> Option<(String, Option<(usize, LinkInfo)>)> {
+        let Some(item) = self.focus() else {
+            return (!self.focus.is_empty()).then(|| (self.focus_kept.clone(), None));
+        };
+        let (node, number) = item.key.rsplit_once("#ref")?;
+        let link = self.index.links.get(&item.key)?.clone();
+        Some((node.to_string(), Some((number.parse().ok()?, link))))
+    }
+
+    /// The focus stays on the link of the text it was on, which may have another number now; when that is gone, on the text.
+    fn focus_text_again(&mut self, node: &str, link: Option<(usize, LinkInfo)>) {
+        let nearest = link.and_then(|(number, link)| {
+            let numbers = (1..).map(|at| (at, crate::layout::ref_id(node, at)));
+            let links = numbers.map_while(|(at, key)| Some((at, self.index.links.get(&key)?)));
+            let same = links.filter(|(_, one)| (&one.url, &one.text) == (&link.url, &link.text));
+            same.map(|(at, _)| at).min_by_key(|at| at.abs_diff(number))
+        });
+        if !nearest.is_some_and(|at| self.focus_key(&crate::layout::ref_id(node, at))) {
+            self.focus_text(node);
+        }
     }
 
     /// How often a text that others write was shown anew, while there is one on screen.
