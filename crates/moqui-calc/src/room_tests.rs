@@ -234,6 +234,17 @@ fn a_room_goes_on_after_a_calculation_that_failed() {
     lock(&scratch).edit("alice", &[input((1, 1), "5")], true).unwrap();
     assert_eq!(lock(&scratch).model.get_formatted_cell_value(1, 1, 2).unwrap(), "10");
 
+    // one that fails again right after it is not mended another time: its caller closes it
+    fail_in(&scratch);
+    assert!(mend(&scratch).is_err());
+    assert!(scratch.is_poisoned());
+    lock(&scratch).mended = Some((Instant::now().checked_sub(MENDED_FOR).unwrap(), true));
+    mend(&scratch).unwrap();
+    // nor is one that failed as it was mended
+    fail_in(&scratch);
+    lock(&scratch).mended = Some((Instant::now().checked_sub(MENDED_FOR).unwrap(), false));
+    assert!(mend(&scratch).is_err());
+
     // a saved document's is closed, and its people open the document anew
     let id = document_room_id("doc-1", None, "scope-a");
     let shared = || Opening {
