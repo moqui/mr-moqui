@@ -6,6 +6,7 @@
 // Run: ./moq test framework --spec SignInCodes
 const USER = "SIGNINCODES_SPEC"
 const FACTOR = "moqui.security.UserAuthcFactor"
+const PASSWORD = "Spec-sign-in-codes-7!"
 const SERVICES = "org.moqui.impl.UserServices."
 
 function sys(run) {
@@ -32,7 +33,8 @@ spec({
         sys(() => {
             const account = ec.entity.makeValue("moqui.security.UserAccount")
             account.setFields({userId: USER, username: "signincodes.spec", userFullName: "Codes Person", disabled: "N",
-                emailAddress: "signincodes@example.invalid"}, true, null, null)
+                emailAddress: "signincodes@example.invalid", currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2",
+                passwordSalt: "", passwordBase64: "N"}, true, null, null)
             account.createOrUpdate()
             ec.entity.find(FACTOR).condition("userId", USER).deleteAll()
         })
@@ -127,6 +129,33 @@ feature("a sign-in offers a phone only once it was verified, else a code to the 
         off.required == true
         off.ids == ["UserAccountEmail"]
         off.made == null
+    }
+})
+
+feature("the addresses a sign-in's code can go to are masked until it is finished", {
+    when() {
+        noFactors()
+        const mail = call("create#UserAuthcFactorEmail", {userId: USER, factorOption: "masked-codes@example.invalid"}).factorId
+        const phone = call("create#UserAuthcFactorSms", {userId: USER, factorOption: "+15555550177"}).factorId
+        setFactor({factorId: phone, needsValidation: "N"})
+        const shown = () => Object.fromEntries(Array.from(call("get#ExternalUserAuthcFactorInfo", {}).sendableFactors || [])
+            .map(row => [row.factorId === mail ? "mail" : row.factorId === phone ? "phone" : row.factorId, row.factorOption]))
+        try {
+            ec.user.logoutUser()
+            ec.user.loginUser("signincodes.spec", PASSWORD)
+            const waiting = {userId: ec.user.userId, shown: shown()}
+            ec.user.internalLoginUser("signincodes.spec", true)
+            return {waiting, signedIn: shown()}
+        } finally {
+            ec.message.clearErrors()
+            logout()
+            noFactors()
+        }
+    },
+    then({waiting, signedIn}) {
+        waiting.userId == null
+        waiting.shown == {mail: "m•••@example.invalid", phone: "•••77"}
+        signedIn == {mail: "masked-codes@example.invalid", phone: "+15555550177"}
     }
 })
 

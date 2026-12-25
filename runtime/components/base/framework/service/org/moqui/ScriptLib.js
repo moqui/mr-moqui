@@ -262,9 +262,17 @@ const uncheckedProbe = (name, parameters = {}) =>
 const checkedCall = (name, parameters = {}) => call(name, parameters)
 const checkedProbe = (name, parameters = {}) => probe(name, parameters)
 
+// An email address or a phone number as it may be shown before its owner has signed in: enough for them to know it by.
+function maskedAddress(address) {
+    const shown = text(address)
+    const at = shown.lastIndexOf("@")
+    return at > 0 ? shown.slice(0, 1) + "\u2022\u2022\u2022" + shown.slice(at) : "\u2022\u2022\u2022" + shown.slice(-2)
+}
+
 ;({
     blank,
     text,
+    maskedAddress,
     textOrNull,
     dec,
     yes,

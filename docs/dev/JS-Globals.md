@@ -285,6 +285,7 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `textOrNull(v)` | Trimmed text, null when blank: for a field to write or a parameter to leave out |
 | `dec(v)` | A decimal, 0 for null and `""`; other text that is not a number throws. Not for checking input |
 | `yes(v)` | `true`, `"true"` or `"Y"`, and nothing else (not `basicConvert`'s rule, where `1` and `"y"` are true) |
+| `maskedAddress(v)` | An email address or phone number as shown before its owner signed in: `a•••@example.com`, `•••23` |
 | `likeText(v)` | A `like` pattern that finds the text anywhere, its `\`, `%` and `_` escaped. A new search uses the `contains` operator ([JS-Core-API, Conditions](JS-Core-API.md#conditions)) |
 | `unique(list)` | The distinct values in their first order, without null and `""` |
 | `quantityText(v)` | `#,##0.###` in the session's locale; `""` for null and `""` |

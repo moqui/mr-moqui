@@ -836,6 +836,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="ExternalUserAuthcFactorInfo" authenticate="anonymous-view">
+        <description>What the sign-in or the password change whose password this session proved takes as its second factor,
+            or what a signed-in user's own forms take. Before the sign-in an address in factorOption is masked
+            (a•••@example.com, •••23): enough for its owner to know it by. A code is sent by its factorId.</description>
         <out-parameters>
             <parameter name="secondFactorRequired" type="Boolean"/>
             <parameter name="factorTypeEnumIds" type="Set"/>
@@ -855,6 +858,13 @@ along with this software (see the LICENSE.md file). If not, see
 
             <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="context">
                 <field-map field-name="userId" from="userAccount.get('userId')"/></service-call>
+            <script><![CDATA[
+                if (ec.user.userId !== userAccount.userId) {
+                    const {maskedAddress} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                    sendableFactors = Array.from(sendableFactors || []).map(factor => ({factorId: factor.factorId,
+                        factorTypeEnumId: factor.factorTypeEnumId, factorOption: maskedAddress(factor.factorOption)}))
+                }
+            ]]></script>
         </actions>
     </service>
     <service verb="get" noun="UserAuthcFactorInfo">
