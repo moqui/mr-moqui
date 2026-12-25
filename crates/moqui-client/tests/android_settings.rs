@@ -3784,3 +3784,203 @@ fn a_pending_intent_can_be_filled_in_only_where_android_answers_by_it() {
         .collect();
     assert_eq!(found, expected);
 }
+
+/// The least Android the app installs on (Android 8.0) and the one it is built for (Android 17). Raising them is a
+/// change here too; the least is under MASVS-CODE-1's L2 (SEC-CLI-116).
+const MIN_SDK: u32 = 26;
+const TARGET_SDK: u32 = 37;
+
+/// The Gradle files of the app and of the phone APK's libraries, but those the Tauri CLI writes at each build
+/// (`tauri.settings.gradle`, `tauri.build.gradle.kts`, git-ignored: they only include its plugins' projects).
+fn gradle_files() -> Vec<PathBuf> {
+    let gradle =
+        |name: &str| (name.ends_with(".gradle") || name.ends_with(".gradle.kts")) && !name.starts_with("tauri.");
+    let mut files = files_under(&android(), &gradle);
+    for plugin in plugin_crates() {
+        files.extend(files_under(&plugin.join("android"), &gradle));
+    }
+    assert!(files.len() >= 6, "the Gradle files were found: {files:?}");
+    files
+}
+
+/// What `code` sets each of its names that start with `prefix` to (`minSdk = 26`), as written, with the name.
+fn settings_of(code: &str, prefix: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices(prefix) {
+        if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let line = code[at..].lines().next().unwrap_or_default();
+        let end = line
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(line.len());
+        let value = line[end..].trim().trim_start_matches('=').trim();
+        found.push((line[..end].to_string(), value.to_string()));
+    }
+    found
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-1 (docs/security/proofs/clients/README.md), static: the app and the
+/// phone APK's libraries install on no Android older than [`MIN_SDK`] and are built for [`TARGET_SDK`], each set once,
+/// in plain numbers, and Tauri's own minimum is the same. No manifest sets or overrides one (`<uses-sdk>`).
+#[test]
+fn the_android_app_installs_on_and_is_built_for_no_older_android_than_named_here() {
+    let one = |path: &Path, prefix: &str, name: &str, least: u32| {
+        let set = settings_of(&lex(&read(path)).code, prefix);
+        assert!(
+            set.len() == 1 && set[0].0 == name,
+            "{}: one {name}, and no other {prefix}*: {set:?}",
+            path.display()
+        );
+        let value: u32 = set[0]
+            .1
+            .parse()
+            .unwrap_or_else(|_| panic!("{}: {name} is no plain number: {}", path.display(), set[0].1));
+        assert!(value >= least, "{}: {name} {value} is under {least}", path.display());
+        value
+    };
+    let app = android().join("app/build.gradle.kts");
+    let min = one(&app, "minSdk", "minSdk", MIN_SDK);
+    let target = one(&app, "targetSdk", "targetSdk", TARGET_SDK);
+    let compile = one(&app, "compileSdk", "compileSdk", TARGET_SDK);
+    assert!(compile >= target, "built with {compile} for {target}");
+    let libraries: Vec<PathBuf> = plugin_crates()
+        .iter()
+        .map(|plugin| plugin.join("android/build.gradle.kts"))
+        .collect();
+    for library in &libraries {
+        assert_eq!(one(library, "minSdk", "minSdk", MIN_SDK), min, "{}", library.display());
+        one(library, "compileSdk", "compileSdk", TARGET_SDK);
+    }
+    for path in gradle_files() {
+        if path != app && !libraries.contains(&path) {
+            let code = lex(&read(&path)).code;
+            for prefix in ["minSdk", "targetSdk", "compileSdk"] {
+                assert!(settings_of(&code, prefix).is_empty(), "{}: {prefix}", path.display());
+            }
+        }
+    }
+    let conf: serde_json::Value =
+        serde_json::from_str(&read(&root().join("crates/moqui-mobile/tauri.conf.json"))).unwrap();
+    assert_eq!(conf["bundle"]["android"]["minSdkVersion"], min, "tauri.conf.json");
+    for (_, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if path.exists() {
+            assert!(
+                !without_xml_comments(&read(&path)).contains("<uses-sdk"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The dependencies named with no version in the Gradle files, each with what pins it instead.
+const UNVERSIONED: [(&str, &str); 3] = [
+    // the version of the Rust crate it belongs to, in the committed crates/moqui-mobile/Cargo.lock
+    (
+        "org.rustls:rustls-platform-verifier",
+        "useVersion(rustlsPlatformVerifierVersion.get())",
+    ),
+    // Firebase's bill of materials, itself at a version
+    (
+        "com.google.firebase:firebase-messaging",
+        "platform(\"com.google.firebase:firebase-bom:",
+    ),
+    (
+        "com.google.firebase:firebase-installations",
+        "platform(\"com.google.firebase:firebase-bom:",
+    ),
+];
+
+/// Whether `version` is one release: it starts with a digit and has no range, `+`, variable or `SNAPSHOT`
+/// (`latest.release` and the like start with a letter).
+fn pinned(version: &str) -> bool {
+    version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !version.to_ascii_lowercase().contains("snapshot")
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-3 (docs/security/proofs/clients/README.md), static: every library
+/// and plugin the Gradle files name is at one release, so a build takes no version its review did not: no dynamic
+/// version (`1.+`, a range, `latest.release`), no `SNAPSHOT`, none from a variable. The ones with no version are
+/// [`UNVERSIONED`]. The Maven archive rustls-platform-verifier keeps on GitHub is read at a commit, not a branch.
+#[test]
+fn every_gradle_dependency_of_the_android_app_is_pinned_to_one_release() {
+    let mut named = 0;
+    let mut unversioned = Vec::new();
+    for path in gradle_files() {
+        let lexed = lex(&read(&path));
+        let shown = path.display();
+        if path.extension().is_some_and(|extension| extension == "gradle") {
+            // Groovy, whose strings lex does not read: the project's settings, which name none
+            assert!(!lexed.code.contains("dependencies"), "{shown} names dependencies");
+            continue;
+        }
+        for (at, _) in lexed.bare.match_indices("dependencies {") {
+            let (open, close) = block_around(&lexed, at + "dependencies {".len()).unwrap();
+            let (code, bare) = (&lexed.code[open..close], &lexed.bare[open..close]);
+            for other in ["group =", "version", "strictly", "isChanging"] {
+                assert!(
+                    !bare.contains(other),
+                    "{shown}: a dependency not written group:name:version ({other})"
+                );
+            }
+            let quotes: Vec<usize> = bare.match_indices('"').map(|(quote, _)| quote).collect();
+            for pair in quotes.chunks(2) {
+                let text = &code[pair[0] + 1..pair[1]];
+                // `:tauri-android` is a project of this build, `*.aar` a build's own files
+                if text.starts_with(':') || !text.contains(':') {
+                    continue;
+                }
+                named += 1;
+                match text.splitn(3, ':').collect::<Vec<_>>()[..] {
+                    [_, _, version] => assert!(pinned(version), "{shown}: {text} is not one release"),
+                    _ => {
+                        let pin = UNVERSIONED
+                            .iter()
+                            .find(|(name, _)| *name == text)
+                            .map(|(_, pin)| *pin)
+                            .unwrap_or_else(|| panic!("{shown}: {text} has no version"));
+                        assert!(lexed.code.contains(pin), "{shown}: {text} without {pin}");
+                        unversioned.push(text.to_string());
+                    }
+                }
+            }
+        }
+        // `id("...") version "..."` of a plugins block
+        for (at, _) in lexed.bare.match_indices(") version \"") {
+            let version = lexed.code[at..].split('"').nth(1).unwrap_or_default();
+            assert!(pinned(version), "{shown}: a plugin at {version}");
+        }
+        let moved = lexed.code.matches("useVersion(").count();
+        let from_lock = lexed.code.matches(UNVERSIONED[0].1).count();
+        assert_eq!(moved, from_lock, "{shown}: a version set by a rule");
+    }
+    assert!(named >= 20, "the dependencies were found: {named}");
+    unversioned.sort();
+    let mut expected: Vec<&str> = UNVERSIONED.iter().map(|(name, _)| *name).collect();
+    expected.sort_unstable();
+    assert_eq!(unversioned, expected);
+    assert!(pinned("1.2.0-alpha03") && !pinned("1.+") && !pinned("[1.0,2.0)") && !pinned("latest.release"));
+    assert!(!pinned("1.0-SNAPSHOT") && !pinned("$version") && !pinned(""));
+
+    let app = lex(&read(&android().join("app/build.gradle.kts"))).code;
+    assert!(app.contains("lockFile.set(layout.projectDirectory.file(\"../../../Cargo.lock\"))"));
+    let commit = app
+        .split_once("\"https://github.com/rustls/rustls-platform-verifier/raw/\" +")
+        .and_then(|(_, rest)| rest.split('"').nth(1))
+        .and_then(|path| path.split('/').next())
+        .expect("the rustls-platform-verifier archive");
+    assert!(
+        commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "the archive is read at {commit}, not a commit"
+    );
+    let catalogs = files_under(&android(), &|name| name.ends_with(".versions.toml"));
+    assert!(
+        catalogs.is_empty(),
+        "a version catalog this test does not read: {catalogs:?}"
+    );
+}
