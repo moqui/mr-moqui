@@ -501,6 +501,78 @@ fn webdav_serves_the_users_drives_through_the_file_services() {
     assert!(body(&patched).contains("200 OK"), "{}", body(&patched));
 }
 
+/// A MOVE or a COPY over a shared file, as a program that saves by a temporary file does, leaves its shares and links with
+/// the path; one over a folder leaves the folder's own, and what was shared below it goes to the trash with it.
+#[test]
+fn a_move_or_a_copy_over_a_shared_file_keeps_its_shares() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    user(&facade, "bob");
+    let (_, password) = app_password("alice", "Laptop");
+    let factory = context.factory();
+    let alice = Client {
+        factory,
+        authorization: Some(basic("alice", &password)),
+    };
+    let base = "/dav/files/alice/My%20files";
+    for folder in ["Docs", "New"] {
+        assert_eq!(alice.send("MKCOL", &format!("{base}/{folder}"), &[], "").status, 201);
+    }
+    for path in ["Docs/a.txt", "Docs/a.tmp", "New/a.txt"] {
+        assert_eq!(alice.send("PUT", &format!("{base}/{path}"), &[], path).status, 201);
+    }
+    login("alice");
+    let drive_id = to_plain_string(
+        service("org.moqui.resource.FileServices.get#UserDrives", &[])
+            .get("personalDriveId")
+            .unwrap(),
+    );
+    for (path, with) in [
+        ("Docs", ("sharedWithUserId", "bob")),
+        ("Docs/a.txt", ("sharedWithUserId", "bob")),
+        ("Docs/a.txt", ("isLink", "Y")),
+    ] {
+        service(
+            "org.moqui.resource.FileServices.share#Resource",
+            &[
+                ("driveId", Value::string(&drive_id)),
+                ("path", Value::string(path)),
+                (with.0, Value::string(with.1)),
+            ],
+        );
+    }
+    moqui_core::user::logout().unwrap();
+    let working = |path: &str| {
+        let _authz = context.disable_authz();
+        facade
+            .find("moqui.resource.ResourceShare")
+            .unwrap()
+            .eq("driveId", Value::string(&drive_id))
+            .eq("path", Value::string(path))
+            .eq("trashId", Value::Null)
+            .eq("revokedDate", Value::Null)
+            .count()
+            .unwrap()
+    };
+    assert_eq!((working("Docs"), working("Docs/a.txt")), (1, 2));
+    let over = |method: &str, from: &str, to: &str| {
+        let destination = format!("https://example.com{base}/{to}");
+        alice
+            .send(method, &format!("{base}/{from}"), &[("Destination", &destination)], "")
+            .status
+    };
+    let text = |path: &str| body(&alice.send("GET", &format!("{base}/{path}"), &[], ""));
+    assert_eq!(over("MOVE", "Docs/a.tmp", "Docs/a.txt"), 204);
+    assert_eq!(text("Docs/a.txt"), "Docs/a.tmp");
+    assert_eq!(working("Docs/a.txt"), 2, "after a move over it");
+    assert_eq!(over("COPY", "New/a.txt", "Docs/a.txt"), 204);
+    assert_eq!(text("Docs/a.txt"), "New/a.txt");
+    assert_eq!(working("Docs/a.txt"), 2, "after a copy over it");
+    assert_eq!(over("COPY", "New", "Docs"), 204);
+    assert_eq!((working("Docs"), working("Docs/a.txt")), (1, 0));
+}
+
 #[test]
 fn a_lock_holds_another_users_client_on_the_same_file_and_not_the_file_beside_it() {
     let (context, facade) = setup();
@@ -1000,4 +1072,18 @@ fn a_propfind_answers_a_bounded_list_of_properties_in_a_bounded_body() {
     assert_eq!(fits.status, 207);
     let past = super::multistatus_of(&["x".repeat(super::MAX_MULTISTATUS)]);
     assert_eq!(past.status, 507);
+}
+
+/// What the file services refuse a user is 403 to a client, so it does not take the write for a conflict to try again.
+#[test]
+fn a_refusal_of_the_file_services_is_a_403() {
+    for (error, status) in [
+        ("You may not change this file", 403),
+        ("Only a manager of the drive changes this folder", 403),
+        ("File not found", 404),
+        ("already exists", 412),
+        ("something else", 409),
+    ] {
+        assert_eq!(super::status_of_error(error), status, "{error}");
+    }
 }

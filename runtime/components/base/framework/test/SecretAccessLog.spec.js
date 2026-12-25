@@ -70,9 +70,16 @@ feature("a read writes a line a holder of ADMIN_ACCESS_VIEW reads, with no value
         // the reader's service writes the held lines before it reads
         ec.factory.flushSecretLog()
         const written = find("moqui.security.SecretAccessLog", {entityName: SECRET, pkText: "SPEC_SAL_1"}).count() > 0
+        const line = find("moqui.security.SecretAccessLog", {entityName: SECRET, pkText: "SPEC_SAL_1"}).list()[0].cloneValue()
+        const refused = change => {
+            try { change(); return false } catch (e) { return true } finally { ec.message.clearAll() }
+        }
+        const kept = [refused(() => line.cloneValue().set("userId", "SPEC_SAL_OTHER").update()), refused(() => line.cloneValue().delete()),
+            refused(() => find("moqui.security.SecretAccessLog", {entityName: SECRET, pkText: "SPEC_SAL_1"}).deleteAll())]
         return {
             read,
             written,
+            kept,
             stranger: as(users.none, () => invoke(A + "find#SecretAccess", query)),
             reader: as(users.view, () => invoke(A + "find#SecretAccess", query))
         }
@@ -80,6 +87,8 @@ feature("a read writes a line a holder of ADMIN_ACCESS_VIEW reads, with no value
     then(out) {
         out.read === PLAIN
         out.written === true
+        // the log is create-only
+        out.kept == [true, true, true]
         out.stranger.error.includes("is not authorized for AT_SERVICE [" + A + "find#SecretAccess]")
         out.reader.error === ""
         out.reader.accessList.some(line => line.pkText === "SPEC_SAL_1" && line.keyId)

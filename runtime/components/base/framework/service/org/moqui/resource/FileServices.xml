@@ -21,7 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     user reaches a drive they own or are a current ResourceDriveMember of (as a user or through a user group), with that
     row's permission: RdpView reads, RdpEdit also writes, uploads, moves, trashes and shares, RdpManage also changes the
     drive and its members. The owner manages. A user share (ResourceShare to the user, one of their groups, or their
-    party) grants its permission on its path and everything under it; RspUpload only lets files be added. A mirror and an
+    party) grants its permission on its path and everything under it, while its maker may edit there, the user has not declined
+    it and its item is not in the trash (Shares.js); RspUpload only lets files be added. A mirror and an
     archived drive are read only. On a records drive (RdkRecords) a user below the manage level reaches only the paths in
     its folder map (ResourceDriveRecordFolder) that are in records the user may see, as the record visibility hook answers
     (check#RecordPaths); the lists leave out the rest. An external user (the framework permission EXTERNAL_USER, an app's
@@ -38,7 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="DriveAccess">
         <description>What a user (the current user by default; another user only with authorization disabled) may do in a
-            drive, and at a path when one is given (a share of the path or a folder above it counts): level 0 none, 1
+            drive, and at a path when one is given (a share of the path or a folder above it counts while the one who made it
+            may edit there, and not once the user declined it): level 0 none, 1
             view, 2 edit, 3 manage; canWrite (edit level on a drive that is not read only); canUpload (canWrite, or an
             upload-only share); viaShareId when a share gave the level. drive is the drive's fields with its storage
             (folder, git-db, git-local, git-remote), readOnly, and its repository's kind, branch, head and fetch state.
@@ -104,39 +106,20 @@ along with this software (see the LICENSE.md file). If not, see
                 remoteUrl: repo && repoKind === 'remote' ? (repo.remoteUrl ?? null) : null,
                 lastFetchDate: repo ? toMillis(repo.lastFetchDate) : null, lastFetchError: repo ? (repo.lastFetchError ?? null) : null,
                 fetchIntervalMinutes: repo ? (repo.fetchIntervalMinutes ?? null) : null}
-            const LEVELS = {RdpView: 1, RdpEdit: 2, RdpManage: 3}
+            const {person, memberLevel, sharesOf, covers} = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js')
             if (!userId || (internal && authzOff)) {
                 if (authzOff) level = 3
             } else if (row.ownerUserId === userId) {
                 level = 3
                 isOwner = true
             } else {
-                let groups
-                if (userId === currentUserId) {
-                    groups = Array.from(ec.user.getUserGroupIdSet() || [])
-                } else {
-                    groups = Array.from(ec.entity.find('moqui.security.UserGroupMember').condition('userId', userId)
-                            .conditionDate('fromDate', 'thruDate', null).list()).map((member) => member.userGroupId)
-                    groups.push('ALL_USERS')
-                }
-                for (const member of ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', driveId)
-                        .conditionDate('fromDate', 'thruDate', null).list()) {
-                    if (member.userId === userId || (member.userGroupId && groups.includes(member.userGroupId)))
-                        level = Math.max(level, LEVELS[member.permissionEnumId] || 1)
-                }
+                const who = person(userId)
+                level = memberLevel(row, who)
                 if (level < 2 && path != null) {
                     const target = clean(path)
-                    const now = Number(ec.user.nowTimestamp)
-                    const account = ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one()
-                    const partyId = account ? account.partyId : null
-                    for (const share of ec.entity.find('moqui.resource.ResourceShare').condition('driveId', driveId).list()) {
-                        if (share.isLink === 'Y' || share.revokedDate != null || share.declinedDate != null) continue
-                        if (share.expireDate != null && toMillis(share.expireDate) <= now) continue
-                        const mine = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
-                                || (partyId && share.partyId === partyId)
-                        if (!mine) continue
-                        const sharePath = clean(share.path)
-                        if (!(sharePath === '' || target === sharePath || target.startsWith(sharePath + '/'))) continue
+                    const shares = sharesOf(row)
+                    for (const share of shares.mine(who)) {
+                        if (!covers(share, target) || !shares.counts(share)) continue
                         if (share.permissionEnumId === 'RspUpload') { canUpload = true; if (!viaShareId) viaShareId = share.resourceShareId; continue }
                         const shareLevel = share.permissionEnumId === 'RspEdit' ? 2 : 1
                         if (shareLevel > level) { level = shareLevel; viaShareId = share.resourceShareId }
@@ -933,7 +916,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('driveId', driveId).list()).map((row) => row.path) : [])
             const shared = new Set()
             for (const share of ec.entity.find('moqui.resource.ResourceShare').condition('driveId', driveId).list())
-                if (share.revokedDate == null) shared.add(clean(share.path))
+                if (share.revokedDate == null && !share.trashId) shared.add(clean(share.path))
             const tagsByPath = {}
             const visibleTags = {}
             for (const tag of ec.entity.find('moqui.resource.ResourceTag').list())
@@ -1265,7 +1248,7 @@ along with this software (see the LICENSE.md file). If not, see
             rows.forEach((row) => { row.when = Math.max(row.opened || 0, row.changed || 0) })
             rows.sort((left, right) => right.when - left.when)
             // the access of each path: a share reaches its path only, and a records drive's paths are its records'
-            for (const row of rows) {
+            ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').holding(() => { for (const row of rows) {
                 if (resultList.length >= limit) break
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess')
                         .parameters({driveId: row.driveId, path: row.path}).call()
@@ -1277,7 +1260,7 @@ along with this software (see the LICENSE.md file). If not, see
                 resultList.push({driveId: row.driveId, driveName: access.drive.driveName, path: row.path, name: name, size: change.size ?? null,
                     modified: change.date ?? null, modifiedByUserId: change.userId ?? null, lastOpened: row.opened, lastChanged: row.changed,
                     contentType: ec.resource.contentTypeOf(name) ?? null})
-            }
+            } })
         ]]></script></actions>
     </service>
 
@@ -1289,7 +1272,8 @@ along with this software (see the LICENSE.md file). If not, see
             an item that is not a file or a stream fails. conflictPolicy for a name already there: replace (the storage
             keeps the replaced version), keepBoth (the new file gets "name (2).ext"), or skip. Refused whole when the drive
             would pass its quota. uploadedList has each file's name, path and outcome (created, replaced, renamed,
-            skipped, failed with error). With media@variants-at-upload, the video and audio files written are probed and
+            skipped, failed with error); on a records drive, below the manage level, a file whose path is not in the folder map or
+            is in a record the user may not see fails. With media@variants-at-upload, the video and audio files written are probed and
             given their web variant on a service worker once it commits (make#DriveMediaVariant, one call a file), never
             waited for. Edit
             permission, or an upload-only share (then names never replace).</description>
@@ -1334,6 +1318,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.canWrite) conflictPolicy = 'keepBoth'
             const drive = access.drive
             const root = drive.rootLocation.replace(/\/+$/, '')
+            const {inTrash, changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const reach = changeReach(driveId, access)
             const known = {}
             const entriesOf = (folder) => {
                 if (!known[folder]) {
@@ -1375,6 +1361,11 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 let full = path ? `${path}/${relative}` : relative
+                // nothing is written into the trash, by whatever name of a file it is asked
+                if (inTrash(full) || !reach.mayWrite(full)) {
+                    uploadedList.push({name: given ?? null, path: null, outcome: 'failed', error: 'not permitted'})
+                    return
+                }
                 const slash = full.lastIndexOf('/')
                 const folder = slash > 0 ? full.slice(0, slash) : ''
                 let name = full.slice(slash + 1)
@@ -1387,7 +1378,12 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (existing) {
                     if (conflictPolicy === 'skip') { uploadedList.push({name: name, path: full, outcome: 'skipped'}); return }
-                    if (conflictPolicy === 'keepBoth') { name = freeName(folder, name); full = folder ? `${folder}/${name}` : name; outcome = 'renamed' }
+                    if (conflictPolicy === 'keepBoth') {
+                        name = freeName(folder, name)
+                        full = folder ? `${folder}/${name}` : name
+                        outcome = 'renamed'
+                        if (!reach.mayWrite(full)) { uploadedList.push({name: given ?? null, path: null, outcome: 'failed', error: 'not permitted'}); return }
+                    }
                     else { outcome = 'replaced'; replacedBytes += existing.size || 0 }
                 }
                 const size = typeof upload === 'string' || upload instanceof Uint8Array ? upload.length : (Number(upload.size) || 0)
@@ -1708,6 +1704,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this folder')); return }
             const root = access.drive.rootLocation.replace(/\/+$/, '')
             const target = path ? `${path}/${folderName}` : folderName
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(driveId, access).mayWrite(target)) {
+                ec.message.addError(ec.l10n.localize('You may not change this folder')); return
+            }
             if (ec.resource.getLastChange(`${root}/${target}`) != null) { ec.message.addError(ec.l10n.localize('Something by that name is already there')); return }
             const result = ec.resource.makeChangeSet(root).mkdir(target).commit(`Create folder ${target}`)
             if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
@@ -1732,7 +1731,8 @@ along with this software (see the LICENSE.md file). If not, see
                 return null
             }
             for (const share of ec.entity.find('moqui.resource.ResourceShare').condition('driveId', driveId).list()) {
-                const next = moved(share.path)
+                // those of a file that was at the path before and is in the trash stay with it
+                const next = share.trashId ? null : moved(share.path)
                 if (next != null) { share.path = next; share.update() }
             }
             // a favorite and a tag are updated in place. A row of the same user or tag already at the new path (a file
@@ -1771,11 +1771,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="remove" noun="DriveMetadata" authenticate="false">
         <description>Internal: after a file or folder of a drive is deleted for good (its trash item deleted or purged), the
             favorites and tags of the path and everything under it go, unless something is at the path again (whose rows
-            they then are). A trash leaves them, so a restore brings them back; a move to another drive is a copy and a
-            trash, and the copy starts with none. Authorization must be disabled.</description>
+            they then are). The shares and links that went to the trash with the item (trashId) end. A trash leaves
+            them, so a restore brings them back; a move to another drive is a copy and a trash, and the copy
+            starts with none. Authorization must be disabled.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
+            <parameter name="trashId"/>
         </in-parameters>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
@@ -1784,6 +1786,7 @@ along with this software (see the LICENSE.md file). If not, see
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
             const gone = clean(path)
             if (!gone) return
+            if (trashId) ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').gone(driveId, trashId)
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).one()
             if (drive != null && ec.resource.getLastChange(`${String(drive.rootLocation).replace(/\/+$/, '')}/${gone}`) != null) return
             for (const entityName of ['moqui.resource.ResourceFavorite', 'moqui.resource.ResourceTagMember']) {
@@ -1798,7 +1801,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="rename" noun="Resource">
-        <description>Rename a file or folder in place; its shares, favorites and tags follow it. Edit permission.</description>
+        <description>Rename a file or folder in place; its shares, favorites and tags follow it. Edit permission. On a records
+            drive a folder of the folder map, and one that has a file or record in it that the user may not see, is a
+            manager's to rename, move, trash, restore or delete for good; so is a change to a path in such a record.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -1820,6 +1825,10 @@ along with this software (see the LICENSE.md file). If not, see
             const slash = path.lastIndexOf('/')
             const target = slash > 0 ? `${path.slice(0, slash)}/${name}` : name
             if (target === path) { newPath = path; return }
+            const reach = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(driveId, access)
+            const isFile = ec.resource.getLastChange(`${root}/${path}`)?.isFile === true
+            if (!reach.mayTake(path, isFile, `${root}/${path}`)) { ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return }
+            if (!reach.mayPut(target, isFile, `${root}/${path}`)) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
             const result = ec.resource.makeChangeSet(root).move(path, target).commit(`Rename ${path} to ${name}`)
             if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
             newPath = target
@@ -1852,14 +1861,30 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('File not found')); return
             }
             toPath = clean(toPath)
+            const {changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const mapped = 'Only a manager of the drive changes this folder'
             if (toDriveId && toDriveId !== driveId) {
+                // what may not leave the source is not copied: the copy leaves out what the user may not see, the trash takes all
+                const kept = []
+                const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
+                const leaving = items.filter((raw, index) => {
+                    const item = clean(raw)
+                    const access = accesses[index]
+                    if (!access.drive || access.level < 1) return true
+                    const location = `${access.drive.rootLocation.replace(/\/+$/, '')}/${item}`
+                    const change = ec.resource.getLastChange(location)
+                    if (change == null || changeReach(driveId, access).mayTake(item, change.isFile, location)) return true
+                    kept.push({path: item, outcome: 'failed', error: mapped})
+                    return false
+                })
+                if (!leaving.length) { movedList = kept; return }
                 const copied = ec.service.sync().name('org.moqui.resource.FileServices.copy#Resource').parameters({driveId: driveId,
-                    pathList: items, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
+                    pathList: leaving, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
                 if (ec.message.hasError()) return
                 const done = copied.copiedList.filter((row) => row.outcome === 'copied')
                 if (done.length) ec.service.sync().name('org.moqui.resource.FileServices.trash#Resource').parameters({driveId: driveId,
                     pathList: done.map((row) => row.path)}).call()
-                movedList = copied.copiedList.map((row) => Object.assign({}, row, {outcome: row.outcome === 'copied' ? 'moved' : row.outcome}))
+                movedList = copied.copiedList.map((row) => Object.assign({}, row, {outcome: row.outcome === 'copied' ? 'moved' : row.outcome})).concat(kept)
                 return
             }
             const sourceAccess = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: ''}).call()
@@ -1869,15 +1894,19 @@ along with this software (see the LICENSE.md file). If not, see
             const changeSet = ec.resource.makeChangeSet(root)
             const planned = []
             const taken = new Set()
-            for (const raw of items) {
+            const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
+            for (const [index, raw] of items.entries()) {
                 const item = clean(raw)
-                const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
+                const access = accesses[index]
                 const name = item.slice(item.lastIndexOf('/') + 1)
-                if (access.level < 1 || ec.resource.getLastChange(`${root}/${item}`) == null) { movedList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
+                const change = access.level < 1 ? null : ec.resource.getLastChange(`${root}/${item}`)
+                if (change == null) { movedList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
                 if (!access.canWrite || !targetAccess.canWrite) { movedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 let target = toPath ? `${toPath}/${name}` : name
                 if (target === item) { movedList.push({path: item, newPath: item, outcome: 'unchanged'}); continue }
                 if (toPath === item || toPath.startsWith(item + '/')) { movedList.push({path: item, outcome: 'failed', error: 'cannot move a folder into itself'}); continue }
+                if (!changeReach(driveId, access).mayTake(item, change.isFile, `${root}/${item}`)) { movedList.push({path: item, outcome: 'failed', error: mapped}); continue }
+                if (!changeReach(driveId, targetAccess).mayPut(target, change.isFile, `${root}/${item}`)) { movedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 if (taken.has(target) || ec.resource.getLastChange(`${root}/${target}`) != null) {
                     if (conflictPolicy !== 'keepBoth') { movedList.push({path: item, outcome: 'failed', error: 'already exists'}); continue }
                     const dot = name.lastIndexOf('.')
@@ -1886,6 +1915,7 @@ along with this software (see the LICENSE.md file). If not, see
                         target = toPath ? `${toPath}/${candidate}` : candidate
                         if (!taken.has(target) && ec.resource.getLastChange(`${root}/${target}`) == null) break
                     }
+                    if (!changeReach(driveId, targetAccess).mayPut(target, change.isFile, `${root}/${item}`)) { movedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 }
                 taken.add(target)
                 changeSet.move(item, target)
@@ -1922,7 +1952,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="copiedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const {clean, reachable} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const {clean, reachable, changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             copiedList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to copy')); return }
@@ -1935,6 +1965,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!targetAccess.drive || targetAccess.level < 1) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             if (!targetAccess.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this folder')); return }
             const targetRoot = targetAccess.drive.rootLocation.replace(/\/+$/, '')
+            const targetReach = changeReach(toDriveId, targetAccess)
             const changeSet = ec.resource.makeChangeSet(targetRoot)
             const taken = new Set()
             // the change set holds what it copies, so the limits are asked before each file is read, not once it is whole:
@@ -1947,9 +1978,10 @@ along with this software (see the LICENSE.md file). If not, see
             const quota = ec.resource.script('component://framework/service/org/moqui/resource/DriveQuota.js')
             const used = {}
             const planned = []
-            for (const raw of items) {
+            const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
+            for (const [index, raw] of items.entries()) {
                 const item = clean(raw)
-                const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
+                const access = accesses[index]
                 if (!access.drive || access.level < 1) { copiedList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
                 const sourceRoot = access.drive.rootLocation.replace(/\/+$/, '')
                 const top = ec.resource.getLastChange(`${sourceRoot}/${item}`)
@@ -1959,6 +1991,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (driveId === toDriveId && (toPath === item || toPath.startsWith(item + '/'))) {
                     copiedList.push({path: item, outcome: 'failed', error: 'cannot copy a folder into itself'}); continue
                 }
+                if (!targetReach.mayPut(target, top.isFile, `${sourceRoot}/${item}`)) { copiedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 if (taken.has(target) || ec.resource.getLastChange(`${targetRoot}/${target}`) != null) {
                     if (conflictPolicy !== 'keepBoth') { copiedList.push({path: item, outcome: 'failed', error: 'already exists'}); continue }
                     const dot = top.isFile ? name.lastIndexOf('.') : -1
@@ -1967,6 +2000,7 @@ along with this software (see the LICENSE.md file). If not, see
                         target = toPath ? `${toPath}/${candidate}` : candidate
                         if (!taken.has(target) && ec.resource.getLastChange(`${targetRoot}/${target}`) == null) break
                     }
+                    if (!targetReach.mayPut(target, top.isFile, `${sourceRoot}/${item}`)) { copiedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 }
                 taken.add(target)
                 // a records drive below the manage level: the folders of records the user may not see stay behind
@@ -2025,7 +2059,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Move files and folders (path, or pathList) to the drive's trash as one change set: on the database
             tree each moves, with its history, into the drive's hidden trash folder (.trash/trashId/name); on a git drive
             each is deleted in one commit, its ResourceTrash.versionName the version before the delete (restore writes it
-            back). trashList has each item's path, trashId and outcome. Edit permission.</description>
+            back). The shares and links of an item give nothing while it is in the trash, and work again once it is
+            restored, or once another is put in its place (keep#ReplacedShares). trashList has each item's path, trashId and outcome. Edit permission.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -2034,6 +2069,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="trashList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const {changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             trashList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to trash')); return }
@@ -2044,13 +2080,17 @@ along with this software (see the LICENSE.md file). If not, see
             const isGit = root.startsWith('git:')
             const changeSet = ec.resource.makeChangeSet(root)
             const planned = []
-            for (const raw of items) {
+            const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
+            for (const [index, raw] of items.entries()) {
                 const item = clean(raw)
                 if (!item || raw.split('/').includes('..') || String(item).toLowerCase() === '.trash' || String(item).toLowerCase().startsWith('.trash/')) { trashList.push({path: raw, outcome: 'failed', error: 'not found'}); continue }
-                const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
+                const access = accesses[index]
                 const change = access.level >= 1 ? ec.resource.getLastChange(`${root}/${item}`) : null
                 if (change == null) { trashList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
                 if (!access.canWrite) { trashList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
+                if (!changeReach(driveId, access).mayTake(item, change.isFile, `${root}/${item}`)) {
+                    trashList.push({path: item, outcome: 'failed', error: 'Only a manager of the drive changes this folder'}); continue
+                }
                 const trash = ec.entity.makeValue('moqui.resource.ResourceTrash')
                 trash.setSequencedIdPrimary()
                 const name = item.slice(item.lastIndexOf('/') + 1)
@@ -2075,10 +2115,32 @@ along with this software (see the LICENSE.md file). If not, see
                     trashedByUserId: ec.user.userId || null, versionName: row.versionName, size: row.size,
                     trashLocation: row.trashPath ? `${root}/${row.trashPath}` : null}, true, null, null)
                 row.value.create()
+                ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').trashed(driveId, row.path, row.trashId)
                 trashList.push({path: row.path, trashId: row.trashId, outcome: 'trashed'})
                 removed.push(row.path)
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, removePathList: removed}).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+
+    <service verb="keep" noun="ReplacedShares" allow-remote="false">
+        <description>Internal, for a write over a file or folder that puts the old one in the trash (trashId) and another in
+            its place, as a WebDAV move or copy does: the shares and links of the path itself stay with the path, when what is
+            there now is a file as before, or a folder as before. Those of what was in a replaced folder stay with the trash
+            item. Edit permission.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="trashId" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const {clean} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
+            if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
+            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
+            const change = ec.resource.getLastChange(`${access.drive.rootLocation.replace(/\/+$/, '')}/${clean(path)}`)
+            if (change != null) ec.resource.script('component://framework/service/org/moqui/resource/Shares.js')
+                    .replaced(driveId, clean(path), trashId, change.isFile === true)
         ]]></script></actions>
     </service>
 
@@ -2134,6 +2196,10 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
+                    .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
+                ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
+            }
             const restored = ec.service.sync().name('org.moqui.resource.TrashServices.restore#DriveItem').parameter('trashId', trashId)
                     .disableAuthz().call()
             if (!ec.message.hasError()) { driveId = restored?.driveId ?? null; path = restored?.path ?? null }
@@ -2150,6 +2216,10 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: trash.driveId, path: trash.path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
+                    .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
+                ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
+            }
             const root = access.drive.rootLocation.replace(/\/+$/, '')
             if (!root.startsWith('git:') && trash.trashLocation && String(trash.trashLocation).startsWith(root + '/')) {
                 const from = String(trash.trashLocation).slice(root.length + 1)
@@ -2157,7 +2227,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
             }
             trash.delete()
-            ec.service.sync().name('org.moqui.resource.FileServices.remove#DriveMetadata').parameters({driveId: trash.driveId, path: trash.path}).disableAuthz().call()
+            ec.service.sync().name('org.moqui.resource.FileServices.remove#DriveMetadata').parameters({driveId: trash.driveId, path: trash.path, trashId: trashId}).disableAuthz().call()
         ]]></script></actions>
     </service>
 
@@ -2284,7 +2354,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Share a file or folder with a user (sharedWithUserId), a user group, a party, an email address, or by
             link (isLink Y): permissionEnumId RspView (the default), RspEdit, or RspUpload (a folder only: a file drop),
             with an optional expireDate, password (links; kept only as its hash) and note. A link's token is returned once
-            (linkToken, and linkPath /s/token for the public page); only its hash is kept. Edit permission; a link, a share with
+            (linkToken, and linkPath /s/token for the public page); only its hash is kept. A share works while its maker may
+            edit the item, and nobody shares with themselves. Edit permission; a link, a share with
             every user (ALL_USERS), with a group the sharer is not in or with a group of external users (EXTERNAL_USER) need
             manage permission, the drive's owner's or a manager's (SEC-BOS-106).</description>
         <in-parameters>
@@ -2314,6 +2385,10 @@ along with this software (see the LICENSE.md file). If not, see
             // what is in the trash is not shared
             if (String(path.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('File not found')); return }
             const link = isLink === 'Y' || isLink === true
+            const self = !link && ec.user.userId ? ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').person(ec.user.userId) : null
+            if (self && (sharedWithUserId === self.userId || (self.partyId && sharedWithPartyId === self.partyId))) {
+                ec.message.addError(ec.l10n.localize('You have this already: share it with someone else')); return
+            }
             if (!link && !sharedWithUserId && !sharedWithUserGroupId && !sharedWithPartyId && !sharedWithEmail) {
                 ec.message.addError(ec.l10n.localize('Share with someone, or make a link')); return
             }
@@ -2376,42 +2451,26 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="accept" noun="Share">
-        <description>Accept a share made to the current user (or one of their groups, or their party).</description>
+        <description>Accept a share made to the current user (or one of their groups, or their party: for the user alone), one they
+            declined too.</description>
         <in-parameters><parameter name="shareId" required="true"/></in-parameters>
-        <actions><script><![CDATA[
-            const share = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', shareId).one()
-            const userId = ec.user.userId
-            const groups = Array.from(ec.user.getUserGroupIdSet() || [])
-            const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
-                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
-            if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
-            share.acceptedDate = ec.user.nowTimestamp
-            share.declinedDate = null
-            share.update()
-        ]]></script></actions>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').answer(shareId, false)</script></actions>
     </service>
 
     <service verb="decline" noun="Share">
-        <description>Decline a share made to the current user: it no longer grants access or shows as incoming.</description>
+        <description>Decline a share made to the current user: it no longer gives them access. One made with a group or a party is
+            declined for the user alone: the others have it as before.</description>
         <in-parameters><parameter name="shareId" required="true"/></in-parameters>
-        <actions><script><![CDATA[
-            const share = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', shareId).one()
-            const userId = ec.user.userId
-            const groups = Array.from(ec.user.getUserGroupIdSet() || [])
-            const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
-                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
-            if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
-            share.declinedDate = ec.user.nowTimestamp
-            share.update()
-        ]]></script></actions>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').answer(shareId, true)</script></actions>
     </service>
 
     <service verb="get" noun="Shares">
         <description>The current user's shares: outgoingList (made by the user, or on drives they manage, to people),
             linkList (links, the same way; a link's token is never shown again), incomingList (made to the user, one of
-            their groups or their party: current, with acceptedDate or declinedDate). With driveId and path, only the
+            their groups or their party: those that work now, with the date the user accepted or declined it; one made with a
+            group or a party is each member's to answer). Each row's state is works, or why it gives nothing now: inTrash (its
+            item is), makerMayNotEdit (who made the share may no longer edit the item), makerNotManager (who made the link no
+            longer manages the drive) or ended. With driveId and path, only the
             shares of that item. Revoked and expired shares are left out unless includeEnded.</description>
         <in-parameters>
             <parameter name="driveId"/>
@@ -2435,10 +2494,18 @@ along with this software (see the LICENSE.md file). If not, see
             outgoingList = []; linkList = []; incomingList = []
             const userId = ec.user.userId
             if (!userId) return
-            const now = Number(ec.user.nowTimestamp)
-            const groups = Array.from(ec.user.getUserGroupIdSet() || [])
-            const account = ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one()
-            const partyId = account ? account.partyId : null
+            const shareLib = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js')
+            const me = shareLib.person(userId)
+            let answers = null
+            const myAnswers = () => answers || (answers = shareLib.answersOf(userId))
+            const sharesByDrive = {}
+            const stateOf = (share) => {
+                if (sharesByDrive[share.driveId] === undefined) {
+                    const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', share.driveId).one()
+                    sharesByDrive[share.driveId] = drive ? shareLib.sharesOf(drive) : null
+                }
+                return sharesByDrive[share.driveId]?.state(share) ?? 'ended'
+            }
             const accessByDrive = {}
             const accessOf = (id) => accessByDrive[id] || (accessByDrive[id] = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', id).call())
             const names = {}
@@ -2454,30 +2521,32 @@ along with this software (see the LICENSE.md file). If not, see
             if (driveId) find = find.condition('driveId', driveId)
             const onlyPath = driveId && path != null ? clean(path) : null
             for (const share of find.orderBy('-createdDate').list()) {
-                if (onlyPath != null && clean(share.path) !== onlyPath) continue
-                const ended = share.revokedDate != null || (share.expireDate != null && toMillis(share.expireDate) <= now)
+                if (onlyPath != null && (clean(share.path) !== onlyPath || share.trashId)) continue
+                const mine = share.createdByUserId === userId
+                const forMe = share.isLink !== 'Y' && shareLib.isFor(share, me)
+                const managed = mine || accessOf(share.driveId).level >= 3
+                if (!managed && !forMe) continue
+                const state = stateOf(share)
+                const ended = state === 'ended'
                 if (ended && !includeEnded) continue
                 const sharePath = clean(share.path)
                 const row = {shareId: share.resourceShareId, driveId: share.driveId, path: sharePath, name: sharePath ? sharePath.slice(sharePath.lastIndexOf('/') + 1) : null,
                     isDirectory: share.isDirectory === 'Y', permissionEnumId: share.permissionEnumId ?? null, expireDate: toMillis(share.expireDate),
                     note: share.comments ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
-                    createdDate: toMillis(share.createdDate), revokedDate: toMillis(share.revokedDate), ended: ended}
-                const mine = share.createdByUserId === userId
+                    createdDate: toMillis(share.createdDate), revokedDate: toMillis(share.revokedDate), ended: ended, state: state}
                 if (share.isLink === 'Y') {
-                    if (!mine && accessOf(share.driveId).level < 3) continue
                     linkList.push(Object.assign(row, {linkLabel: share.linkLabel ?? null, hasPassword: share.passwordHash != null,
                         openedCount: share.openedCount ?? 0, lastOpenedDate: toMillis(share.lastOpenedDate)}))
                     continue
                 }
-                const toMe = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
-                        || (partyId && share.partyId === partyId)
-                if (toMe && !ended) {
+                if (forMe && state === 'works') {
                     const access = accessOf(share.driveId)
+                    const answer = shareLib.answerTo(share, me, myAnswers)
                     incomingList.push(Object.assign({}, row, {driveName: access.drive ? access.drive.driveName : null,
-                        acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate),
-                        pending: share.acceptedDate == null && share.declinedDate == null}))
+                        acceptedDate: toMillis(answer.acceptedDate), declinedDate: toMillis(answer.declinedDate),
+                        pending: answer.acceptedDate == null && answer.declinedDate == null}))
                 }
-                if (mine || accessOf(share.driveId).level >= 3) {
+                if (managed) {
                     outgoingList.push(Object.assign(row, {sharedWithUserId: share.userId ?? null, sharedWithName: nameOf(share.userId),
                         sharedWithUserGroupId: share.userGroupId ?? null, sharedWithPartyId: share.partyId ?? null,
                         sharedWithEmail: share.emailAddress ?? null, acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate)}))
@@ -2525,7 +2594,8 @@ along with this software (see the LICENSE.md file). If not, see
             favoriteList = []
             if (!ec.user.userId) return
             // the access of each path: a share reaches its path only, and a records drive's paths are its records'
-            for (const row of ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).orderBy('-createdDate').list()) {
+            const rows = ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).orderBy('-createdDate').list()
+            ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').holding(() => { for (const row of rows) {
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess')
                         .parameters({driveId: row.driveId, path: row.path}).call()
                 if (!access.drive || access.level < 1) continue
@@ -2534,7 +2604,7 @@ along with this software (see the LICENSE.md file). If not, see
                 favoriteList.push({driveId: row.driveId, driveName: access.drive.driveName, path: row.path,
                     name: String(row.path).slice(String(row.path).lastIndexOf('/') + 1), isDirectory: !change.isFile, size: change.size ?? null,
                     modified: change.date ?? null})
-            }
+            } })
         ]]></script></actions>
     </service>
 
@@ -2630,9 +2700,10 @@ along with this software (see the LICENSE.md file). If not, see
             const entries = []
             let drive = null
             let whole = true
-            for (const raw of items) {
+            const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
+            for (const [index, raw] of items.entries()) {
                 const item = clean(raw)
-                const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
+                const access = accesses[index]
                 if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
                 drive = access.drive
                 const root = drive.rootLocation.replace(/\/+$/, '')
@@ -3200,7 +3271,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="check" noun="PublicShareToken" authenticate="anonymous-all">
         <description>The token check of the /s/token route (the token-route in MoquiConf): valid when the token names a
-            link that is not revoked or expired and whose maker still manages its drive. routeContext is what the public page may show: the item's name, whether
+            link that is not revoked or expired, whose item is not in the trash and whose maker still manages its drive. routeContext is what the public page may show: the item's name, whether
             it is a folder, the permission, whether a password is needed, the sharer's name, the note and the expiry.
             Nothing else is read for a bad token.</description>
         <in-parameters><parameter name="token" required="true"/></in-parameters>
@@ -3222,7 +3293,7 @@ along with this software (see the LICENSE.md file). If not, see
             const shares = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token)))
                     .condition('isLink', 'Y').disableAuthz().list()
             const share = shares.length === 1 ? shares[0] : null
-            if (share == null || share.revokedDate != null) return
+            if (share == null || share.revokedDate != null || share.trashId) return
             if (share.expireDate != null && toMillis(share.expireDate) <= Number(ec.user.nowTimestamp)) return
             // its maker still manages the drive, as making a link asks (SEC-FIL-10): a removal by a group, a membership
             // ended by its date or a lower permission ends the link too, at its next use

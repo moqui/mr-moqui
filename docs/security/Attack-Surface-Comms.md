@@ -424,7 +424,8 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   emergency first), so a phone's credentials give no more than its user has. Plain RTP from a phone is taken from its
   SDP's address or the address it signals from (its NAT's), on any port until the first packet latches.
   `SipDeviceServices.create#SipDevice` gives any signed-in user a credential for their own account (another user's only
-  with `VoiceAdmin`), at most 10 active devices a user, with the registrar on or off. The
+  with `VoiceAdmin`), at most 10 active devices a user, with the registrar on or off, after a sign-in in the last five
+  minutes, which a new password for one asks too. The
   credential holds until `rotate#SipDeviceCredential` or `revoke#SipDevice`, until an administrator's
   `revoke#AccountAccess`, or while the account is disabled or past its end date (`get#SipDeviceAuth` answers nothing then); a
   password change does not end it. `find#SipDevices` returns each binding's source address, port and user agent to the

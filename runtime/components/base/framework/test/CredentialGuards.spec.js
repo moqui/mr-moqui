@@ -318,11 +318,12 @@ feature("one's own name, locale and username are one's own to change; an adminis
         signIn(ADMIN)
         const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
         const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*.*.*.*"})
-        call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
+        // a list any address matches is no limit, so its end is one's own to make
+        const ownCleared = call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
         const restored = account()
-        return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
+        return {byAdmin, decided, own, changed, back, ownByAdmin, ownCleared, restored, username: before.username}
     },
-    then({byAdmin, decided, own, changed, back, ownByAdmin, restored, username}) {
+    then({byAdmin, decided, own, changed, back, ownByAdmin, ownCleared, restored, username}) {
         byAdmin.errors == ""
         decided.ipAllowed == "*.*.*.*"
         own.errors == ""
@@ -330,7 +331,8 @@ feature("one's own name, locale and username are one's own to change; an adminis
         changed.username == "credguard.spec.other2"
         String(changed.terminateDate) == String(decided.terminateDate)
         back.errors == ""
-        ownByAdmin.errors == ""
+        ownByAdmin.errors == "" && ownCleared.errors == ""
+        one("moqui.security.UserAccount", {userId: ADMIN}).ipAllowed == null
         restored.username == username
         restored.terminateDate == null
         restored.ipAllowed == null

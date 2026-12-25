@@ -2241,12 +2241,16 @@ was made. Each ends them for everybody, also those that were never revoked, so t
 - **On a running server** it goes over the operator socket and runs there.
 - **With the server stopped**, as after `moqui load-save`, run it in the runtime's directory as the user who owns
   `runtime/db`. It starts what it needs in its own process: no listener, no job, no search, and nothing is sent out. The
-  seal must open: by itself, or with the passphrase or shares given at the terminal. On the embedded database a server
+  seal must open: by itself, or with the passphrase or shares given at the terminal. Opening a seal that an operator had
+  closed takes its mark away, so the next start opens by itself where it can: when the server is to stay sealed, seal it
+  again after the command and the start (`moqui operator seal`). On the embedded database a server
   that is started meanwhile refuses to start and says why; start it again when the command has ended.
 - **It never opens a database that is in use.** The embedded database must be stopped with its server. A database of its own
   server (Postgres or MySQL) is refused while anything else is connected to it as the same user, or while a server has
   said within the last three minutes that it lives.
-- **A kind that fails** is named, the others go on, and the exit status is 1: the log names each row. Run it again.
+- **A kind that fails** is named, its other rows and the other kinds go on, and the exit status is 1: the log says of each
+  row that stayed what was wrong. Run it again. `auditRow` among the names is the record of the run on the audit log, which
+  could not be written: keep what the command printed.
 
 #### Memory encryption
 

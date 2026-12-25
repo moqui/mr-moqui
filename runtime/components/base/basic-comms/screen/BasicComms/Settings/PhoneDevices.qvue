@@ -110,8 +110,9 @@ module.exports = {
         url(name) { return this.$root.basePath + '/' + (this.$root.currentPathList || ['BasicComms', 'Settings', 'PhoneDevices']).join('/') + '/' + name; },
         /** Another Settings screen, beside this one. */
         sibling(name) { return this.$root.basePath + '/' + (this.$root.currentPathList || ['BasicComms', 'Settings', 'PhoneDevices']).slice(0, -1).concat(name).join('/'); },
-        request(name, params, method) {
-            return moqui.request(this.url(name), { method: method || 'GET', params: params || {} }).then((result) => {
+        /** reauth: the user is asked to confirm who they are when the answer says so, and it is sent once more. */
+        request(name, params, method, reauth) {
+            return moqui.request(this.url(name), { method: method || 'GET', params: params || {}, reauth: !!reauth }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) moqui.notifyMessages([], json.errors);
                 return json;
@@ -132,7 +133,7 @@ module.exports = {
         },
         add() {
             this.busy = true;
-            this.request('add', { name: this.newName, deviceProfile: this.newProfile }, 'POST').then((json) => {
+            this.request('add', { name: this.newName, deviceProfile: this.newProfile }, 'POST', true).then((json) => {
                 this.busy = false;
                 if (json.errors) return;
                 this.adding = false;
@@ -143,7 +144,7 @@ module.exports = {
         rotate(d) {
             this.$q.dialog({ title: t('Make a new password?'), message: t('The phone stops working until you enter the new password in it.'),
                 ok: { label: t('New password'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
-                .onOk(() => this.request('newPassword', { sipDeviceId: d.sipDeviceId }, 'POST').then((json) => this.show(json), () => null));
+                .onOk(() => this.request('newPassword', { sipDeviceId: d.sipDeviceId }, 'POST', true).then((json) => this.show(json), () => null));
         },
         remove(d) {
             this.$q.dialog({ title: t('Remove the phone?'), message: t('It stops ringing and cannot register again.'),

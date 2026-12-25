@@ -379,6 +379,51 @@ fn a_data_document_name_gives_the_auto_fields_of_its_view() {
     assert!(shape.fields.iter().any(|(name, _, _)| name == "enumTypeId"));
 }
 
+/// The auto fields of a view leave out an alias that reads a password field, whatever the alias is named.
+#[test]
+fn the_auto_fields_of_a_view_leave_out_a_renamed_password_field() {
+    use moqui_lib::object::Value;
+    let facade = crate::testing::open();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let create = |entity: &str, pairs: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in pairs {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    create(
+        "moqui.entity.document.DataDocument",
+        &[
+            ("dataDocumentId", "AccountDoc"),
+            ("primaryEntityName", "moqui.security.UserAccount"),
+        ],
+    );
+    for (seq, path, alias) in [
+        ("01", "userId", "userId"),
+        ("02", "username", "login"),
+        ("03", "currentPassword", "note"),
+    ] {
+        create(
+            "moqui.entity.document.DataDocumentField",
+            &[
+                ("dataDocumentId", "AccountDoc"),
+                ("fieldSeqId", seq),
+                ("fieldPath", path),
+                ("fieldNameAlias", alias),
+            ],
+        );
+    }
+    let shape = super::entity_shape("DataDocument.AccountDoc").unwrap();
+    assert_eq!(shape.hidden, ["note"]);
+    let form = parse(r#"<form-list name="L"/>"#);
+    let shown = add_entity_fields(&shape, "all", "display", &[], &form, "L");
+    assert_eq!(shown, ["userId", "login"]);
+}
+
 /// A `display-entity` of a status or an enumeration shows its `description`: the first non-key field ending in
 /// `Name` would come first (StatusItem once gained a `colorName`, and every status in a form showed empty).
 #[test]

@@ -13,7 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Every user's agent conversations: who, which agent and surface, the status, the active run and the dates. No content:
-    a conversation's messages are shown in ConversationDetail, to its own user or with AgentAudit (logged). -->
+    a conversation's messages are shown in ConversationDetail, to its own user or with AgentAudit (logged). A search takes a
+    condition or an order on the fields listed alone, as the count of rows would tell of any other (searchInput). -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Conversations" default-menu-index="1">
@@ -22,11 +23,20 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="runDetail" method="get"><default-response url="../../Runs/RunDetail"/></transition>
     <transition name="userAccountDetail" method="get"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
 
+    <actions><script><![CDATA[
+        const listed = ['conversationId', 'userId', 'agentId', 'surfaceEnumId', 'statusId', 'activeRunId', 'lastMessageSeq', 'lastMessageDate',
+            'recordEntityName', 'recordId', 'createdDate']
+        const suffixes = ['', '_op', '_not', '_ic', '_period', '_poffset', '_pdate', '_from', '_thru']
+        const names = listed.flatMap((name) => suffixes.map((suffix) => name + suffix)).concat('pageIndex', 'pageSize', 'pageNoLimit')
+        ec.context.searchInput = Object.fromEntries(names.map((name) => [name, ec.context.get(name)]).filter(([, value]) => value != null))
+        ec.context.searchInput.orderByField = String(ec.context.get('orderByField') || '').split(',')
+            .filter((part) => listed.includes(part.trim().replace(/^[-+^]+/, ''))).join(',')
+    ]]></script></actions>
     <widgets>
         <!-- hemp: tools:outline/AgentRuns#e3e45 -->
         <form-list name="ConversationList" list="conversationList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentConversation" list="conversationList" use-clone="true">
-                <search-form-inputs default-order-by="-lastMessageDate" skip-fields="title,summary,searchText,systemText,compactionSummary,screenStateJson,skillCatalog"/>
+                <search-form-inputs default-order-by="-lastMessageDate" input-fields-map="searchInput"/>
                 <select-field field-name="conversationId,userId,agentId,surfaceEnumId,statusId,activeRunId,lastMessageSeq,lastMessageDate,recordEntityName,recordId,createdDate"/>
             </entity-find>
             <field name="conversationId"><header-field title="Conversation" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>

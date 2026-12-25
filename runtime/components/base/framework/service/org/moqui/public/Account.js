@@ -353,26 +353,23 @@ function verifyRegistration(p) {
     c.update()
     return { verified: true }
 }
-/* An address or a number as a page may show it before the second factor: enough for its owner to know it by. */
-function masked(address) {
-    const text = String(address || ''),
-        at = text.lastIndexOf('@')
-    return at > 0 ? text.slice(0, 1) + '•••' + text.slice(at) : '•••' + text.slice(-2)
-}
+const { maskedAddresses } = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 /* What the sign-in that waits for a code takes: the kinds of factor, and those a code can be sent to
-   (sendSessionCode). */
+   (sendSessionCode), the address masked. */
 function factorsOffered() {
     const info = ec.service
         .sync()
         .name('org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo')
         .call()
     ec.message.clearErrors()
+    const factors = Array.from(info?.sendableFactors || [])
+    const addresses = maskedAddresses(factors.map((factor) => factor.factorOption))
     return {
         factorTypeEnumIds: Array.from(info?.factorTypeEnumIds || []),
-        sendableFactors: Array.from(info?.sendableFactors || []).map((factor) => ({
+        sendableFactors: factors.map((factor, index) => ({
             factorId: factor.factorId,
             factorTypeEnumId: factor.factorTypeEnumId,
-            address: masked(factor.factorOption),
+            address: addresses[index],
         })),
     }
 }

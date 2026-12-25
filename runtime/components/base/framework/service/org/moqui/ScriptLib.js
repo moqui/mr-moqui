@@ -262,9 +262,30 @@ const uncheckedProbe = (name, parameters = {}) =>
 const checkedCall = (name, parameters = {}) => call(name, parameters)
 const checkedProbe = (name, parameters = {}) => probe(name, parameters)
 
+// An email address or a phone number as it may be shown before its owner has signed in: enough for them to know it by. More
+// shows up to three letters of an email address, never above half of its name, and four digits of a number. One masked already
+// stays as it is.
+const MASK = "\u2022\u2022\u2022"
+function maskedAddress(address, more = false) {
+    const shown = text(address)
+    if (shown.includes(MASK)) return shown
+    const at = shown.lastIndexOf("@")
+    if (at <= 0) return MASK + shown.slice(more ? -4 : -2)
+    return shown.slice(0, more ? Math.max(1, Math.min(3, Math.floor(at / 2))) : 1) + MASK + shown.slice(at)
+}
+// The addresses a choice is made of, each masked: of those that read the same a little more shows, and what still does is numbered.
+function maskedAddresses(addresses) {
+    const alike = (list, value) => list.filter(other => other === value).length
+    const short = addresses.map(address => maskedAddress(address))
+    const shown = short.map((mask, index) => (alike(short, mask) > 1 ? maskedAddress(addresses[index], true) : mask))
+    return shown.map((mask, index) => (alike(shown, mask) > 1 ? mask + " (" + alike(shown.slice(0, index + 1), mask) + ")" : mask))
+}
+
 ;({
     blank,
     text,
+    maskedAddress,
+    maskedAddresses,
     textOrNull,
     dec,
     yes,

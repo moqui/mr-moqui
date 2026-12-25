@@ -15,6 +15,63 @@ const until = field => row => (toMillis(row[field]) ?? 0) > toMillis(ec.user.now
 const now = (...fields) => () => Object.fromEntries(fields.map(field => [field, ec.user.nowTimestamp]))
 const isSet = "is-not-null"
 
+// body in a transaction of its own when none is in place (the revoke services begin none), so a failed write rolls back
+// that body alone and throws; inside a caller's transaction it runs in that one, and the caller owns the outcome.
+const onItsOwn = (message, body, seconds = null) =>
+    ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(seconds, message, body)
+
+// The same with the messages held before set aside: an error that a called service leaves fails this body, and neither what
+// comes after it nor the audit row.
+function endOnItsOwn(message, body, seconds = null) {
+    ec.message.pushErrors()
+    try {
+        return onItsOwn(message, () => {
+            const ended = body()
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+            return ended
+        }, seconds)
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+
+// end(row) for each of the rows, GROUP_ROWS to a transaction: a group in which one fails is undone and its rows are ended one by
+// one, each in its own, so of any number of rows only those that cannot be written stay, and what was ended before stays
+// ended. Those are given to failed(row, error). end is given a copy of the row, which a second try finds as it was read. In a
+// transaction already in place all run in that one, whose caller owns the outcome. The rows ended.
+const GROUP_ROWS = 500
+const GROUP_SECONDS = 1800
+function endInGroups(rows, end, failed, groupRows = GROUP_ROWS) {
+    const ended = []
+    const endOnes = group => {
+        for (const row of group)
+            try {
+                endOnItsOwn("A row of " + row.getEntityName() + " was not ended", () => end(row.cloneValue()), GROUP_SECONDS)
+                ended.push(row)
+            } catch (error) {
+                failed(row, error)
+            }
+    }
+    if (ec.transaction.transactionInPlace) {
+        endOnes(rows)
+        return ended
+    }
+    for (let from = 0; from < rows.length; from += groupRows) {
+        const group = rows.slice(from, from + groupRows)
+        if (group.length > 1)
+            try {
+                endOnItsOwn("A group of rows was not ended", () => group.forEach(row => end(row.cloneValue())), GROUP_SECONDS)
+                ended.push(...group)
+                continue
+            } catch (error) {
+                ec.logger.warn(group.length + " rows of " + group[0].getEntityName() + " are ended one by one: " + error.message)
+            }
+        endOnes(group)
+    }
+    return ended
+}
+
 // A condition of a set is a value, or isSet for a field that has any.
 function liveRows(each) {
     let query = find(each.entity, {})
@@ -24,29 +81,27 @@ function liveRows(each) {
     return each.live ? rows.filter(each.live) : rows
 }
 
-// End the live rows of the sets, or count them. A row that cannot be written is logged by its entity, counted in failedCount
-// and the rest go on.
+// End the live rows of the sets (endInGroups), or count them. A row that cannot be written, or a set that cannot be read, is
+// logged by its entity, counted in failedCount and the rest go on.
 function endGiven(sets, countOnly) {
     let endedCount = 0
     let failedCount = 0
     for (const each of sets) {
-        const rows = liveRows(each)
-        if (countOnly) {
-            endedCount += rows.length
-            continue
+        const notEnded = (what, error) => {
+            ec.logger.error(what + each.entity + " was not ended: " + error.message)
+            failedCount++
         }
-        for (const row of rows) {
-            try {
-                const values = each.set ? each.set(row) : null
-                if (values) {
-                    for (const [field, value] of Object.entries(values)) row.set(field, value)
-                    row.update()
-                } else row.delete()
-                endedCount++
-            } catch (error) {
-                ec.logger.error("A row of " + each.entity + " was not ended: " + error.message)
-                failedCount++
-            }
+        const end = row => {
+            const values = each.set ? each.set(row) : null
+            if (!values) return row.delete()
+            for (const [field, value] of Object.entries(values)) row.set(field, value)
+            return row.update()
+        }
+        try {
+            const rows = liveRows(each)
+            endedCount += countOnly ? rows.length : endInGroups(rows, end, (row, error) => notEnded("A row of ", error)).length
+        } catch (error) {
+            notEnded("", error)
         }
     }
     return {endedCount, failedCount}
@@ -102,4 +157,4 @@ const sets = {
 // The framework's own part of a kind.
 const endOwn = (kind, countOnly) => endGiven(sets[kind] || [], countOnly)
 
-;({endGiven, endOwn, isSet, before, until, now, ENDED_ADDRESS})
+;({endGiven, endOwn, onItsOwn, endOnItsOwn, endInGroups, isSet, before, until, now, ENDED_ADDRESS})

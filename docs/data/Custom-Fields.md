@@ -279,6 +279,11 @@ A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, a
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
 is one. A definition whose key is none (a data file may have one) is left out with an error in the log, and so is its field.
 
+An entity sync carries the values with their records and not the definitions, which only `CustomFieldServices` and data files
+write, so load them on the partner by a data file, and again after a change of them: `moqui.entity.CustomField` and its
+`CustomFieldOption`, `CustomFieldScreen`, `CustomFieldRecordType` and `CustomFieldUserGroup` rows, with the user groups these
+name. Until then only the holders of `CUSTOM_FIELD_ADMIN` see the values there.
+
 An API key and an agent act for a user, and see and change what that user does. What `CUSTOM_FIELD_ADMIN` shows is the
 exception. A run from which it is withheld sees a limited field only by the user's groups, and so does a credential made for
 one purpose, with the work its request starts: an app password, an access token, a key for one service, an MCP client's

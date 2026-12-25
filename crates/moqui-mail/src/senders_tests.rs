@@ -932,7 +932,7 @@ fn rest_login_with_an_email_code_sends_it_and_verify_otp_takes_it_once() {
     // No factor of his own, so the code goes to the account email.
     let sendable = &info["sendableFactors"][0];
     assert_eq!(sendable["factorId"], "UserAccountEmail", "{info}");
-    assert_eq!(sendable["factorOption"], "bob-otp@example.com", "{info}");
+    assert_eq!(sendable["factorOption"], "b•••@example.com", "{info}");
 
     let sink = SharedSinkGuard::install();
     let response = flow.post("/rest/sendOtp", "factorId=UserAccountEmail", &mut session);

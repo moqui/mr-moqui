@@ -1,0 +1,200 @@
+// Whom a share of a drive's file reaches and when it gives nothing (FileServices, resource/Shares.js; docs/data/Revision-Management.md,
+// "Access"): a member's own answer to a share with their group, a share whose maker lost the right to the file, and the shares
+// and links of a file in the trash, restored, or deleted for good.
+// Run: ./moq test framework --spec DriveShares
+const F = "org.moqui.resource.FileServices."
+const [OWNER, EDITOR, READER, OTHER] = ["OWNER", "EDITOR", "READER", "OTHER"].map(name => "SPEC_DSH_" + name)
+const USERS = [OWNER, EDITOR, READER, OTHER]
+const GROUP = "SPEC_DSH_GROUP"
+let driveId
+
+const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
+const all = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz()
+function as(userId, action) {
+    ec.user.internalLoginUser(userId.toLowerCase())
+    return action()
+}
+function invoke(name, parameters) {
+    try {
+        const result = ec.service.sync().name(F + name).parameters(Object.assign({driveId}, parameters)).disableAuthz().call() || {}
+        const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
+        ec.message.clearErrors()
+        return Object.assign({}, result, {error})
+    } catch (e) {
+        ec.message.clearErrors()
+        return {error: String(e.message || e)}
+    }
+}
+const put = (path, text) => as(OWNER, () => invoke("upload#Resource", {path: "", fileList: [text], relativePathList: [path]}))
+const share = (maker, path, fields) => as(maker, () => invoke("share#Resource", Object.assign({path}, fields)))
+const level = (userId, path) => as(userId, () => {
+    ec.artifactExecution.enableAuthz()
+    try {
+        return Number(ec.service.sync().name(F + "get#DriveAccess").parameters({driveId, path}).disableAuthz().call().level)
+    } finally {
+        ec.artifactExecution.disableAuthz()
+    }
+})
+const levels = (path, users) => users.map(userId => level(userId, path))
+const answered = row => row.pending ? " pending" : row.declinedDate ? " declined" : " accepted"
+const incoming = userId => as(userId, () => invoke("get#Shares").incomingList).map(row => row.path + answered(row))
+// what the owner sees of the shares and links of a path
+const states = path => as(OWNER, () => {
+    const {outgoingList, linkList} = invoke("get#Shares")
+    return outgoingList.concat(linkList).filter(row => row.path === path).map(row => row.state)
+})
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const userId of USERS)
+            make("moqui.security.UserAccount", {userId, username: userId.toLowerCase(), userFullName: userId})
+        make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Drive shares spec"})
+        for (const userId of [OWNER, READER, OTHER]) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: 0})
+        driveId = as(OWNER, () => invoke("create#Drive", {driveId: null, driveName: "Drive shares spec",
+            memberList: [{userId: EDITOR, permissionEnumId: "RdpEdit"}]})).driveId
+    },
+    setup() { ec.artifactExecution.disableAuthz() },
+    cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        all("moqui.resource.ResourceShareDecline", {}).condition("userId", "in", USERS).deleteAll()
+        for (const name of ["ResourceShare", "ResourceTrash", "ResourceRecent", "ResourceDriveMember", "ResourceDrive"])
+            all("moqui.resource." + name, {driveId}).deleteAll()
+        ec.resource.makeChangeSet("dbresource://drive/shared").delete(driveId).commit(null)
+        all("moqui.security.UserGroupMember", {userGroupId: GROUP}).deleteAll()
+        all("moqui.security.UserGroup", {userGroupId: GROUP}).deleteAll()
+        all("moqui.security.UserAccount", {}).condition("userId", "in", USERS).deleteAll()
+    }
+})
+
+feature("a member who declines a share with their group declines for themselves, and may accept it later", {
+    when() {
+        put("team/plan.txt", "plan")
+        const {shareId} = share(OWNER, "team", {sharedWithUserGroupId: GROUP})
+        const users = [READER, OTHER]
+        const before = levels("team/plan.txt", users)
+        const declined = as(READER, () => invoke("decline#Share", {shareId})).error
+        const after = {levels: levels("team/plan.txt", users), reader: incoming(READER), other: incoming(OTHER)}
+        as(READER, () => invoke("accept#Share", {shareId}))
+        const accepted = {levels: levels("team/plan.txt", users), reader: incoming(READER), other: incoming(OTHER)}
+        // a share with one person is theirs to decline whole
+        const own = share(OWNER, "team/plan.txt", {sharedWithUserId: EDITOR}).shareId
+        as(EDITOR, () => invoke("decline#Share", {shareId: own}))
+        return {before, declined, after, accepted, ownDeclined: all("moqui.resource.ResourceShare", {resourceShareId: own}).one().declinedDate}
+    },
+    then({before, declined, after, accepted, ownDeclined}) {
+        before == [1, 1]
+        declined == ""
+        after.levels == [0, 1]
+        after.reader == ["team declined"] && after.other == ["team pending"]
+        accepted.levels == [1, 1]
+        accepted.reader == ["team accepted"] && accepted.other == ["team pending"]
+        ownDeclined != null
+    }
+})
+
+feature("a share works while its maker may edit the file, by membership or a share that works, and is not made with oneself", {
+    when() {
+        put("work/a.txt", "a")
+        const self = share(EDITOR, "work", {sharedWithUserId: EDITOR, permissionEnumId: "RspEdit"}).error
+        // the editor to the reader, the reader to the other, who shares back
+        const made = [share(EDITOR, "work", {sharedWithUserId: READER, permissionEnumId: "RspEdit"}),
+            share(READER, "work", {sharedWithUserId: OTHER, permissionEnumId: "RspEdit"}),
+            share(OTHER, "work", {sharedWithUserId: READER, permissionEnumId: "RspEdit"})].map(row => row.error)
+        const users = [READER, OTHER]
+        const before = levels("work/a.txt", users)
+        const member = () => all("moqui.resource.ResourceDriveMember", {driveId, userId: EDITOR}).one()
+        const permit = permissionEnumId => {
+            const row = member()
+            row.permissionEnumId = permissionEnumId
+            row.update()
+        }
+        permit("RdpView")
+        const lowered = {levels: levels("work/a.txt", users), incoming: incoming(READER).filter(path => path.startsWith("work")), states: states("work")}
+        permit("RdpEdit")
+        return {self, made, before, lowered, back: levels("work/a.txt", users)}
+    },
+    then({self, made, before, lowered, back}) {
+        self.includes("share it with someone else")
+        made == ["", "", ""]
+        before == [2, 2]
+        lowered.levels == [0, 0] && lowered.incoming == []
+        lowered.states == ["makerMayNotEdit", "makerMayNotEdit", "makerMayNotEdit"]
+        back == [2, 2]
+    }
+})
+
+feature("the shares and links of a file in the trash come back with it, and end when it is deleted for good, whatever is at the path now; those of a file written over stay", {
+    when() {
+        const path = "sent/report.txt"
+        put(path, "one")
+        share(OWNER, path, {sharedWithUserId: READER})
+        const {linkToken} = share(OWNER, path, {isLink: "Y"})
+        const works = () => [level(READER, path), invoke("check#PublicShareToken", {token: linkToken}).valid]
+        const trash = item => as(OWNER, () => invoke("trash#Resource", {path: item})).trashList[0].trashId
+        const out = {before: works()}
+        put(path, "two")
+        out.replaced = works()
+        const first = trash(path)
+        out.trashed = works()
+        out.states = states(path)
+        // a write over a file that moves another into its place
+        put("sent/new.txt", "three")
+        as(OWNER, () => invoke("rename#Resource", {path: "sent/new.txt", newName: "report.txt"}))
+        const stranger = as(OTHER, () => invoke("keep#ReplacedShares", {path, trashId: first})).error
+        as(OWNER, () => invoke("keep#ReplacedShares", {path, trashId: first}))
+        out.moved = [stranger, ...works()]
+        const again = trash(path)
+        as(OWNER, () => invoke("restore#Resource", {trashId: again}))
+        out.restored = works()
+        const second = trash("sent")
+        put(path, "another file")
+        out.another = works()
+        // one of the new file is its own
+        share(OWNER, path, {sharedWithUserId: OTHER})
+        as(OWNER, () => invoke("delete#TrashForever", {trashId: second}))
+        out.gone = works()
+        out.newShare = level(OTHER, path)
+        out.ended = all("moqui.resource.ResourceShare", {driveId, path}).list().filter(row => row.revokedDate != null).length
+        return out
+    },
+    then({before, replaced, trashed, states, moved, restored, another, gone, newShare, ended}) {
+        before == [1, true] && replaced == before
+        trashed == [0, false]
+        states == ["inTrash", "inTrash"]
+        moved == ["File not found", 1, true]
+        restored == [1, true]
+        another == [0, false] && gone == [0, false]
+        newShare == 1 && ended == 2
+    }
+})
+
+feature("a link of one who no longer manages the drive says so, a list of files asks each path, and no upload lands in the trash", {
+    when() {
+        const member = () => all("moqui.resource.ResourceDriveMember", {driveId, userId: EDITOR}).one()
+        const permit = permissionEnumId => {
+            const row = member()
+            row.permissionEnumId = permissionEnumId
+            row.update()
+        }
+        for (const name of ["one", "two", "three"]) put(`list/${name}.txt`, name)
+        permit("RdpManage")
+        share(EDITOR, "list", {isLink: "Y"})
+        const managing = states("list")
+        permit("RdpEdit")
+        const lowered = states("list")
+        share(OWNER, "list/one.txt", {sharedWithUserId: READER, permissionEnumId: "RspEdit"})
+        const trashList = as(READER, () => invoke("trash#Resource", {pathList: ["list/one.txt", "list/two.txt", "list/../list/three.txt"]})).trashList
+        const upload = names => as(OWNER, () => invoke("upload#Resource", {path: "", fileList: names.map(() => "x"), relativePathList: names})).uploadedList
+        return {managing, lowered, trashList: trashList.map(row => row.path + " " + row.outcome),
+            uploads: upload([".trash/a.txt", "./.TRASH/b/c.txt", "list/.trash/d.txt"]).map(row => row.outcome)}
+    },
+    then({managing, lowered, trashList, uploads}) {
+        managing == ["works"]
+        lowered == ["makerNotManager"]
+        trashList == ["list/two.txt failed", "list/../list/three.txt failed", "list/one.txt trashed"]
+        uploads == ["failed", "failed", "created"]
+    }
+})

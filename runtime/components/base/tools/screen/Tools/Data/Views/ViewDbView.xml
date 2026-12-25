@@ -31,6 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <pre-actions><script>ec.resource.script('component://tools/template/ListExport.js').ask(sri)</script></pre-actions>
     <actions>
+        <set field="viewRefusal" from="ec.resource.script('component://tools/template/DataViews.js').viewRefusal(dbViewEntityName)"/>
+        <if condition="viewRefusal"><message error="true">${viewRefusal}</message><return/></if>
         <entity-find-one entity-name="moqui.entity.view.DbViewEntityMember" value-field="masterMember">
             <field-map field-name="dbViewEntityName"/><field-map field-name="entityAlias" value="MASTER"/></entity-find-one>
         <set field="masterDef" from="ec.entity.getEntityDefinition(masterMember.entityName)"/>

@@ -773,7 +773,8 @@ pub(crate) fn clear_run_content(
     Ok(())
 }
 
-/// Clear the request and response content of the calls that started more than `retention_days` before `now_millis`.
+/// Clear the request and response content, and the error text (which may quote them), of the calls that started more than
+/// `retention_days` before `now_millis`. The error's class stays.
 /// Out: the number of calls cleared.
 ///
 /// # Errors
@@ -787,12 +788,10 @@ pub fn clean_call_content(facade: &EntityFacade, retention_days: u32, now_millis
         .condition(Condition::or(vec![
             Condition::is_not_null("requestJson"),
             Condition::is_not_null("responseJson"),
+            Condition::is_not_null("errorText"),
         ]))
         .disable_authz()
-        .update_all([
-            ("requestJson".to_string(), Value::Null),
-            ("responseJson".to_string(), Value::Null),
-        ])
+        .update_all(["requestJson", "responseJson", "errorText"].map(|field| (field.to_string(), Value::Null)))
 }
 
 /// The limit that applies to a user for one scope and period.

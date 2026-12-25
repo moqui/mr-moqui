@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         with an app password (docs/interfaces/Sync.md). Each checks the drive's members and shares itself, as for the Files screens. -->
     <moqui.security.ArtifactGroup artifactGroupId="DriveDeviceServices" description="Drive services of devices (WebDAV, SFTP)"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="DriveDeviceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource)"/>
+            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource|keep#ReplacedShares)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="DriveDeviceServicesALL" userGroupId="ALL_USERS" artifactGroupId="DriveDeviceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 
@@ -103,7 +103,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
     <!-- The custom fields of every record (moqui.entity.CustomField): made and changed on any screen, and the ones shared by
-        all screens. It shows no value of a field limited to groups the holder is not in. -->
+        all screens. Its holder sees the values of every field, one limited to groups they are not in too, and changes such
+        a value only as a member of a group that may (docs/data/Custom-Fields.md, Who sees a field). -->
     <moqui.security.UserPermission userPermissionId="CUSTOM_FIELD_ADMIN" description="Administer the custom fields of every record and screen, and see the values of all of them"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_CUSTOM_FIELD_ADMIN" userGroupId="ADMIN" userPermissionId="CUSTOM_FIELD_ADMIN" fromDate="0"/>
     <!-- Any HTML in a wiki space (WikiSpace.allowAnyHtml Y: its pages are kept and shown as written, scripts and all; Wiki.eecas.xml,
