@@ -427,7 +427,8 @@ feature("the transcript's captions make the document, the hosts' only", {
             session.update()
         })
         const startedDate = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", theCall.callSessionId).one().transcriptStartedDate)
-        for (const [seconds, speaker, text] of [[-55, "Transcript A", "Shall we start?"], [-50, "Transcript B", "Yes, the budget first."]]) {
+        for (const [seconds, speaker, text] of [[-55, "Transcript A", "Shall we start?"], [-50, "Transcript B", "Yes, the budget first."],
+            [-48, "Ana *Front_desk*", "Hello."]]) {
             make("moqui.call.CallTranscript", {callTranscriptId: P + "LIVE" + seconds, callSessionId: theCall.callSessionId,
                 callLegId: null, speaker, text, statusId: "CtsDone", createdDate: at(seconds), transcriptStartedDate: startedDate})
         }
@@ -445,7 +446,9 @@ feature("the transcript's captions make the document, the hosts' only", {
     then({mine, member, stranger, summary}) {
         summary.reasonCode == "noSummary"
         mine.errors == ""
-        mine.turnCount == 2
+        mine.turnCount == 3
+        // a name is shown as it is written, its characters no marks of the document
+        mine.document.includes("\n00:00:12 Ana \\*Front\\_desk\\*: Hello.\n")
         mine.document.startsWith("# Transcript: ")
         mine.document.includes("\n- Date: ")
         mine.document.includes("\n- Duration: ")
