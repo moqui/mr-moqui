@@ -260,7 +260,21 @@ feature("a reply starts from the account it came to, is kept as a draft and disc
         const party = compose("resolve#Recipients", {chipList: [{value: "party:SOMEONE", label: "Someone"}], mode: "email"})
         const internal = compose("send#Compose", {fromValue: "internal", toJson: "[]", body: "<p>x</p>"})
         const discarded = compose("discard#ComposeDraft", {emailMessageId: saved.emailMessageId})
-        const users = compose("search#Recipients", {term: "basic.comms.inbox.client"})
+        // a colleague is offered; someone from outside and one of the system's own accounts are not
+        sys(() => {
+            for (const [userId, username] of [["BCI_RCP_MATE", "bci.recipient.mate"], ["BCI_RCP_OUTSIDE", "bci.recipient.outside"],
+                ["BCI_RCP_SYSTEM", "_bci.recipient.system"]]) {
+                if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count()) continue
+                ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username, userFullName: username, emailAddress: username + "@example.com"}).create()
+            }
+            const past = new Date(Date.now() - 60000)
+            ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: "BCI_RCP_EXT", description: "Spec outside people"}).createOrUpdate()
+            for (const [entity, fields] of [["UserGroupPermission", {userPermissionId: "EXTERNAL_USER"}], ["UserGroupMember", {userId: "BCI_RCP_OUTSIDE"}]]) {
+                if (ec.entity.find("moqui.security." + entity).condition("userGroupId", "BCI_RCP_EXT").count()) continue
+                ec.entity.makeValue("moqui.security." + entity).setAll(Object.assign({userGroupId: "BCI_RCP_EXT", fromDate: past}, fields)).create()
+            }
+        })
+        const users = compose("search#Recipients", {term: "bci.recipient"})
         return {started, saved, party, internal, discarded, users}
     },
     then({started, saved, party, internal, discarded, users}) {
@@ -274,7 +288,7 @@ feature("a reply starts from the account it came to, is kept as a draft and disc
         party.errors.includes("is not an email address")
         internal.errors.includes("Internal messages are not available here")
         discarded.errors == ""
-        users.optionList.some(option => option.value.includes("basic.comms.inbox.client@example.com"))
+        users.optionList.map(option => option.value).join() == '"bci.recipient.mate" <bci.recipient.mate@example.com>'
     }
 })
 
