@@ -814,6 +814,16 @@ fn the_vault_admins_are_told_where_no_managers_account_is_open() {
     let told = super::all_text(&facade, "moqui.security.user.NotificationMessageUser");
     assert!(told.contains(&admin.user), "{told:?}");
     assert!(!told.contains(&fixture.maker.user), "{told:?}");
+
+    // of a personal vault nobody hears but its other managers
+    let mut alone = Client::new(&facade, "admins-alone");
+    super::shared_vault(&mut alone, &mut []);
+    super::set_closed(&facade, &alone.user, true);
+    super::login(&admin.user);
+    let told = call("tell#VaultManagers", json!({ "userId": alone.user })).unwrap();
+    assert_eq!(told["vaultCount"], json!(0));
+    let titles = super::all_text(&facade, "moqui.security.user.NotificationMessage");
+    assert!(!titles.iter().any(|title| title.contains("admins-alone")), "{titles:?}");
 }
 
 /// Names that do not fit one event's detail go on in the next, none cut off.

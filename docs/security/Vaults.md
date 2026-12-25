@@ -54,9 +54,9 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
 - **Closed accounts.** A person whose account is closed signs in no more, but stands in the member lists until they are
   removed; they count neither as a manager nor as one of two people. When an account closes, or its end date has passed (a
   daily check), the managers of its person's vaults are told to remove them, once, and again when it opens. Where no
-  manager's account is open the holders of `VAULT_ADMIN` are told: a manager's account has to be opened again. The member
-  list and a recovery key's holders show a closed account. One is not added to a vault, made a holder of a recovery key,
-  recovered to or sent a delivery.
+  manager's account is open the holders of `VAULT_ADMIN` are told of an operational vault: a manager's account has to be
+  opened again. The member list and a recovery key's holders show a closed account. One is not added to a vault, made a
+  holder of a recovery key, recovered to or sent a delivery.
 - **Deliveries.** A value sealed to one person's key and signed by its sender. Only the recipient lists and files it,
   and their client checks the signature against a key they checked first. Filing takes it off the list and deletes a
   user's sealed value, which is in the vault then; the record of who sent it stays, and so does an instance's share.

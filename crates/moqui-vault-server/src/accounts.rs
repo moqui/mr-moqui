@@ -25,7 +25,9 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_vault::keyversion::recovery_key_of;
 
-use crate::common::{authz_off, fail, field, find, int_field, out, text, vault_row, Out, Params, MEMBER, VAULT};
+use crate::common::{
+    authz_off, fail, field, find, int_field, out, text, vault_row, Out, Params, MEMBER, OPERATIONAL, VAULT,
+};
 use crate::events::{self, Event};
 
 const CLOSED: &str = "VeAccountClosed";
@@ -152,6 +154,10 @@ fn tell(facade: &EntityFacade, vault_id: &str, user_id: &str, is_closed: bool) -
         return Ok(false);
     }
     let managers = open_managers(facade, rows.iter().filter(|row| field(row, "userId") != user_id))?;
+    // a personal vault is its people's own: with no manager left to act, it is nobody else's to hear of
+    if managers.is_empty() && field(&vault, "vaultKindEnumId") != OPERATIONAL {
+        return Ok(false);
+    }
     let name = crate::common::person_name(facade, user_id)?;
     let (title, tell) = if managers.is_empty() {
         let admins = vault_admins(facade)?;
