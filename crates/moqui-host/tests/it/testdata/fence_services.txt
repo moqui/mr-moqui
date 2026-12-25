@@ -33,7 +33,7 @@ org.moqui.admin.AuditServices: purge#EntityAuditLog purge#SecretAccessLog
 org.moqui.admin.ConstitutionServices: record#ConstitutionChange
 org.moqui.admin.IdentityServices: fill#CanonicalUsernames
 org.moqui.admin.OperationServices: lift#WebBan
-org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCallContent make#LlmApiClientKey probe#Model review#AgentLesson rollup#LlmUsage set#ModelCapability store#AgentDefinition store#AgentSkill store#AgentToolExposure store#LlmApiClient sync#AgentSkills test#Endpoint
+org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCallContent make#LlmApiClientKey probe#Model review#AgentLesson rollup#LlmUsage set#ModelCapability stop#AgentWatch store#AgentDefinition store#AgentSkill store#AgentToolExposure store#LlmApiClient sync#AgentSkills test#Endpoint
 org.moqui.agent.AgentEvalServices: record#UserFeedback
 org.moqui.agent.AgentServices: abandon#AgentHandoff cancel#AgentRun decide#AgentApproval decide#ChatCard decide#MeshApproval handle#ChatMessage record#AgentRunUsage start#AgentRun start#ChatCommandAssist submit#AgentInput
 org.moqui.agent.AgentTriggerServices: delete#TriggerDocument fire#AgentTrigger receive#TriggerDocuments reset#AgentTriggerBreaker store#AgentTrigger
