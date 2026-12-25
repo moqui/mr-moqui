@@ -880,8 +880,8 @@ pub enum Removed {
 
 /// Mark the component `name` loaded by a deploy as removed and move its directory aside (`.removed/` beside it), so
 /// the next start leaves it out. What it loaded stays until then; its tables and data stay after. A working clone with
-/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them. Of a component that is only staged the
-/// staged files are deleted.
+/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them. Files of it that are still staged are
+/// deleted.
 ///
 /// # Errors
 ///
@@ -908,8 +908,13 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         )
     })?;
     let location = deployed_location(factory, name, &text(&row, "location"))?;
-    // one that is only staged has nothing in place: what stands there is not its own
-    let staged = text(&row, "statusId") == "DcpStaged";
+    // one whose files are where they were staged, never deployed or back there after a deploy that failed, has nothing in
+    // place: what stands there is not its own
+    #[cfg(feature = "git")]
+    let staged_files = super::git::staged_of(&row, name, &location).is_some_and(|staged| staged.is_dir());
+    #[cfg(not(feature = "git"))]
+    let staged_files = false;
+    let staged = staged_files || text(&row, "statusId") == "DcpStaged";
     if text(&row, "storage") == "clone" && !staged && location.is_dir() && !confirm_dirty {
         let changes = clone_changes(&location);
         if !changes.is_empty() {
@@ -917,9 +922,7 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         }
     }
     #[cfg(feature = "git")]
-    if staged {
-        super::git::drop_staged(&row, name, &location);
-    }
+    super::git::drop_staged(&row, name, &location);
     let moved = if location.is_dir() && !staged {
         let parent = location.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let aside = parent
@@ -1007,6 +1010,9 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         };
         if action != "data" && action != "remove" {
             row.set("dataTypes", Value::string(data_types.join(",")));
+        }
+        if action == "remove" {
+            row.set("stagedDirectory", Value::Null);
         }
         row.set("statusId", status_id(&report.status));
         row.set("lastReport", Value::string(text.as_str()));

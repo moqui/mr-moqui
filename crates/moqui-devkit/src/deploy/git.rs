@@ -506,7 +506,7 @@ fn staging_prefix(name: &str) -> String {
 }
 
 /// Where the files that the row of `name` names as staged are, beside its `location`; none when it names none.
-fn staged_of(row: &moqui_core::entity::EntityValue, name: &str, location: &Path) -> Option<PathBuf> {
+pub(super) fn staged_of(row: &moqui_core::entity::EntityValue, name: &str, location: &Path) -> Option<PathBuf> {
     let named = text(row, "stagedDirectory");
     let one = named
         .strip_prefix(&staging_prefix(name))

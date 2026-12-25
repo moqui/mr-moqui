@@ -1380,33 +1380,45 @@ fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
     drop(held);
 }
 
-/// A removal of a component that is only staged deletes what is staged, and leaves what stands where it would go.
+/// A removal of a component whose files are where they were staged, not deployed yet or back there after a deploy that
+/// failed, deletes them, and leaves what stands where they would go; its row names no staged files then.
 #[test]
 fn a_removal_of_a_staged_component_deletes_its_staged_files() {
     let (context, entity) = target(&gate_conf());
     let _entered = context.enter();
     let factory = context.factory();
     let addon = factory.runtime_dir().join(super::DEPLOYED_DIR);
-    let (staged, other) = (addon.join(".staging-stagedonly-a1"), addon.join("stagedonly"));
-    for directory in [&staged, &other] {
-        std::fs::create_dir_all(directory).unwrap();
-        std::fs::write(directory.join("component.xml"), "<component/>").unwrap();
+    for (name, status) in [("stagedonly", "DcpStaged"), ("failedonce", "DcpFailed")] {
+        let staging = format!(".staging-{name}-a1");
+        let (staged, other) = (addon.join(&staging), addon.join(name));
+        for directory in [&staged, &other] {
+            std::fs::create_dir_all(directory).unwrap();
+            std::fs::write(directory.join("component.xml"), "<component/>").unwrap();
+        }
+        let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
+        for (field, value) in [
+            ("componentName", name),
+            ("source", "git"),
+            ("statusId", status),
+            ("stagedDirectory", staging.as_str()),
+            ("location", &*other.display().to_string()),
+        ] {
+            row.set(field, moqui_lib::object::Value::string(value));
+        }
+        row.create_or_update(&entity).unwrap();
+        let removed = crate::deploy::load::remove(factory, name, false).unwrap();
+        assert!(
+            matches!(removed, crate::deploy::load::Removed::MovedTo(ref moved) if moved.is_empty()),
+            "{name}"
+        );
+        assert!(!staged.exists() && other.join("component.xml").is_file(), "{name}");
+        let row = super::deployed_row(factory, name).unwrap().unwrap();
+        assert_eq!(
+            (&*super::text(&row, "statusId"), &*super::text(&row, "stagedDirectory")),
+            ("DcpRemoved", "")
+        );
+        std::fs::remove_dir_all(&other).unwrap();
     }
-    let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
-    for (name, value) in [
-        ("componentName", "stagedonly"),
-        ("source", "git"),
-        ("statusId", "DcpStaged"),
-        ("stagedDirectory", ".staging-stagedonly-a1"),
-        ("location", &*other.display().to_string()),
-    ] {
-        row.set(name, moqui_lib::object::Value::string(value));
-    }
-    row.create_or_update(&entity).unwrap();
-    let removed = crate::deploy::load::remove(factory, "stagedonly", false).unwrap();
-    assert!(matches!(removed, crate::deploy::load::Removed::MovedTo(ref moved) if moved.is_empty()));
-    assert!(!staged.exists() && other.join("component.xml").is_file());
-    std::fs::remove_dir_all(&other).unwrap();
 }
 
 /// A discard of what a preview staged deletes the access token kept for the component's fetches with it.
