@@ -20,7 +20,8 @@
 //!
 //! A template is downloaded data and renders natively, out of reach of the script's interrupt, so a render is bounded:
 //! fuel (minijinja's measure of work and of the bytes made), recursion depth and output length; `tojson`, which runs
-//! outside that measure, by the depth, the indent and the bytes it writes.
+//! outside that measure, by the depth, the indent and the bytes it writes. What a template keeps in a variable nests only
+//! so deep ([`super::template_kept`]).
 //!
 //! transformers' own tag `{% generation %}` ... `{% endgeneration %}` (it marks the assistant's text, for a training
 //! mask; Qwen4's template has it) renders its body as it is: it is read as `{% if true %}` ... `{% endif %}`, its
@@ -67,14 +68,24 @@ fn generation_tags(template: &str) -> std::borrow::Cow<'_, str> {
 
 /// Renders `template` with `vars` (`messages`, `tools`, `add_generation_prompt`, `bos_token` and the rest).
 ///
-/// The fuel lets a template put a value in a value some hundred thousand times, and letting such a value go takes a call
-/// for each: a render has a thread with room for them ([`STACK`]).
+/// Printing, comparing or dropping a value takes a call for each level of it, so a render has a thread with room for as
+/// many as a template can make ([`STACK`]).
 pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name("chat-template".to_string())
-            .stack_size(STACK)
-            .spawn_scoped(scope, || render(template, vars))
+        let start = |stack: usize| {
+            let vars = vars.clone();
+            std::thread::Builder::new()
+                .name("chat-template".to_string())
+                .stack_size(stack)
+                .spawn_scoped(scope, move || render(template, vars))
+        };
+        start(STACK)
+            .or_else(|e| {
+                tracing::warn!(
+                    "no thread with a stack of {STACK} bytes for a chat template, a smaller one is taken: {e}"
+                );
+                start(SMALL_STACK)
+            })
             .map_err(|e| crate::Error::invalid("chat_template", format!("no thread to render on: {e}")))?
             .join()
             .unwrap_or_else(|_| Err(crate::Error::invalid("chat_template", "the render broke off")))
@@ -88,7 +99,8 @@ fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
         .lstrip_blocks(true)
         .build()
         .map_err(|e| crate::Error::invalid("chat_template", e))?;
-    env.set_syntax(syntax);
+    env.set_syntax(syntax.clone());
+    super::template_kept::install(&mut env);
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
     let written = std::sync::atomic::AtomicUsize::new(0);
     env.add_filter("tojson", move |value: Value, kwargs: Kwargs| {
@@ -104,8 +116,12 @@ fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
     env.set_recursion_limit(RECURSION_LIMIT);
     let ctx = Value::from_pairs(vars);
     let mut out = Capped(Vec::new());
-    env.template_from_str(&generation_tags(template))
-        .and_then(|t| t.render_captured_to(ctx, &mut out).map(|_| ()))
+    super::template_kept::marked(&generation_tags(template), syntax)
+        .and_then(|marked| {
+            env.template_from_str(&marked)?
+                .render_captured_to(ctx, &mut out)
+                .map(|_| ())
+        })
         .map_err(|e| {
             let mut message = e.to_string();
             let mut source = std::error::Error::source(&e);
@@ -129,8 +145,18 @@ const RECURSION_LIMIT: usize = 50;
 /// The most text a render may give.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
-/// The stack of a render's thread, which takes memory only as far as it is used.
+/// How the error begins of a template that gives more text than that, in what it prints or in a `tojson`: the scripts tell a
+/// prompt that no context holds by it (`framework/ml/lib/chat_text.js`).
+const TEXT_PASSES: &str = "the rendered text passes";
+
+/// The stack of a render's thread, which takes memory only as far as it is used. A value of 400,000 levels prints,
+/// compares and drops in it (at most 1,300 bytes a level in a debug build, 670 in a release). The deepest one a template can
+/// make is some ten thousand levels: what it keeps has at most 128, an expression adds at most the parser's 150, and
+/// macros and loops call themselves at most [`RECURSION_LIMIT`] deep, with as many statements in each other.
 const STACK: usize = 512 * 1024 * 1024;
+
+/// The stack where the system has no room for that one: for any template that is not made to nest.
+const SMALL_STACK: usize = 16 * 1024 * 1024;
 
 /// How deep a value `tojson` writes may nest: more than a request's JSON can.
 const MAX_JSON_DEPTH: usize = 128;
@@ -147,9 +173,7 @@ struct Capped(Vec<u8>);
 impl std::io::Write for Capped {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.0.len() + buf.len() > MAX_OUTPUT {
-            return Err(std::io::Error::other(format!(
-                "the rendered text passes {MAX_OUTPUT} bytes"
-            )));
+            return Err(std::io::Error::other(format!("{TEXT_PASSES} {MAX_OUTPUT} bytes")));
         }
         self.0.extend_from_slice(buf);
         Ok(buf.len())
@@ -193,9 +217,7 @@ fn tojson(value: &Value, kwargs: &Kwargs, written: &std::sync::atomic::AtomicUsi
     };
     write_json(&mut out, value, &style, 0)?;
     if written.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed) + out.len() > MAX_JSON {
-        return Err(refused(format!(
-            "the template writes more than {MAX_JSON} bytes of JSON"
-        )));
+        return Err(refused(format!("{TEXT_PASSES} {MAX_JSON} bytes of JSON in all")));
     }
     Ok(Value::from(out))
 }
@@ -223,7 +245,7 @@ fn write_json(out: &mut String, value: &Value, style: &Style, level: usize) -> R
     }
     // a value that holds one part many times is short in memory and long as text
     if out.len() > MAX_OUTPUT {
-        return Err(refused(format!("the text passes {MAX_OUTPUT} bytes")));
+        return Err(refused(format!("{TEXT_PASSES} {MAX_OUTPUT} bytes")));
     }
     match value.kind() {
         ValueKind::Undefined | ValueKind::None => out.push_str("null"),

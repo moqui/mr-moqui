@@ -577,6 +577,21 @@ fn the_chat_script_streams_ends_and_reports_its_settings() {
     let long = "word ".repeat(300);
     let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
     assert_eq!(overflow["finish"], "context_overflow");
+    // one that is longer still than the text a template may give, which it writes as JSON
+    drop(session);
+    let session = engine
+        .open(
+            &chat_spec(
+                &dir,
+                json!({"max_tokens": 256, "chat_template": "{{ messages | tojson }}"}),
+            ),
+            "test",
+            json!({}),
+        )
+        .expect("open");
+    let long = "word ".repeat(1_000_000);
+    let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
+    assert_eq!(overflow["finish"], "context_overflow");
 }
 
 #[test]

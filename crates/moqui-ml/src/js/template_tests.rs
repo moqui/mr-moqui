@@ -70,6 +70,13 @@ fn a_runaway_template_is_stopped_quickly() {
         "{% set ns = namespace(v=[1]) %}{% for j in range(100000) %}{% for i in range(100000) %}{% set ns.v = [ns.v] %}{% endfor %}{% endfor %}",
         "{% set ns = namespace(v=[1]) %}{% for i in range(40) %}{% set ns.v = [ns.v, ns.v] %}{% endfor %}{{ ns.v | tojson }}",
         "{% set s = range(20000) | list %}{% for i in range(100000) %}{% set x = s | tojson %}{% endfor %}",
+        // a namespace in itself, and in another that is in it
+        "{% set a = namespace(v=1) %}{% set b = namespace(v=1) %}{% set a.v = a %}{% set b.v = b %}{{ a == b }}",
+        "{% set a = namespace(v=1) %}{% set b = namespace(v=a) %}{% set a.v = [{'b': b}] %}{{ a | string }}",
+        "{% set a = namespace(v=1) %}{% set a.v %}{% endset %}{% set a.v | default(a, true) %}{% endset %}{{ a ~ '' }}",
+        "{% set ns = namespace(v=[1]) %}{% for i in range(100000) %}{% set ns.v = {'a': (ns.v, 1)} %}{% endfor %}{{ ns.v ~ '' }}",
+        "{% set ns = namespace(v=[1]) %}{% for i in range(100000) %}{% set ns.v = ns.v + [i] %}{% endfor %}{{ ns.v }}",
+        "{% set moqui_kept_ = [1] %}",
     ] {
         let message = js.text(&format!(
             "try {{ ec.ml.chat_template({template:?}, []); 'rendered' }} catch (e) {{ e.message }}"
@@ -81,6 +88,62 @@ fn a_runaway_template_is_stopped_quickly() {
         "{:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn a_value_as_deep_as_a_template_can_write_it_prints_and_compares() {
+    let js = js();
+    // the deepest list the parser takes in one expression, and one more
+    let list = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+    let render = |template: &str| {
+        js.text(&format!(
+            "try {{ ec.ml.chat_template({template:?}, []) }} catch (e) {{ 'refused: ' + e.message }}"
+        ))
+    };
+    let deepest = (1..200)
+        .take_while(|depth| !render(&format!("{{{{ {} | length }}}}", list(*depth))).starts_with("refused"))
+        .last()
+        .unwrap();
+    assert!(deepest > 30, "{deepest}");
+    let deep = list(deepest);
+    assert_eq!(render(&format!("{{{{ {deep} }}}}")), deep);
+    assert_eq!(render(&format!("{{{{ {deep} == {deep} }}}}")), "True");
+    // each level of a macro that calls itself adds as many
+    let part = |inner: &str| format!("{}{inner}{}", "[".repeat(deepest / 2), "]".repeat(deepest / 2));
+    let nested = render(&format!(
+        "{{% macro f(v, w, n) %}}{{% if n %}}{{{{ f({0}, {1}, n - 1) }}}}{{% else %}}{{{{ v == w }}}} {{{{ (v ~ '') | length }}}}\
+         {{% endif %}}{{% endmacro %}}{{{{ f(1, 1, 4) }}}}",
+        part("v"),
+        part("w")
+    ));
+    assert_eq!(nested, format!("True {}", 2 * 4 * (deepest / 2) + 1));
+}
+
+#[test]
+fn what_a_template_keeps_is_as_it_was_assigned() {
+    let js = js();
+    let same = |template: &str, expected: &str| {
+        let got = js.text(&format!(
+            "ec.ml.chat_template({template:?}, [{{role: 'user', content: 'a'}}, {{role: 'tool', content: 'b'}}])"
+        ));
+        assert_eq!(got, expected, "{template}");
+    };
+    same(
+        "{%- set ns = namespace(a=0, b=[]) -%} {%- for m in messages -%} {%- set ns.a = ns.a + 1 -%} \
+          {%- set ns.b = ns.b + [m.role] -%} {%- endfor -%} {{ ns.a }} {{ ns.b }} {{ ns.b | length }} {{ ns.b[1] }}",
+        "2 ['user', 'tool'] 2 tool",
+    );
+    same(
+        "{% set ns = namespace(m=messages) %}{% set ns.m = ns.m[1:] %}{{ ns.m[0].content }}{{ ns.m | tojson }}",
+        "b[{\"role\": \"tool\", \"content\": \"b\"}]",
+    );
+    same(
+        "{% set ns = namespace(t=1) %}{% set ns.t = 'x', 2 %}{{ ns.t }}{% set a, b = (1, [2]) %}{{ a }}{{ b }}\
+          {% set ns.t = 'a %} b' if messages else none %}{{ ns.t }}{% set ns.t %}x{% endset %}{{ ns.t }}",
+        "('x', 2)1[2]a %} bx",
+    );
+    same("{% raw %}{% set ns.a = [1] %}{% endraw %}{% set x = {'k': [messages[0].role]} %}{{ x.k }}{% set y = missing %}{{ y }}",
+        "{% set ns.a = [1] %}['user']");
 }
 
 /// transformers' `{% generation %}` tag (Qwen4's template) renders its body as it is, its whitespace control kept.

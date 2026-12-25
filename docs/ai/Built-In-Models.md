@@ -238,7 +238,9 @@ a revision and names the files its script reads.
     document cannot close a turn or forge a call; so is it in an assistant's own text, where only a reply sent back as
     the model wrote it keeps the marks of its call and its thought. It ends at an end token (the config's, `generation_config.json`'s and the family's:
     `<|im_end|>`, `<|eot_id|>`, ...), a stop string (never streamed), `max_tokens` new tokens (1024 by default) or
-    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. Sampling is the
+    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. A chat template
+    renders on a thread of its own with a stack of 512 MiB, of which only what a deeply nested value needs is used; where
+    the system gives no such thread it has 16 MiB, and the log says so. Sampling is the
     catalog's settings (Qwen3's non-thinking ones), each overridable by an option; `seed` makes it reproducible.
   - **Tool calls** are the template family's: Hermes' and Qwen's `<tool_call>` (when the template writes it) and
     Llama 3's JSON reply. When the model opens one, a grammar (`ec.ml.Grammar`) holds what follows to `{"name": <a
