@@ -653,6 +653,16 @@ pub fn mam_result(message: &Element, query_id: &str, account: &str) -> Option<(E
     Some((archived, attr(result, "id")))
 }
 
+/// When an archived message of query `query_id` in `message`, from the archive of `account` (a bare JID), was sent: the
+/// stamp the archive gives it (XEP-0203).
+pub fn mam_stamp(message: &Element, query_id: &str, account: &str) -> Option<String> {
+    mam_result(message, query_id, account)?;
+    let forwarded = message
+        .get_child("result", ns::MAM)?
+        .get_child("forwarded", ns::FORWARD)?;
+    Some(attr(forwarded.get_child("delay", ns::DELAY)?, "stamp")).filter(|stamp| !stamp.is_empty())
+}
+
 /// The message a carbon (XEP-0280) carries: `received` (sent to another of the account's resources) or `sent` (one of
 /// them sent it), and the message; `None` for no carbon, and for one that is not from `account` (a bare JID) itself.
 pub fn carbon(message: &Element, account: &str) -> Option<(&'static str, Element)> {

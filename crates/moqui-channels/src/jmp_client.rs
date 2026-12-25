@@ -32,7 +32,10 @@
 //! - **Catch-up**: the account's archive (XEP-0313) after the last archive id taken, kept on the bot room's mapping
 //!   (`ChatRoomBridge.syncCursor`, `JmpServices.store#SyncCursor`), so it holds across a restart; with none, since the
 //!   stream dropped, and for a session that starts since the bridge's last status date (the person's account was closed,
-//!   or the server down). Pages of [`CATCH_UP_MAX`], at most [`CATCH_UP_PAGES`].
+//!   or the server down). Pages of [`CATCH_UP_MAX`], [`CATCH_UP_PAGES`] of them at once and the next ones after
+//!   [`CATCH_UP_PAUSE`]. An archived text has the archive's time, and an old one notifies nobody. Until the archive has no
+//!   more, only what came from it moves the kept id on ([`Cursor`]), so a session that ends before leaves the rest for
+//!   the next.
 //! - **Out**: the `sms-jmp` adapter's message, from the bound JID, accepted once it is written to the stream ([`Text`]);
 //!   one still waiting when the session ends is tried again. Its files through the account's HTTP upload
 //!   (XEP-0363), as this server's own file addresses need not be public.
@@ -76,9 +79,11 @@ const LEASE_FOR: Duration = Duration::from_secs(60);
 const PASS_EVERY: Duration = Duration::from_secs(15);
 /// The waits between a session's reconnects: doubling to the last.
 const BACKOFF: [u64; 5] = [2, 5, 15, 30, 60];
-/// How many archived messages a catch-up's page reads, and how many pages it reads at most.
+/// How many archived messages a catch-up's page reads, how many pages it reads one after the other, and how long it waits
+/// then, or when the archive asks to be left alone for now.
 const CATCH_UP_MAX: u32 = 200;
 const CATCH_UP_PAGES: u32 = 5;
+const CATCH_UP_PAUSE: Duration = Duration::from_secs(60);
 /// How long an upload's slot and its PUT may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 const UPLOAD_PUT: Duration = Duration::from_secs(120);
@@ -773,10 +778,10 @@ async fn run_once(
     // what came while the stream was down, from the account's archive: after the last archive id taken, else since the
     // stream dropped
     let mut catch_up = CatchUp::default();
-    let cursor = with_context(weak, |_| sync_cursor(bridge)).flatten();
-    if cursor.is_some() || since.is_some() {
+    let mut cursor = Cursor::of(with_context(weak, |_| sync_cursor(bridge)).flatten());
+    if cursor.kept.is_some() || since.is_some() {
         let (query, query_id) = client::mam_query(
-            cursor.as_deref(),
+            cursor.kept.as_deref(),
             since.map(|since| since.to_string()).as_deref(),
             CATCH_UP_MAX,
         );
@@ -784,13 +789,14 @@ async fn run_once(
             iq: attr(&query, "id"),
             query: query_id,
             since,
-            by_cursor: cursor.is_some(),
+            by_cursor: cursor.kept.is_some(),
             pages: 1,
+            again: None,
         };
+        cursor.catching_up = true;
         trace("out", &query);
         write(&mut writer, &query).await?;
     }
-    let mut cursor = cursor;
     loop {
         if stop.load(Ordering::SeqCst) {
             // the texts it took go before it ends
@@ -816,11 +822,15 @@ async fn run_once(
                     }
                     continue;
                 }
-                // the catch-up's end: its next page, or done
+                // the end of a catch-up's page: its next page, a pause, or done
                 if !catch_up.iq.is_empty() && stanza.name() == "iq" && attr(&stanza, "id") == catch_up.iq {
-                    if let Some(next) = catch_up.next(&stanza, cursor.as_deref()) {
+                    if let Some(next) = catch_up.next(&stanza, cursor.kept.as_deref()) {
                         trace("out", &next);
                         write(&mut writer, &next).await?;
+                    } else if catch_up.again.is_none() {
+                        if let Some(id) = cursor.caught_up() {
+                            with_context(weak, |_| store_sync_cursor(bridge, &id));
+                        }
                     }
                     continue;
                 }
@@ -829,9 +839,8 @@ async fn run_once(
                     trace("out", &answer);
                     write(&mut writer, &answer).await?;
                 }
-                if let Some(id) = taken.cursor.filter(|id| cursor.as_deref() != Some(id.as_str())) {
+                if let Some(id) = taken.cursor.and_then(|id| cursor.took(id, taken.archived)) {
                     with_context(weak, |_| store_sync_cursor(bridge, &id));
-                    cursor = Some(id);
                 }
             }
             out = inbox.recv() => {
@@ -843,8 +852,54 @@ async fn run_once(
                     write(&mut writer, &out).await?;
                 }
             }
-            () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            () = tokio::time::sleep(Duration::from_millis(500)) => {
+                if let Some(next) = catch_up.resume(Instant::now()) {
+                    trace("out", &next);
+                    write(&mut writer, &next).await?;
+                }
+            }
         }
+    }
+}
+
+/// The last archive id taken, as it is kept: while a catch-up goes on what the archive gives moves it on, and what comes
+/// live waits for the catch-up's end, as the texts between are not here yet.
+#[derive(Default)]
+struct Cursor {
+    kept: Option<String>,
+    catching_up: bool,
+    live: Option<String>,
+}
+
+impl Cursor {
+    fn of(kept: Option<String>) -> Self {
+        Self {
+            kept,
+            ..Self::default()
+        }
+    }
+
+    /// A message with archive id `id` was taken, from the archive or live: the id to keep now, if it moved on.
+    fn took(&mut self, id: String, archived: bool) -> Option<String> {
+        if self.catching_up && !archived {
+            self.live = Some(id);
+            return None;
+        }
+        self.keep(id)
+    }
+
+    /// The archive has no more: the last live one's id, if any came meanwhile.
+    fn caught_up(&mut self) -> Option<String> {
+        self.catching_up = false;
+        self.live.take().and_then(|id| self.keep(id))
+    }
+
+    fn keep(&mut self, id: String) -> Option<String> {
+        if self.kept.as_deref() == Some(id.as_str()) {
+            return None;
+        }
+        self.kept = Some(id.clone());
+        Some(id)
     }
 }
 
@@ -873,13 +928,21 @@ struct CatchUp {
     since: Option<jiff::Timestamp>,
     by_cursor: bool,
     pages: u32,
+    /// The query to go on with, and when: the catch-up pauses.
+    again: Option<(Instant, Element, String)>,
 }
 
 impl CatchUp {
     /// The archive's answer to the catch-up's iq: the next page's query while the archive has more (after the last id
-    /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when done.
+    /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when it pauses
+    /// ([`Self::resume`]) or is done.
     fn next(&mut self, answer: &Element, cursor: Option<&str>) -> Option<Element> {
         let query = if attr(answer, "type") == "error" {
+            let error = answer.get_child("error", moqui_xmpp::ns::CLIENT);
+            if error.is_some_and(|error| attr(error, "type") == "wait") {
+                let since = self.since.map(|since| since.to_string());
+                return self.pause(client::mam_query(cursor, since.as_deref(), CATCH_UP_MAX));
+            }
             // a cursor the archive no longer has: since the stream dropped, if known
             if !self.by_cursor {
                 tracing::warn!("JMP client: the account's archive refused the catch-up");
@@ -894,7 +957,7 @@ impl CatchUp {
         } else {
             let fin = answer.get_child("fin", moqui_xmpp::ns::MAM);
             let complete = fin.is_none_or(|fin| attr(fin, "complete") == "true");
-            if complete || self.pages >= CATCH_UP_PAGES {
+            if complete {
                 return self.done();
             }
             let last = fin
@@ -903,13 +966,34 @@ impl CatchUp {
                 .map(Element::text)
                 .or_else(|| cursor.map(str::to_string));
             let Some(last) = last else { return self.done() };
+            let query = client::mam_query(Some(&last), None, CATCH_UP_MAX);
+            if self.pages >= CATCH_UP_PAGES {
+                return self.pause(query);
+            }
             self.pages += 1;
-            client::mam_query(Some(&last), None, CATCH_UP_MAX)
+            query
         };
-        let (iq, query_id) = query;
+        Some(self.ask(query))
+    }
+
+    fn ask(&mut self, (iq, query_id): (Element, String)) -> Element {
         self.iq = attr(&iq, "id");
         self.query = query_id;
-        Some(iq)
+        iq
+    }
+
+    /// Go on with `query` after a pause.
+    fn pause(&mut self, (iq, query_id): (Element, String)) -> Option<Element> {
+        self.iq.clear();
+        self.again = Some((Instant::now() + CATCH_UP_PAUSE, iq, query_id));
+        None
+    }
+
+    /// The query to go on with, once the pause is over at `now`.
+    fn resume(&mut self, now: Instant) -> Option<Element> {
+        let (_, iq, query_id) = self.again.take_if(|(at, ..)| now >= *at)?;
+        self.pages = 1;
+        Some(self.ask((iq, query_id)))
     }
 
     fn done(&mut self) -> Option<Element> {
@@ -1055,11 +1139,13 @@ pub(crate) fn jingle_of(
     }
 }
 
-/// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken.
+/// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken, with
+/// whether the archive gave it.
 #[derive(Default)]
 struct Taken {
     answer: Option<Element>,
     cursor: Option<String>,
+    archived: bool,
 }
 
 /// What a stanza of the account's stream is: a message to take (with its archive id) or nothing of the bridge's.
@@ -1104,6 +1190,10 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     } else {
         (stanza.clone(), live_id(), false)
     };
+    // when it was sent, by the archive
+    let origin_millis = client::mam_stamp(stanza, query_id, login_jid)
+        .and_then(|stamp| stamp.parse::<jiff::Timestamp>().ok())
+        .map(jiff::Timestamp::as_millisecond);
     let parsed = if sent {
         // the outside number's (or the gateway's) JID it went to stands as its from
         if attr(&message, "type") == "error" {
@@ -1127,7 +1217,14 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     };
     match parsed {
         Some(parsed) if parsed.owner_echo && parsed.body.is_empty() && parsed.links.is_empty() => Read::Other,
-        Some(parsed) => Read::Message(Box::new(parsed), archive_id),
+        Some(mut parsed) => {
+            parsed.origin_millis = origin_millis;
+            // one with no id of its own is the same message live and from the archive by its archive id
+            if parsed.id.is_empty() {
+                parsed.id = archive_id.clone().unwrap_or_default();
+            }
+            Read::Message(Box::new(parsed), archive_id)
+        }
         None => Read::Other,
     }
 }
@@ -1144,7 +1241,7 @@ fn take(
     match read(&login.jid, bound, stanza, query_id) {
         Read::Ping => Taken {
             answer: Some(moqui_xmpp::session::xml::iq_result(stanza).build()),
-            cursor: None,
+            ..Taken::default()
         },
         Read::Other => Taken::default(),
         Read::Message(parsed, archive_id) => {
@@ -1161,6 +1258,7 @@ fn take(
             Taken {
                 answer: None,
                 cursor: archive_id,
+                archived: parsed.origin_millis.is_some() || stanza.has_child("result", moqui_xmpp::ns::MAM),
             }
         }
     }
@@ -1297,6 +1395,7 @@ pub(crate) fn stanza_of(message: &Element) -> Option<Stanza> {
         addresses,
         error,
         owner_echo: false,
+        origin_millis: None,
     })
 }
 

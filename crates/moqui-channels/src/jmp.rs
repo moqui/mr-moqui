@@ -496,6 +496,7 @@ pub fn receive_jmp_stanza(
         addresses: list_param(parameters, "addressList"),
         error: text_param(parameters, "errorCondition"),
         owner_echo: false,
+        origin_millis: None,
     };
     take(facade, &bridge, &account, &stanza)
 }
@@ -519,6 +520,20 @@ pub(crate) struct Stanza {
     /// A message the number's owner sent from another app of theirs (a `sent` carbon on the client's stream, J6): its
     /// `from` is the outside number's JID it went to.
     pub(crate) owner_echo: bool,
+    /// When it was sent, of one the account's archive gave (J6).
+    pub(crate) origin_millis: Option<i64>,
+}
+
+/// A text older than this when it comes is an old one: kept at its own time, notifying nobody.
+const BACKFILL_MILLIS: i64 = 10 * 60_000;
+
+impl Stanza {
+    /// Whether it is an old one now.
+    fn backfill(&self) -> bool {
+        let now = i64::try_from(now_millis()).unwrap_or(i64::MAX);
+        self.origin_millis
+            .is_some_and(|at| now.saturating_sub(at) > BACKFILL_MILLIS)
+    }
 }
 
 /// The delivery id a message's id names: a file's message (`moqui-<delivery>-<n>`) is its text's delivery.
@@ -593,7 +608,7 @@ pub(crate) fn take(
         if body.is_empty() {
             return Ok(outcome("refused", Some("notTaken")));
         }
-        return to_bot_room(bridge, account, &id, &body, stanza.owner_echo).map(|()| outcome("accepted", None));
+        return to_bot_room(bridge, account, &id, &body, stanza).map(|()| outcome("accepted", None));
     }
     let Some(theirs) = from
         .strip_suffix(&format!("@{}", account.gateway))
@@ -666,12 +681,13 @@ pub(crate) fn take(
                     })
                     .collect(),
                 recipients,
-                origin_millis: None,
+                origin_millis: stanza.origin_millis,
                 thread_id: None,
                 location: None,
                 postback: None,
                 account: None,
                 owner_echo: stanza.owner_echo,
+                backfill: stanza.backfill(),
                 to_agent: false,
             });
             events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
@@ -680,9 +696,9 @@ pub(crate) fn take(
     Ok(outcome("accepted", None))
 }
 
-/// A message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's; or, `own`, one
-/// the number's owner sent the bot from another app of theirs, stored as the owner's.
-fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own: bool) -> Result<(), LibError> {
+/// `stanza`, a message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's; or one
+/// the number's owner sent the bot from another app of theirs, stored as the owner's. An old one keeps its own time.
+fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, stanza: &Stanza) -> Result<(), LibError> {
     let room = crate::call(
         "org.moqui.chat.JmpServices.ensure#BotRoom",
         BTreeMap::from([("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id))]),
@@ -701,7 +717,7 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
     } else {
         id.to_string()
     };
-    let item = moqui_lib::json::from_json(&if own {
+    let mut item = if stanza.owner_echo {
         serde_json::json!({
             "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
             "externalUserId": account.number, "displayName": account.number, "text": body, "ownerEcho": true,
@@ -711,7 +727,12 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
             "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
             "externalUserId": "jmp-bot", "displayName": "JMP", "text": body,
         })
-    });
+    };
+    if let Some(at) = stanza.origin_millis {
+        item["originDate"] = at.into();
+        item["backfill"] = stanza.backfill().into();
+    }
+    let item = moqui_lib::json::from_json(&item);
     events::with_mark(&bridge.chat_bridge_id, || {
         crate::call(
             "org.moqui.chat.ChatBridgeServices.ingest#Event",
@@ -720,7 +741,7 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
                 (
                     "transactionId".to_string(),
                     Value::string(
-                        format!("{}:{event_id}", if own { "jmp-bot-own" } else { "jmp-bot" })
+                        format!("{}:{event_id}", if stanza.owner_echo { "jmp-bot-own" } else { "jmp-bot" })
                             .chars()
                             .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
                             .take(128)

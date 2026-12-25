@@ -26,7 +26,8 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::{
-    hand, jingle_of, read, redacted, stanza_of, CatchUp, Handed, JmpClientAdapter, Login, Read, Running, Written,
+    hand, jingle_of, read, redacted, stanza_of, CatchUp, Cursor, Handed, JmpClientAdapter, Login, Read, Running,
+    Written,
 };
 
 fn bridge(config: serde_json::Value) -> BridgeInfo {
@@ -313,6 +314,7 @@ fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
         since: Some(since),
         by_cursor: true,
         pages: 1,
+        again: None,
     };
     // the archive has more: the next page after the last id
     let more = parse(
@@ -339,6 +341,7 @@ fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
         since: Some(since),
         by_cursor: true,
         pages: 1,
+        again: None,
     };
     let refused = parse(
         "<iq xmlns='jabber:client' type='error' id='i3'><error type='cancel'>\
@@ -347,6 +350,69 @@ fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
     let by_time = stale.next(&refused, None).expect("by the time");
     assert!(String::from(&by_time).contains("<field var=\"start\">") || String::from(&by_time).contains("var='start'"));
     assert!(!stale.by_cursor);
+}
+
+#[test]
+fn a_catch_up_pauses_after_its_pages_and_when_the_archive_asks_and_goes_on() {
+    let more = |id: &str, last: &str| {
+        parse(&format!(
+            "<iq xmlns='jabber:client' type='result' id='{id}'><fin xmlns='urn:xmpp:mam:2'>\
+             <set xmlns='http://jabber.org/protocol/rsm'><last>{last}</last></set></fin></iq>"
+        ))
+    };
+    let mut catch_up = CatchUp {
+        iq: "i1".to_string(),
+        query: "q1".to_string(),
+        since: None,
+        by_cursor: true,
+        pages: super::CATCH_UP_PAGES,
+        again: None,
+    };
+    assert!(catch_up.next(&more("i1", "A-9"), None).is_none(), "a pause");
+    let now = std::time::Instant::now();
+    assert!(catch_up.resume(now).is_none());
+    let next = catch_up.resume(now + super::CATCH_UP_PAUSE * 2).expect("the next page");
+    assert!(String::from(&next).contains("A-9"));
+    assert_eq!(catch_up.iq, next.attr("id").unwrap());
+    assert!(catch_up.resume(now + super::CATCH_UP_PAUSE * 9).is_none(), "once");
+    // an archive that is busy is asked the same again later
+    let busy = parse(
+        "<iq xmlns='jabber:client' type='error' id='i3'><error type='wait'>\
+         <resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>",
+    );
+    assert!(catch_up.next(&busy, Some("A-12")).is_none());
+    let again = catch_up.resume(now + super::CATCH_UP_PAUSE * 9).expect("asked again");
+    assert!(String::from(&again).contains("A-12"));
+}
+
+/// While the archive gives what came meanwhile, a live message does not move the kept id past it.
+#[test]
+fn the_kept_id_moves_with_the_archive_until_it_has_no_more_and_then_with_what_comes() {
+    let kept = |id: &str| Some(id.to_string());
+    let mut cursor = Cursor::of(kept("A-1"));
+    cursor.catching_up = true;
+    assert_eq!(cursor.took("A-9".to_string(), false), None, "live");
+    assert_eq!(cursor.took("A-2".to_string(), true), kept("A-2"));
+    assert_eq!(cursor.kept, kept("A-2"));
+    assert_eq!(cursor.caught_up(), kept("A-9"));
+    assert_eq!(cursor.took("A-10".to_string(), false), kept("A-10"));
+    assert_eq!(cursor.took("A-10".to_string(), false), None, "the same again");
+}
+
+#[test]
+fn an_archived_message_has_the_archives_time_and_one_with_no_id_its_archive_id() {
+    let archived = parse(
+        "<message xmlns='jabber:client' to='ann@example.org/moqui'><result xmlns='urn:xmpp:mam:2' queryid='q1' id='A-5'>\
+         <forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2026-01-02T03:04:05Z'/>\
+         <message xmlns='jabber:client' type='chat' from='+15557778888@cheogram.com' to='ann@example.org'>\
+         <body>Hi</body></message></forwarded></result></message>",
+    );
+    let Read::Message(stanza, cursor) = read("ann@example.org", BOUND, &archived, "q1") else {
+        panic!("a message")
+    };
+    let at: jiff::Timestamp = "2026-01-02T03:04:05Z".parse().unwrap();
+    assert_eq!(stanza.origin_millis, Some(at.as_millisecond()));
+    assert_eq!((stanza.id.as_str(), cursor.as_deref()), ("A-5", Some("A-5")));
 }
 
 #[test]

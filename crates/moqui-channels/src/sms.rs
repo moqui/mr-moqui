@@ -366,6 +366,8 @@ pub struct Inbound {
     /// in its room as the bridge owner's message, never judged, keyword-checked or delivered back (`ingest#Event`'s
     /// `ownerEcho`, honoured only on a bridge with an owner).
     pub owner_echo: bool,
+    /// An old text an archive gave: kept at its [`Self::origin_millis`], notifying nobody (`ingest#Event`'s `backfill`).
+    pub backfill: bool,
 }
 
 /// A file a text that came in names, for the core to fetch ([`SmsProvider::media_auth`]).
