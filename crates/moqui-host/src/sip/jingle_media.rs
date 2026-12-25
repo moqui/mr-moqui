@@ -118,7 +118,8 @@ fn new_rtc(candidate: SocketAddr, reflexive: Option<SocketAddr>, now: Instant) -
 }
 
 /// The far end's candidates a leg took. They name any address, and ICE sends its checks to each, so one is taken as RTP
-/// goes to an SDP's address ([`moqui_sip::media::media_target_allowed`]), and at most [`CANDIDATES_MAX`] of them.
+/// goes to an SDP's address ([`moqui_sip::media::media_target_allowed`]), and at most [`CANDIDATES_MAX`] of them. One
+/// the leg can never use does not count: of RTCP's own component (it goes with the RTP), over TCP, or of the address family its socket has not.
 struct Remotes {
     /// The address the leg's socket is bound to.
     local: IpAddr,
@@ -143,8 +144,15 @@ impl Remotes {
             }
         };
         let to = candidate.addr();
-        // the leg has a UDP socket only
-        if candidate.proto() != Protocol::Udp || !moqui_sip::media::media_target_allowed(to, self.local) {
+        let is_rtp = line.split_whitespace().nth(1) == Some("1");
+        let same_family = to.ip().to_canonical().is_ipv4() == self.local.to_canonical().is_ipv4();
+        if !is_rtp || !same_family || candidate.proto() != Protocol::Udp {
+            tracing::debug!(
+                "Jingle: a remote candidate was not taken: the leg has a UDP socket of the other kind only"
+            );
+            return None;
+        }
+        if !moqui_sip::media::media_target_allowed(to, self.local) {
             tracing::debug!("Jingle: a remote candidate was not taken: {to} is no address a phone can be at");
             return None;
         }
