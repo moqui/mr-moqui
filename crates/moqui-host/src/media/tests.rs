@@ -162,6 +162,7 @@ fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
         base: scratch,
         max_input: 1024 * 1024,
         queue_wait: Duration::from_secs(5),
+        who: None,
         progress: None,
         free: |_| None,
     }
@@ -579,6 +580,39 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
             ..MediaStatus::default()
         };
         assert_eq!(readiness_of(&status).0, "ready");
+    }
+}
+
+/// One user's jobs wait in half of the queue; another's still find room.
+#[test]
+fn a_users_jobs_take_at_most_half_of_the_queue() {
+    let scratch = Scratch::new("share");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let ask = |who: &str| {
+        let (pool, base, who) = (Arc::clone(&pool), base(&scratch), who.to_string());
+        let source = scratch.source("one.webm");
+        std::thread::spawn(move || {
+            let jobs = Jobs {
+                who: Some(who),
+                ..jobs(&pool, &base)
+            };
+            jobs.probe(SourceInput::File(source)).map(|_| ())
+        })
+    };
+    let mut asked = vec![ask("ann")];
+    wait_for("the first job runs", || pool.status().running == 1);
+    for waiting in 1..=2 {
+        asked.push(ask("ann"));
+        wait_for("it waits", || pool.status().queued == waiting);
+    }
+    assert_eq!(ask("ann").join().unwrap(), Err(JobError::Busy));
+    asked.push(ask("bob"));
+    wait_for("another's waits", || pool.status().queued == 3);
+    pool.close();
+    for job in asked {
+        assert!(job.join().unwrap().is_err());
     }
 }
 

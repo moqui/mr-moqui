@@ -29,7 +29,7 @@ use moqui_media::proto::{
 };
 
 use super::jobdir::{too_large, JobDir};
-use super::pool::{JobError, Pool, ProgressFn};
+use super::pool::{JobError, Pool, ProgressFn, Turn};
 
 /// The disk a job leaves free beyond its input, for its output and the server's own.
 pub(crate) const DISK_MARGIN: u64 = 256 * 1024 * 1024;
@@ -70,6 +70,8 @@ pub(crate) struct Jobs<'a> {
     pub max_input: u64,
     /// The longest a caller waits in the queue for a helper.
     pub queue_wait: Duration,
+    /// The user the job is for, whose jobs wait in a part of the queue only.
+    pub who: Option<String>,
     pub progress: Option<ProgressFn>,
     /// The free bytes under a root; [`free_bytes`] but in the tests.
     pub free: fn(&Path) -> Option<u64>,
@@ -91,7 +93,10 @@ impl Jobs<'_> {
             return Err(too_large(self.max_input));
         }
         self.pool.run(
-            self.queue_wait,
+            Turn {
+                wait: self.queue_wait,
+                who: self.who.clone(),
+            },
             self.base,
             |root| {
                 let needed = size.unwrap_or(self.max_input).saturating_add(DISK_MARGIN);

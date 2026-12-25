@@ -123,6 +123,7 @@ fn jobs<'a>(pool: &'a Pool, base: &'a Path) -> Jobs<'a> {
         base,
         max_input: 1024 * 1024,
         queue_wait: Duration::from_secs(5),
+        who: None,
         progress: None,
         free: |_| None,
     }

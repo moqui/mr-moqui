@@ -91,6 +91,20 @@ pub(crate) struct PoolConfig {
     pub require_sandbox: bool,
 }
 
+/// A caller's turn in the queue: how long it waits at most, and the user it is for, whose callers together take at most
+/// half of the queue, so others are let in beside them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Turn {
+    pub wait: Duration,
+    pub who: Option<String>,
+}
+
+impl From<Duration> for Turn {
+    fn from(wait: Duration) -> Self {
+        Turn { wait, who: None }
+    }
+}
+
 /// A job's progress, to whoever asked.
 pub(crate) type ProgressFn = Arc<dyn Fn(&Progress) + Send + Sync>;
 
@@ -133,8 +147,8 @@ pub(crate) enum Availability {
 
 #[derive(Default)]
 struct Queue {
-    /// Tickets of the callers waiting, first first.
-    waiting: VecDeque<u64>,
+    /// Tickets of the callers waiting, first first, each with the user it is for.
+    waiting: VecDeque<(u64, Option<String>)>,
     next_ticket: u64,
     closed: bool,
 }
@@ -645,12 +659,12 @@ impl Pool {
     /// helper's answer, or why it failed. `progress` hears the job's progress events.
     pub(crate) fn run<T>(
         &self,
-        wait: Duration,
+        turn: impl Into<Turn>,
         base: &Path,
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
     ) -> Result<(T, FromHelper), JobError> {
-        self.run_cancellable(wait, base, prepare, progress, None, None)
+        self.run_cancellable(turn, base, prepare, progress, None, None)
     }
 
     /// [`Pool::run`], and the job cancelled once `cancel` is set: in the queue, by `prepare` between its steps, or by
@@ -658,7 +672,7 @@ impl Pool {
     /// `job_timeout` (a long compose).
     pub(crate) fn run_cancellable<T>(
         &self,
-        wait: Duration,
+        turn: impl Into<Turn>,
         base: &Path,
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
@@ -666,7 +680,8 @@ impl Pool {
         time_limit: Option<Duration>,
     ) -> Result<(T, FromHelper), JobError> {
         let limit = time_limit.unwrap_or(self.config.job_timeout);
-        let worker = self.take_worker(wait.min(limit), cancel.as_deref())?;
+        let Turn { wait, who } = turn.into();
+        let worker = self.take_worker(wait.min(limit), who, cancel.as_deref())?;
         let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
             if cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 return Err(JobError::Helper {
@@ -695,8 +710,13 @@ impl Pool {
     }
 
     /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`, and leaves
-    /// the queue once `cancel` is set.
-    fn take_worker(&self, wait: Duration, cancel: Option<&AtomicBool>) -> Result<Arc<Worker>, JobError> {
+    /// the queue once `cancel` is set. One for a user whose callers have half of the queue already is refused `busy`.
+    fn take_worker(
+        &self,
+        wait: Duration,
+        who: Option<String>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Arc<Worker>, JobError> {
         let until = Instant::now() + wait;
         let mut queue = lock(&self.shared.queue);
         if queue.closed {
@@ -717,10 +737,18 @@ impl Pool {
             self.shared.record("busy", &JobError::Busy.message());
             return Err(JobError::Busy);
         }
+        if who.is_some() {
+            let theirs = queue.waiting.iter().filter(|(_, whose)| *whose == who).count();
+            if theirs >= self.config.queue.div_ceil(2) {
+                drop(queue);
+                self.shared.record("busy", &JobError::Busy.message());
+                return Err(JobError::Busy);
+            }
+        }
         let ticket = queue.next_ticket;
         queue.next_ticket += 1;
-        queue.waiting.push_back(ticket);
-        let leave = |queue: &mut Queue| queue.waiting.retain(|waiting| *waiting != ticket);
+        queue.waiting.push_back((ticket, who));
+        let leave = |queue: &mut Queue| queue.waiting.retain(|(waiting, _)| *waiting != ticket);
         loop {
             if queue.closed {
                 leave(&mut queue);
@@ -741,7 +769,7 @@ impl Pool {
                 self.shared.notify();
                 return Err(JobError::NotAvailable(why));
             }
-            if queue.waiting.front() == Some(&ticket) {
+            if queue.waiting.front().is_some_and(|(first, _)| *first == ticket) {
                 if let Some(worker) = self.claim_free() {
                     queue.waiting.pop_front();
                     drop(queue);
