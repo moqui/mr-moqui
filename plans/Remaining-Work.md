@@ -266,7 +266,6 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 
 | Item | Source |
 |---|---|
-| An agent's work in a worktree is committed with the repository's git identity; on a machine with none (no `user.name` or `user.email`) the commit fails. Say plainly that git has no identity and what to set, or commit with a configured identity of the instance | moqui-host `tests/it/dev_implement.rs` (mr-moqui 271109bdd gives its sites an identity) |
 | Hosted roots in the terminal twin: its Workspace saves a hosted root's file as a commit named "Edit <path>", with no message asked and none of the browser's hosted-root details | [§4.10](archive/design-dev-aide.md#410-projects-code-reviewed), `screen/DevAide/WorkspaceTui.xml` |
 | The TypeScript checker takes a component's `script/` files only, not the inline scripts of XML (a `<script>` in actions) | [§5.4](archive/design-dev-aide.md#54-javascript), `screen/devstatic/DevAideTypes.js` |
 

@@ -511,9 +511,15 @@ impl Landing {
             why,
             left: self.left(git),
         };
+        let kept = format!("The work is still committed on {}.", self.branch);
         let run = |args: &[&str]| {
-            git.run(dir, Mode::Write, args, env, None)
-                .and_then(|out| out.checked(if args[0] == "-c" { args[2] } else { args[0] }))
+            let out = git
+                .run(dir, Mode::Write, args, env, None)
+                .map_err(|why| not(why.to_string()))?;
+            if let Some(why) = crate::identity::refusal(git, dir, env, &out, &kept, "try again") {
+                return Err(not(why));
+            }
+            out.checked(if args[0] == "-c" { args[2] } else { args[0] })
                 .map_err(|why| not(why.to_string()))
         };
         let sign = if self.signed && sign { "-S" } else { "--no-gpg-sign" };
