@@ -133,7 +133,8 @@ still admitted to it.
 
 Call captions (W6, [WebRTC](../interfaces/WebRTC.md#captions)) send call audio out to a speech provider, so they are off
 unless `calls/captions@enabled` is `true`. `start#Captions` and `stop#Captions` (the Calls screen's `startCaptions`,
-`stopCaptions`) need a signed-in user with an answered leg in the call; anyone else gets `notFound`. An end-to-end
+`stopCaptions`) need a signed-in user with an answered leg in the call; anyone else gets `notFound`. An `EXTERNAL_USER`
+turns on neither captions nor Assist or a transcript, which need them (`notAllowed`), and reads those others turned on. An end-to-end
 encrypted call is refused. Every leg, a late joiner's and a guest's too, gets the notice naming the provider before its
 audio is captioned. The provider is the `transcribe-live` model binding, else the `transcribe` one, reached through
 `moqui-llm`'s address guard (a private address needs `allow-private-network`), or a model on the built-in engine's

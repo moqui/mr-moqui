@@ -251,7 +251,8 @@ How they work:
 
 1. Someone in the call presses CC: `start#Captions` (`org.moqui.call.CallCaptionServices`, `CallCaptions.js`). It
    refuses with a reason code when the switch is off (`captionsOff`), the user is not in the call (`notFound`, as for a
-   call that does not exist), the call ended (`callEnded`), its media is end-to-end encrypted (`encrypted`: the server
+   call that does not exist), the user is a person from outside (`EXTERNAL_USER`, `notAllowed`: they read captions others
+   turned on), the call ended (`callEnded`), its media is end-to-end encrypted (`encrypted`: the server
    cannot hear it, and captions never downgrade it), or no provider is set up (`noProvider`). It keeps the state in
    `CallCaptions` and tells the media node (`send#MediaControl`, `startCaptions`).
 2. The media node (`crates/moqui-host/src/rtc/captions.rs`) takes the call's audio through a tap and decodes it on a
