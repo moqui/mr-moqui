@@ -253,6 +253,10 @@ pub(crate) fn commanded(
         _ => return Err(BrowserError::NoSession),
     }
     if !direct::may_go_on(facade, &session, &request).map_err(|err| BrowserError::Failed(err.to_string()))? {
+        // out of the call, or without the leave: all that they asked for ends
+        if let Err(err) = services::end_requests_of(facade, &session, user_id) {
+            tracing::error!("the presenter's requests of {user_id}, who no longer directs it, were not ended: {err}");
+        }
         return Err(BrowserError::Refused(direct::NO_DIRECTOR.into()));
     }
     if let BrowserCommand::Size { .. } = command {

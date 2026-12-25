@@ -127,12 +127,14 @@ pub(crate) fn may_direct(facade: &EntityFacade, session: &EntityValue, user_id: 
 }
 
 /// Why a request ended with its sender's leave to direct.
-pub(crate) const NO_DIRECTOR: &str = "the person who asked no longer directs the presenter";
+pub(crate) const NO_DIRECTOR: &str =
+    "the person who asked no longer directs the presenter, or is no longer in the call";
 
 /// Whether `request` may start, or go on: its sender still directs the session, or a host approved it as an ask, which
-/// needs no director.
+/// needs no director, only a sender who is still in the call.
 pub(crate) fn may_go_on(facade: &EntityFacade, session: &EntityValue, request: &EntityValue) -> Result<bool, LibError> {
-    Ok(text(request, "isAsk") == "Y" || may_direct(facade, session, &text(request, "requestedByUserId"))?)
+    let sender = text(request, "requestedByUserId");
+    Ok(may_direct(facade, session, &sender)? || (text(request, "isAsk") == "Y" && in_call(facade, session, &sender)?))
 }
 
 /// Whether `user_id` is a signed-in participant of the session's call (an ask's sender); guests and phones are not.

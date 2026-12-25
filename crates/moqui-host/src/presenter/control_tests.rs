@@ -676,8 +676,27 @@ fn a_directors_requests_end_with_the_grant_and_an_approved_ask_goes_on() {
     // the member's ask, which a host approved, is next, and its run works the browser
     assert_eq!(request_of(&bed, "Q3").0, "AgpqRunning");
     assert_eq!(commanded("RUN-Q3", MEMBER), Ok("P1".to_string()));
-    // one whose leave ended in another way (out of the call): the next command, and the queue, see it
-    set_request_by_id(&bed, "Q3", "statusId", s("AgpqDone"));
+    // removed from the call their ask ends too, at its next command, with what of theirs waits
+    request("Q6", MEMBER, "AgpqQueued", "Y", 2);
+    let admission = |status: &str| {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        bed.facade
+            .find("moqui.call.CallParticipant")
+            .unwrap()
+            .eq("callSessionId", s("C1"))
+            .eq("userId", s(MEMBER))
+            .update_all([("admissionStatusId".to_string(), s(status))])
+            .unwrap();
+    };
+    admission("CasRevoked");
+    assert!(matches!(
+        commanded("RUN-Q3", MEMBER),
+        Err(moqui_llm::browser::BrowserError::Refused(why)) if why.contains("no longer in the call")
+    ));
+    assert_eq!(request_of(&bed, "Q3").0, "AgpqCancelled");
+    assert_eq!(request_of(&bed, "Q6").0, "AgpqDropped");
+    admission("CasAdmitted");
+    // one whose leave ended in another way: the next command, and the queue, see it
     request("Q4", DIRECTOR, "AgpqRunning", "N", 2);
     assert!(matches!(
         commanded("RUN-Q4", DIRECTOR),

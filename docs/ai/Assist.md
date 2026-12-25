@@ -3378,7 +3378,8 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   answers anyone else with how to ask), or `request#Presenter`. Anyone else signed in to the call uses `ask#Presenter`;
   a host decides it (`decide#PresenterAsk`: `once`, `director`, `decline`), drops a waiting one
   (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). A person's waiting and running
-  requests end when a host takes back their leave to direct or removes them from the call; an ask a host approved goes on.
+  requests end when a host takes back their leave to direct; an ask a host approved goes on. Once they are out of the call
+  (removed, or the call is not theirs any more) all of them end, asks too, at the next command or when the next request starts.
   Requests are queued; one runs at a
   time, as its requester, in the requester's own conversation with the profile in the call's room (a mention's thread),
   on the `presenter` surface: approvals by the room's cards and the `browser` tool, and no form questions (a request answers
