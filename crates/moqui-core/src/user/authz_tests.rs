@@ -209,6 +209,111 @@ fn an_authorization_write_moves_the_generation_again_when_it_commits() {
     );
 }
 
+/// Another session reads the checks and its groups between a write of a grant and of a membership and their commit, so
+/// both the list cache and the session keep what the database held before it; a third read's query runs before the
+/// commit and its store comes after. Once the commit returns every session sees both.
+#[test]
+fn a_grant_and_a_membership_read_before_their_commit_are_seen_after_it() {
+    use crate::entity::cache;
+    use std::sync::mpsc;
+    const VIEW: &str = "moqui.security.ArtifactAuthzCheckView";
+    let world = world();
+    let _entered = world.context.enter();
+    let (wrote_tx, wrote_rx) = mpsc::channel::<()>();
+    let (read_tx, read_rx) = mpsc::channel::<()>();
+    let (commit_tx, commit_rx) = mpsc::channel::<()>();
+    let factory = std::sync::Arc::clone(&world._factory);
+    let facade = world.facade.clone();
+    let reader = std::thread::spawn(move || {
+        let reader_context = factory.new_context();
+        let _entered = reader_context.enter();
+        session::set_user("LATE_USER", "LATE_USER");
+        let _authz = reader_context.disable_authz();
+        let checks = |group: &str| {
+            let group = group.to_string();
+            super::load_group_checks(&facade, vec![&group]).unwrap().len()
+        };
+        let session_checks = || super::user_checks(&facade).unwrap().len();
+        wrote_rx.recv().unwrap();
+        assert_eq!(
+            (checks("ALL_USERS"), checks("LATE_GROUP"), session_checks()),
+            (0, 0, 0),
+            "nothing is committed yet"
+        );
+        assert!(!super::current_user_groups().unwrap().contains("LATE_GROUP"));
+        let lookup = cache::FindLookup {
+            entity_name: VIEW.to_string(),
+            use_cache: Some(true),
+            condition: Some(crate::entity::Condition::equals(
+                "userGroupId",
+                Value::string("STRADDLE"),
+            )),
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+            filtered: false,
+        };
+        let fence = cache::store_fence(&facade, &lookup).expect("the view's finds are cached");
+        let before = facade
+            .find(VIEW)
+            .unwrap()
+            .eq("userGroupId", Value::string("STRADDLE"))
+            .use_cache(false)
+            .list()
+            .unwrap();
+        read_tx.send(()).unwrap();
+        commit_rx.recv().unwrap();
+        assert!(
+            !cache::after_find(&facade, &lookup, &fence, &before).unwrap(),
+            "rows read before the commit are not stored after it"
+        );
+        assert!(super::current_user_groups().unwrap().contains("LATE_GROUP"));
+        assert_eq!(
+            (checks("ALL_USERS"), checks("LATE_GROUP"), session_checks()),
+            (1, 1, 2),
+            "the commit dropped what was read before it"
+        );
+    });
+    let tx = world.facade.transactions_for("moqui.security.ArtifactAuthz").unwrap();
+    assert!(tx.begin(None).unwrap());
+    grant(&world, "LATE_ALL", "AT_ENTITY", ENTITY, "AUTHZT_ALLOW", "N");
+    {
+        let _guard = world.context.disable_authz();
+        create(
+            &world.facade,
+            "moqui.security.UserGroupMember",
+            &[
+                ("userGroupMemberId", "LATE_MEMBER"),
+                ("userGroupId", "LATE_GROUP"),
+                ("userId", "LATE_USER"),
+                ("fromDate", "2026-01-01 00:00:00"),
+            ],
+        );
+        create(
+            &world.facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "LATE_ONE"),
+                ("userGroupId", "LATE_GROUP"),
+                ("artifactGroupId", "LATE_ALL"),
+                ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+    }
+    wrote_tx.send(()).unwrap();
+    // a failed reader drops its end: its own panic is the one to see
+    if read_rx.recv().is_ok() {
+        tx.commit().unwrap();
+        commit_tx.send(()).unwrap();
+    } else {
+        tx.rollback().unwrap();
+    }
+    if let Err(panic) = reader.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[test]
 fn an_authorization_write_moves_the_generation_again_when_it_rolls_back() {
     let world = world();
