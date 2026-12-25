@@ -29,7 +29,7 @@ use moqui_media::proto::{
     ClientHello, Command, FrameAt, FromHelper, ImageFormat, Preset, Thumbnailed, TranscodeParams,
 };
 
-use super::jobdir::JobDir;
+use super::jobdir::{JobDir, JobFiles};
 use super::jobs::{Jobs, SourceInput};
 use super::memory::ResidentMemory;
 use super::pool::{Availability, JobError, Pool, PoolConfig};
@@ -581,6 +581,50 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
         };
         assert_eq!(readiness_of(&status).0, "ready");
     }
+}
+
+/// A job writes at most what its source's size allows: past it a running one is ended, and a finished one's file is not
+/// taken, in a way that says the file cannot be made so.
+#[test]
+fn a_job_writes_at_most_what_its_kind_allows() {
+    let scratch = Scratch::new("most");
+    let dir = JobDir::new(&base(&scratch), 1024).unwrap().writing_at_most(1024);
+    let watch = dir.output_watch().unwrap();
+    let asked = dir.output("output", "webm");
+    std::fs::write(&asked, vec![0; 1024]).unwrap();
+    assert_eq!(watch.over(), None);
+    assert!(dir.take_output(&asked, &asked).is_ok());
+    std::fs::write(&asked, vec![0; 1025]).unwrap();
+    assert_eq!(watch.over().map(|why| why.reason_code()), Some("unsupported"));
+    assert_eq!(
+        dir.take_output(&asked, &asked).unwrap_err().reason_code(),
+        "unsupported"
+    );
+
+    let fake = fake(|config| {
+        config.progress = 200;
+        config.step = Duration::from_millis(50);
+    });
+    let pool = start(&fake, config());
+    ready(&pool);
+    let started = Instant::now();
+    let outcome = pool.run(
+        Duration::from_secs(5),
+        &base(&scratch),
+        |root| {
+            let dir = JobDir::new(root, 1024)?.writing_at_most(8);
+            std::fs::write(dir.output("part", "webm"), b"longer than eight").unwrap();
+            let probe = moqui_media::proto::Probe {
+                dirs: dir.dirs(),
+                input: dir.output("input", "webm"),
+            };
+            Ok((dir, Command::Probe(probe)))
+        },
+        None,
+    );
+    assert_eq!(outcome.map(|_| ()).unwrap_err().reason_code(), "unsupported");
+    assert!(started.elapsed() < Duration::from_secs(8), "ended while it ran");
+    pool.close();
 }
 
 /// One user's jobs wait in half of the queue; another's still find room.

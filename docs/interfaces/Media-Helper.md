@@ -196,7 +196,9 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   (`media@job-timeout-seconds`), the `ProgressWatch` (a minute with no event is stuck; armed before the request is
   written) and the memory limit (`media@memory-limit-mb`: in the hello, which the helper sets on itself on Linux; a
   `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
-  second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
+  second while a job runs). Each second the pool also looks at the files in the job's work directory, which may be four
+  times the source and 1 GiB (a compose 1 MiB for each second and 1 GiB, a picture 64 MiB; past it `unsupported`), and at
+  the disk (`noSpace` with less than 64 MiB free). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
   starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
   helper not installed, refused at its hello, or that ends before its hello makes the pool unavailable: a job is
   answered `notAvailable` at once, never left waiting. The pool is started at boot when `media@enabled`, and again

@@ -34,6 +34,24 @@ use super::pool::{JobError, Pool, ProgressFn, Turn};
 /// The disk a job leaves free beyond its input, for its output and the server's own.
 pub(crate) const DISK_MARGIN: u64 = 256 * 1024 * 1024;
 
+/// The disk left free while a job runs: one that writes past it is ended.
+pub(crate) const DISK_FLOOR: u64 = 64 * 1024 * 1024;
+/// The most a job writes that makes a picture, or answers figures alone.
+const PICTURE_MOST: u64 = 64 * 1024 * 1024;
+
+/// The most a transcode writes of a source of `input` bytes: four times it and 1 GiB, so a long recording kept small
+/// (speech of ten hours in 100 MB) is made whole in any preset's rate.
+fn transcoded_most(input: u64) -> u64 {
+    input.saturating_mul(4).saturating_add(1024 * 1024 * 1024)
+}
+
+/// The most a compose of `total_ms` writes: 1 MiB for each second, twice what 1080p takes, and 1 GiB.
+pub(crate) fn composed_most(total_ms: u64) -> u64 {
+    (total_ms / 1000)
+        .saturating_mul(1024 * 1024)
+        .saturating_add(1024 * 1024 * 1024)
+}
+
 /// A job's source.
 pub(crate) enum SourceInput {
     /// A local file, copied into the job's directory.
@@ -79,10 +97,12 @@ pub(crate) struct Jobs<'a> {
 
 impl Jobs<'_> {
     /// Runs the command `command` builds from the job's directory and its source's path, its source copied in under
-    /// the held helper's root: the job's directory (removed when dropped) and the helper's answer.
+    /// the held helper's root: the job's directory (removed when dropped) and the helper's answer. The job writes at most
+    /// what `most` says of the source's size.
     fn run(
         &self,
         input: SourceInput,
+        most: impl FnOnce(u64) -> u64,
         command: impl FnOnce(&JobDir, String) -> Command,
     ) -> Result<(JobDir, FromHelper), JobError> {
         let size = match &input {
@@ -103,7 +123,8 @@ impl Jobs<'_> {
                 if (self.free)(root).is_some_and(|free| free < needed) {
                     return Err(JobError::NoSpace);
                 }
-                let dir = JobDir::new(root, self.max_input)?;
+                let most = most(size.unwrap_or(self.max_input));
+                let dir = JobDir::new(root, self.max_input)?.writing_at_most(most);
                 let path = match input {
                     SourceInput::File(file) => dir.copy_in(&file)?,
                     SourceInput::Stream {
@@ -119,12 +140,16 @@ impl Jobs<'_> {
 
     /// What the source is.
     pub(crate) fn probe(&self, input: SourceInput) -> Result<MediaInfo, JobError> {
-        let (_dir, answer) = self.run(input, |dir, path| {
-            Command::Probe(Probe {
-                dirs: dir.dirs(),
-                input: path,
-            })
-        })?;
+        let (_dir, answer) = self.run(
+            input,
+            |_| PICTURE_MOST,
+            |dir, path| {
+                Command::Probe(Probe {
+                    dirs: dir.dirs(),
+                    input: path,
+                })
+            },
+        )?;
         match answer {
             FromHelper::Probed(probed) => Ok(probed.info),
             other => Err(unexpected(&other)),
@@ -133,13 +158,17 @@ impl Jobs<'_> {
 
     /// The source's audio as `count` peaks (each 0 to 255, evenly over the file) and its duration.
     pub(crate) fn waveform(&self, input: SourceInput, count: u32) -> Result<(Vec<u8>, u64), JobError> {
-        let (_dir, answer) = self.run(input, |dir, path| {
-            Command::Waveform(Waveform {
-                dirs: dir.dirs(),
-                input: path,
-                peaks: count,
-            })
-        })?;
+        let (_dir, answer) = self.run(
+            input,
+            |_| PICTURE_MOST,
+            |dir, path| {
+                Command::Waveform(Waveform {
+                    dirs: dir.dirs(),
+                    input: path,
+                    peaks: count,
+                })
+            },
+        )?;
         match answer {
             FromHelper::Peaks(peaks) => Ok((peaks.peaks, peaks.duration_ms.unwrap_or(0))),
             other => Err(unexpected(&other)),
@@ -162,18 +191,22 @@ impl Jobs<'_> {
             ImageFormat::Png => "png",
         };
         let mut asked = String::new();
-        let (dir, answer) = self.run(input, |dir, path| {
-            asked = dir.output("thumbnail", asked_extension);
-            Command::Thumbnail(Thumbnail {
-                dirs: dir.dirs(),
-                input: path,
-                at,
-                max_width: side,
-                max_height: side,
-                format,
-                output: asked.clone(),
-            })
-        })?;
+        let (dir, answer) = self.run(
+            input,
+            |_| PICTURE_MOST,
+            |dir, path| {
+                asked = dir.output("thumbnail", asked_extension);
+                Command::Thumbnail(Thumbnail {
+                    dirs: dir.dirs(),
+                    input: path,
+                    at,
+                    max_width: side,
+                    max_height: side,
+                    format,
+                    output: asked.clone(),
+                })
+            },
+        )?;
         let FromHelper::Thumbnailed(made) = answer else {
             return Err(unexpected(&answer));
         };
@@ -196,7 +229,7 @@ impl Jobs<'_> {
         store: impl FnOnce(&Path, &str) -> Result<(), JobError>,
     ) -> Result<(Encoded, String), JobError> {
         let mut asked = String::new();
-        let (dir, answer) = self.run(input, |dir, path| {
+        let (dir, answer) = self.run(input, transcoded_most, |dir, path| {
             asked = dir.output("output", extension);
             Command::Transcode(Transcode {
                 dirs: dir.dirs(),
