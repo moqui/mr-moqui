@@ -71,6 +71,13 @@ fn generation_tags(template: &str) -> std::borrow::Cow<'_, str> {
 /// Printing, comparing or dropping a value takes a call for each level of it, so a render has a thread with room for as
 /// many as a template can make ([`STACK`]).
 pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
+    if template.len() > MAX_TEMPLATE {
+        let why = format!(
+            "the template is {} bytes, and at most {MAX_TEMPLATE} are read",
+            template.len()
+        );
+        return Err(crate::Error::invalid("chat_template", why));
+    }
     std::thread::scope(|scope| {
         let start = |stack: usize| {
             let vars = vars.clone();
@@ -139,6 +146,10 @@ fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
 /// template over a long conversation uses a small fraction of it.
 const FUEL: u64 = 2_000_000;
 
+/// The longest template read. The published ones have at most some tens of thousands of bytes; how deep an expression nests
+/// (`a.b.b`, `1+1+1`) is bounded by it alone.
+const MAX_TEMPLATE: usize = 128 * 1024;
+
 /// How deep macros, includes and nested expressions may go.
 const RECURSION_LIMIT: usize = 50;
 
@@ -147,16 +158,17 @@ const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 /// How the error begins of a template that gives more text than that, in what it prints or in a `tojson`: the scripts tell a
 /// prompt that no context holds by it (`framework/ml/lib/chat_text.js`).
-const TEXT_PASSES: &str = "the rendered text passes";
+pub(super) const TEXT_PASSES: &str = "the rendered text passes";
 
 /// The stack of a render's thread, which takes memory only as far as it is used. A value of 400,000 levels prints,
 /// compares and drops in it (at most 1,300 bytes a level in a debug build, 670 in a release). The deepest one a template can
 /// make is some ten thousand levels: what it keeps has at most 128, an expression adds at most the parser's 150, and
-/// macros and loops call themselves at most [`RECURSION_LIMIT`] deep, with as many statements in each other.
+/// macros and loops call themselves at most [`RECURSION_LIMIT`] deep, with as many statements in each other. A chain of
+/// operators or attributes is read and dropped by a call for each, at most [`MAX_TEMPLATE`] / 2.
 const STACK: usize = 512 * 1024 * 1024;
 
 /// The stack where the system has no room for that one: for any template that is not made to nest.
-const SMALL_STACK: usize = 16 * 1024 * 1024;
+const SMALL_STACK: usize = 128 * 1024 * 1024;
 
 /// How deep a value `tojson` writes may nest: more than a request's JSON can.
 const MAX_JSON_DEPTH: usize = 128;

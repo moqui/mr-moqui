@@ -155,7 +155,10 @@ impl Kept {
         let mut changed = false;
         let mut one = |value: Value| -> Result<Value, Error> {
             if self.looks.fetch_add(1, Ordering::Relaxed) >= MAX_LOOKS {
-                return Err(refused(&format!("it keeps more than {MAX_LOOKS} values")));
+                return Err(refused(&format!(
+                    "{} {MAX_LOOKS} values it keeps",
+                    super::template::TEXT_PASSES
+                )));
             }
             let made = self.look(&value, level + 1)?;
             changed |= made.is_some();

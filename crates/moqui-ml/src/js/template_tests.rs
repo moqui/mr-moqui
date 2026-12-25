@@ -58,6 +58,22 @@ fn strftime_formats_utc() {
 }
 
 #[test]
+fn a_long_chain_in_a_template_is_read_and_a_longer_template_is_not() {
+    let start = std::time::Instant::now();
+    let chain = |links: usize| format!("{{{{ 1{} }}}}", "+1".repeat(links));
+    assert_eq!(super::chat_template(&chain(60_000), Vec::new()).unwrap(), "60001");
+    let refused = super::chat_template(&chain(70_000), Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("at most 131072 are read"), "{refused}");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
 fn a_runaway_template_is_stopped_quickly() {
     let js = js();
     let start = std::time::Instant::now();
