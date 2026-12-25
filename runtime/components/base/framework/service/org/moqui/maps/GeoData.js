@@ -603,6 +603,9 @@ function startImport(p) {
             return refuse(say("${id} has no file for ${country}", {id: set.dataSetId, country: text(country.geoName)}))
         countryGeoId = country.geoId
     }
+    // the data set's row locked for this transaction, as startQueue does: of two starts, the second sees the first's run
+    find(DATA_SET, {dataSetId: set.dataSetId}).forUpdate(true).one()
+    runCache.delete(set.sourceKey)
     // refused before an upload is written
     const removal = removalRefusal(set, countryGeoId)
     if (removal) return removal
