@@ -397,8 +397,10 @@ What each wrap carries and who signs it:
   vault, the version, the member, both of their public keys and the wrap's hash.
 - **Key versions**: each entry of a vault's member list (a version and a revision) is signed by a manager of the entry
   before, with the key that entry lists for them, back to the maker; a list that names one user twice is
-  refused. A client accepts the chain only when its user has checked one signer's key, and trusts it only from the
-  first entry such a signer signed (the entries before could be a forged history): a member wrap is accepted only
+  refused. A client accepts the chain only when its user has checked one signer's key as that person's (the user and key
+  id the check names are the signer's in the list), and trusts it only from the first entry such a signer signed (the
+  entries before could be a forged history): a check of a key its owner replaced since still anchors what that key
+  signed, so older vaults open. A member wrap is accepted only
   from a manager of that version, in a trusted entry, to a member of it. A client with memory keeps the highest entry
   and its member-list hash, and refuses a chain that does not hold that entry with that list: a rollback, or a fork
   however high it goes.

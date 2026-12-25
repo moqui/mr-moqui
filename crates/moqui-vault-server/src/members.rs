@@ -87,7 +87,7 @@ pub(crate) fn verify_chain(entries: &[KeyVersion]) -> Result<Chain<'_>, LibError
     let maker = first
         .member(&first.signer_user_id, &first.signer_key_id)
         .ok_or_else(|| fail("The first key version is not signed by a member of it"))?;
-    Chain::verify(entries, &[maker.public.verify]).map_err(refused)
+    Chain::verify(entries, &[maker.anchor()]).map_err(refused)
 }
 
 /// Refuses an entry not signed by the caller with their active key.

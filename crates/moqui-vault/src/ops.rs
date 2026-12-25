@@ -40,7 +40,7 @@ use crate::delivery::{self, Filed, Sender, To};
 use crate::fingerprint::{self, KeyCheck};
 use crate::hpke;
 use crate::keys::Key32;
-use crate::keyversion::{self, recovery_key_of, recovery_member_id, Chain, KeyVersion, Member, Role};
+use crate::keyversion::{self, recovery_key_of, recovery_member_id, Anchor, Chain, KeyVersion, Member, Role};
 use crate::lease::{self, ApproveInput};
 use crate::personal::{self, PersonalKey, PersonalPublic};
 use crate::recovery::{self, Delivered, HolderShare, RecoveryKeyRecord, RecoverySession, SessionShare};
@@ -167,17 +167,26 @@ impl Session {
             .collect())
     }
 
-    /// Trust anchors: this session's own signing key, every person's key a verified check names, and each recovery key whose
-    /// maker's key a verified check names (an entry a recovery signed, §3.10).
-    fn anchors(&self, args: &Value) -> Result<Vec<VerifyingKey>, Error> {
-        let mine = self.me()?.key.public().verify;
-        let mut anchors = vec![mine];
+    /// Trust anchors: this session's own key, every person's key a verified check names, as that person's, and each
+    /// recovery key whose maker's key a verified check names (an entry a recovery signed, §3.10).
+    fn anchors(&self, args: &Value) -> Result<Vec<Anchor>, Error> {
+        let me = self.me()?;
+        let public = me.key.public();
+        let mut anchors = vec![Anchor {
+            user_id: me.user_id.clone(),
+            key_id: me.key_id.clone(),
+            public,
+        }];
         anchors.extend(
             self.key_checks(args)?
                 .iter()
-                .filter_map(|check| check.checked_verify_key(&mine).ok()),
+                .filter_map(|check| check.anchor(&public.verify).ok()),
         );
-        anchors.extend(self.recovery_records(args)?.iter().map(|record| record.public.verify));
+        anchors.extend(
+            self.recovery_records(args)?
+                .iter()
+                .map(|record| record.member().anchor()),
+        );
         Ok(anchors)
     }
 

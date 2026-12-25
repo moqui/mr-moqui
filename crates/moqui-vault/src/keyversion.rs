@@ -19,7 +19,8 @@
 //! signed by the vault's maker, who is a manager in it. Every later entry is signed by a member who held the manage
 //! role in the entry before it, with the key that entry lists for them, so a server or a database writer cannot give a
 //! member a member list, or a vault key, of its own choice. A client accepts the chain only when its user has checked
-//! (§3.5) the key of at least one signer in it, and trusts it only from the first such entry on ([`Chain`]).
+//! (§3.5) the key of at least one signer in it as that signer's ([`Anchor`]), and trusts it only from the first such
+//! entry on ([`Chain`]).
 //!
 //! A client with memory keeps the highest entry it has accepted and the hash of its member list ([`Remembered`],
 //! decision (d)): a chain that does not hold that entry with that member list is a rollback or a fork, and is
@@ -79,6 +80,34 @@ pub struct Member {
     pub role: Role,
     pub key_id: String,
     pub public: PersonalPublic,
+}
+
+/// A key a client's user has checked, with whose it is: what a member list is trusted by. It vouches only for an entry
+/// signed under this user id and key id with this key, so a checked key listed as someone else's anchors nothing. A
+/// check of a key its owner replaced since still anchors the entries that key signed: an older vault's chain starts
+/// with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub user_id: String,
+    pub key_id: String,
+    pub public: PersonalPublic,
+}
+
+impl Member {
+    /// This member's key as a trust anchor.
+    pub fn anchor(&self) -> Anchor {
+        Anchor {
+            user_id: self.user_id.clone(),
+            key_id: self.key_id.clone(),
+            public: self.public,
+        }
+    }
+}
+
+impl Anchor {
+    fn is(&self, signer: &Member) -> bool {
+        self.user_id == signer.user_id && self.key_id == signer.key_id && self.public == signer.public
+    }
 }
 
 /// One signed entry of a vault's member-list chain.
@@ -254,9 +283,9 @@ pub struct Chain<'a> {
 }
 
 impl<'a> Chain<'a> {
-    /// Checks `entries`, oldest first. `checked` holds the signing keys the user has checked (their own included);
-    /// at least one signer of the chain must be among them.
-    pub fn verify(entries: &'a [KeyVersion], checked: &[VerifyingKey]) -> Result<Chain<'a>, Error> {
+    /// Checks `entries`, oldest first. `checked` holds the keys the user has checked, each with whose it is (their own
+    /// included); at least one signer of the chain must be among them, under that user and key id.
+    pub fn verify(entries: &'a [KeyVersion], checked: &[Anchor]) -> Result<Chain<'a>, Error> {
         let [first, ..] = entries else {
             return Err(Error::Refused("no key version"));
         };
@@ -294,7 +323,7 @@ impl<'a> Chain<'a> {
                 .public
                 .verify
                 .verify(Statement::KeyVersion, &refs(&entry.signed_parts()), &entry.signature)?;
-            if anchor.is_none() && checked.contains(&signer.public.verify) {
+            if anchor.is_none() && checked.iter().any(|key| key.is(signer)) {
                 anchor = Some(at);
             }
             previous = Some(entry);
