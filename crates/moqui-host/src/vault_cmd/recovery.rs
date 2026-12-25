@@ -188,6 +188,18 @@ fn make(
 /// vault's deposit key go to the new key version.
 fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &str) -> Result<(), Error> {
     open_key(remote, client)?;
+    let state = super::state::State::read(&super::state::state_file()?);
+    replace_open(remote, client, &state, vault_id, key)
+}
+
+/// [`replace`] with the personal key open in `client`.
+fn replace_open(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    state: &super::state::State,
+    vault_id: &str,
+    key: &str,
+) -> Result<(), Error> {
     let chosen = recovery_keys(remote)?
         .into_iter()
         .find(|row| text(row, "recoveryKeyId") == key)
@@ -200,8 +212,6 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
         .and_then(|wraps| wraps.iter().find(|wrap| wrap["key_version"].as_u64() == Some(version)))
         .cloned()
         .ok_or_else(|| Error::new("You hold no wrap of this vault's current key version"))?;
-    let path = super::state::state_file()?;
-    let state = super::state::State::read(&path);
     client
         .call(
             "vault_key_open",
@@ -251,7 +261,7 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
         .collect();
     let operational = text(&vault["vault"], "vaultKindEnumId") == "VkOperational";
     let recovery = recovery_keys_arg(&chosen);
-    let lease_key = remote.get("/vaults/leaseKey", &[])?;
+    let lease_key = remote.get("/leaseKey", &[])?;
     let rotated = client
         .call(
             "vault_rotate",
@@ -543,3 +553,7 @@ fn share(remote: &mut Remote, client: &mut VaultClient, session_id: &str) -> Res
     println!("Your share is sealed to recovery {session_id}.");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod tests;
