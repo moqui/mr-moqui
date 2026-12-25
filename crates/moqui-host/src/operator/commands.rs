@@ -954,8 +954,8 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
         })
 }
 
-/// Refuse new recovery shares on an instance that a manager keeps: it seals each share to a holder and knows the set by
-/// them, so one made here would leave its holders with shares that open nothing.
+/// Refuse new recovery shares on an instance that is paired with a manager: it seals each share to a holder and knows
+/// the set by them, so one made here would leave its holders with shares that open nothing.
 fn not_managed(keeper: &Keeper) -> Result<(), Error> {
     let manager = keeper
         .path()

@@ -2132,8 +2132,9 @@ command shows the new shares first and asks whether they are written down: witho
 ones still open the seal. With it the old set opens only the recovery bundles made before, so export a new one and destroy
 those. The root key stays, so an old bundle together with old shares still gives it away: `moqui operator rotate-root` is
 what ends both. The set is that of one `seal.json`: a member of a cluster started from another one's bundle has the same
-shares as that one, so run it on each member. A managed instance refuses it: its manager gives the shares to the holders, and the instance makes a new set when
-the recovery group of its environment changes there ([Managed instances](#managed-instances)).
+shares as that one, so run it on each member. An instance paired with a manager refuses it: its manager gives the shares
+to the holders, and the instance makes a new set when the recovery group of its environment changes there, or when none
+ever went to them ([Managed instances](#managed-instances)).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`
 seal they open only at a terminal, which asks for its passphrase or recovery shares (with no terminal, they stop and
