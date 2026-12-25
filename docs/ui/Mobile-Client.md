@@ -207,7 +207,7 @@ Bluetooth and Wi-Fi.
 - **Bluetooth LE.** The Nordic UART service of a MeshCore companion (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; the app
   writes RX, `…0002`, with response, and the radio notifies on TX, `…0003`). Look for radios scans six seconds for the
   service (and lists radios paired already, which do not advertise while another app holds them); the setting's `path`
-  is the radio's address. The radio must be bonded (paired with its PIN) before its link counts: one not bonded is
+  is the radio's address. The radio must be bonded (paired in Android) before its link counts: one not bonded is
   paired first, Android asking for the PIN (the one the radio shows, or its default 123456; the device query returns
   it too, and the app never logs it) while the app is in front, and in the background refused with "pair it with its
   PIN"; a bond removed in Android's settings is caught when the notifications are turned on. Opening it connects, asks
