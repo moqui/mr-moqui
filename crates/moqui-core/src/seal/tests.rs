@@ -907,7 +907,8 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
 
     let elsewhere = Scratch::new();
     let restored = keeper(&elsewhere, "production");
-    restored.restore(&bundle).unwrap();
+    let said = restored.restore(&bundle).unwrap();
+    assert!(!said.created.is_empty() && !said.other_database, "{said:?}");
     assert!(restored
         .restore(&bundle)
         .unwrap_err()
@@ -929,6 +930,30 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
         b"a bootstrap password"
     );
     assert!(restored.restore("{\"format\": \"other\"}").is_err());
+}
+
+/// A restore says when its bundle was made and for which database, and whether the conf here names another; a member of
+/// a cluster, with an id of its own, is on the same one.
+#[test]
+fn a_restore_names_the_bundles_database_and_says_when_it_is_another() {
+    let of = |instance: &str, host: &str| SealConf {
+        database_identity: serde_json::json!({"instance_id": instance, "database_conf_name": "postgres", "schema_name": "public",
+            "host": host, "database": "moqui"}),
+        ..SealConf::with_purpose("test")
+    };
+    let scratch = Scratch::new();
+    let made = Keeper::open(&scratch.seal_path(), of("one", "db1")).unwrap();
+    init(&made, MethodKind::Shamir, None);
+    let bundle = made.export_bundle().unwrap();
+    for (conf, other) in [(of("two", "db1"), false), (of("one", "db2"), true)] {
+        let elsewhere = Scratch::new();
+        let restored = Keeper::open(&elsewhere.seal_path(), conf)
+            .unwrap()
+            .restore(&bundle)
+            .unwrap();
+        assert_eq!(restored.database, "moqui schema public on db1 (postgres)");
+        assert_eq!(restored.other_database, other);
+    }
 }
 
 /// [`keeper`], for a test whose own variable is named `keeper`.

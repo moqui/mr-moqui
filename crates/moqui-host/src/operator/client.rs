@@ -1067,6 +1067,18 @@ fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
     let mut answer = to.call(request)?;
     print_shares(&answer);
     print_status(&answer["status"]);
+    if let Some(created) = answer["bundle_created"].as_str() {
+        println!(
+            "The bundle was made {created:?} for the database {:?}.",
+            answer["bundle_database"].as_str().unwrap_or_default()
+        );
+    }
+    if answer["other_database"] == Value::Bool(true) {
+        println!(
+            "Warning: this runtime's conf names another database. Check that it holds the rows of the bundle's: this \
+             seal opens no other's."
+        );
+    }
     scrub(&mut answer);
     if before == "dev" {
         println!("{OFF_DEV}");

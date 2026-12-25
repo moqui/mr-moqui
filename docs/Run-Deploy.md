@@ -2390,7 +2390,8 @@ from the shares. After a `rotate-root` (or the rekey off the `dev` seal) the ear
 database, only a backup made before it, which in turn opens with no later bundle (the recovery shares are the same):
 keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`
-for the new host's TPM. The old host's TPM is not needed. Where the bundle, or the `seal.json` kept, is newer than the
+for the new host's TPM. The old host's TPM is not needed. `init --from` says when the bundle was made and for which
+database, and warns, going on, where the conf here names another: the seal opens no other database's keys. Where the bundle, or the `seal.json` kept, is newer than the
 database backup, the stored secrets changed between the two wait for `moqui operator secret accept all`
 ([where secrets live](#where-secrets-live)).
 

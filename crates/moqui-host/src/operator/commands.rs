@@ -284,8 +284,14 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 return Ok(json!({"ok": true, "recovery_shares": texts(&shares), "status": status(keeper)}));
             }
             if let Some(bundle) = request.bundle {
-                keeper.restore(&bundle)?;
-                return Ok(json!({"ok": true, "status": status(keeper)}));
+                let restored = keeper.restore(&bundle)?;
+                return Ok(json!({
+                    "ok": true,
+                    "status": status(keeper),
+                    "bundle_created": restored.created,
+                    "bundle_database": restored.database,
+                    "other_database": restored.other_database,
+                }));
             }
             let method = match request.method.filter(|method| !method.is_empty()) {
                 Some(method) => method,
