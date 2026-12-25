@@ -10122,17 +10122,60 @@
         },
         // the classes the renderer writes; a code block's language and highlighting names stay too
         ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // whether showing this address would ask another host for it; one that is no address is taken for one that would
+        remote(address) {
+            const text = String(address || "").trim();
+            if (!text) return false;
+            try {
+                const url = new URL(text, root.location.href);
+                return !/^(data|blob):$/.test(url.protocol) && url.origin !== root.location.origin;
+            } catch (err) { return true; }
+        },
+        // what a cleaned fragment would load from another host, before it is in the page: an img, video or audio of one becomes
+        // a link to it, [its words] in brackets, or those words alone inside a link; its other addresses are left out
+        localLinks(fragment) {
+            const remote = moqui.markdown.remote;
+            Array.from(fragment.querySelectorAll("[srcset], [poster], [background]")).forEach((el) => {
+                if (String(el.getAttribute("srcset") || "").split(/[\s,]+/).some(remote)) el.removeAttribute("srcset");
+                ["poster", "background"].forEach((name) => { if (remote(el.getAttribute(name))) el.removeAttribute(name); });
+            });
+            Array.from(fragment.querySelectorAll("source[src], track[src]")).forEach((el) => {
+                const media = el.closest("video, audio");
+                if (!remote(el.getAttribute("src"))) return;
+                if (media && !media.getAttribute("src")) media.setAttribute("src", el.getAttribute("src"));
+                el.remove();
+            });
+            Array.from(fragment.querySelectorAll("img, video, audio")).forEach((el) => {
+                const src = el.getAttribute("src");
+                if (!remote(src)) return;
+                const kind = el.tagName.toLowerCase();
+                const word = kind === "img" ? "image" : kind;
+                const words = "[" + (el.getAttribute("alt") || el.getAttribute("title") || (moqui.l10n ? moqui.l10n.localize(word) : word)) + "]";
+                const href = moqui.followableLink(src);
+                const link = el.ownerDocument.createElement(href && !el.closest("a") ? "a" : "span");
+                link.textContent = words;
+                if (link.tagName.toLowerCase() === "a") {
+                    link.setAttribute("href", href);
+                    link.setAttribute("target", "_blank");
+                    link.setAttribute("rel", "noopener noreferrer");
+                }
+                el.replaceWith(link);
+            });
+        },
         // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
         // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
         // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
         // a #part link finds it and it is never an id of the page. A name, as of <a name="part">, becomes such an id: a name too
-        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3).
+        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3). Reading the text asks nothing of another
+        // host: an image, a video or a sound of one is a link to it (localLinks), and there is no SVG or MathML of the text's
+        // own. An image of this site's own paths, or in the text itself (data:), is shown.
         sanitize(purify, html, options) {
             const opts = options || {};
             const prefix = opts.headingPrefix || "md-";
             const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
             const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
-                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog", "svg", "math"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            moqui.markdown.localLinks(fragment);
             Array.from(fragment.querySelectorAll("[class], [id], [name]")).forEach((el) => {
                 const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
                 if (classes.length) el.setAttribute("class", classes.join(" "));
