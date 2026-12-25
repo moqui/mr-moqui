@@ -91,6 +91,15 @@ object LocationRules {
      * moves the end forward, also while the phone has no network).
      */
     fun endsHere(ongoing: Boolean, thruMs: Long, nowMs: Long): Boolean = !ongoing && nowMs >= thruMs
+
+    /**
+     * Whether the phone asks the person about a share at the end they said Send for (`thruMs`): its server now says a
+     * later one (`laterMs`), which nobody confirmed here. Until that end it is sent as confirmed; an ongoing share was
+     * confirmed with no end.
+     */
+    fun asksAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long): Boolean =
+        endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs
+
     /** Faster than this (metres a second) is moving: a walk is about 1.4. */
     const val MOVING_SPEED = 0.8
     /** Farther than this from the last fix (metres) is moving, for a fix with no speed. */

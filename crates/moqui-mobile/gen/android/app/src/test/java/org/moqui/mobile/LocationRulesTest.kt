@@ -309,6 +309,12 @@ class LocationRulesTest {
         assertTrue(LocationRules.endsHere(false, 1_000L, 1_000L))
         assertFalse(LocationRules.endsHere(false, 1_000L, 999L))
         assertFalse(LocationRules.endsHere(true, 1_000L, 5_000L))
+        // a later end on the server: the share goes on to the end confirmed here, then the person is asked
+        assertFalse(LocationRules.asksAtEnd(false, 1_000L, 9_000L, 999L))
+        assertTrue(LocationRules.asksAtEnd(false, 1_000L, 9_000L, 1_000L))
+        assertFalse("the later end passed too", LocationRules.asksAtEnd(false, 1_000L, 9_000L, 9_000L))
+        assertFalse("no later end", LocationRules.asksAtEnd(false, 1_000L, 0L, 1_000L))
+        assertFalse("an ongoing one", LocationRules.asksAtEnd(true, 1_000L, 9_000L, 5_000L))
         assertNull(LocationRules.waitingText(0))
         assertEquals("1 position waiting to send", LocationRules.waitingText(1))
         assertEquals("12 positions waiting to send", LocationRules.waitingText(12))

@@ -918,7 +918,9 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   (at once when it is in front), where the same dialog asks again with the server's words (Send sends it to that
   version; Not now stops the share on the server; a share not read for want of a network stays paused for the next
   time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
-  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). It does
+  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). The end is
+  the one the person said Send for: a later one on the server (the share extended on a page or another device) is asked
+  about at that end, the same way (`LocationRules.asksAtEnd`); an ongoing share, confirmed with no end, goes on. It does
   not guard what the server does with the reports it gets, nor the shares a browser or another device sends. Nor does it
   guard a page in front: with the location permission given, a server page the app shows gets the WebView's geolocation
   with no prompt (`RustWebChromeClient` answers for the app's own origins), as any browser page with the permission

@@ -120,6 +120,8 @@ object LocationShare {
         val audienceVersion: Long = 0,
         val fromMs: Long = 0,
         val generation: Any = Any(),
+        /** A later end its server answered for a share with an end, which the person has not confirmed here (0: none). */
+        val laterMs: Long = 0,
     ) {
         val scope get() = LocationRules.Scope(account, shareId, audience, audienceVersion, approximate, keepTrail, ongoing, thruMs)
         val stopDeadline get() = if (ongoing) Long.MAX_VALUE else thruMs
@@ -300,10 +302,18 @@ object LocationShare {
         for (share in gone) runCatching { Native.forgetLocation(share.account, share.shareId) }
     }
 
-    /** The end of a share as its server last answered it (an ongoing share's moves forward). */
+    /**
+     * The end of a share as its server last answered it: an ongoing share's moves forward; for one with an end the
+     * person's Send named, a later one is kept to ask about at that end ([LocationRules.asksAtEnd]).
+     */
     internal fun moved(key: String, thruMs: Long) {
         val changed = synchronized(this) {
             val share = shares[key] ?: return
+            if (!share.ongoing) {
+                val later = if (thruMs > share.thruMs) thruMs else 0L
+                if (later != share.laterMs) shares[key] = share.copy(laterMs = later)
+                return
+            }
             if (thruMs <= share.thruMs) return
             shares[key] = share.copy(thruMs = thruMs, json = runCatching { JSONObject(share.json).put("thruDate", thruMs).toString() }.getOrDefault(share.json))
             true
@@ -514,21 +524,22 @@ object LocationShare {
     }
 
     /**
-     * A share whose audience grew after the person's Send (`audienceChanged`): no longer sent, kept to confirm, and a
-     * notification asks the person to open the app, where [confirmPaused] asks again with the server's words.
+     * A share whose audience grew after the person's Send (`audienceChanged`), or that goes on past the end they said
+     * Send for (`extended`): no longer sent, kept to confirm, and a notification asks the person to open the app, where
+     * [confirmPaused] asks again with the server's words.
      */
     @Synchronized
-    internal fun pause(context: Context, share: Sent) {
+    internal fun pause(context: Context, share: Sent, extended: Boolean = false) {
         if (!remove(share.key)) return
         synchronized(this) { paused[share.key] = share }
         ensureChannel(context)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        val text = context.getString(R.string.location_paused_text)
+        val text = context.getString(if (extended) R.string.location_extended_text else R.string.location_paused_text)
         val notification = NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle(context.getString(R.string.location_paused_title))
+            .setContentTitle(context.getString(if (extended) R.string.location_extended_title else R.string.location_paused_title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
@@ -544,8 +555,8 @@ object LocationShare {
     }
 
     /**
-     * The app in front ([MainActivity.onResume]) with shares paused for a grown audience: each read again from its
-     * server (`Native.readLocationShare`) and asked again in the same native dialog with the server's words; Send sends
+     * The app in front ([MainActivity.onResume]) with shares paused for a grown audience or a later end: each read again
+     * from its server (`Native.readLocationShare`) and asked again in the same native dialog with the server's words; Send sends
      * it again (`Native.beginLocation`, the new audience confirmed), Not now stops it on the server. A share the server no
      * longer has as this device's is let go; one not read (no network, no answer) stays paused for the next resume. On a
      * thread of its own, never the reports' location thread.
@@ -581,7 +592,7 @@ object LocationShare {
                 if (share == null || share.key != key || synchronized(this) { paused[key] !== was }) continue
                 if (!notificationsShown(app) || !permitted(app) || !confirm(app, share)) {
                     if (!synchronized(this) { paused.remove(key, was) }) continue
-                    Log.i(TAG, "Share ${share.shareId}'s new audience was not confirmed: it stops")
+                    Log.i(TAG, "Share ${share.shareId} was not confirmed again: it stops")
                     LocationStops.add(app, share.account, share.shareId, share.stopDeadline)
                     continue
                 }
@@ -1236,6 +1247,10 @@ class LocationShareService : Service(), LocationListener {
             changedHere()
             return
         }
+        if (reason == "ended" && state != "stopped" && atEnd(now)) {
+            changedHere()
+            return
+        }
         if (reason != null) {
             Log.i(LocationShare.TAG, "Share ${share.shareId} is no longer sent from here: $reason")
             if (LocationShare.remove(key)) changedHere()
@@ -1253,6 +1268,14 @@ class LocationShareService : Service(), LocationListener {
         // what is left goes when the wait is over: the server's, or the share's interval
         val wait = if (state == "waiting") outcome.optLong("waitMs", 5_000L) else share.intervalMs
         later(key, wait.coerceIn(0L, 3_600_000L))
+    }
+
+    /** A share at the end confirmed here while its server says a later one: paused until the person confirms it. */
+    private fun atEnd(share: LocationShare.Sent): Boolean {
+        if (!LocationRules.asksAtEnd(share.ongoing, share.thruMs, share.laterMs, System.currentTimeMillis())) return false
+        Log.i(LocationShare.TAG, "Share ${share.shareId} goes on past its confirmed end: paused until the person confirms it")
+        LocationShare.pause(this, share, extended = true)
+        return true
     }
 
     private fun later(key: String, waitMs: Long) {
@@ -1282,6 +1305,10 @@ class LocationShareService : Service(), LocationListener {
         var gone = false
         for (share in LocationShare.sent()) {
             if (!LocationRules.endsHere(share.ongoing, share.thruMs, now)) continue
+            if (atEnd(share)) {
+                gone = true
+                continue
+            }
             Log.i(LocationShare.TAG, "Share ${share.shareId} is no longer sent from here: ended")
             gone = LocationShare.remove(share.key) || gone
         }
