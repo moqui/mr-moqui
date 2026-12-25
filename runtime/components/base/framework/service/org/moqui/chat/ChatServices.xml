@@ -1209,7 +1209,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: the actors of chatActorIdList as the screens show them: actorMap chatActorId to {chatActorId,
             userId, name, external, network (the bridge type's code), networkName, chatBridgeId}. A local actor's name is its
             user's; an external actor's its display name, else its id on the network. With chatRoomId, a text member of that
-            room (plans/archive/Comms-Messaging.md §18.3 phase 18) is named as the room named them, with textMember and phoneNumber.
+            room (plans/archive/Comms-Messaging.md §18.3 phase 18) is named as the room named them, with textMember and phoneNumber,
+            and the other of a user's conversation with someone on another XMPP server as that user named their contact.
             The caller has checked access.</description>
         <in-parameters><parameter name="chatActorIdList" type="List" required="true"/><parameter name="chatRoomId"/></in-parameters>
         <out-parameters><parameter name="actorMap" type="Map"/></out-parameters>
@@ -1261,6 +1262,14 @@ along with this software (see the LICENSE.md file). If not, see
                     actor.textMember = true
                     if (row.memberName) actor.name = row.memberName
                 }
+            }
+            // a user's conversation with someone on another XMPP server: the user's own name for them (XmppFederation.js)
+            const remote = chatRoomId ? actors.filter((row) => externals[row.chatExternalUserId]?.chatBridgeId === 'XMPP_FEDERATION') : []
+            if (remote.length) {
+                const named = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                        .execute('conversationNames', {chatRoomIdList: [chatRoomId]}).nameMap[chatRoomId]
+                if (named) for (const row of remote)
+                    if (externals[row.chatExternalUserId].externalUserId === named.remoteJid) actorMap[row.chatActorId].name = named.name
             }
         ]]></script></actions>
     </service>
@@ -1598,6 +1607,9 @@ along with this software (see the LICENSE.md file). If not, see
             const externalLast = rooms.filter((row) => !row.lastMessageUserId && row.lastMessageActorId).map((row) => row.lastMessageActorId)
             const actorNames = externalLast.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalLast).call()?.actorMap || {} : {}
+            const remoteRooms = rooms.filter((row) => !row.lastMessageUserId && actorNames[row.lastMessageActorId]?.chatBridgeId === 'XMPP_FEDERATION')
+            const conversationNames = remoteRooms.length ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                    .execute('conversationNames', {chatRoomIdList: remoteRooms.map((row) => row.chatRoomId)}).nameMap : {}
             const bridgeMap = rooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomBridges')
                     .parameter('chatRoomIdList', rooms.map((row) => row.chatRoomId)).call()?.bridgeMap || {} : {}
             // the unread messages and the mentions of every room the user is in, in one query each
@@ -1639,7 +1651,7 @@ along with this software (see the LICENSE.md file). If not, see
                     lastReadEventSeq: lastRead, unreadCount: unreadCount, mentionCount: mentionCount,
                     lastMessage: row.lastMessageSeq != null && !pastDue.has(row.chatRoomId + ':' + Number(row.lastMessageSeq)) ? {eventSeq: Number(row.lastMessageSeq), senderUserId: row.lastMessageUserId ?? null,
                         senderName: row.lastMessageUserId ? names[row.lastMessageUserId] || row.lastMessageUserId
-                            : (actorNames[row.lastMessageActorId]?.name ?? null),
+                            : (conversationNames[row.chatRoomId]?.name ?? actorNames[row.lastMessageActorId]?.name ?? null),
                         sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
                     encrypted: row.encrypted === 'Y', filtered: filtered,
                     messageTimerSeconds: row.messageTimerSeconds != null ? Number(row.messageTimerSeconds) : null,
@@ -5126,6 +5138,9 @@ along with this software (see the LICENSE.md file). If not, see
             const externalIds = Array.from(new Set(kept.filter((row) => !row.actorUserId && row.chatActorId).map((row) => row.chatActorId)))
             const actors = externalIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalIds).call()?.actorMap || {} : {}
+            const remoteRows = kept.filter((row) => !row.actorUserId && actors[row.chatActorId]?.chatBridgeId === 'XMPP_FEDERATION')
+            const conversationNames = remoteRows.length ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                    .execute('conversationNames', {chatRoomIdList: Array.from(new Set(remoteRows.map((row) => row.chatRoomId)))}).nameMap : {}
             for (const row of kept) {
                 const room = readable[row.chatRoomId]
                 const sealed = !!room.encrypted
@@ -5137,7 +5152,8 @@ along with this software (see the LICENSE.md file). If not, see
                 items.push({chatUserActivityId: row.chatUserActivityId, kind: CODES[row.activityKindEnumId] || null, chatRoomId: row.chatRoomId, roomName: room.roomName ?? null,
                     roomTypeEnumId: room.roomTypeEnumId ?? null, eventSeq: Number(row.eventSeq), messageEventSeq: messageSeq,
                     threadRootEventSeq: summary.threadRootEventSeq ?? null, actorUserId: row.actorUserId ?? null,
-                    actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId : (actors[row.chatActorId]?.name ?? null),
+                    actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId
+                        : (conversationNames[row.chatRoomId]?.name ?? actors[row.chatActorId]?.name ?? null),
                     snippet: withheld ? null : summary.snippet ?? null, reactionKey: reaction && !withheld ? reaction.content.key ?? null : null,
                     date: toMillis(row.activityDate), encrypted: sealed,
                     encryptedContent: sealed ? summary.encrypted ?? null : null, encryptedEventSeq: sealed ? summary.encryptedEventSeq ?? null : null,
@@ -5608,7 +5624,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="search" noun="ChatEvents">
         <description>Search the messages of the rooms the current user may read: the rooms they are in, the public rooms,
             and with chatRoomId one room they may read (a record room by its record). With search, the MoquiChatEvent
-            document (filtered to those rooms: the user's rooms by id, the public ones by roomVisibilityEnumId), ranked by
+            document (filtered to those rooms by id, as they are now), ranked by
             relevance; without search, the text of the messages (newest first). A room out of the user's sight (a member
             filter: spam, blocked, a held text) is left out unless includeFiltered (the Spam view's search) or chatRoomId
             names it. Each found message: chatRoomId, eventSeq, roomName, senderUserId, senderName, sentDate, snippet and
@@ -5644,6 +5660,7 @@ along with this software (see the LICENSE.md file). If not, see
             const offset = Math.max(0, Number(pageIndex) || 0) * size
             let myRooms = []
             let includePublic = true
+            const outOfSight = new Set()
             if (chatRoomId) {
                 const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
                 if (ec.message.hasError()) return
@@ -5656,7 +5673,11 @@ along with this software (see the LICENSE.md file). If not, see
                 // a room the user has out of sight (spam, blocked, held: its filterEnumId) only when asked (SEC-COM-91)
                 const directOrCurrent = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('userId', me).selectField('chatRoomId')
                         .selectField('leftDate').selectField('filterEnumId').list())
-                        .filter((row) => includeFiltered === true || !row.filterEnumId)
+                        .filter((row) => {
+                            if (includeFiltered === true || !row.filterEnumId) return true
+                            outOfSight.add(row.chatRoomId)
+                            return false
+                        })
                 const ids = directOrCurrent.map((row) => row.chatRoomId)
                 const directIds = new Set(ids.length ? Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids)
                         .condition('roomTypeEnumId', 'CrtDirect').selectField('chatRoomId').list()).map((row) => row.chatRoomId) : [])
@@ -5688,12 +5709,19 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 myRooms = myRooms.filter((id) => !hiddenIds.has(id))
             }
+            // the rooms that are public now, by id: a document's visibility is of when its message was indexed
+            if (includePublic) {
+                const known = new Set(myRooms)
+                for (const room of ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers').selectField('chatRoomId').list())
+                    if (!known.has(room.chatRoomId) && !outOfSight.has(room.chatRoomId)) myRooms.push(room.chatRoomId)
+            }
             // the encrypted rooms (C7) are left out: the server has no text of them
             if (myRooms.length) {
                 const sealed = new Set(Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', myRooms).condition('encrypted', 'Y')
                         .selectField('chatRoomId').list()).map((row) => row.chatRoomId))
                 if (sealed.size) myRooms = myRooms.filter((id) => !sealed.has(id))
             }
+            if (!myRooms.length) return
             const names = {}
             const roomNames = {}
             const finish = () => {
@@ -5711,16 +5739,12 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             if (ec.search.isAvailable() && ec.search.indexExists({documentType: 'MoquiChatEvent'})) {
-                const allowed = []
-                if (myRooms.length) allowed.push({field: {name: 'chatRoomId', op: 'in', values: myRooms}})
-                if (includePublic) allowed.push({field: {name: 'roomVisibilityEnumId', op: 'eq', value: 'CrvUsers'}})
-                if (!allowed.length) return
                 let result
                 try {
                     // by meaning too only when asked, on an install that has it; the rooms stay the filter of every branch
                     const capabilities = retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
                     const request = {documentType: 'MoquiChatEvent', query: {text: {terms: text, fields: 'all', match: 'prefix'}},
-                        filter: {bool: {any: allowed}}, offset: offset, limit: size, highlight: ['bodyText']}
+                        filter: {field: {name: 'chatRoomId', op: 'in', values: myRooms}}, offset: offset, limit: size, highlight: ['bodyText']}
                     if (capabilities.includes('hybrid') && capabilities.includes('semantic')) { request.retrieval = 'hybrid'; request.text = text }
                     result = ec.search.search(request)
                 } catch (err) {
@@ -5743,14 +5767,10 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             // without search: the text of the messages, in the rooms the user may read
-            let roomIds = myRooms.slice()
-            if (includePublic) for (const room of ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers')
-                    .selectField('chatRoomId').list()) if (!roomIds.includes(room.chatRoomId)) roomIds.push(room.chatRoomId)
-            if (!roomIds.length) return
             const words = text.split(/\s+/).filter((word) => word)
             const find = () => {
                 // an expiring message is found while it stands, never after its time (phase 16)
-                let found = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', roomIds).condition('eventTypeEnumId', 'CetMessage')
+                let found = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', myRooms).condition('eventTypeEnumId', 'CetMessage')
                         .condition('redactedDate', null).condition(cf.makeCondition([cf.makeCondition('expireDate', 'equals', null),
                             cf.makeCondition('expireDate', 'greater', new Date(Number(ec.user.nowTimestamp)))], 'or'))
                 // and never by an agent, as the search index has none

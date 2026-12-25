@@ -97,13 +97,15 @@ const MAX_TEXTS = 200
 const screens = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
 
 // A Workspace or HEMP read whose refusal is an answer, not an error (HempScreens.read).
-function read(name, parameters) {
+// apart: in a transaction of its own, so that a refusal leaves the caller's as it is
+function read(name, parameters, apart) {
     ec.message.pushErrors()
     const out =
         ec.service
             .sync()
             .name(name)
             .parameters(parameters || {})
+            .requireNewTransaction(!!apart)
             .call() || {}
     const error = ec.message.hasError() ? String(ec.message.getErrorsString() || "").trim() : ""
     ec.message.clearErrors()
@@ -523,7 +525,9 @@ function upload(component, rootId, path, upload) {
     if (files.length >= maxImages) return {error: "A board keeps at most " + maxImages + " images", status: 413}
     if (files.reduce((sum, entry) => sum + Number(entry.getSize() || 0), 0) + size > maxTotal)
         return {error: "A board's images are at most " + maxTotal + " bytes together", status: 413}
-    read(WS + "create#Directory", {rootId: set.rootId, path: file.directory})
+    // its own check of who may write in the root, a request logged in by a header included; one that is there is no error
+    const made = read(WS + "create#Directory", {rootId: set.rootId, path: file.directory}, true)
+    if (made.error) return {error: made.error, status: 403}
     upload.write(file.location)
     const hash = ec.resource.digest(file.location, "sha256")
     const already = ec.artifactExecution.disableAuthz()

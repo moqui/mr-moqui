@@ -84,6 +84,41 @@ feature("an instance's page shows its secret bindings and its provision preview"
     },
 })
 
+// Rotation (rendered once, in html): an item whose lease waits for its approver, and a due one the nightly job asks an
+// approval for, say so and why; one with neither is the manager's
+feature("the rotation list says which items wait for an approval, and for what", {
+    when() {
+        const vaultId = "SPEC_HI_VAULT", soon = new Date(Date.now() + 3600000)
+        const kinds = ["asked", "moved", "failed", "plain"]
+        const binding = kind => "AppInstance:spec-hi-pg:" + kind
+        ec.artifactExecution.disableAuthz()
+        make("moqui.security.vault.Vault", { vaultId, vaultKindEnumId: "VkOperational" })
+        for (const kind of kinds) make("moqui.security.vault.VaultItem", { vaultItemId: "SPEC_HI_" + kind.toUpperCase(), vaultId,
+            vaultItemTypeId: "login", bindingKey: binding(kind), itemName: kind, revision: 1, rotationDays: 1, rotatedDate: new Date(Date.now() - 9 * 86400000) })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("asked"), claimToken: "SPEC_HI_LEASE", claimedUntil: soon })
+        make("moqui.server.instance.InstanceAction", { instanceActionId: "SPEC_HI_WAITS", statusId: "IasWaiting", leaseId: "SPEC_HI_LEASE" })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("moved"), waitsFor: "its registry was a.example, now b.example" })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("failed"), waitsFor: "SPEC_HI_FAILED", lastActionId: "SPEC_HI_FAILED" })
+        ec.artifactExecution.enableAuthz()
+        ec.user.internalLoginUser("spec.hi.holder")
+        const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
+            .render("Instances/Rotation", { environmentId: "SPEC_HI_ENV", lastStandalone: true }, null)
+        const output = String(res.output || "")
+        const errors = res.errorMessages.join(" ")
+        ec.message.clearErrors()
+        ec.user.logoutUser()
+        const rowOf = kind => (output.split("<tr").find(row => row.includes("(" + binding(kind) + ")")) || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+        return { errors, asked: rowOf("asked"), moved: rowOf("moved"), failed: rowOf("failed"), plain: rowOf("plain") }
+    },
+    then({ errors, asked, moved, failed, plain }) {
+        errors == ""
+        asked.includes("Waits for an approval") && !asked.includes("Waits for an approval:")
+        moved.includes("Waits for an approval: its registry was a.example, now b.example")
+        !failed.includes("Waits for") && failed.includes("Yes")
+        !plain.includes("Waits for") && plain.includes("Yes")
+    },
+})
+
 feature("the generic tools do not write an InstanceImage, whose kind and registry decide what runs", {
     when() {
         assert.ok(ec.user.internalLoginUser("john.doe"))

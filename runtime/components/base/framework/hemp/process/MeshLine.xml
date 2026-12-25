@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         code up.</text></step>
     <step id="tn8i5"><text>Where the key follows a room, post the line there, as its user or as an outside
         person.</text></step>
-    <step id="tf11o"><text>Where the key may give commands, check its counter, its time and its code before running
-        one; drop a line seen before without an answer.</text></step>
+    <step id="tf11o"><text>Where the key may give commands, check its counter, its time, its packet's id and its code
+        before running one; drop a line seen before without an answer.</text></step>
     <step id="tkrfm"><text>Make the address wait longer after each failure.</text></step>
 </process-outline>

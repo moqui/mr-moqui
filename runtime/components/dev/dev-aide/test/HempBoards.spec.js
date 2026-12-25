@@ -288,6 +288,26 @@ feature(
     }
 )
 
+// the whiteboard's upload, in a session
+feature("an image put on a board is written into the board's directory", {
+    when() {
+        const name = "a".repeat(40) + ".png"
+        const found = () => boards().imageLocation("hbrd-site", ROOT, "board/Talk.excalidraw", name)
+        const before = found().error
+        const out = dev().render("Boards/Board/uploadImage/hbrd-site/" + ROOT + "/board/Talk",
+            {file: uploadedFile(name, "\x89PNG\r\n\x1a\n" + "0".repeat(20), "image/png", true)}, "post")
+        ec.message.clearErrors()
+        const after = found()
+        if (!after.error) ec.resource.getLocationReference(after.location).delete()
+        return {before, status: out.status, output: String(out.output), after}
+    },
+    then({before, status, output, after}) {
+        before == "Image not found"
+        status == 200 && output.includes("attachmentName")
+        after.error == null && after.contentType == "image/png"
+    }
+})
+
 // propose_edit's board: an agent gives shapes and links, and the server makes the file's text, which the editor opens and
 // Boards.js would save; its links may be to HEMP items, and nothing else it may not hold gets in.
 feature("what an agent draws on a board file is made by the server, beside what is there", {

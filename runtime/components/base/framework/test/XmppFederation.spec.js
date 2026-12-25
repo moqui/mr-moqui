@@ -105,6 +105,41 @@ feature("a contact's message lands in one conversation with them; a stranger's i
     }
 })
 
+feature("a contact's name is the user's own: their conversation shows it, and the person's own row keeps none", {
+    when() {
+        const shared = () => sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "friend@remote.test").one())
+        // as the Chat screen calls them: logged in, authorization off
+        const chat = (name, parameters) => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return as(null, "org.moqui.chat.ChatServices." + name, parameters)
+        }
+        const seen = () => {
+            const timeline = chat("get#Timeline", {chatRoomId: room})
+            const list = chat("find#Rooms", {})
+            const info = chat("get#Room", {chatRoomId: room})
+            return {sender: Array.from(timeline.eventList).find((event) => event.type == "message").senderName,
+                last: Array.from(list.roomList).find((row) => row.chatRoomId == room).lastMessage.senderName,
+                member: Array.from(info.memberList).find((row) => row.external).name}
+        }
+        const actorId = sys(() => ec.entity.find("moqui.chat.ChatActor").condition("chatExternalUserId", shared().chatExternalUserId).one()).chatActorId
+        const elsewhere = as(null, "org.moqui.chat.ChatServices.get#ActorNames", {chatActorIdList: [actorId]}).actorMap[actorId].name
+        const named = seen()
+        as(A, "store#RosterItem", {jid: "friend@remote.test", name: "Best friend"})
+        const renamed = seen()
+        as(A, "store#RosterItem", {jid: "friend@remote.test", name: ""})
+        const unnamed = seen()
+        as(A, "store#RosterItem", {jid: "friend@remote.test", name: "Friend"})
+        return {row: shared(), elsewhere, named, renamed, unnamed}
+    },
+    then({row, elsewhere, named, renamed, unnamed}) {
+        row.displayName == null
+        elsewhere == "friend@remote.test"
+        named.sender == "Friend" && named.last == "Friend" && named.member == "Friend"
+        renamed.sender == "Best friend" && renamed.last == "Best friend" && renamed.member == "Best friend"
+        unnamed.sender == "friend@remote.test" && unnamed.last == "friend@remote.test"
+    }
+})
+
 feature("a blocked JID or domain is refused whoever may write; anyone takes a stranger, nobody not even a contact", {
     when() {
         as(A, "block#Jids", {jidList: ["spam@remote.test"]})

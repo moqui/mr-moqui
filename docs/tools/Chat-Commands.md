@@ -274,7 +274,7 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
   and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
 - **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
-  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works.
+  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
   try doubles from 30 seconds to an hour for that address, and each tenth in a row tells the user and the administrators
   (`MeshAdminFailures`). A right code starts the count again. `unlock` with no code and no mark is refused, not counted;

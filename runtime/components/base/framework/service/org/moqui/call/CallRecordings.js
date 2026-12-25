@@ -93,16 +93,10 @@ function linkOwner(session) {
   return one(LINK, { callLinkId: session.callLinkId })?.ownerUserId || null
 }
 
-/** Whether the user may see the call (as Calls.js): a participant not removed, the link's owner, or a member of the room of a group call. */
+/** Whether the user may see the call: the rule of the call itself (Calls.js canSee). */
 function canSee(session, userId) {
   if (!session || !userId) return false
-  const participant = one(PARTICIPANT, { callSessionId: session.callSessionId, userId })
-  if (participant) return participant.admissionStatusId !== 'CasRevoked'
-  if (linkOwner(session) === userId) return true
-  if (session.kindEnumId === 'CskDirect' || !session.chatRoomId) return false
-  const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
-    .parameters({ chatRoomId: session.chatRoomId, userId }).disableAuthz().call()
-  return !!access?.isMember && !access?.isArchived
+  return ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('canSee', { session, userId }).canSee === true
 }
 
 /** The rule of who records: a host of the call (its starter, admitted) or the owner of the call link it was opened by. */
@@ -149,6 +143,21 @@ function recordingView(recording) {
     endedDate: ms(recording.endedDate),
     lastError: recording.lastError || null,
   }
+}
+
+/**
+ * A recording as the caller (caller(): their session and userId) sees it: a guest what the notice says, no times or errors,
+ * and no id (the media node's frame to every leg, a guest's too, carries the recording's id: noticeFrame); a member all but
+ * the recorder's error, which is for a host or the recording's owner.
+ */
+function viewFor(recording, who) {
+  const view = recordingView(recording)
+  if (!view) return null
+  if (!who.userId) {
+    return { state: view.state, pauseReason: view.pauseReason, ackRequired: view.ackRequired, kind: view.kind, period: view.period }
+  }
+  if (recording.ownerUserId !== who.userId && !isHost(who.session, who.userId)) delete view.lastError
+  return view
 }
 
 // ---------- the drive quota ----------
@@ -368,7 +377,7 @@ function state(p) {
     enabled: pol.enabled, ackRequired: pol.ackRequired,
     canRecord: pol.enabled && !!who.userId && who.session.statusId === 'CssActive' && isHost(who.session, who.userId) && !encrypted(who.session),
     encrypted: encrypted(who.session),
-    recording: recordingView(recording),
+    recording: viewFor(recording, who),
     myConsent: consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
       withdrawn: !!consent.withdrawnDate } : null,
   }
@@ -482,19 +491,19 @@ function myNotice(p) {
   const recording = activeRecording(who.session.callSessionId)
   if (!recording) return { refusal: refuse('notRecording', 'The call is not being recorded') }
   if (!who.leg) return { refusal: refuse('notInCall', 'You are not in this call') }
-  return { recording, leg: who.leg, consent: notice(recording, who.leg, false) }
+  return { who, recording, leg: who.leg, consent: notice(recording, who.leg, false) }
 }
 
 function ack(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
-  if (got.consent.ackDate && !got.consent.withdrawnDate) return { recording: recordingView(got.recording) }
+  if (got.consent.ackDate && !got.consent.withdrawnDate) return { recording: viewFor(got.recording, got.who) }
   if (got.consent.withdrawnDate && consentedTooOften(got.recording, got.leg)) {
     return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
   }
   acknowledge(got.consent, 'CamClick')
   settle(got.recording)
-  return { recording: recordingView(got.recording) }
+  return { recording: viewFor(got.recording, got.who) }
 }
 
 function withdraw(p) {
@@ -506,7 +515,7 @@ function withdraw(p) {
     got.consent.update()
   }
   settle(got.recording)
-  return { recording: recordingView(got.recording) }
+  return { recording: viewFor(got.recording, got.who) }
 }
 
 /**
