@@ -413,7 +413,8 @@ impl AgentTool for PageTool {
 }
 
 /// Whether the user wrote or answered after their page was not left for what they had not saved there: in this run, or in
-/// one of the two before it when the model ended with its question. When that cannot be read they did not.
+/// one of the two before it when the model ended with its question. What they had sent before that and a run took in only
+/// then is no agreement, and a `go` that left the page since has used theirs up. When that cannot be read they did not.
 pub(crate) fn agreed_to_lose(facade: &EntityFacade, conversation_id: &str) -> bool {
     crate::run::quietly(|| asked_and_answered(facade, conversation_id)).unwrap_or_else(|error| {
         tracing::error!("what the user of agent conversation {conversation_id} answered could not be read: {error}");
@@ -449,15 +450,58 @@ fn asked_and_answered(facade: &EntityFacade, conversation_id: &str) -> Result<bo
     let Some(asked) = refused.values().first().and_then(|row| row.get("endedDate")).cloned() else {
         return Ok(false);
     };
-    let wrote = facade
-        .find(crate::run::MESSAGE)?
-        .eq("conversationId", Value::string(conversation_id))
-        .eq("role", Value::string("user"))
-        .condition(Condition::greater("createdDate", asked.clone()))
+    let went = facade
+        .find(crate::run::TOOL_CALL)?
+        .condition(Condition::is_in("agentRunId", runs.clone()))
+        .condition(Condition::is_in(
+            "toolName",
+            ["page", "run_tool"].map(Value::string).to_vec(),
+        ))
+        .eq("statusId", Value::string("AgtcDone"))
+        .condition(Condition::greater("endedDate", asked.clone()))
+        .select_field("argumentsJson")
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Json>(&crate::text_of(row, "argumentsJson")?).ok())
+        // called by its own name, or through run_tool
+        .any(|args| args["action"] == "go" || (args["name"] == "page" && args["parameters"]["action"] == "go"));
+    if went {
+        return Ok(false);
+    }
+    // a message to a run at work is dated by when it came, and one that starts a run by the run's start
+    let sent = facade
+        .find(crate::run::INPUT)?
+        .condition(Condition::is_in("agentRunId", runs.clone()))
+        .eq("inputKindEnumId", Value::string("AgikMessage"))
+        .condition(Condition::greater("receivedDate", asked.clone()))
         .disable_authz()
         .count()?;
-    if wrote > 0 {
+    if sent > 0 {
         return Ok(true);
+    }
+    let since: Vec<Value> = facade
+        .find(crate::run::RUN)?
+        .condition(Condition::is_in("agentRunId", runs.clone()))
+        .condition(Condition::greater("submittedDate", asked.clone()))
+        .select_field("agentRunId")
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| crate::text_of(row, "agentRunId").map(Value::string))
+        .collect();
+    if !since.is_empty() {
+        let wrote = facade
+            .find(crate::run::MESSAGE)?
+            .condition(Condition::is_in("agentRunId", since))
+            .eq("role", Value::string("user"))
+            .disable_authz()
+            .count()?;
+        if wrote > 0 {
+            return Ok(true);
+        }
     }
     let answered = facade
         .find(crate::run::QUESTION)?
