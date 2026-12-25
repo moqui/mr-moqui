@@ -1002,7 +1002,8 @@ fn clone_repository(
             ..Write::default()
         },
     );
-    let output = output.checked("clone")?;
+    let mut output = output.checked("clone")?;
+    output.stderr = crate::vcs::hide_logins(&output.stderr);
     // a clone is another's repository: its AGENTS.md is not followed by itself once it loads as a component, until an
     // administrator says so
     crate::roots::not_followed(&context.facade, &parent.join(&name))?;

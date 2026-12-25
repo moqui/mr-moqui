@@ -1816,8 +1816,9 @@ fn store_credential(
         .unwrap_or_default();
     let url_prefix = crate::vcs::url_prefix(&remote).ok_or_else(|| {
         LibError::new(format!(
-            "a token is for an https remote; {} has none ({remote}): give the remote's URL",
-            found.label
+            "a token is for an https remote; {} has none ({}): give the remote's URL",
+            found.label,
+            crate::vcs::hide_logins(&remote)
         ))
     })?;
     let mut find = context.facade.find(CREDENTIAL)?.eq("rootId", Value::string(&root));

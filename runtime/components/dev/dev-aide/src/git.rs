@@ -101,7 +101,7 @@ impl Output {
             let message = Some(self.stderr.trim())
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| self.stdout.trim());
-            Err(Error::new(format!("git {what}: {message}")))
+            Err(Error::new(format!("git {what}: {}", crate::vcs::hide_logins(message))))
         }
     }
 }
