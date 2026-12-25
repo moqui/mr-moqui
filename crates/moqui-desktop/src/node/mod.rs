@@ -255,7 +255,7 @@ pub(crate) struct Node {
     prompts: std::sync::Arc<unlock::Prompts>,
 }
 
-/// The ports the node in process listens on now: none until a person turns its HTTP, HTTPS, gRPC or SSH on.
+/// The TCP ports the node in process listens on now: none until a person turns a listener on (Services and ports).
 static LISTENING: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
 
 /// The ports the node in process listens on now, for the web tabs' rule (`crate::browser::node_ports`).

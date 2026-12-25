@@ -67,13 +67,7 @@ impl Node {
                 }
                 loop {
                     // the listeners start, stop and bind again while the node runs
-                    super::set_listening(
-                        ["HTTP", "HTTPS", "gRPC", "SSH"]
-                            .iter()
-                            .filter_map(|name| server.listener_address(name))
-                            .map(|address| address.port())
-                            .collect(),
-                    );
+                    super::set_listening(server.tcp_ports());
                     match stopped.recv_timeout(Duration::from_millis(500)) {
                         // The app is quitting: dropping the server stops it, then Postgres.
                         Ok(()) | Err(RecvTimeoutError::Disconnected) => return,

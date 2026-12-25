@@ -254,8 +254,9 @@ pub(crate) fn profile(app: &AppHandle) -> String {
     "node".to_string()
 }
 
-/// The ports of this computer the app's node listens on now, which a web tab may not reach: the sidecar's, and those a
-/// person turned on for the node in process (Services and ports).
+/// The ports of this computer the app's node listens on now, which a web tab may not reach: every TCP port of the node
+/// in process that a person turned on (Services and ports), and the sidecar's web address. A sidecar says no other port,
+/// and no node says those of the database it runs, so those are not among them.
 pub(crate) fn node_ports(app: &AppHandle) -> Vec<u16> {
     let mut ports = crate::node::listening();
     ports.extend(

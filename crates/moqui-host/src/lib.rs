@@ -495,6 +495,22 @@ impl Server {
         }
     }
 
+    /// The TCP ports of every listener of the startup report that is bound now, as the listener registry last published
+    /// them; none once the server stops. Not those of a program the server started, such as its database.
+    #[must_use]
+    pub fn tcp_ports(&self) -> Vec<u16> {
+        #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+        {
+            self.factory
+                .as_ref()
+                .and_then(|factory| factory.extension_if_present::<listeners::Addresses>())
+                .map(|addresses| addresses.tcp_ports())
+                .unwrap_or_default()
+        }
+        #[cfg(not(all(feature = "axum", any(feature = "postgres", feature = "mysql"))))]
+        Vec::new()
+    }
+
     /// The SSH server's address while it runs (`ssh-server@enabled` true and bound; it binds again and stops while the
     /// server runs), when this build has the `ssh` feature.
     #[must_use]

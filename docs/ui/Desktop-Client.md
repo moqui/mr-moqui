@@ -593,8 +593,9 @@ as your regular browser may check them. What you browse stays on this computer (
 the tabs' own Chromium profile `web-<id>`).
 
 A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
-scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the ports
-the node listens on on this computer), and its label in no capability ([Autofill-Tools
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, and on
+this computer every TCP port the node in process listens on, or a sidecar's web address; the app does not know a
+sidecar's other listeners or the port of the node's database), and its label in no capability ([Autofill-Tools
 §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab), `src/browser/`). Where Chromium runs without its
 sandbox (Windows and some Linux AppImages), or the user turned them off, there are no tabs and links open in the system
 browser.
