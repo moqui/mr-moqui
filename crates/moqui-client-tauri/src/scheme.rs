@@ -537,19 +537,25 @@ pub fn check_key(app: &AppHandle, account: &Account) {
         let Ok(state) = crate::state(&app) else {
             return;
         };
-        let still = state.core.keys().get(&account.id).map(|key| {
-            std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
-                .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
-        });
-        state.checking.store(false, Ordering::SeqCst);
-        if let Some(Ok(None)) = still {
-            tracing::info!(
-                "The device key of {} no longer signs in; signing it out here",
-                account.id
-            );
-            crate::commands::signed_out(&app, &account.id);
-        }
+        check_key_in(&state, &account);
     }));
+}
+
+/// [`check_key`]'s check and what follows, on the client's state. Only the server's 401 to the check signs the account
+/// out: another refusal, or no answer, says nothing of the key.
+pub(crate) fn check_key_in(state: &ClientState, account: &Account) {
+    let still = state.core.keys().get(&account.id).map(|key| {
+        std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
+            .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
+    });
+    state.checking.store(false, Ordering::SeqCst);
+    if let Some(Ok(None)) = still {
+        tracing::info!(
+            "The device key of {} no longer signs in; signing it out here",
+            account.id
+        );
+        crate::commands::signed_out_in(state, &account.id, false);
+    }
 }
 
 /// The `deviceId` of a `/ChatKeys/storeKey` request's JSON body.
