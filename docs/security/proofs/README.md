@@ -55,24 +55,24 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 18 | 2 | 3 | 2 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 19 | 2 | 3 | 1 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
 | [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 24 | 5 | 1 | 1 | 0 |
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 11 | 2 | 1 | 0 | 2 |
-| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 3 | 2 | 1 | 0 |
-| [V6 Authentication](V6-Authentication.md) | 47 | 36 | 7 | 0 | 1 | 3 |
+| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 4 | 2 | 0 | 0 |
+| [V6 Authentication](V6-Authentication.md) | 47 | 36 | 8 | 0 | 0 | 3 |
 | [V7 Session Management](V7-Session-Management.md) | 19 | 14 | 2 | 3 | 0 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 7 | 0 | 5 | 1 | 0 |
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 7 | 0 | 0 | 0 | 0 |
-| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 0 | 0 | 4 | 5 |
+| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 3 | 0 | 1 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 18 | 2 | 0 | 4 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 13 | 4 | 0 | 4 | 0 |
-| [V14 Data Protection](V14-Data-Protection.md) | 13 | 5 | 1 | 3 | 4 | 0 |
-| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 9 | 3 | 4 | 5 | 0 |
-| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 3 | 0 | 1 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 14 | 4 | 0 | 3 | 0 |
+| [V14 Data Protection](V14-Data-Protection.md) | 13 | 7 | 2 | 3 | 1 | 0 |
+| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 12 | 3 | 4 | 2 | 0 |
+| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 4 | 0 | 0 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
-| **All** | 345 | 227 | 40 | 32 | 31 | 15 |
+| **All** | 345 | 234 | 47 | 32 | 17 | 15 |
 
 ## Running the proofs
 

@@ -95,6 +95,7 @@ element before it is of `webapp-list/webapp[webroot]`.
 | 13.4.6 | `@show-version` false |
 | 15.2.3 | a production build (`./moq build --enterprise` or without `devtools`) and `instance@purpose` production |
 | 16.2.2, 16.4.2, 16.4.3 | a synchronized clock; log files left at their defaults (0600 in a 0700 directory); `telemetry@otlp-endpoint` to ship logs |
+| 16.2.5 | `logging@personal-data` false, and `logging@client-address` false where the addresses of clients are personal data to the deployer |
 | **Requests and pages** | |
 | 2.4.1, 6.3.1, 15.2.2 | `/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
 | 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render`) |
@@ -104,7 +105,10 @@ element before it is of `webapp-list/webapp[webroot]`.
 | **Sign-in and sessions** | |
 | 6.2.10 | `user-facade/password@change-weeks` 0 |
 | 6.3.3, 6.3.4 | `requireAuthcFactor` Y on the groups that must use a second factor (`ALL_USERS` for everyone) |
+| 6.3.6 | `user-facade/login@email-codes` false, with `user-facade/password@admin-reset-only` true and `user-facade/factor-recovery@customer-enabled` false |
 | 6.4.6 | `user-facade/password@admin-reset-only` true: an administrator has a reset mailed and chooses no password |
+| 10.3.5, 10.4.14 | with the MCP server's OAuth on, `llm-facade/mcp@oauth-require-dpop` true, where every MCP client can bind its tokens to a key |
+| 10.4.16 | `llm-facade/mcp@oauth-require-client-key` true, where every MCP client can sign its token requests |
 | 6.5.5 | `user-facade/login@authenticator-drift-steps` 0, where the phones' clocks are right |
 | 6.3.4, 6.8.4 | on each OpenID provider, "Sign-in level required" or "Sign-in method required", and "Minutes since the sign-in" |
 | 7.3.2, 7.6.1 | `session-config@absolute-hours`: a session ends that long after its sign-in, used or not |
@@ -112,6 +116,8 @@ element before it is of `webapp-list/webapp[webroot]`.
 | 5.4.3 | `resource-facade/malware-scan@address`, a ClamAV `clamd` you run |
 | 5.2.4 | `resource-facade/uploads@personal-drive-max-bytes` and `@personal-drive-max-files`, and a drive's own quota |
 | 5.2.5 | `resource-facade/uploads@refuse-archive-links` true |
+| 5.2.6 | `resource-facade/uploads@image-max-pixels`, such as `64000000` |
+| 14.2.7 | the jobs `purge_AccessRecords_daily`, `purge_EventRecords_daily`, `purge_OldContent_daily`, `purge_Visit_daily` and `purge_EntityAuditLog_daily` turned on, each with the days the deployer decided |
 | 14.2.8 | `resource-facade/uploads@remove-image-metadata` true |
 | 1.2.10 | `entity-facade@csv-formula-guard` true, where people open the entities' CSV in a spreadsheet |
 
