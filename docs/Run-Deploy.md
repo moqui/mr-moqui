@@ -4145,7 +4145,10 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   from then on, and a confirmation signed with their key goes back, which the instance checks itself. The held shares
   stay on the operator socket (`init --take-shares`) until every share is confirmed; init is complete then. The instance
   logs the unconfirmed ones, and `get#InstanceLink` lists each share with its holder and whether it is confirmed. When
-  fewer holders have a checked key than there are shares, nothing is sent and the shares wait on the socket, printed. A
+  fewer holders have a checked key than there are shares, nothing is sent and the shares wait on the socket, printed.
+  Where no set ever went to the holders and the instance holds no shares (it was restarted or sealed before, or an
+  operator took them), it makes a new split for the holders on its next link, or within minutes: shares an operator
+  wrote down then stop opening its seal. A
   set the manager refuses for good is dropped and a new one made for the current holders. When a holder is replaced (no
   longer among the checked holders), the instance makes a new split, sends it, and keeps it in its seal only once the
   manager took its deliveries: then the old shares stop opening its seal. The manager chooses the holders among the

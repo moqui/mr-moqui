@@ -253,6 +253,29 @@ pub(crate) fn take_confirmations(
     taken
 }
 
+/// Why a share set may go to the holders now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// The held shares of an automatic init, which no holder has yet.
+    Held,
+    /// The seal has recovery shares, none is held, and no set ever went to the holders: the held ones were lost to a
+    /// restart or a seal, or an operator has them. A new split goes to the holders, who keep a managed instance's.
+    NeverSent,
+    /// The set that went was refused for good, or a holder of it may have been replaced.
+    Replaced,
+}
+
+/// Whether a share set may be due, with `set` the one that went to the holders, shares `held` by the seal, and a seal
+/// of `count` recovery shares (0: it has none); `check_holders` when the holders of a set that went are looked at.
+pub(crate) fn due(set: Option<&ShareSet>, held: bool, count: usize, check_holders: bool) -> Option<Due> {
+    match set {
+        None if held => Some(Due::Held),
+        None => (count > 0).then_some(Due::NeverSent),
+        Some(set) if set.refused && held => Some(Due::Held),
+        Some(set) => (set.refused || check_holders).then_some(Due::Replaced),
+    }
+}
+
 /// Whether a holder of `set` is no longer among `holders` with the key it was sent to: replaced, so a new set is due.
 pub(crate) fn holder_replaced(set: &ShareSet, holders: &[Checked]) -> bool {
     set.shares.iter().any(|share| {

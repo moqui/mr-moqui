@@ -49,6 +49,7 @@ use super::proto::{
     BootstrapRequest, EventRequest, HelloRequest, HoldersRequest, PairRequest, SealedSharesRequest,
     ShareConfirmationsRequest, UnsealReply, UnsealRequest,
 };
+use super::shares::Due;
 use super::state::{set_from_proto, LinkState};
 use super::{
     check_versions, manager_client, parse_url, LinkError, ManagerClient, ALPN, LINK_VERSION, ROLE_PAIR, ROLE_UP,
@@ -1099,8 +1100,9 @@ async fn send_replacement(managed: &Arc<dyn Managed>, shared: &Shared, client: &
     }
 }
 
-/// Once unsealed (M6): the recovery shares to their holders, the holders' confirmations, and a new set when the first
-/// was refused for good or a holder was replaced (`check_holders`, once a link). A failure is logged; the link goes on.
+/// Once unsealed (M6): the recovery shares to their holders, the holders' confirmations, and a new set when none ever
+/// went and none is held, when the first was refused for good or when a holder was replaced (`check_holders`, once a
+/// link). A failure is logged; the link goes on.
 async fn shares_step(
     config: &ManageConfig,
     managed: &Arc<dyn Managed>,
@@ -1113,10 +1115,9 @@ async fn shares_step(
     }
     let state = shared.link.snapshot();
     let held = managed.held_shares();
-    let first = state.share_set.as_ref().is_none_or(|set| set.refused) && held.is_some();
-    let maybe_replaced =
-        state.share_set.as_ref().is_some_and(|set| set.refused) || (check_holders && state.share_set.is_some());
-    if first || maybe_replaced {
+    let (threshold, count) = managed.recovery_counts();
+    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    if let Some(why) = super::shares::due(state.share_set.as_ref(), held.is_some(), count, check_holders) {
         let holders = match client.holders(HoldersRequest {}).await {
             Ok(reply) => reply.into_inner(),
             Err(status) => {
@@ -1125,24 +1126,29 @@ async fn shares_step(
             }
         };
         let checked = super::shares::checked_holders(&holders, &state.approver_set());
-        let (threshold, count) = managed.recovery_counts();
-        let count = usize::try_from(count).unwrap_or(usize::MAX);
-        let due = first
+        let due = why != Due::Replaced
             || state
                 .share_set
                 .as_ref()
                 .is_some_and(|set| set.refused || super::shares::holder_replaced(set, &checked));
         if due && checked.len() < count {
-            tracing::error!(
-                "Manager link: {} of the {count} recovery holders have a key that an approver this instance pinned \
-                 checked: the shares are not sent{}",
-                checked.len(),
-                if first {
-                    "; they wait for `moqui operator init --take-shares` on the operator socket"
-                } else {
-                    ", and the old set stays"
-                }
-            );
+            // once a link where nothing waits for the holders on the operator socket
+            if why != Due::NeverSent || check_holders {
+                tracing::error!(
+                    "Manager link: {} of the {count} recovery holders have a key that an approver this instance pinned \
+                     checked: {}",
+                    checked.len(),
+                    match why {
+                        Due::Held =>
+                            "the shares are not sent; they wait for `moqui operator init --take-shares` on the \
+                             operator socket",
+                        Due::NeverSent =>
+                            "no recovery shares are made for them, and none went to a holder yet: have an approver of \
+                             the environment check the holders' keys",
+                        Due::Replaced => "the shares are not sent, and the old set stays",
+                    }
+                );
+            }
         } else if due {
             make_and_send(config, managed, shared, client, &checked, threshold, held).await;
         }
