@@ -484,7 +484,12 @@ fn say_id(message: &Json) -> String {
 impl Agent {
     /// Connects to the worker of the settings, starts its session and attaches the leg's media.
     fn open(factory: &Arc<ExecutionContextFactory>, room: &str, options: &StartOptions) -> Result<Agent, &'static str> {
-        let transport = connect(factory, options, &moqui_core::context::conf_env::setting_or_property)?;
+        let transport = connect(
+            factory,
+            room,
+            options,
+            &moqui_core::context::conf_env::setting_or_property,
+        )?;
         Agent::attach(room, options, transport)
     }
 
@@ -652,6 +657,7 @@ impl Agent {
 /// for `local:`.
 fn connect(
     factory: &Arc<ExecutionContextFactory>,
+    room: &str,
     options: &StartOptions,
     property: &dyn Fn(&str) -> String,
 ) -> Result<Box<dyn Transport>, &'static str> {
@@ -660,6 +666,7 @@ fn connect(
         let leg = super::worker::Leg {
             call: options.call.clone(),
             user: options.user.clone(),
+            owner: moqui_core::edge::media::room_owner(room),
         };
         Ok(Box::new(super::worker::open(factory, &url, &leg)?))
     } else {

@@ -973,3 +973,12 @@ fn a_cut_followed_by_silence_is_heard_without_more_speech() {
         vec![("A".to_string(), "chunk 1".to_string())]
     );
 }
+
+/// A refusal keeps its code; one that is not known is a failure.
+#[test]
+fn a_refusal_says_it_is_one() {
+    assert_eq!(
+        ["refused", "notAllowed", "quota", "other"].map(speech_code),
+        ["refused", "notAllowed", "quota", "failed"]
+    );
+}

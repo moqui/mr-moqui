@@ -1292,8 +1292,12 @@ async fn call_service(
 
 /// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file, else its text localized
 /// ([`prompt::notice_text`]) and spoken (`prompt-text`, [`prompt::text_audio`]); one that does not read or speak is
-/// logged and the notice plays its tones only.
-async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::Notice) -> Option<Vec<i16>> {
+/// logged and the notice plays its tones only. `owner` is whose call hears it.
+async fn notice_audio(
+    factory: &Arc<ExecutionContextFactory>,
+    owner: Owner,
+    notice: prompt::Notice,
+) -> Option<Vec<i16>> {
     let property = notice.audio_property();
     let location = moqui_core::context::conf_env::setting_or_property(property);
     if location.is_empty() {
@@ -1304,7 +1308,7 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
         let factory = Arc::clone(factory);
         let spoken = tokio::task::spawn_blocking(move || {
             let text = prompt::notice_text(&factory, &text);
-            prompt::text_audio(&factory, &text, 60, None, "prompt:notice")
+            prompt::text_audio(&factory, owner, &text, 60, None, "prompt:notice")
         });
         return spoken.await.ok().flatten();
     }
@@ -2401,7 +2405,7 @@ impl Engine {
                 let factory = Arc::clone(&self.factory);
                 let commands = self.commands.clone();
                 tokio::spawn(async move {
-                    let audio = notice_audio(&factory, notice).await;
+                    let audio = notice_audio(&factory, owners::owner_of(&leg), notice).await;
                     let prompt = prompt::notice_prompt(notice, audio.as_deref());
                     let _ = commands.send(Command::Prompt { leg, prompt });
                 });

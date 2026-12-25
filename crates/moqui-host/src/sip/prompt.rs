@@ -34,6 +34,7 @@ use std::sync::Arc;
 use super::leg::Prompt;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::edge::owner::{self, Owner};
 
 /// The rate prompts play at.
 const RATE: u32 = 48_000;
@@ -140,10 +141,12 @@ const SPEAK_SECONDS: u64 = 15;
 /// its own: from the prompt cache, else spoken now by the model bound to `speak`, within `calls@prompt-speak-seconds`
 /// (15 by default). A live call never waits for another: a prompt being spoken for another call, or one that failed in
 /// the last few minutes, answers at once. `user_id` is whom the speaking counts against (a box owner's greeting); none
-/// is the framework's own (an admin's menu text). `None` when it cannot be spoken (logged as a warning): the caller
+/// is the framework's own (an admin's menu text). `owner` is whose call hears it, the scope it is spoken in
+/// ([`moqui_core::edge::owner`]). `None` when it cannot be spoken (logged as a warning): the caller
 /// plays its tones or recording instead.
 pub(crate) fn text_audio(
     factory: &Arc<ExecutionContextFactory>,
+    owner: Owner,
     text: &str,
     max_seconds: usize,
     user_id: Option<&str>,
@@ -171,7 +174,7 @@ pub(crate) fn text_audio(
         wait: false,
         ..Default::default()
     };
-    let spoken = moqui_core::service::speech::text_prompt(factory, &request)
+    let spoken = owner::with(owner, || moqui_core::service::speech::text_prompt(factory, &request))
         .map_err(|error| (error.code, error.to_string()))
         .and_then(|prompt| moqui_audio::wav::read_48k(&prompt.wav, max_seconds).map_err(|error| ("failed", error)));
     match spoken {
