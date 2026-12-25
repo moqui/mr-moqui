@@ -1489,7 +1489,15 @@ pub fn explain(
         };
         confirmed.map_err(refused)?;
     }
-    let (sql, values) = bind_parameters(&statement.sql, syntax, &request.params, false)?;
+    // a refusal of a confirmed change is audited as the confirmation's was, and one of a plan or a read is not, as in `run`
+    let refused_change = |refusal: Refusal| {
+        if analyze && changes {
+            refused(refusal)
+        } else {
+            refusal
+        }
+    };
+    let (sql, values) = bind_parameters(&statement.sql, syntax, &request.params, false).map_err(refused_change)?;
     let mysql = syntax == SqlSyntax::Mysql;
     let (text, format) = match (mysql, analyze) {
         (false, false) => (format!("EXPLAIN (FORMAT JSON, VERBOSE, BUFFERS) {sql}"), "json"),
@@ -1505,7 +1513,7 @@ pub fn explain(
         Duration::ZERO => DEFAULT_TIMEOUT,
         timeout => timeout.min(MAX_TIMEOUT),
     };
-    let registered = start_run(facade, &request.run_id, actor, group, timeout)?;
+    let registered = start_run(facade, &request.run_id, actor, group, timeout).map_err(refused_change)?;
     let state = Arc::clone(&registered.state);
     let mut on_start = |start: SqlStart| {
         *lock(&state.backend_id) = start.backend_id;

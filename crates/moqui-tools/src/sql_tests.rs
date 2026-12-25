@@ -423,6 +423,19 @@ fn sql_runs_are_read_only_by_default_confirmed_audited_and_cancelled() {
     assert_eq!(field(&rows[0], "isChange"), "Y");
     analyze.run_id = String::new();
     assert!(explain(&facade, &analyze, &ana, false).unwrap().analyzed);
+    // a confirmed one that lacks a parameter's value does not run, and that is audited too
+    let with_parameter = "INSERT INTO sql_note VALUES (:id, 'analyzed')";
+    let lacking = ExplainRequest {
+        run_id: "analyze-parameter-1".to_string(),
+        sql_text: with_parameter.to_string(),
+        token: token(with_parameter, &ana),
+        ..analyze.clone()
+    };
+    let refused = explain(&facade, &lacking, &ana, false).unwrap_err();
+    let rows = audit_rows(&facade, "analyze-parameter-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "Y");
+    assert_eq!(field(&rows[0], "errorText"), refused.0);
 
     // cancel stops a pg_sleep(30); another user may not cancel it
     let started = Instant::now();
