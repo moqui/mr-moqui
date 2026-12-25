@@ -1309,11 +1309,11 @@ fn an_update_of_no_row_is_not_deployed_and_a_database_error_stays_a_fault() {
 #[test]
 fn a_fetch_ends_when_the_other_side_is_silent() {
     let config = |url: &str, given: Vec<(String, String)>| {
-        super::ends_when_silent(&moqui_lib::remote_url::RemoteUrl::parse(url).unwrap(), given)
+        super::ends_when_silent(&moqui_lib::remote_url::RemoteUrl::parse(url).unwrap(), None, given).unwrap()
     };
     let web = config("https://git.example.com/site.git", Vec::new());
     assert!(
-        web.contains(&("http.lowSpeedTime".to_string(), "120".to_string())),
+        web.contains(&("http.lowSpeedTime".to_string(), "900".to_string())),
         "{web:?}"
     );
     let pinned = vec![("core.sshCommand".to_string(), "ssh -o HostName=192.0.2.7".to_string())];
@@ -1323,6 +1323,12 @@ fn a_fetch_ends_when_the_other_side_is_silent() {
         ssh[0].1.starts_with("ssh -o HostName=192.0.2.7 -o ConnectTimeout=30 "),
         "{ssh:?}"
     );
+    // with no command of the server's yet, the operator's own (which this machine may have set for itself)
+    if let Ok(own) = moqui_git::operator_ssh(None) {
+        let ssh = config("ssh://git@git.example.com/site.git", Vec::new());
+        assert_eq!(ssh.len(), 1);
+        assert!(ssh[0].1.starts_with(&format!("{own} -o ConnectTimeout=30 ")), "{ssh:?}");
+    }
 }
 
 /// At start the directories that fetches left go: those older than an hour that no component's row names.

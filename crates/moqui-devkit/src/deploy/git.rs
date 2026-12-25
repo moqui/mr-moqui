@@ -1961,7 +1961,7 @@ fn network_allowed(
         config.push((format!("url.{}.insteadOf", source.url), source.url.clone()));
     }
     if let Ok(remote) = remote_of(&source.url) {
-        config = ends_when_silent(&remote, config);
+        config = ends_when_silent(&remote, clone, config)?;
     }
     Ok((source, config))
 }
@@ -2061,23 +2061,35 @@ fn address_pins(remote: &RemoteUrl, clone: Option<&Path>) -> Result<Vec<(String,
     }
 }
 
-/// How long the other side of a fetch may say nothing, in seconds: a git server at work on a large pack says so every few.
-const SILENT_SECONDS: u32 = 120;
+/// How long the other side of a fetch may say nothing, in seconds: a git server that plans a large pack may be silent until
+/// it is done, as this server's own is.
+const SILENT_SECONDS: u32 = 900;
 
 /// `config` for a fetch that a server which stops answering does not hold for good; one that goes on slowly is not
-/// ended.
-fn ends_when_silent(remote: &RemoteUrl, mut config: Vec<(String, String)>) -> Vec<(String, String)> {
+/// ended. Over ssh the `ssh` command asks the other side every half a minute whether it is there, whatever git waits for:
+/// the operator's own command (of `clone`'s configuration, when there is one) where `config` has none yet, and git's as it
+/// is where that takes no such option.
+fn ends_when_silent(
+    remote: &RemoteUrl,
+    clone: Option<&Path>,
+    mut config: Vec<(String, String)>,
+) -> Result<Vec<(String, String)>, Error> {
     if remote.is_web() {
         config.push(("http.lowSpeedLimit".to_string(), "1".to_string()));
         config.push(("http.lowSpeedTime".to_string(), SILENT_SECONDS.to_string()));
+        return Ok(config);
     }
+    if !config.iter().any(|(key, _)| key == "core.sshCommand") {
+        match moqui_git::operator_ssh(clone) {
+            Ok(command) => config.push(("core.sshCommand".to_string(), command)),
+            Err(err) => tracing::warn!("A fetch over ssh has no time limit of its own: {err}"),
+        }
+    }
+    let alive = " -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=3";
     for (_, command) in config.iter_mut().filter(|(key, _)| key == "core.sshCommand") {
-        let every = SILENT_SECONDS / 4;
-        command.push_str(&format!(
-            " -o ConnectTimeout={every} -o ServerAliveInterval={every} -o ServerAliveCountMax=3"
-        ));
+        command.push_str(alive);
     }
-    config
+    Ok(config)
 }
 
 /// The pins of [`address_pins`] at `address`.
