@@ -484,11 +484,14 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, 
     let refused = |(status, why)| Refusal::new(status, why);
     let checked = nesting.check(&room.doc, shape, update).map_err(refused)?;
     let mut taken = Vec::new();
+    let waited = crate::nesting::waiting(&room.doc);
     let applied = nesting.apply_taken(&room.doc, checked, &mut taken);
-    // counted also when yrs stopped part way: what it took before that is in the document
-    let size = update.len();
-    room.state_bytes = room.state_bytes.saturating_add(size);
-    TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
+    // counted also when yrs stopped part way, or nothing shows of it yet; not what the document held already
+    if !taken.is_empty() || crate::nesting::waiting(&room.doc) > waited {
+        let size = update.len();
+        room.state_bytes = room.state_bytes.saturating_add(size);
+        TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
+    }
     if let Err(why) = applied {
         super::tell_part(key, taken);
         return Err(refused(why));

@@ -1222,6 +1222,43 @@ fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
     let _ = super::take_events();
 }
 
+/// A client that joins again and sends all it has, which the document holds, changes nothing: no byte more is counted, the
+/// room is not to be written for it, and it makes no one a writer of the next version.
+#[test]
+fn an_update_the_board_holds_already_counts_for_nothing() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "again");
+    login("again");
+    let key = board_page("AGAIN", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "again", &[]).unwrap());
+    let scene =
+        json!({"type":"excalidraw","elements":[{"id":"a","type":"text","text":"Once","index":"a0","version":1}]});
+    assert!(!super::apply(&key, "again", &board_edit(&document, &scene))
+        .unwrap()
+        .is_empty());
+    let room = super::room_of(&key).unwrap();
+    let counted = {
+        let mut room = super::lock(&room);
+        room.unsaved.clear();
+        room.dirty = false;
+        room.state_bytes
+    };
+    let whole = document.transact().encode_state_as_update_v1(&StateVector::default());
+    assert!(super::apply(&key, "again", &whole).unwrap().is_empty());
+    {
+        let mut room = super::lock(&room);
+        assert!(room.unsaved.is_empty() && !room.dirty);
+        assert_eq!(room.state_bytes, counted);
+        room.dirty = true;
+    }
+    super::leave_as(&key, Some("again"));
+    super::tick();
+    let _ = super::take_events();
+}
+
 /// A board room that closes with every change in a version has its row's state cleared, and the next join seeds the
 /// board from the saved scene: its edit is there, and its deleted element stays deleted though a client that still
 /// holds it sends it again.

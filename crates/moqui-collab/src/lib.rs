@@ -1142,6 +1142,8 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal
     };
     match change(key, &mut room, update) {
         Err((refusal, false)) => Err(refusal),
+        // it held all of it, as when a client joins again and sends what it has: no one wrote anything
+        Ok((taken, false)) => Ok(taken),
         // the part that went in is the editor's, and in the next version
         applied => {
             if grant.meeting.is_some() {
@@ -1150,33 +1152,33 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal
             room.unsaved.insert(grant.writer.clone());
             room.last_editor = Some(grant.writer);
             fence::note_live_change();
-            applied.map_err(|(refusal, _)| refusal)
+            applied.map(|(taken, _)| taken).map_err(|(refusal, _)| refusal)
         }
     }
 }
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
 /// and of what a board may hold. Answers what the document took of it ([`nesting::Nesting::apply_taken`]). A refusal by
-/// these checks changes nothing; one of yrs after them may have taken a part, which the second of the error says and the
-/// document's editors are told.
-fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<Vec<u8>, (Refusal, bool)> {
+/// these checks changes nothing; one of yrs after them may have taken a part, which the document's editors are told. The
+/// second of the answer, and of the error, says whether the document has more now than before.
+fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(Vec<u8>, bool), (Refusal, bool)> {
     let checked = check_change(room, update).map_err(|refusal| (refusal, false))?;
     let Room { doc, nesting, .. } = &mut *room;
     let mut taken = Vec::new();
+    let waited = nesting::waiting(doc);
     let applied = nesting.apply_taken(doc, checked, &mut taken);
-    let went_in = !taken.is_empty();
-    // counted also when nothing shows of it yet: yrs keeps what waits for an update it did not get, in memory and in the
-    // state as it is written
-    if applied.is_ok() || went_in {
+    // counted also when nothing shows of it yet ([`nesting::waiting`])
+    let more = !taken.is_empty() || nesting::waiting(doc) > waited;
+    if more {
         room.state_bytes = room.state_bytes.saturating_add(update.len());
         room.dirty = true;
         room.changed_at = Instant::now();
     }
     match applied {
-        Ok(()) => Ok(taken),
+        Ok(()) => Ok((taken, more)),
         Err((status, why)) => {
             tell_part(key, taken);
-            Err((Refusal::new(status, why), went_in))
+            Err((Refusal::new(status, why), more))
         }
     }
 }
