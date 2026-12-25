@@ -1538,6 +1538,44 @@ pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, when: O
     Ok(())
 }
 
+/// A call checked as its caller and not given to the service workers yet ([`hold_call`]). It does not keep its server.
+pub struct HeldCall {
+    factory: std::sync::Weak<crate::context::ExecutionContextFactory>,
+    call: super::pool::CheckedCall,
+}
+
+impl HeldCall {
+    /// Run it on a service worker as the user it was held for, without waiting for it, as an async call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when its server is gone, or the call can neither be queued nor stored.
+    pub fn submit(self) -> Result<(), Error> {
+        let gone = || Error::new(format!("the server of the call of {} is gone", self.call.name));
+        let factory = self.factory.upgrade().ok_or_else(gone)?;
+        factory.service_pools().submit_checked(&factory, self.call)
+    }
+}
+
+/// An async call of `name` checked now, as [`async_call`] does, for its caller to give to the service workers later: work
+/// that waits its turn on no thread. None where an async call would queue nothing (input that failed validation, a sim
+/// session).
+///
+/// # Errors
+///
+/// Returns an error for an unknown service, or when the caller may not run it.
+pub fn hold_call(name: &str, parameters: &BTreeMap<String, Value>) -> Result<Option<HeldCall>, Error> {
+    let factory = super::pool::capture_factory()?;
+    crate::vault_hooks::refuse_leased(&format!("call of {name} that waits"), parameters).map_err(Error::from)?;
+    Ok(match prepare_async(name, parameters)? {
+        AsyncCall::Run(call) => Some(HeldCall {
+            factory: Arc::downgrade(&factory),
+            call,
+        }),
+        AsyncCall::Skip(_) => None,
+    })
+}
+
 /// Java's `ServiceCallback`: told the in-parameters and the results of each call of a service, or its error.
 pub trait ServiceCallback: Send + Sync {
     fn is_enabled(&self) -> bool {

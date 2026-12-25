@@ -12,109 +12,192 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Whose jobs hold a service worker. A media job waits for the media helper on the thread that runs it, so one user's
-//! many files would hold every worker that other people's jobs need. A few of a user's jobs hold one each; the others are
-//! entries that no thread waits on, and each of those few takes the next when its own is done.
+//! Whose jobs hold a service worker. A media job waits for the media helper on the thread that runs it, so many files at
+//! once would hold every worker that other work needs. A few of a user's jobs hold one each, and a part of the workers
+//! those of all users together; the others wait here, on no thread. One that ends gives the next to the service workers,
+//! at the end of their queue: what else waits there comes in between, and a job that fails ends its own file alone.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Mutex, PoisonError};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The jobs of each user.
-pub(super) struct Turns<J> {
-    of: Mutex<BTreeMap<String, Jobs<J>>>,
+/// The most jobs that hold a thread at a time: of one user, and of all.
+#[derive(Clone, Copy)]
+pub(super) struct Most {
+    pub each: usize,
+    pub all: usize,
 }
 
-struct Jobs<J> {
-    /// Those that hold a thread.
-    running: usize,
-    waiting: VecDeque<J>,
+/// A job as it is asked for: the server it is on, the user it is for, and what tells it from another.
+pub(super) struct Asked<K> {
+    pub server: usize,
+    pub who: String,
+    pub key: K,
 }
 
-/// A thread that runs a user's jobs. Dropped while a job panics, it gives its place back.
-struct Place<'a, J> {
-    turns: &'a Turns<J>,
-    who: &'a str,
-    held: bool,
+/// The jobs of each server of the process.
+pub(super) struct Turns<K, J> {
+    servers: Mutex<BTreeMap<usize, Jobs<K, J>>>,
 }
 
-impl<J> Drop for Place<'_, J> {
-    fn drop(&mut self) {
-        if self.held {
-            self.turns.leave(self.who);
-        }
+struct Jobs<K, J> {
+    /// How many of each user's hold a thread.
+    running: BTreeMap<String, usize>,
+    /// The bounds the last job was asked for with.
+    most: Most,
+    waiting: VecDeque<Waiting<K, J>>,
+}
+
+struct Waiting<K, J> {
+    who: String,
+    key: K,
+    job: J,
+}
+
+impl<K, J> Jobs<K, J> {
+    fn running_of(&self, who: &str) -> usize {
+        self.running.get(who).copied().unwrap_or(0)
+    }
+
+    fn all_running(&self) -> usize {
+        self.running.values().sum()
+    }
+
+    fn has_room(&self, who: &str, most: Most) -> bool {
+        self.running_of(who) < most.each.max(1) && self.all_running() < most.all.max(1)
     }
 }
 
-impl<J: PartialEq> Turns<J> {
+impl<K: PartialEq, J> Turns<K, J> {
     pub(super) const fn new() -> Self {
         Self {
-            of: Mutex::new(BTreeMap::new()),
+            servers: Mutex::new(BTreeMap::new()),
         }
     }
 
-    /// Run `job` of `who` with `work`, and then those of theirs that wait, one after another, until none does or `stop`
-    /// says so. The answer is `job`'s own. None when `most` of their jobs hold a thread already: it waits then, once
-    /// however often it is asked for, and one of those runs it.
+    fn servers(&self) -> MutexGuard<'_, BTreeMap<usize, Jobs<K, J>>> {
+        self.servers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `work` where the user and the server have room for it, and then gives the next that waits to `hand_on`, which
+    /// says whether it took it; one it did not take is dropped and the one after it given. A panic of `work` goes on once
+    /// that is done. With no room it is None: what `hold` makes of the job waits, once however often it is asked for, or
+    /// is not to wait (`hold` made nothing), and then runs here after all.
     pub(super) fn run<R>(
         &self,
-        who: &str,
-        most: usize,
-        job: J,
-        stop: impl Fn() -> bool,
-        mut work: impl FnMut(J) -> R,
+        asked: Asked<K>,
+        most: Most,
+        hold: impl FnOnce() -> Option<J>,
+        work: impl FnOnce() -> R,
+        hand_on: impl Fn(J) -> bool,
     ) -> Option<R> {
-        {
-            let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-            let jobs = of.entry(who.to_string()).or_insert_with(|| Jobs {
-                running: 0,
+        let Asked { server, who, key } = asked;
+        if !self.begin(server, &who, key, most, hold) {
+            return None;
+        }
+        let done = catch_unwind(AssertUnwindSafe(work));
+        self.end(server, &who);
+        while let Some(next) = self.next(server, most) {
+            if hand_on(next) {
+                break;
+            }
+        }
+        Some(done.unwrap_or_else(|panic| resume_unwind(panic)))
+    }
+
+    /// Whether the job runs now; else it waits.
+    fn begin(&self, server: usize, who: &str, key: K, most: Most, hold: impl FnOnce() -> Option<J>) -> bool {
+        let try_now = |servers: &mut BTreeMap<usize, Jobs<K, J>>| {
+            let jobs = servers.entry(server).or_insert_with(|| Jobs {
+                running: BTreeMap::new(),
+                most,
                 waiting: VecDeque::new(),
             });
-            if jobs.running >= most.max(1) {
-                if !jobs.waiting.contains(&job) {
-                    jobs.waiting.push_back(job);
-                }
-                return None;
+            jobs.most = most;
+            if jobs.has_room(who, most) {
+                *jobs.running.entry(who.to_string()).or_default() += 1;
+                return Some(true);
             }
-            jobs.running += 1;
-        }
-        let mut place = Place {
-            turns: self,
-            who,
-            held: true,
+            let there = jobs
+                .waiting
+                .iter()
+                .any(|waiting| waiting.who == who && waiting.key == key);
+            there.then_some(false)
         };
-        let answer = work(job);
-        while let Some(next) = self.next(who, stop()) {
-            work(next);
+        if let Some(now) = try_now(&mut self.servers()) {
+            return now;
         }
-        place.held = false;
-        Some(answer)
-    }
-
-    /// The next of `who`'s that waits. With none the caller's place is given back in the same step, so a job asked for
-    /// now runs at once or finds a thread that will take it.
-    fn next(&self, who: &str, stopped: bool) -> Option<J> {
-        let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-        let jobs = of.get_mut(who)?;
-        if stopped && !jobs.waiting.is_empty() {
-            tracing::warn!("The server stops: {} chat files get no media", jobs.waiting.len());
-            jobs.waiting.clear();
+        // made with no lock held, so it is looked at again
+        let job = hold();
+        let mut servers = self.servers();
+        if let Some(now) = try_now(&mut servers) {
+            return now;
         }
-        let next = jobs.waiting.pop_front();
-        if next.is_none() {
-            jobs.running = jobs.running.saturating_sub(1);
-            if jobs.running == 0 {
-                of.remove(who);
+        let Some(jobs) = servers.get_mut(&server) else {
+            return false;
+        };
+        match job {
+            Some(job) => jobs.waiting.push_back(Waiting {
+                who: who.to_string(),
+                key,
+                job,
+            }),
+            None => {
+                *jobs.running.entry(who.to_string()).or_default() += 1;
+                return true;
             }
         }
-        next
+        false
     }
-}
 
-impl<J> Turns<J> {
-    fn leave(&self, who: &str) {
-        let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(jobs) = of.get_mut(who) {
-            jobs.running = jobs.running.saturating_sub(1);
+    fn end(&self, server: usize, who: &str) {
+        if let Some(jobs) = self.servers().get_mut(&server) {
+            let left = jobs.running_of(who).saturating_sub(1);
+            if left == 0 {
+                jobs.running.remove(who);
+            } else {
+                jobs.running.insert(who.to_string(), left);
+            }
         }
+    }
+
+    /// The job to run next, taken out: of the users with room the one with the fewest running, and of those the one that
+    /// waits longest. It asks for its room again when it runs.
+    fn next(&self, server: usize, most: Most) -> Option<J> {
+        let mut servers = self.servers();
+        let jobs = servers.get_mut(&server)?;
+        let first = jobs
+            .waiting
+            .iter()
+            .enumerate()
+            .filter(|(_, waiting)| jobs.has_room(&waiting.who, most))
+            .min_by_key(|(at, waiting)| (jobs.running_of(&waiting.who), *at))
+            .map(|(at, _)| at);
+        let next = first.and_then(|at| jobs.waiting.remove(at));
+        if jobs.running.is_empty() && jobs.waiting.is_empty() {
+            servers.remove(&server);
+        }
+        next.map(|waiting| waiting.job)
+    }
+
+    /// Gives what waits on `server` where no job runs whose end would: the one given last did not come to run (its user
+    /// may not any more, or it is stored for later). As many as may run at once; each asks for its room when it runs.
+    pub(super) fn give_again(&self, server: usize, hand_on: impl Fn(J) -> bool) {
+        let idle = |jobs: &&Jobs<K, J>| jobs.running.is_empty();
+        let Some(most) = self.servers().get(&server).filter(idle).map(|jobs| jobs.most) else {
+            return;
+        };
+        for _ in 0..most.all.max(1) {
+            let Some(next) = self.next(server, most) else { return };
+            hand_on(next);
+        }
+    }
+
+    /// Forgets what waits on `server`, which stops: how many there were.
+    pub(super) fn forget(&self, server: usize) -> usize {
+        let mut servers = self.servers();
+        servers
+            .get_mut(&server)
+            .map_or(0, |jobs| std::mem::take(&mut jobs.waiting).len())
     }
 }

@@ -118,8 +118,8 @@ pub(crate) mod web_push;
 
 pub use call::is_service_defined;
 pub use call::{
-    async_call, call, call_future, register_callback, register_on_end, start_future, sync, OnEnd, ServiceCallback,
-    ServiceFuture,
+    async_call, call, call_future, hold_call, register_callback, register_on_end, start_future, sync, HeldCall, OnEnd,
+    ServiceCallback, ServiceFuture,
 };
 pub use define::load_definitions;
 pub use define::{

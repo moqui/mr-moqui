@@ -335,54 +335,121 @@ fn a_recording_longer_than_a_voice_note_is_kept_as_an_ordinary_sound() {
     assert!(media.peaks.is_some(), "its waveform from the helper, as any sound's");
 }
 
-/// Of the many files one user sends at once a few hold a thread, the others none, and each is made once; another user's
-/// runs beside them.
+/// Where the jobs that wait go: a list of what the service workers would run next.
+type Given = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(&'static str, usize)>>>;
+
+fn turn(who: &str, key: usize) -> super::turns::Asked<usize> {
+    super::turns::Asked {
+        server: 1,
+        who: who.to_string(),
+        key,
+    }
+}
+
+/// A few of a user's files hold a thread, a part of the threads those of all users, and the others none. Each is made
+/// once, given on its own when one before it ends, and a user with none running goes before one with many waiting.
 #[test]
-fn a_few_of_a_users_files_hold_a_thread_and_each_is_made() {
-    use std::sync::{mpsc, Arc, Mutex};
+fn a_few_files_hold_a_thread_and_each_is_made() {
+    use std::sync::{mpsc, Arc};
     use std::time::Duration;
-    let turns: Arc<Turns<usize>> = Arc::new(Turns::new());
-    let made = Arc::new(Mutex::new(Vec::new()));
+    let turns: Arc<Turns<usize, (&'static str, usize)>> = Arc::new(Turns::new());
+    let most = super::turns::Most { each: 2, all: 3 };
+    let given = Given::default();
+    let give = |given: &Given| {
+        let given = Arc::clone(given);
+        move |next| {
+            given.lock().unwrap().push_back(next);
+            true
+        }
+    };
     let (started, starts) = mpsc::channel();
-    let gates: Vec<_> = (0..2)
-        .map(|n| {
-            let (turns, made, started) = (Arc::clone(&turns), Arc::clone(&made), started.clone());
+    let running: Vec<_> = [("ann", 0), ("ann", 1), ("bob", 2)]
+        .into_iter()
+        .map(|(who, key)| {
+            let (turns, started, hand_on) = (Arc::clone(&turns), started.clone(), give(&given));
             let (open, gate) = mpsc::channel::<()>();
             let thread = std::thread::spawn(move || {
-                turns.run(
-                    "ann",
-                    2,
-                    n,
-                    || false,
-                    |job| {
-                        if job == n {
-                            started.send(()).unwrap();
-                            let _ = gate.recv_timeout(Duration::from_secs(20));
-                        }
-                        made.lock().unwrap().push(job);
-                        job
-                    },
-                )
+                let work = || {
+                    started.send(()).unwrap();
+                    let _ = gate.recv_timeout(Duration::from_secs(20));
+                    key
+                };
+                turns.run(turn(who, key), most, || Some((who, key)), work, hand_on)
             });
             starts.recv_timeout(Duration::from_secs(20)).unwrap();
             (open, thread)
         })
         .collect();
-    // asked for twice, on this thread, which waits for none
-    for job in (2..40).chain(2..40) {
-        assert_eq!(turns.run("ann", 2, job, || false, |job| job), None);
+    // asked for twice, on this thread, which waits for none; the third user finds all the threads for files taken
+    let wait = |who: &'static str, key: usize| {
+        assert_eq!(
+            turns.run(turn(who, key), most, || Some((who, key)), || key, give(&given)),
+            None
+        );
+    };
+    for key in (10..20).chain(10..20) {
+        wait("ann", key);
     }
-    assert_eq!(turns.run("bob", 2, 100, || false, |job| job), Some(100));
-    for (n, (open, thread)) in gates.into_iter().enumerate() {
+    wait("cid", 30);
+    for (key, (open, thread)) in running.into_iter().enumerate() {
         open.send(()).unwrap();
-        assert_eq!(thread.join().unwrap(), Some(n), "the answer is the job's own");
+        assert_eq!(thread.join().unwrap(), Some(key), "the answer is the job's own");
     }
-    let mut made = std::mem::take(&mut *made.lock().unwrap());
-    made.sort_unstable();
-    assert_eq!(made, (0..40).collect::<Vec<_>>());
     assert_eq!(
-        turns.run("ann", 1, 41, || false, |job| job),
-        Some(41),
-        "the places are free again"
+        given.lock().unwrap().front(),
+        Some(&("cid", 30)),
+        "who has none running goes first"
     );
+    let mut made = Vec::new();
+    loop {
+        let Some((who, key)) = given.lock().unwrap().pop_front() else {
+            break;
+        };
+        made.extend(turns.run(turn(who, key), most, || Some((who, key)), || key, give(&given)));
+    }
+    made.sort_unstable();
+    assert_eq!(made, (10..20).chain([30]).collect::<Vec<_>>());
+    assert_eq!(turns.forget(1), 0);
+}
+
+/// A file whose job panics is the only one that ends: its place is free again and the next is given; one that cannot be
+/// given is passed over for the one after it.
+#[test]
+fn a_file_that_fails_ends_no_other() {
+    let turns: Turns<usize, (&'static str, usize)> = Turns::new();
+    let most = super::turns::Most { each: 1, all: 1 };
+    let given = Given::default();
+    let run = |key: usize, work: &dyn Fn()| {
+        turns.run(
+            turn("ann", key),
+            most,
+            || Some(("ann", key)),
+            work,
+            |next: (&'static str, usize)| {
+                given.lock().unwrap().push_back(next);
+                next.1 != 2
+            },
+        )
+    };
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run(1, &|| {
+            assert_eq!((run(2, &|| ()), run(3, &|| ())), (None, None));
+            panic!("the file's own");
+        })
+    }));
+    assert!(failed.is_err());
+    assert_eq!(Vec::from(given.lock().unwrap().clone()), [("ann", 2), ("ann", 3)]);
+    // the one given did not come to run: what waits is given again, where no job runs whose end would
+    let ends = run(4, &|| {
+        assert_eq!((run(5, &|| ()), run(6, &|| ())), (None, None));
+        turns.give_again(1, |_| panic!("one runs"));
+    });
+    assert_eq!(ends, Some(()));
+    assert_eq!(given.lock().unwrap().back(), Some(&("ann", 5)));
+    let again = std::cell::RefCell::new(Vec::new());
+    turns.give_again(1, |next| {
+        again.borrow_mut().push(next);
+        true
+    });
+    assert_eq!(again.into_inner(), [("ann", 6)]);
 }
