@@ -5,7 +5,7 @@
     html-view with both text and HTML, and a board whose column-order is an expression. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-title="Screen TUI">
-    <transition name="updateMessage"><default-response url="."/></transition>
+    <transition name="updateMessage" method="post"><default-response url="."/></transition>
     <actions>
         <entity-find entity-name="moqui.basic.LocalizedMessage" list="messageList">
             <econdition field-name="original" value="TuiSpecRowTemplate"/>

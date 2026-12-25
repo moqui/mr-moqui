@@ -13,7 +13,7 @@
  */
 
 //! People at terminals and browsers fill in one form together, by chance, against the real room: the terminal's session and
-//! the page's scripts are the real ones (form_chance.js). Every message, answer and moment of a lost connection comes when
+//! the page's scripts are the real ones (testdata/form_chance.js). Every message, answer and moment of a lost connection comes when
 //! chance has it. What a person types is a word nobody else types, so that after each run, when all is quiet, it can be told
 //! that
 //!
@@ -1963,7 +1963,7 @@ fn sort_of(fault: &str) -> String {
 fn what_people_type_stays_by_chance() {
     let server = Server::open();
     let js = Standalone::start(512 * 1024 * 1024, || false);
-    js.run(include_str!("form_chance.js")).unwrap();
+    js.run(include_str!("testdata/form_chance.js")).unwrap();
     let scripts = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../runtime/components/base/webroot/screen/webroot/js/"

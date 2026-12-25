@@ -1229,7 +1229,7 @@ fn joined(mut tokens: Vec<Token>) -> String {
         let of = sort(&tokens[start]);
         let end = tokens[start..]
             .iter()
-            .position(|token| sort(token) != of)
+            .position(|one| sort(one) != of)
             .map_or(tokens.len(), |at| start + at);
         let has = |wanted: bool| {
             tokens[start..end]

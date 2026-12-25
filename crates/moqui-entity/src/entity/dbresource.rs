@@ -703,6 +703,14 @@ impl EntityFacade {
         }
     }
 
+    /// Have the next find of a file kept in the database read it there: a transaction with a cache answers a find by the
+    /// whole key from the row it read before, which another may have written since. Its own writes stay.
+    pub fn forget_files_read(&self) {
+        for entity in [DB_RESOURCE, DB_FILE] {
+            crate::entity::cache::forget_frame_reads(self, entity);
+        }
+    }
+
     /// Skip the table check, for the in-memory test database, which has every table and no `information_schema`.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

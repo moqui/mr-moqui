@@ -203,7 +203,8 @@ impl Terminal {
 fn until(what: &str, both: &mut [&mut Terminal], done: impl Fn(&[&mut Terminal]) -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done(both) {
-        let said: Vec<(String, String)> = both.iter().map(|one| (one.people(), one.changed())).collect();
+        let said = both.iter().map(|one| (one.people(), one.changed(), one.followed()));
+        let said: Vec<(String, String, String)> = said.collect();
         assert!(Instant::now() < deadline, "not in time: {what}: {said:?}");
         both.iter_mut().for_each(|one| one.turn());
         std::thread::sleep(Duration::from_millis(50));
