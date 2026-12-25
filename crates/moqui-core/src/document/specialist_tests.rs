@@ -50,7 +50,8 @@ fn sqlite_restricts_rows_to_an_enumerated_table_and_omits_blobs() {
         .join(format!("sample-document-{}.sqlite", std::process::id()));
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "CREATE TABLE prices (item TEXT, photo BLOB);
+        "CREATE TABLE prices (item TEXT, photo BLOB, upper TEXT GENERATED ALWAYS AS (upper(item)) VIRTUAL,
+                          size INTEGER GENERATED ALWAYS AS (length(item)) STORED);
                       INSERT INTO prices VALUES ('first',NULL),('second',X'0001');
                       CREATE VIEW summary AS SELECT item FROM prices;
                       CREATE VIEW pragma_table_list AS SELECT 'main' AS schema, 'summary' AS name, 'table' AS type;",
@@ -64,7 +65,12 @@ fn sqlite_restricts_rows_to_an_enumerated_table_and_omits_blobs() {
     let result = read_parts("price.sqlite", &bytes, json!({"range":{"table":"prices","rows":[2,2]}})).unwrap();
     assert_eq!(
         result.result["parts"][0]["rows"],
-        json!([{"item":"second","photo":"[blob omitted]"}])
+        json!([{"item":"second","photo":"[blob omitted]","size":6}])
+    );
+    assert!(
+        result.result["warnings"].to_string().contains("left out: upper"),
+        "{:?}",
+        result.result
     );
     for table in ["summary", "unknown", "sqlite_schema"] {
         assert_eq!(

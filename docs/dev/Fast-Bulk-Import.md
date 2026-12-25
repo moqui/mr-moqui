@@ -52,7 +52,8 @@ What is left after these changes:
 - The file is copied to a new private directory under `runtime/tmp/private`. It is read there, and the copy is
   removed when the call ends. The source file does not change.
 - Only statements that read can run. A statement that writes, attaches a database or sets a pragma value is refused.
-- Limits: `maxRows` (1,000,000 rows in all the queries), `maxBytes` (1 GiB for each file), `timeoutSeconds` (60).
+- Limits: `maxRows` (1,000,000 rows in all the queries), `maxBytes` (1 GiB for each file), `maxResultBytes` (256 MiB
+  for the rows of all the queries), `timeoutSeconds` (60). A `LIKE` or `GLOB` pattern may have 1,000 bytes.
 - A file that is not a SQLite database gives the error "the file is not a SQLite database".
 
 Select only the columns you use. Each column of each row becomes a script value, so `SELECT *` costs more. To read a
