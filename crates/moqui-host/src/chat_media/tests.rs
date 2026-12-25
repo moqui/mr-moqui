@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::process::{is_sound, is_video, process, variant_preset, File, Ops, PEAK_COUNT};
+use super::turns::Turns;
 use crate::media::{JobError, PeaksResult, ProbeResult, StoredMedia, Transcoded};
 
 #[derive(Default)]
@@ -332,4 +333,56 @@ fn a_recording_longer_than_a_voice_note_is_kept_as_an_ordinary_sound() {
     assert_eq!(fake.jobs.borrow()[0], "probe");
     assert!(!fake.jobs.borrow().contains(&"voice-ogg".to_string()));
     assert!(media.peaks.is_some(), "its waveform from the helper, as any sound's");
+}
+
+/// Of the many files one user sends at once a few hold a thread, the others none, and each is made once; another user's
+/// runs beside them.
+#[test]
+fn a_few_of_a_users_files_hold_a_thread_and_each_is_made() {
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+    let turns: Arc<Turns<usize>> = Arc::new(Turns::new());
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let (started, starts) = mpsc::channel();
+    let gates: Vec<_> = (0..2)
+        .map(|n| {
+            let (turns, made, started) = (Arc::clone(&turns), Arc::clone(&made), started.clone());
+            let (open, gate) = mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                turns.run(
+                    "ann",
+                    2,
+                    n,
+                    || false,
+                    |job| {
+                        if job == n {
+                            started.send(()).unwrap();
+                            let _ = gate.recv_timeout(Duration::from_secs(20));
+                        }
+                        made.lock().unwrap().push(job);
+                        job
+                    },
+                )
+            });
+            starts.recv_timeout(Duration::from_secs(20)).unwrap();
+            (open, thread)
+        })
+        .collect();
+    // asked for twice, on this thread, which waits for none
+    for job in (2..40).chain(2..40) {
+        assert_eq!(turns.run("ann", 2, job, || false, |job| job), None);
+    }
+    assert_eq!(turns.run("bob", 2, 100, || false, |job| job), Some(100));
+    for (n, (open, thread)) in gates.into_iter().enumerate() {
+        open.send(()).unwrap();
+        assert_eq!(thread.join().unwrap(), Some(n), "the answer is the job's own");
+    }
+    let mut made = std::mem::take(&mut *made.lock().unwrap());
+    made.sort_unstable();
+    assert_eq!(made, (0..40).collect::<Vec<_>>());
+    assert_eq!(
+        turns.run("ann", 1, 41, || false, |job| job),
+        Some(41),
+        "the places are free again"
+    );
 }

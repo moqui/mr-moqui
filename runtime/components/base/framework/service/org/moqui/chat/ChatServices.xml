@@ -4220,7 +4220,10 @@ along with this software (see the LICENSE.md file). If not, see
             of an encrypted room, one that has its media, or one that is neither a sound nor a video. It never fails its
             caller: upload#Attachment (at once and in process only for a voice note, after its commit for the rest),
             store#BridgeMedia, the attachment transition when a playable copy is not there yet, and a forward's copy (after
-            the commit), XmppServices attach#Upload. Out: the file as it is now, with its media.</description>
+            the commit), XmppServices attach#Upload. At most a quarter of the service workers (tools worker-pool-max) make
+            those of one user at a time, each waiting up to ten minutes for the helper; a file past them waits its turn with no
+            worker held for it, and the call answers the file as it is. What waits when the server stops is not made. Out:
+            the file as it is now, with its media.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>
             <parameter name="voiceNote" type="Boolean" default="false"/>

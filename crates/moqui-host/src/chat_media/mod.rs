@@ -33,6 +33,7 @@
 //!   ([`crate::media::forget`]); `forget#AttachmentMedia` does the same when the file goes.
 
 mod process;
+mod turns;
 
 #[cfg(feature = "rtc")]
 mod audio;
@@ -67,6 +68,14 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
 
 const ATTACHMENT: &str = "moqui.chat.ChatAttachment";
 
+/// How long a job waits for the media helper each time, in seconds: a few of a user's jobs hold a service worker
+/// ([`TURNS`]), so one waits longer than a caller whom a person waits for. The time limit of a job (`media`
+/// `job-timeout-seconds`) holds it too.
+const HELPER_WAIT_SECONDS: u64 = 600;
+
+/// Whose jobs after an upload hold a service worker.
+static TURNS: turns::Turns<(String, Asked)> = turns::Turns::new();
+
 /// The resource facade and the media jobs of the server.
 struct HostOps<'a> {
     factory: &'a ExecutionContextFactory,
@@ -76,6 +85,7 @@ impl HostOps<'_> {
     fn source(&self, location: &str) -> MediaSource {
         MediaSource {
             location: location.to_string(),
+            queue_wait_seconds: Some(HELPER_WAIT_SECONDS),
             ..MediaSource::default()
         }
     }
@@ -254,7 +264,9 @@ fn flag(parameters: &BTreeMap<String, Value>, key: &str) -> bool {
 /// `make#AttachmentMedia` (internal): the media of chat file `chatAttachmentId` (`voiceNote`: kept as Ogg Opus;
 /// `inProcessOnly`: only what is done in process, as during an upload), with `chatBridgeId` for a bridged file,
 /// recorded on its row. Out: the file as it is now (its location, name, type and bytes, a voice note's changed to Ogg
-/// Opus) and durationMs, width, height, peaks, poster and variant. It never fails its caller.
+/// Opus) and durationMs, width, height, peaks, poster and variant. It never fails its caller. A quarter of the service
+/// workers at most make those of one user (or of no user); past that the file waits its turn, with none held for it, and
+/// is answered as it is.
 fn make_attachment_media(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -268,13 +280,45 @@ fn make_attachment_media(
         in_process_only: flag(parameters, "inProcessOnly"),
         bridge: param(parameters, "chatBridgeId"),
     };
-    attachment_media(facade, &id, &asked).or_else(|error| {
-        tracing::error!("Chat file {id} gets no media: {}", error.message());
-        Ok(BTreeMap::new())
-    })
+    let make = |id: &str, asked: &Asked| {
+        attachment_media(facade, id, asked).unwrap_or_else(|error| {
+            tracing::error!("Chat file {id} gets no media: {}", error.message());
+            BTreeMap::new()
+        })
+    };
+    let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()));
+    let Some(factory) = factory.filter(|_| !asked.in_process_only) else {
+        return Ok(make(&id, &asked));
+    };
+    let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    // each server of a process has its own workers
+    let who = format!("{:p}/{user}", std::sync::Arc::as_ptr(&factory));
+    let workers: usize = moqui_core::context::conf_env::setting("tools@worker-pool-max")
+        .trim()
+        .parse()
+        .unwrap_or(22);
+    let made = TURNS.run(
+        &who,
+        workers / 4,
+        (id.clone(), asked),
+        || factory.is_shutting_down(),
+        |(id, asked)| make(&id, &asked),
+    );
+    made.map_or_else(|| as_it_is(facade, &id), Ok)
+}
+
+/// The answer for a file whose media are made in its turn.
+fn as_it_is(facade: &EntityFacade, id: &str) -> Result<BTreeMap<String, Value>, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let row = facade
+        .find(ATTACHMENT)?
+        .eq("chatAttachmentId", Value::string(id))
+        .one()?;
+    Ok(row.as_ref().map(answer).unwrap_or_default())
 }
 
 /// What a caller of `make#AttachmentMedia` asked.
+#[derive(PartialEq, Eq)]
 struct Asked {
     voice_note: bool,
     in_process_only: bool,
