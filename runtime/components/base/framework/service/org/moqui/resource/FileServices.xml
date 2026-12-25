@@ -21,7 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     user reaches a drive they own or are a current ResourceDriveMember of (as a user or through a user group), with that
     row's permission: RdpView reads, RdpEdit also writes, uploads, moves, trashes and shares, RdpManage also changes the
     drive and its members. The owner manages. A user share (ResourceShare to the user, one of their groups, or their
-    party) grants its permission on its path and everything under it; RspUpload only lets files be added. A mirror and an
+    party) grants its permission on its path and everything under it, while its maker may edit there, the user has not declined
+    it and its item is not in the trash (Shares.js); RspUpload only lets files be added. A mirror and an
     archived drive are read only. On a records drive (RdkRecords) a user below the manage level reaches only the paths in
     its folder map (ResourceDriveRecordFolder) that are in records the user may see, as the record visibility hook answers
     (check#RecordPaths); the lists leave out the rest. An external user (the framework permission EXTERNAL_USER, an app's
