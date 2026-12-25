@@ -213,8 +213,9 @@ component:
 A developer can edit and commit in a working clone. The written files of the other two are output: an update replaces
 them.
 
-**Fetch and Preview** fetches the branch and writes its files to `.staging-<name>` beside where they go, where
-discovery does not see them. It shows the same preview a load shows. A staged component then has three actions:
+**Fetch and Preview** fetches the branch and writes its files to a directory of their own beside where they go
+(`.staging-<name>-<random>`, which the component's row names), where discovery does not see them. A deploy puts in place the
+files of the commit it checked, whatever another preview fetches meanwhile. It shows the same preview a load shows. A staged component then has three actions:
 
 - **Deploy** moves the files into place and loads the component, as Load does.
 - **At Next Start** moves them into place for the next start.

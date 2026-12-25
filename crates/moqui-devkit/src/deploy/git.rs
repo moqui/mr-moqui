@@ -18,7 +18,8 @@
 //! - bare: a `remote` GitRepository mirror under `runtime/git`; its files are written there too;
 //! - clone: a working clone, by the `git` command, in a component directory, which a developer can edit and commit in.
 //!
-//! A preview fetches the branch, writes its files to `.staging-<name>` beside where they go, and shows what loading
+//! A preview fetches the branch, writes its files to a directory of its own beside where they go (`.staging-<name>-<random>`,
+//! which the component's row names: `stagedDirectory`), and shows what loading
 //! them would do ([`super::load::preview_staged`]); deploy moves them into place and loads the component
 //! ([`super::load::load`]). An update fetches again, writes the new commit beside the deployed one, and reloads the
 //! paths that changed. Deploying runs the component's code and loads its data, so it needs the sealed
@@ -134,6 +135,9 @@ pub struct UpdatePreview {
     pub changed: Vec<String>,
     pub conf: Option<conf_reload::ConfReport>,
     pub refusals: Vec<String>,
+    /// The files of the new commit, which go with the last of the preview unless an update put them in place.
+    #[serde(skip)]
+    staged: Option<Arc<Scratch>>,
 }
 
 /// The commit an attested deploy on this thread may put in place ([`deploy_attested`]): the attestation, verified with
@@ -298,7 +302,7 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
     };
     let runtime = factory.runtime_dir().to_path_buf();
     let stamp = moqui_core::service::util::now_millis();
-    let (name, commit, staged, written) = match request.storage {
+    let (name, commit, files, written) = match request.storage {
         Storage::Database | Storage::Bare => {
             let git = provider(factory)?;
             let scratch = runtime.join("tmp").join(format!("component-deploy-{stamp}"));
@@ -333,15 +337,14 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
             };
             refuse_loaded(factory, &name)?;
             let id = repository_id(&name);
-            let staged = runtime.join(DEPLOYED_DIR).join(format!(".staging-{name}"));
-            let _ = std::fs::remove_dir_all(&staged);
+            let staged = staging(&runtime.join(DEPLOYED_DIR), &name)?;
             let kept = keep_repository(factory, &git, &id, request, &branch, &scratch);
             let _ = std::fs::remove_dir_all(&scratch);
             kept?;
-            if let Some(parent) = staged.parent() {
+            if let Some(parent) = staged.0.parent() {
                 std::fs::create_dir_all(parent).map_err(caught)?;
             }
-            let written = git.write_tree(&id, Some(&head), &staged).map_err(caught)?;
+            let written = git.write_tree(&id, Some(&head), &staged.0).map_err(caught)?;
             (name, written.commit.clone(), staged, Some(written))
         }
         Storage::Clone => {
@@ -375,13 +378,13 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
                 let _ = std::fs::remove_dir_all(&scratch);
                 return Err(err);
             }
-            let staged = directory.join(format!(".staging-{name}"));
-            let _ = std::fs::remove_dir_all(&staged);
-            std::fs::rename(&scratch, &staged).map_err(caught)?;
-            let commit = git_command(Some(&staged), request, &["rev-parse", "HEAD"], None)?;
+            let staged = staging(&directory, &name)?;
+            std::fs::rename(&scratch, &staged.0).map_err(caught)?;
+            let commit = git_command(Some(&staged.0), request, &["rev-parse", "HEAD"], None)?;
             (name, commit.trim().to_string(), staged, None)
         }
     };
+    let staged = files.0.clone();
     let location = final_location(&staged, &name);
     if location.exists() {
         return Err(refused(
@@ -412,8 +415,32 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
             .unwrap_or_default(),
         lfs_pointers: written.map(|written| written.lfs_pointers).unwrap_or_default(),
     };
-    record_staged(factory, request, &branch, &preview)?;
+    let before = record_staged(factory, request, &branch, &preview)?;
+    // the row names them now, and no more those of the preview before it
+    files.keep();
+    if let Some(before) = before.filter(|before| *before != staged) {
+        let _ = std::fs::remove_dir_all(before);
+    }
     Ok(preview)
+}
+
+/// A directory of its own for the files a fetch of `name` stages in `parent`, not made yet: no other fetch writes there.
+fn staging(parent: &Path, name: &str) -> Result<Scratch, Error> {
+    let random = moqui_lib::private_fs::random_suffix().map_err(caught)?;
+    Ok(Scratch(parent.join(format!("{}{random}", staging_prefix(name)))))
+}
+
+fn staging_prefix(name: &str) -> String {
+    format!(".staging-{name}-")
+}
+
+/// Where the files that the row of `name` names as staged are, beside its `location`; none when it names none.
+fn staged_of(row: &moqui_core::entity::EntityValue, name: &str, location: &Path) -> Option<PathBuf> {
+    let named = text(row, "stagedDirectory");
+    let one = named
+        .strip_prefix(&staging_prefix(name))
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_alphanumeric()));
+    one.then(|| location.with_file_name(named))
 }
 
 /// Move the staged files of `name` into place and load it ([`load::load`]). A load that fails puts them back.
@@ -445,16 +472,12 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
         Ok(location) => location,
         Err(err) => return failed(err),
     };
-    let staged = location
-        .parent()
-        .map(|parent| parent.join(format!(".staging-{name}")))
-        .unwrap_or_default();
-    if !staged.is_dir() {
+    let Some(staged) = staged_of(&row, name, &location).filter(|staged| staged.is_dir()) else {
         return failed(refused(
             ErrorKind::Conflict,
             format!("the staged files of {name} are gone; preview the deploy again"),
         ));
-    }
+    };
     if location.exists() {
         return failed(refused(
             ErrorKind::Conflict,
@@ -503,8 +526,8 @@ pub fn discard(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<(),
         return Err(refused(ErrorKind::NotFound, format!("{name} is not staged")));
     };
     let location = component_location(name, &text(&row, "location"), None)?;
-    if let Some(parent) = location.parent() {
-        let _ = std::fs::remove_dir_all(parent.join(format!(".staging-{name}")));
+    if let Some(staged) = staged_of(&row, name, &location) {
+        let _ = std::fs::remove_dir_all(staged);
     }
     in_context(factory, || -> Result<(), moqui_lib::error::Error> {
         let facade = factory
@@ -592,10 +615,10 @@ fn preview_update_from(
                 return Ok(preview);
             }
             preview.changed = git.changed_paths(&id, &from, &to).map_err(caught)?;
-            let staged = location.with_file_name(format!(".staging-{name}"));
-            let _ = std::fs::remove_dir_all(&staged);
-            git.write_tree(&id, Some(&to), &staged).map_err(caught)?;
-            preview.conf = conf_with(factory, name, &staged);
+            let staged = staging(&beside(&location), name)?;
+            git.write_tree(&id, Some(&to), &staged.0).map_err(caught)?;
+            preview.conf = conf_with(factory, name, &staged.0);
+            preview.staged = Some(Arc::new(staged));
         }
         Storage::Clone => {
             let request = request_of(&row);
@@ -660,7 +683,11 @@ fn preview_update_from(
     Ok(preview)
 }
 
-/// Update a deployed component to the commit [`preview_update`] staged: the files swapped (or the clone
+fn beside(location: &Path) -> PathBuf {
+    location.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+/// Update a deployed component to the commit [`preview_update`] shows, fetched again: the files swapped (or the clone
 /// fast-forwarded), its entities relinked, the conf applied, the changed files reloaded, and the changed data files of
 /// `data_types` loaded (`seed` when empty).
 pub fn update(factory: &Arc<ExecutionContextFactory>, name: &str, data_types: &[String]) -> LoadReport {
@@ -1051,12 +1078,22 @@ pub fn deploy_attested_with(
     deploy_checked(factory, attestation, Taken::Attested, fetch_token)
 }
 
-/// A scratch repository, removed when dropped.
+/// A scratch directory, removed when dropped.
+#[derive(Debug)]
 struct Scratch(PathBuf);
+
+impl Scratch {
+    /// Leave it where it is.
+    fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -1381,17 +1418,24 @@ fn apply_remote(factory: &Arc<ExecutionContextFactory>, body: &serde_json::Value
                 return;
             }
         };
-        let staged = location.with_file_name(format!(".staging-{name}"));
-        let _ = std::fs::remove_dir_all(&staged);
-        if let Err(err) = git.write_tree(&id, Some(&to), &staged) {
-            tracing::error!("Component {name}: another member's update could not be written here: {err}");
-            return;
-        }
+        let written = staging(&beside(&location), &name).and_then(|staged| {
+            git.write_tree(&id, Some(&to), &staged.0)
+                .map(|_| staged)
+                .map_err(caught)
+        });
+        let staged = match written {
+            Ok(staged) => staged,
+            Err(err) => {
+                tracing::error!("Component {name}: another member's update could not be written here: {err}");
+                return;
+            }
+        };
         let preview = UpdatePreview {
             component: name.clone(),
             from,
             to,
             changed,
+            staged: Some(Arc::new(staged)),
             ..UpdatePreview::default()
         };
         let mut report = LoadReport::default();
@@ -1511,6 +1555,12 @@ pub fn restore(factory: &Arc<ExecutionContextFactory>) -> usize {
     written
 }
 
+/// Where the files of the new commit of an update are.
+fn staged_files(preview: &UpdatePreview) -> Result<&Path, Error> {
+    let staged = preview.staged.as_ref().map(|staged| staged.0.as_path());
+    staged.ok_or_else(|| Error::new(format!("the new files of {} are not staged", preview.component)))
+}
+
 /// The update itself, holding the reload lock. `data_types` `None` loads no data: a cluster member applying another
 /// member's update, whose data is in the shared database.
 #[allow(clippy::too_many_arguments)]
@@ -1530,13 +1580,13 @@ fn update_held(
         .join(format!("{name}-{}", short(&preview.from)));
     match storage {
         Storage::Database | Storage::Bare => {
-            let staged = location.with_file_name(format!(".staging-{name}"));
+            let staged = staged_files(preview)?;
             if let Some(parent) = previous.parent() {
                 std::fs::create_dir_all(parent).map_err(caught)?;
             }
             let _ = std::fs::remove_dir_all(&previous);
             std::fs::rename(location, &previous).map_err(caught)?;
-            if let Err(err) = std::fs::rename(&staged, location) {
+            if let Err(err) = std::fs::rename(staged, location) {
                 let _ = std::fs::rename(&previous, location);
                 return Err(Error::new(format!("could not move the new files into place: {err}")));
             }
@@ -1564,7 +1614,7 @@ fn update_held(
                 Ok(relinked) => report.entities = Some(relinked),
                 Err(err) => {
                     if matches!(storage, Storage::Database | Storage::Bare) {
-                        let _ = std::fs::rename(location, location.with_file_name(format!(".staging-{name}")));
+                        let _ = staged_files(preview).map(|staged| std::fs::rename(location, staged));
                         let _ = std::fs::rename(&previous, location);
                     }
                     return Err(Error::of_kind(
@@ -1804,7 +1854,7 @@ fn with_listed_sets(runtime: &Path, locations: Vec<String>) -> Vec<String> {
     out
 }
 
-/// Where the files staged at `staged` (`.staging-<name>`) go: beside it, as `<name>`.
+/// Where the files staged at `staged` go: beside it, as `<name>`.
 fn final_location(staged: &Path, name: &str) -> PathBuf {
     staged.with_file_name(name)
 }
@@ -2083,13 +2133,13 @@ fn request_of(row: &moqui_core::entity::EntityValue) -> DeployRequest {
 }
 
 /// Keep a preview's state: the component's row, `staged`, with where its files go, where they came from, and the
-/// preview, which System › Components shows until the deploy.
+/// preview, which System › Components shows until the deploy. Answers where the files of a preview before it are.
 fn record_staged(
     factory: &Arc<ExecutionContextFactory>,
     request: &DeployRequest,
     branch: &str,
     preview: &DeployPreview,
-) -> Result<(), Error> {
+) -> Result<Option<PathBuf>, Error> {
     let (name, commit) = (preview.component.as_str(), preview.commit.as_str());
     let location = Path::new(&preview.location);
     let report = serde_json::to_string(preview).unwrap_or_default();
@@ -2098,12 +2148,16 @@ fn record_staged(
         .ok()
         .flatten()
         .unwrap_or_default();
-    in_context(factory, || -> Result<(), moqui_lib::error::Error> {
+    in_context(factory, || -> Result<Option<PathBuf>, moqui_lib::error::Error> {
         let existing = facade
             .find(DEPLOYED)?
             .condition(Condition::equals("componentName", Value::string(name)))
             .disable_authz()
             .one()?;
+        let before = existing.as_ref().and_then(|row| {
+            let location = component_location(name, &text(row, "location"), None).ok()?;
+            staged_of(row, name, &location)
+        });
         if existing
             .as_ref()
             .is_some_and(|row| !matches!(text(row, "statusId").as_str(), "DcpStaged" | "DcpRemoved" | "DcpFailed"))
@@ -2126,6 +2180,12 @@ fn record_staged(
         row.set("storage", Value::string(request.storage.name()));
         row.set("location", Value::string(location.display().to_string()));
         row.set(
+            "stagedDirectory",
+            Path::new(&preview.staged)
+                .file_name()
+                .map_or(Value::Null, |staged| Value::string(staged.to_string_lossy())),
+        );
+        row.set(
             "gitRepositoryId",
             match request.storage {
                 Storage::Clone => Value::Null,
@@ -2146,7 +2206,8 @@ fn record_staged(
         row.set("lastReport", Value::string(report.as_str()));
         row.set("changedDate", moqui_core::service::util::now_stamp());
         row.set("changedByUserId", Value::string(user.as_str()));
-        row.create_or_update(&facade)
+        row.create_or_update(&facade)?;
+        Ok(before)
     })
     .map_err(caught)
 }

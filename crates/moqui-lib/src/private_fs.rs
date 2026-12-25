@@ -49,6 +49,17 @@ pub fn create_dir_all(dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
+/// 16 random hex characters, for the name of a file or a directory that no other has.
+///
+/// # Errors
+///
+/// That the system gives no random bytes.
+pub fn random_suffix() -> io::Result<String> {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).map_err(|err| io::Error::other(err.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// A new directory of this user alone (`0700`) in `parent` (the shared temp directory, say), named `prefix-` and 16
 /// random hex characters, made by this call: a name already there (planted by another local user, or left over) is
 /// never taken, so what is read from the directory was written there by this process or its child.
@@ -58,10 +69,7 @@ pub fn create_dir_all(dir: &Path) -> io::Result<()> {
 /// The error of the directory that could not be made, or no new name after a few tries.
 pub fn new_dir_in(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..8 {
-        let mut bytes = [0u8; 8];
-        getrandom::fill(&mut bytes).map_err(|err| io::Error::other(err.to_string()))?;
-        let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let dir = parent.join(format!("{prefix}-{suffix}"));
+        let dir = parent.join(format!("{prefix}-{}", random_suffix()?));
         // `mode` is the only mutation, and it is Unix. On Windows the builder is used as created.
         #[cfg(unix)]
         let builder = {

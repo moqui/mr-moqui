@@ -184,7 +184,7 @@ pub fn preview(factory: &ExecutionContextFactory, name: &str) -> Result<LoadPrev
 }
 
 /// [`preview`] of `staged`, a component fetched for a deploy into a directory that is not a component directory
-/// (`.staging-<name>`): it goes after the loaded components, where its directory will be.
+/// (`.staging-<name>-<random>`): it goes after the loaded components, where its directory will be.
 ///
 /// # Errors
 ///

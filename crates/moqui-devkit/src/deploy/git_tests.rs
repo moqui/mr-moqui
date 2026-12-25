@@ -324,7 +324,7 @@ fn a_clone_goes_in_a_component_directory_under_the_runtime() {
     assert!(clone_directory(runtime, "/etc", &dirs).is_err());
     assert!(clone_directory(runtime, "tmp", &dirs).is_err());
     assert_eq!(
-        final_location(&runtime.join("components/addon/.staging-site"), "site"),
+        final_location(&runtime.join("components/addon/.staging-site-a1"), "site"),
         runtime.join("components/addon/site")
     );
     assert_eq!(Storage::parse(""), Some(Storage::Database));
@@ -1234,6 +1234,44 @@ fn a_one_time_fetch_token_is_kept_nowhere() {
         kept("component-kept", false),
         ("deploy".to_string(), "mqcd_0123".to_string())
     );
+}
+
+/// Each fetch stages into a directory of its own beside where the files go, which goes with it unless it is kept; a row names
+/// one of its own component there, and nothing else.
+#[test]
+fn a_fetch_stages_its_files_in_a_directory_of_its_own() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let parent = context.factory().runtime_dir().join("tmp/staging-test");
+    let (one, two) = (
+        super::staging(&parent, "site").unwrap(),
+        super::staging(&parent, "site").unwrap(),
+    );
+    assert_ne!(one.0, two.0);
+    for staged in [&one, &two] {
+        std::fs::create_dir_all(&staged.0).unwrap();
+        assert_eq!(final_location(&staged.0, "site"), parent.join("site"));
+    }
+    let (kept, gone) = (one.0.clone(), two.0.clone());
+    one.keep();
+    drop(two);
+    assert!(kept.is_dir() && !gone.exists());
+    let named = |directory: &str| {
+        let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
+        row.set("stagedDirectory", moqui_lib::object::Value::string(directory));
+        super::staged_of(&row, "site", &parent.join("site"))
+    };
+    assert_eq!(named(&kept.file_name().unwrap().to_string_lossy()), Some(kept.clone()));
+    for other in [
+        "",
+        ".staging-site-",
+        ".staging-other-a1",
+        ".staging-site-a1/../../x",
+        "site",
+    ] {
+        assert_eq!(named(other), None, "{other}");
+    }
+    std::fs::remove_dir_all(&parent).unwrap();
 }
 
 /// An update of a component with no `DeployedComponent` row is the refusal "not deployed"; an error reading the row
