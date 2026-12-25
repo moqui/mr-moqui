@@ -994,7 +994,8 @@ feature("a changed provider link and an assistant's connection are told, a provi
     when() {
         clean()
         const out = {}
-        make("moqui.security.sso.AuthFlow", {authFlowId: P + "FLOW", description: "Harbour identity"})
+        // nobody signs in by it here, and it stays: an enabled one more changes who can sign in for the specs after this one
+        make("moqui.security.sso.AuthFlow", {authFlowId: P + "FLOW", description: "Harbour identity", disabled: "Y"})
         update(ACCOUNT, {userId: ANN}, {externalUserId: "ann-1", externalAuthFlowId: P + "FLOW"})
         out.linked = mailed()
         pass(16 * MINUTE)
