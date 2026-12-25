@@ -50,7 +50,7 @@ use moqui_vault::rng::OsRng;
 use zeroize::Zeroizing;
 
 use super::settle::RowKeys;
-use super::{decode, encode, keyring, Keeper};
+use super::{decode, encode, origin, Keeper};
 use crate::context::conf_schema;
 use crate::context::{Error, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -306,6 +306,21 @@ fn load_all(key: &RowKeys, facade: &EntityFacade) -> Result<HashMap<String, Zero
     Ok(out)
 }
 
+/// How many rows the store holds, and whether one of them opens under `keys`.
+pub(super) fn opens_any(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize, bool), Error> {
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
+    let opens = rows.iter().any(|row| {
+        open_value(
+            keys,
+            &field(row, "secretName"),
+            generation_of(row),
+            &field(row, "sealedValue"),
+        )
+        .is_ok()
+    });
+    Ok((rows.len(), opens))
+}
+
 /// The row `name` from the database itself, opened.
 fn read_row(key: &RowKeys, facade: &EntityFacade, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
     let row = unchecked(|| Ok(facade.find(ENTITY)?.eq("secretName", Value::string(name)).one()?))?;
@@ -366,10 +381,12 @@ pub(super) fn move_rows(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize,
 }
 
 /// The key a row is written under now: refused where the rows are under a root key this seal does not have, as no other
-/// server would open the one written here ([`keyring::refuse_another_root`]).
+/// server would open the one written here ([`origin::claim`]).
 fn writing_key(keeper: &Keeper, facade: &EntityFacade) -> Result<Key32, Error> {
-    let seal = keeper.seal_file().ok_or_else(|| no_seal("no secret is kept"))?;
-    keyring::refuse_another_root(&seal.root_ids(), facade)?;
+    if keeper.seal_file().is_none() {
+        return Err(no_seal("no secret is kept"));
+    }
+    origin::claim(keeper, facade)?;
     Ok(keeper.secret_value_key()?.write)
 }
 

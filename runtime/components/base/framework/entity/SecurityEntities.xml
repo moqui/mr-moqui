@@ -1604,7 +1604,10 @@ along with this software (see the LICENSE.md file). If not, see
             root. or moved. and a root key's id is a member's mark that it holds that root key's keys, or writes the
             rows under them: after rotate-root the rows move to the new keys once every live member has marked it. The one
             of rows. and a root key's id, with instanceId "database", names the root key whose keys the rows are under
-            since: a server whose seal does not have it makes no key and writes no stored secret here.
+            since: a server whose seal does not have it makes no key and writes no stored secret here. Until a new root key
+            is made the one of made. names it, from the first key or stored secret on. One of seal. and a hash is a
+            member's wrap of the root key (the method and recovery shares of its seal.json), the newest its own: one that
+            is not and is there again is told as an earlier file put back.
             Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>

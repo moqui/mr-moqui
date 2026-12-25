@@ -2075,10 +2075,28 @@ bundle. A running server checks it too each time it reads the file again before 
 is refused then, with an alert in the log, and the server goes on with the keys it holds; `rotate-root` refuses such a
 file, and one with no MAC. A change of the method is `moqui operator rekey`, never an edit of the file. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
 only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
-has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
-MAC is valid, so an older file undoes a `rekey` or lowers the keyring generations), nor a whole file replaced by one
-made under a root key its writer knows; keep `db/` writable by the server's user alone ([Remaining-Work, the
-seal](../plans/Remaining-Work.md#sessions-notifications-and-security)).
+has none. A recovery bundle carries the MAC.
+
+**A whole other file.** A `seal.json` put back from before, or one made under another root key, has a valid MAC of its own.
+The database tells them (`moqui.security.SecretKeyringAck`, `crates/moqui-core/src/seal/origin.rs`):
+
+- *Another root key.* The first key or stored secret names the database's root key. A server whose seal does not have it
+  makes no key and writes no stored secret there, and says so; in a database from before this, one row that opens says it is
+  this seal's. The way back is the database's own seal from its recovery bundle and shares. Where that seal is
+  lost, or the database is a copy to be used under this one, `moqui operator keyring-reset PURPOSE --accept` gives the
+  database to this seal, with the values under the other's keys lost to it (after a `rotate-root` no command does: see
+  [Where secrets live](#where-secrets-live)).
+- *An earlier file of the same root key*, from before a `rekey` or new recovery shares: it opens as it did then, and
+  each start logs an alert and the security event `earlier_seal`. It is not refused: new recovery shares do not open the
+  earlier file, so a refusal would shut out an owner who has only those, and whoever opens it holds the root key, which a
+  `rekey` keeps. Put the newer file back, or `moqui operator rekey`, after which there is no more alert; when the
+  earlier passphrase or method is known to someone else, `rotate-root`. Each member of a cluster is told of its own files
+  alone, by its `instance@id` or `db/instance_id`. The keyring generations and floors an earlier file has lower are raised
+  again from the newest key rows as they are first read.
+
+A lost `seal.json` is made again from a recovery bundle and the recovery shares; the shares alone open nothing, as the root key
+they open is inside the file. An older bundle, or an older copy of the file, of the same root key does too (with the alert until
+the `rekey` that follows a restore). Keep `db/` writable by the server's user alone.
 
 **Zones** (`seal@zone`, plans/archive/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
 an edge node, `all-in-one` (the default) for both in one process. The zone is recorded in `seal.json` at init and fixed
