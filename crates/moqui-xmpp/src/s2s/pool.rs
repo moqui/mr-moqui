@@ -53,6 +53,10 @@ pub const QUEUE: usize = 2048;
 const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 /// The same for every remote domain together; once half of it is taken, the domains of one parent have a quarter.
 const ALL_BYTES: usize = 128 * 1024 * 1024;
+/// What of [`ALL_BYTES`] only a domain with at most [`LITTLE_BYTES`] waiting may take, so that servers that take nothing
+/// leave room for the others.
+const KEPT_BYTES: usize = ALL_BYTES / 8;
+const LITTLE_BYTES: usize = 512 * 1024;
 
 /// The memory of the stanzas that wait, for one domain or for all.
 type Waiting = Arc<AtomicUsize>;
@@ -155,6 +159,18 @@ fn starter(cmd: &Cmd) -> Option<String> {
     }
 }
 
+/// Whether `bytes` more may wait for a domain that has `theirs` waiting while all have `all`.
+fn has_room(theirs: usize, all: usize, bytes: usize) -> bool {
+    // one stanza always fits a queue with nothing in it
+    let fits = theirs == 0 || theirs + bytes <= QUEUE_BYTES;
+    let most = if theirs + bytes <= LITTLE_BYTES {
+        ALL_BYTES
+    } else {
+        ALL_BYTES - KEPT_BYTES
+    };
+    fits && all + bytes <= most
+}
+
 /// Whether the domains of `domain`'s parent have room for `bytes` more waiting for their `streams`, while all have
 /// `all` waiting ([`ALL_BYTES`]).
 fn family_has_room(streams: &HashMap<String, Handle>, domain: &str, bytes: usize, all: usize) -> bool {
@@ -230,9 +246,7 @@ impl Pool {
             queued.held = None;
             let bytes = framing::weight(&queued.stanza);
             let (theirs, all) = (waiting.load(Ordering::Relaxed), self.waiting.load(Ordering::Relaxed));
-            // one stanza always fits a queue with nothing in it
-            let fits = theirs == 0 || theirs + bytes <= QUEUE_BYTES;
-            if !fits || all + bytes > ALL_BYTES || !family_has_room(&streams, domain, bytes, all) {
+            if !has_room(theirs, all, bytes) || !family_has_room(&streams, domain, bytes, all) {
                 return Err(format!("too much waits for {domain}"));
             }
             queued.held = Some(Held::new(bytes, [Arc::clone(&waiting), Arc::clone(&self.waiting)]));

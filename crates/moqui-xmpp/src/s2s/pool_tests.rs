@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use minidom::Element;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{make_room, Cmd, Handle, Held, Queued, Waiting};
+use super::{
+    has_room, make_room, Cmd, Handle, Held, Queued, Waiting, ALL_BYTES, KEPT_BYTES, LITTLE_BYTES, QUEUE_BYTES,
+};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -125,6 +127,17 @@ fn a_waiting_stanzas_memory_counts_until_it_is_gone() {
     assert_eq!(all.load(Ordering::Relaxed), 50);
     drop(two);
     assert_eq!(domain.load(Ordering::Relaxed), 0);
+}
+
+/// While servers that take nothing have what may wait, one with little waiting still has room.
+#[test]
+fn a_domain_with_little_waiting_has_room_left_by_the_others() {
+    let busy = ALL_BYTES - KEPT_BYTES;
+    assert!(has_room(LITTLE_BYTES, busy - 1_000, 1_000));
+    assert!(!has_room(LITTLE_BYTES, busy, 1_000));
+    assert!(has_room(0, busy, 1_000) && has_room(LITTLE_BYTES - 1_000, ALL_BYTES - 1_000, 1_000));
+    assert!(!has_room(0, ALL_BYTES, 1_000));
+    assert!(!has_room(QUEUE_BYTES, 0, 1));
 }
 
 /// Streams started only to verify a key are held to a share by source, and leave the others' places alone.

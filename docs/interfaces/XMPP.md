@@ -160,7 +160,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   longest closes for the new one and opens again when needed. A stream opened only to verify a dialback key closes 30
   seconds after its last answer; those have a quarter of the places, a source address or parent domain an eighth of
   that. An idle stream closes. What waits for a remote domain's stream is at most 2048 stanzas and about 16 MiB, about
-  128 MiB for all of them; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
+  128 MiB for all of them, the last eighth of it only for a domain with little waiting; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
   cannot go within 30 seconds comes back to its sender as `remote-server-timeout`, those of one server one after another
   with the other servers' stanzas. A user sends other servers at most 10 times `routed-burst` at once and `routed-rate` a
   second (a server with no stream yet counts for 8), past it refused `resource-constraint`; with every stream's place
