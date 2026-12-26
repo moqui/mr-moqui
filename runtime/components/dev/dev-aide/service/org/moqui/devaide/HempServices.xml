@@ -59,8 +59,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: dev-aide:process/DerivedState -->
     <service verb="get" noun="HempStory" type="rust" location="dev_aide::hemp::read::get_story" allow-remote="false" read-only="true">
-        <description>A story's rows in file order, each activity with its derived state (plans/Dev-HEMP.md 3.6), with
-            the filters on actor, text and state; its tombstones in removedRows (and in rows too with showRemoved).</description>
+        <description>A story's rows in file order, each activity with its derived state (plans/Dev-HEMP.md 3.6) and
+            how many links to it are changed since, with the filters on actor, text, state and changedOnly; its tombstones
+            in removedRows (and in rows too with showRemoved).</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="story" required="true"/>
@@ -69,6 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="state" type="Object"><description>Only the activities of these derived states: keys
                 (not-analysed, gap, designed) or their words, a list or separated by commas. A value that is no state is
                 refused, naming the keys.</description></parameter>
+            <parameter name="changedOnly" type="Boolean"><description>Only the activities with a link that is changed
+                since.</description></parameter>
             <parameter name="showRemoved" type="Boolean"/>
         </in-parameters>
         <out-parameters>
@@ -86,7 +89,8 @@ along with this software (see the LICENSE.md file). If not, see
                 state, least advanced first: unknown, not-analysed, overlap-broken, not-supported, gap, partial-overlap,
                 designed, implemented, overlap, no-system-interaction, not-applicable, supported, accepted; and its words:
                 "not analysed", "overlap, broken", "functionally supported"; a high-level activity's the least of its
-                detailed story's; empty for any other row).</description></parameter>
+                detailed story's; empty for any other row), changed (how many links to it are changed since,
+                get#HempChangedLinks).</description></parameter>
             <parameter name="removedRows" type="List"/>
             <parameter name="periods" type="List"/>
             <parameter name="actors" type="List"><description>Maps: id, name; the component's actors and any other
@@ -207,10 +211,49 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hash"><description>The item's file as read, given back with add#HempLink and
                 remove#HempLink.</description></parameter>
             <parameter name="outgoing" type="List"><description>Maps: type, attribute (ref, artifact, file, actors,
-                detail), target (as written), reference (with its component), summary.</description></parameter>
+                detail), target (as written), reference (with its component), summary, changed (its activity says
+                something else than when the link was made or last confirmed).</description></parameter>
             <parameter name="incoming" type="List"><description>Maps: type, from (the item's reference), summary,
-                component, path, line.</description></parameter>
+                component, path, line, changed.</description></parameter>
             <parameter name="tags" type="List"><description>Maps: path, line, from.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempChangedLinks" type="rust" location="dev_aide::hemp::changed::get_changed_links" allow-remote="false" read-only="true">
+        <description>The links that are changed since of reference: the activity a design, an analysis, a test or a review
+            was made from says something else than when the link was made or last confirmed (the link's pin). Of an
+            activity, every such link to it in the sets in reach; of a design, an analysis, a scenario or a review, or an
+            item of one, its own. What the activity said is looked for in the git history of its story's file, the newest
+            60 versions at most, followed through the file's and the activity's earlier references.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="reference" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="reference"/><parameter name="summary"/>
+            <parameter name="links" type="List"><description>Maps: from (the item's reference), fromKind, fromKindText,
+                fromText, fileTitle, type, to (the activity), now and nowParts (its sentence now, and the same in runs of
+                words: maps of text and changed), was and wasParts (its sentence then; empty when no version read says
+                it), wasDate, wasCommit, seen (the pin of what it says now, given back with confirm#HempLinks), readOnly
+                (the user may not write its file).</description></parameter>
+        </out-parameters>
+    </service>
+    <!-- hemp: dev-aide:process/ConfirmLinks -->
+    <service verb="confirm" noun="HempLinks" type="rust" location="dev_aide::hemp::changed::confirm_links" allow-remote="false">
+        <description>Still fits: links that are changed since confirmed, each getting the pin of what its activity says
+            now, in one change set. Refused, with nothing written, when an activity says something else than what was shown
+            (seen). One by from, type, to and seen, or several by links, of which those in a file the user may not write
+            are left and named in skipped.</description>
+        <in-parameters>
+            <parameter name="rootId"/>
+            <parameter name="from"/><parameter name="type"/><parameter name="to"/><parameter name="seen"/>
+            <parameter name="links" type="Object"><description>Maps of from, type, to and seen, as get#HempChangedLinks
+                answers them: a list, or its JSON text.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="confirmed" type="Integer"/><parameter name="skipped" type="List"/>
         </out-parameters>
     </service>
 
@@ -686,11 +729,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hash"><description>The analysis file's hash, empty before its first description: the
                 hash the writes take.</description></parameter>
             <parameter name="rows" type="List"><description>Maps: number (1 up), id, reference, sentence, text,
-                actorNames, detail, depth, state, stateText, itemIds (the live descriptions naming it), analysisText
+                actorNames, detail, depth, state, stateText, changed (how many links to it are changed since), itemIds
+                (the live descriptions naming it), analysisText
                 (each "kind: text"), existing (their upstream artifacts).</description></parameter>
             <parameter name="items" type="List"><description>Maps: id, reference, kind (overlap, partial, gap,
                 no-system-interaction), kindText, text, removed, overlaps (may name upstream artifacts), activityIds,
-                activities (maps: reference, id, number, sentence), activityNumbers, existing (index ids).</description></parameter>
+                activities (maps: reference, id, number, sentence), activityNumbers, existing (index ids), changed (how
+                many of its links to activities are changed since).</description></parameter>
         </out-parameters>
     </service>
     <service verb="create" noun="HempAnalysisItem" type="rust" location="dev_aide::hemp::analysis::create_analysis_item" allow-remote="false">
@@ -794,12 +839,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
             <parameter name="path"><description>The concepts' directory.</description></parameter>
             <parameter name="concepts" type="List"><description>Maps: name, title, description, path, hash, reference,
-                statementCount; error for one that does not read.</description></parameter>
+                statementCount, changed; error for one that does not read.</description></parameter>
             <parameter name="statements" type="List"><description>Maps: concept, conceptTitle, hash (its concept's), id,
                 reference, text, removed, activities (maps: reference, sentence, number in the flow), activitiesText,
+                changed (how many of its links to activities are changed since),
                 implements (index ids), code (files), implementsText.</description></parameter>
             <parameter name="flow" type="List"><description>Maps: number, reference, sentence, storyTitle, depth,
-                statements.</description></parameter>
+                statements, changed (whether a statement's link to it is changed since).</description></parameter>
             <parameter name="unplaced" type="List"/>
             <parameter name="concept"/><parameter name="conceptInfo" type="Map"/>
             <parameter name="conceptStatements" type="List"/><parameter name="removedStatements" type="List"/>
@@ -906,8 +952,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
             <parameter name="files" type="List"><description>Maps: name, title, description, trigger, reference, path,
-                hash, itemCount, activities (maps: reference, sentence), activitiesText, implements, code,
-                implementsText; error for one that does not read.</description></parameter>
+                hash, itemCount, activities (maps: reference, sentence), activitiesText, changed (how many of its links to
+                activities are changed since), implements, code, implementsText; error for one that does not
+                read.</description></parameter>
             <parameter name="outline"/><parameter name="file" type="Map"/>
             <parameter name="items" type="List"><description>The steps: number, id, reference, text, removed, code.</description></parameter>
             <parameter name="removedItems" type="List"/>
@@ -976,7 +1023,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
             <parameter name="files" type="List"><description>Maps: name, title, description, format, transport, reference,
-                path, hash, itemCount, activities, activitiesText, implements, code, implementsText.</description></parameter>
+                path, hash, itemCount, activities, activitiesText, changed (how many of its links to activities are
+                changed since), implements, code, implementsText.</description></parameter>
             <parameter name="interface"/><parameter name="file" type="Map"/>
             <parameter name="items" type="List"><description>The fields: number, id, reference, label, description,
                 removed, maps (index ids of entity fields), mapsText, code.</description></parameter>
@@ -1112,7 +1160,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="outlines" type="List"><description>Maps: name, reference, title, sections, elements,
                 fields, activities, targets (counts of the live items), screenState (none, prototype, finished, missing:
                 a link to a screen that is not there), screenStateText, screenArtifact, builderUrl (when the screen is
-                there), images (file names), error (a file that does not read).</description></parameter>
+                there), images (file names), changed (how many of its elements' links to activities are changed since),
+                error (a file that does not read).</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::get_outline" allow-remote="false" read-only="true">
@@ -1131,6 +1180,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="name"/><parameter name="reference"/><parameter name="title"/><parameter name="description"/>
             <parameter name="path"/><parameter name="hash"/>
             <parameter name="links" type="List"><description>The outline's own links: type, target.</description></parameter>
+            <parameter name="changed" type="Integer"><description>How many of its elements' links to activities are
+                changed since.</description></parameter>
             <parameter name="screen" type="Map"><description>state, stateText, linkType (prototype or implements),
                 artifact, rootId, path, builderUrl.</description></parameter>
             <parameter name="screenHash"><description>The screen file's hash, when it is there.</description></parameter>
@@ -1140,7 +1191,8 @@ along with this software (see the LICENSE.md file). If not, see
                 elementCount.</description></parameter>
             <parameter name="elements" type="List"><description>Maps: id, reference, sectionId, sectionTitle, kind,
                 label, shows, interaction, response, removed (or its section), designs (written, reference, summary),
-                targets (written, reference, title), implements (index ids), fieldCount.</description></parameter>
+                targets (written, reference, title), implements (index ids), fieldCount, changed (how many of its links to
+                activities are changed since).</description></parameter>
             <parameter name="fields" type="List"><description>Maps: id, reference, elementId, elementLabel, label,
                 description, removed, maps (entity fields' index ids).</description></parameter>
             <parameter name="images" type="List"><description>Maps: name, path.</description></parameter>
@@ -1406,12 +1458,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="HempReview" type="rust" location="dev_aide::hemp::review::get_review" allow-remote="false" read-only="true">
         <description>A component's stories, each with how many review rounds it has; and of story (else the first) its
             Implementation Review: the file's path and hash, its rounds, the current round's items filtered by support,
-            accepted and filter, each with its activity's sentence and derived state, its mark and its acceptance with who
-            and when; the earlier rounds' items, newest round first.</description>
+            accepted, changedOnly and filter, each with its activity's sentence and derived state, whether it is changed
+            since, its mark and its acceptance with who and when; the earlier rounds' items, newest round first.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story"/>
             <parameter name="support"><description>unmarked, supported, not-supported or not-applicable.</description></parameter>
             <parameter name="accepted"><description>accepted, not-accepted or open (not decided).</description></parameter>
+            <parameter name="changedOnly" type="Boolean"><description>Only the items whose activity is changed since the
+                round, or since it was last confirmed.</description></parameter>
             <parameter name="filter"><description>Text in the activity's sentence or the item's note.</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -1424,7 +1478,8 @@ along with this software (see the LICENSE.md file). If not, see
                 itemCount, supported, notSupported, notApplicable, unmarked, accepted, current.</description></parameter>
             <parameter name="items" type="List"><description>The current round's: round, number, id, reference, activity,
                 activityComponent, activityText, state, stateText, support, supportText, supportBy, supportDate, accepted
-                (true, false or empty), acceptedText, acceptedBy, acceptedDate, note, removed.</description></parameter>
+                (true, false or empty), acceptedText, acceptedBy, acceptedDate, note, removed, changed (1 when its
+                activity is changed since; an earlier round's item is a record, and is never).</description></parameter>
             <parameter name="removedItems" type="List"/>
             <parameter name="earlierItems" type="List"/>
         </out-parameters>
@@ -1479,13 +1534,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
             <parameter name="scenarios" type="List"><description>Maps: name, title, description, reference, path, hash, story,
-                storyTitle, stepCount, specs (maps: artifact, path, exists), specText; error for one that does not read.</description></parameter>
+                storyTitle, stepCount, changed (how many of its steps' links to activities are changed since), specs
+                (maps: artifact, path, exists), specText; error for one that does not read.</description></parameter>
             <parameter name="stories" type="List"><description>The stories with no scenario: maps of name, title.</description></parameter>
             <parameter name="specs" type="List"><description>Maps: path (in the component), rootPath, name, suite (regression,
                 acceptance, proofs), client, artifact, scenarios, scenariosText.</description></parameter>
             <parameter name="scenario"/><parameter name="file" type="Map"/>
-            <parameter name="steps" type="List"><description>Maps: number, id, reference, text, tests, testsText, inSpec,
-                inSpecText, removed.</description></parameter>
+            <parameter name="steps" type="List"><description>Maps: number, id, reference, text, tests, testsText, changed,
+                inSpec, inSpecText, removed.</description></parameter>
             <parameter name="removedSteps" type="List"/>
         </out-parameters>
     </service>

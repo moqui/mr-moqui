@@ -44,7 +44,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#acowv"/>
         </element>
         <element id="eir2g" kind="form" label="Filters">
-            <interaction>an actor picked, a text recorded or a state picked, and Find clicked</interaction>
+            <interaction>an actor picked, a text recorded, a state picked or the links changed since, and Find
+                clicked</interaction>
             <response>only the activities that pass the filters; Show every row takes the filters off</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryFilter"/>
             <link type="designs" ref="story/GatherRequirements#abpg4"/>
@@ -52,6 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
             <field id="fm3xq" label="Actor"><description>the actors the story names</description></field>
             <field id="fk8tz" label="Text"><description>a text in the sentence, any case</description></field>
             <field id="fw1jd" label="State"><description>the activity's derived state, where the rows have one</description></field>
+            <field id="fyz69" label="Links"><description>changed since: the activities with a link that is, where there are
+                any</description></field>
         </element>
         <element id="e4hsg" kind="table" label="Clipboard">
             <shows>the activities cut or copied, the story they are from, and whether Paste moves them or adds copies</shows>
@@ -65,7 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sbn6w" title="Rows">
         <element id="ey3l5" kind="table" label="Story rows">
             <shows>each row in the file's order: an activity's number (2a in an alternate flow), its actors, condition,
-                action and phase, its period in a time flow, its derived state where it has one, and its detailed story;
+                action and phase, its period in a time flow, its derived state where it has one, the mark Changed since with
+                how many links to it are (outline/ChangedLinks), and its detailed story;
                 a paragraph break, a period and a supporting document as rows of their own; and a
                 last, empty row</shows>
             <interaction>an activity's fields changed and Save clicked, or the last row filled and Add clicked; Move up
@@ -84,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/Implement#as5f0"/>
             <link type="target" ref="outline/StoryView"/>
             <link type="target" ref="outline/ArtifactBrowser"/>
+            <link type="target" ref="outline/ChangedLinks"/>
             <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
                 Definitions</description></field>
             <field id="fy0gh" label="Condition"><description>when it happens, optional, shown in italics</description></field>

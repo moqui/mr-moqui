@@ -24,6 +24,9 @@
 //! - A tombstone (`removed="true"`) is an artifact with the mark [`REMOVED_MARK`]; a moved or renamed item's earlier
 //!   references are its mark `was <reference> ...` ([`WAS_MARK`], [`aliases_of`]), each with its component. A renamed
 //!   or moved file's are its root's `was`, and each of its items was at each of them with its id.
+//! - A live activity's pin ([`crate::hemp::pin`], the hash of what it says) is its mark `says <pin>` ([`SAYS_MARK`],
+//!   [`pin_of`]), and the pin a link to it has, as written, is on its reference ([`RefRow::pin`]): both are in the
+//!   memory index and in a server's rows, so what is changed since is told without reading a file.
 //! - A link is a reference of type `hemp-<type>` from the item it is under ([`ToKind::Hemp`] for a `ref`, `actors` and
 //!   `detail`, its name the qualified reference; [`ToKind::Id`] for an `artifact`, its name the index id as written, and
 //!   for a `file`, `file:component://<component>/<path>` or `file:crate://<crate>/src/<path>`, which resolves to the
@@ -37,6 +40,7 @@ use std::collections::{BTreeMap, HashMap};
 use moqui_lib::node::MNode;
 
 use super::extract::{join_marks, split_marks, ArtifactRow, FileIndex, FileInfo, RefRow, ToKind};
+use crate::hemp::pin::{written_pin, Said, PIN, RECORD};
 use crate::hemp::{self, registry, Reference};
 use crate::ArtifactKind;
 
@@ -45,6 +49,13 @@ pub const REMOVED_MARK: &str = "removed";
 
 /// The word that starts the mark of an item's earlier references, `was <reference> <reference>`, the oldest first.
 pub const WAS_MARK: &str = "was";
+
+/// The word that starts the mark of what a live activity says, `says <pin>` ([`crate::hemp::pin::Said::pin`]).
+pub const SAYS_MARK: &str = "says";
+
+/// The most characters of a link's pin that are kept: a pin has [`crate::hemp::pin::PIN_LENGTH`], and one written by
+/// hand that is longer matches nothing, cut or whole.
+const PIN_KEPT: usize = 32;
 
 /// The reference type of a tag in code (§3.4).
 pub const TAG_REF_TYPE: &str = "hemp-tag";
@@ -97,6 +108,14 @@ pub fn aliases_of(artifact: &ArtifactRow) -> Vec<&str> {
         .filter_map(|mark| mark.strip_prefix(WAS_MARK)?.strip_prefix(' '))
         .flat_map(str::split_whitespace)
         .collect()
+}
+
+/// The pin of what an activity says now ([`crate::hemp::pin`]), `None` for a tombstone and for any other artifact.
+#[must_use]
+pub fn pin_of(artifact: &ArtifactRow) -> Option<&str> {
+    split_marks(&artifact.marks)
+        .into_iter()
+        .find_map(|mark| mark.strip_prefix(SAYS_MARK)?.strip_prefix(' '))
 }
 
 /// Whether an artifact of `kind` is one a link names by its index id (§3.1): an implementation kind a link type of the
@@ -216,6 +235,7 @@ impl<'a> Rows<'a> {
             operation: String::new(),
             origin: self.origin.to_string(),
             origin_hash: self.hash.to_string(),
+            pin: None,
         });
     }
 }
@@ -231,7 +251,7 @@ pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<Fi
 #[derive(Debug, Default)]
 pub struct CheckedXml {
     pub index: FileIndex,
-    /// The links that are no reference, with why.
+    /// The links that are no reference, and the pins that are no pin, with why.
     pub dropped: Vec<DroppedLink>,
     /// Each id written more than once, with the line and column of each item that has it.
     pub duplicates: Vec<(String, Vec<(u32, u32)>)>,
@@ -246,9 +266,11 @@ pub enum Dropped {
     Attribute,
     /// Its target does not read as a reference or a path in the component.
     Target,
+    /// The link is a reference, but its `pin` is not: its type carries none ([`registry::LinkType::pinned`]).
+    Pin,
 }
 
-/// A link of a HEMP file the extractor leaves out (§3.3), for the check to report.
+/// A link of a HEMP file the extractor leaves out, or a part of one (§3.3), for the check to report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DroppedLink {
     pub line: u32,
@@ -332,6 +354,7 @@ fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool
         root: file.root,
         reference,
         file_aliases,
+        record: false,
         dropped: Vec::new(),
     };
     walk.children(&root, &file_id, file.kind, true);
@@ -388,6 +411,8 @@ struct Walk<'a> {
     reference: Reference,
     /// The file's earlier references (its root's `was`), each with its component.
     file_aliases: Vec<String>,
+    /// In a review's round before its last: its links are records, whose pins are compared with nothing ([`RECORD`]).
+    record: bool,
     /// The links left out, for the check ([`checked_xml`]).
     dropped: Vec<DroppedLink>,
 }
@@ -395,6 +420,11 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// The items among `node`'s children, and with `links` its links, made in the item `from` of the kind `from_kind`.
     fn children(&mut self, node: &MNode, from: &str, from_kind: &str, links: bool) {
+        // the rounds of a review yet to come: a round with one after it is a record
+        let mut rounds = node
+            .child_iter()
+            .filter(|child| child.has_name(registry::ROUND))
+            .count();
         for child in node.child_iter() {
             let element = child.name();
             if element == "link" {
@@ -409,6 +439,12 @@ impl Walk<'_> {
                     // an item with no id cannot be named: its own links are left out, the items in it kept
                     None => self.children(&child, from, from_kind, false),
                 },
+                None if element == registry::ROUND => {
+                    rounds -= 1;
+                    self.record = rounds > 0;
+                    self.children(&child, from, from_kind, links);
+                    self.record = false;
+                }
                 None => self.children(&child, from, from_kind, links),
             }
         }
@@ -441,10 +477,14 @@ impl Walk<'_> {
         if !was.is_empty() {
             marks.push(format!("{WAS_MARK} {}", was.join(" ")));
         }
+        let said = (item.kind == "activity" && !removed).then(|| Said::of(node));
+        if let Some(said) = &said {
+            marks.push(format!("{SAYS_MARK} {}", said.pin()));
+        }
         let summary = if removed {
             REMOVED_MARK.to_string()
         } else {
-            item_summary(node, item)
+            said.map_or_else(|| item_summary(node, item), |said| said.sentence())
         };
         self.rows.artifact(
             item_id.clone(),
@@ -519,7 +559,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Keep that the link at `node` is left out, and why, for the check.
+    /// Keep that the link at `node` (or its pin) is left out, and why, for the check.
     fn drop(&mut self, node: &MNode, dropped: Dropped, message: String) {
         self.dropped.push(DroppedLink {
             line: node.line(),
@@ -592,6 +632,18 @@ impl Walk<'_> {
             Ok((to_kind, to_name)) => {
                 self.rows
                     .reference(from, to_kind, to_name, link.ref_type, (node.line(), node.column()));
+                let pin = node.attribute(PIN);
+                let pin = written_pin(pin.as_deref());
+                match (pin, self.rows.index.refs.last_mut()) {
+                    (_, Some(row)) if link.pinned && self.record => row.pin = Some(RECORD.to_string()),
+                    (Some(pin), Some(row)) if link.pinned => row.pin = Some(pin.chars().take(PIN_KEPT).collect()),
+                    (Some(_), _) => self.drop(
+                        node,
+                        Dropped::Pin,
+                        format!("a {name} link takes no pin: only a link made from an activity has one"),
+                    ),
+                    (None, _) => {}
+                }
             }
             Err((dropped, message)) => self.drop(node, dropped, message),
         }
@@ -614,49 +666,15 @@ fn child_text(node: &MNode, name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// An item's summary: an activity's sentence, an actor's name, else its text, label or title.
+/// An item's summary: an actor's name, else its text, label or title (an activity's is its sentence, [`Said`]).
 fn item_summary(node: &MNode, item: &registry::ItemKind) -> String {
     match item.kind {
-        "activity" => sentence(node),
         "actor" => node.attribute("name").unwrap_or_default(),
         _ => child_text(node, "text")
             .or_else(|| node.attribute("label").filter(|label| !label.is_empty()))
             .or_else(|| node.attribute("title").filter(|title| !title.is_empty()))
             .or_else(|| child_text(node, "description"))
             .unwrap_or_default(),
-    }
-}
-
-/// An activity as Coarchy reads it: "When all items are picked, Packer packs the shipment." (§3).
-fn sentence(node: &MNode) -> String {
-    let actors: Vec<String> = node
-        .attribute("actors")
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(|actor| actor.rsplit(':').next().unwrap_or(actor).to_string())
-        .collect();
-    let actors = match actors.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    let mut sentence = String::new();
-    if let Some(condition) = child_text(node, "condition") {
-        sentence.push_str(condition.trim_end_matches([',', '.']));
-        sentence.push_str(", ");
-    }
-    sentence.push_str(&actors);
-    if let Some(action) = child_text(node, "action") {
-        if !actors.is_empty() {
-            sentence.push(' ');
-        }
-        sentence.push_str(action.trim_end_matches('.'));
-    }
-    let sentence = sentence.trim().to_string();
-    if sentence.is_empty() {
-        sentence
-    } else {
-        format!("{sentence}.")
     }
 }
 
@@ -835,6 +853,7 @@ pub(super) fn tag_ref(from: &str, reference: &Reference, at: (u32, u32), origin:
         operation: String::new(),
         origin: origin.to_string(),
         origin_hash: hash.to_string(),
+        pin: None,
     }
 }
 

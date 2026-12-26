@@ -298,6 +298,7 @@ fn transition_extension_anchor_still_resolves_with_method_ids() {
         operation: String::new(),
         origin: String::new(),
         origin_hash: String::new(),
+        pin: None,
     };
     resolver.resolve(&mut reference, &|_| false);
     assert_eq!(
@@ -334,6 +335,7 @@ fn a_screen_extend_transition_replaces_or_adds_one() {
             operation: String::new(),
             origin: String::new(),
             origin_hash: String::new(),
+            pin: None,
         };
         resolver.resolve(&mut reference, &|_| false);
         (reference.resolved, reference.to_id)

@@ -92,4 +92,10 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If the organization wants a formal approval of requirements before design begins</condition>
         <action>approves the requirements</action>
     </activity>
+    <break/>
+    <activity id="ajdfr" actors="BusinessAnalyst UIDesigner SystemArchitect QATechnician">
+        <condition>If an activity is reworded after a design, an analysis, a test or a review was made from it</condition>
+        <action>read what the activity said beside what it says now, and confirm what still fits or change what does
+            not</action>
+    </activity>
 </process-story>

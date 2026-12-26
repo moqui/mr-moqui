@@ -19,14 +19,14 @@ along with this software (see the LICENSE.md file). If not, see
         entities are Mantle's; nothing was made for these statements, so they have no implements links.</description>
     <statement id="dj43d">
         <text>Project is a high-level work effort. (WorkEffort with workEffortTypeEnumId = Project)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dsjkv">
         <text>Project has one or more Milestones. (WorkEffortAssoc with workEffortAssocTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dltqi">
         <text>Milestone is a work effort. (WorkEffort with workEffortTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
 </data-concept>

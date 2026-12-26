@@ -176,6 +176,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DevelopSite#ap6cv"/>
             <field id="fj8ht" label="Count"><description>how many of the artifact the component has</description></field>
             <field id="f9lgm" label="Coverage"><description>how far the work on it has gone, one line</description></field>
+            <field id="fvkku" label="Changed since"><description>how many of the artifact's links to activities are changed
+                since, with an icon, where any is</description></field>
             <field id="fxg9e" label="Role"><description>the short form of the role that makes it</description></field>
             <field id="fdn58" label="About"><description>a link to the artifact's section of the book</description></field>
         </element>

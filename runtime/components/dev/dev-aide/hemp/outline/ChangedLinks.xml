@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Changed since" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The mark of a link whose activity says something else than when the link was made or last confirmed, on
+        the lists that show the link or its activity, and the dialog it opens: the sentence as it was beside the
+        sentence as it is, with Still fits. It is a mark beside the derived state, which it never changes, and a link
+        with no pin has none.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem/Analysis/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Outlines/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/Implementation/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/TestScenarios/Changed.xml"/>
+    <link type="code" file="template/HempParts.xml"/>
+    <link type="code" file="src/hemp/changed.rs"/>
+    <section id="srqne" title="The mark">
+        <element id="e987k" kind="button" label="Changed since">
+            <shows>an icon and the words Changed since, with how many links where there may be more than one: on an
+                activity of the story editor and the Overlaps and Gaps, a screen outline and its elements, a process
+                outline, a system interface, a data statement, an activity whose data statements were made from other
+                words, an overlap or gap description, a scenario and its steps,
+                and an item of a review's current round; as a chip in the Trace, and as a count on the Overview and the
+                phase pages; nothing where no link is changed since</shows>
+            <interaction>clicked</interaction>
+            <response>the dialog of the activity's changed links, or of the item's or file's own</response>
+            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="designs" ref="story/DevelopSite#ap6cv"/>
+        </element>
+    </section>
+    <section id="sw0nu" title="The dialog">
+        <element id="e0q4j" kind="table" label="Changed links">
+            <shows>for each activity the sentence as it was with the day of the version that says it, from the git history of
+                its story, and the sentence as it is, the words that differ struck out in the old one and bold in the new one, in
+                square brackets in the terminal; where no version that was read says it, that it was not found, and
+                the sentence as it is alone; then what was made from it, each with its kind and its file</shows>
+            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+        </element>
+        <element id="eftno" kind="button" label="Still fits">
+            <shows>on each link; disabled with why where the user may not write its component</shows>
+            <interaction>clicked</interaction>
+            <response>the link is confirmed as its activity reads now, and its mark is gone; refused when the activity was
+                reworded again while the dialog was open</response>
+            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+        </element>
+        <element id="ex04n" kind="button" label="All still fit">
+            <shows>above the links when the user may confirm more than one</shows>
+            <interaction>clicked</interaction>
+            <response>every link shown that the user may write is confirmed in one change</response>
+            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+        </element>
+        <element id="ep7zj" kind="link" label="Open">
+            <interaction>clicked</interaction>
+            <response>what was made from the activity opens in its screen; the activity named above the sentences opens in
+                its story</response>
+            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="target" ref="outline/StoryEditor"/>
+            <link type="target" ref="outline/Outlines"/>
+        </element>
+    </section>
+</screen-outline>

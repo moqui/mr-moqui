@@ -101,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             interfaceRows = (found.files || []).map(row => Object.assign({}, row, {
                 activitiesText: row.activitiesText || 'none yet', implementsText: row.implementsText || 'not built yet',
                 fieldsText: row.itemCount == 1 ? '1 field' : (row.itemCount || 0) + ' fields'}))
+            anyChanged = interfaceRows.some(row => row.changed)
             interfaceHash = shown.hash || ''
             fieldRows = (found.items || []).map(item => Object.assign({}, item, {fieldId: item.id, mapsText: item.mapsText || 'not mapped',
                 briefText: lib.brief(item.label), domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
@@ -139,9 +140,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="format"><default-field title="Format"><display/></default-field></field>
                 <field name="transport"><default-field title="Transport"><display/></default-field></field>
                 <field name="fieldsText"><default-field title="Fields"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, interface: interfaceName, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="implementsText"><default-field title="Built as"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="format"/></column>
+                    <column><field-ref name="title"/><field-ref name="format"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="fieldsText"/><field-ref name="implementsText"/></column>
                 </columns>
             </form-list>
@@ -155,6 +161,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
                 <dynamic-dialog id="InterfaceLinks" button-text="Activities" title="The activities this interface designs" transition="Links"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, interface: interfaceName, reference: shown.reference, linkType: 'designs'}"/>
+                <dynamic-dialog id="InterfaceChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
+                        title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
                 <dynamic-dialog id="InterfaceBuilt" button-text="Built as" title="The service or REST path this interface became" transition="Built"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, interface: interfaceName, reference: shown.reference, builtHash: interfaceHash}"/>
                 <container-dialog id="EditInterfaceDialog" button-text="Edit" type="default" disable-condition="!mayWrite"

@@ -100,7 +100,7 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
             <link type="designs" ref="mantle-usl:story/PackShipment#a1b2"/>
             <link type="designs" ref="story/FulfilOrder#a0zz"/>
             <link type="designs" ref="story/FulfilOrder#a9m4"/>
-            <link type="designs" ref="story/Old#a6al"/>
+            <link type="designs" ref="story/Old#a6al" pin="0ld0ld00"/>
             <link type="implements" artifact="form:component://my-site/screen/MySite/Pack.xml#PackForm"/>
             <link type="code" file="src/pack.rs"/>
             <field id="f2rd" label="Quantity"><link type="maps" artifact="field:mantle.shipment.ShipmentItem.quantity"/></field>
@@ -286,12 +286,14 @@ fn from_code_to_its_requirements() {
         .find(|edge| edge.to == MOVED && edge.ref_type == "hemp-designs")
         .unwrap();
     assert_eq!(moved.was.as_deref(), Some("my-site:story/Old#a6al"));
+    // what the activity says is not what the link's pin has; the link with no pin is not known to have changed
+    assert!(moved.changed);
     let direct = trace
         .edges
         .iter()
         .find(|edge| edge.to == ACTIVITY && edge.ref_type == "hemp-designs")
         .unwrap();
-    assert_eq!(direct.was, None);
+    assert_eq!((direct.was.as_deref(), direct.changed), (None, false));
     assert_eq!(
         trace.counts["activity"], 5,
         "a7k2, the tombstone, the moved one, the high-level one and the loop's"

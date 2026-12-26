@@ -32,6 +32,7 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use serde_json::{json, Value as Json};
 
+use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::items::{add_item, live_item, new_file_text, opt, set_attribute, Edit};
 use super::read::{header, item_text, Catalog};
@@ -364,8 +365,10 @@ fn activities(catalog: &Catalog<'_>, references: &[String]) -> Vec<Json> {
         .collect()
 }
 
-/// A file of `kind` as a row of a list: its name, title, heads, item count, activities and built-for links.
+/// A file of `kind` as a row of a list: its name, title, heads, item count, activities (and how many of those links are
+/// changed since) and built-for links.
 fn file_row(kind: &Kind, catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineNode, hash: &str) -> Json {
+    let changed = Changed::of(&Now::default(), catalog, outline, &set.component);
     let designs = links_of(outline, "designs", &set.component);
     let implements = links_of(outline, "implements", &set.component);
     let code = links_of(outline, "code", &set.component);
@@ -382,6 +385,7 @@ fn file_row(kind: &Kind, catalog: &Catalog<'_>, set: &Set, name: &str, outline: 
         "implements": implements, "code": code,
         "implementsText": links_of(outline, "implements", &set.component).into_iter()
             .chain(links_of(outline, "code", &set.component)).collect::<Vec<_>>().join(", "),
+        "changed": changed.all(),
     });
     for head in kind.heads {
         row[*head] = json!(child_text(outline, head));

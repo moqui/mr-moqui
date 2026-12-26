@@ -14,8 +14,8 @@
 
 //! The HEMP registry (plans/Dev-HEMP.md §3.2, §3.3, H28, H29): the file kinds of a `hemp/` set, the kinds of item a
 //! link can name with their id letters, and the link types with what each is from and to, the file it is written in,
-//! its flow, whether a tag mirrors it and what state it counts for. The extractor, the check, the trace and the
-//! coverage lines are made from these tables, so a link type is added here and nowhere else.
+//! its flow, whether a tag mirrors it, what state it counts for and whether it carries a pin. The extractor, the check,
+//! the trace, the pins and the coverage lines are made from these tables, so a link type is added here and nowhere else.
 
 /// Where the files of a kind are under `hemp/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +183,10 @@ pub struct LinkType {
     /// (`hemp.unlinked`): a scenario's `spec` link covers the tag of each step above the feature made for it (§3.4). Only
     /// `spec` does.
     pub covers_items: bool,
+    /// The link carries a pin (`pin="1a2b3c4d"`, [`super::pin`]): what its activity said when it was made or last
+    /// confirmed. The links that something was made or judged by: a design, an analysis, a test and a review. What feeds
+    /// a story (an objective, a requirement, an experience) takes none.
+    pub pinned: bool,
 }
 
 /// The index kinds of a screen a design may be built as.
@@ -245,15 +249,18 @@ pub const LINKS: &[LinkType] = &[
         Tag::NotApplicable,
         "",
     ),
-    link(
-        "analysed",
-        "hemp-analysed",
-        &["overlap", "gap"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "analysed",
-    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "analysed",
+            "hemp-analysed",
+            &["overlap", "gap"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "analysed",
+        )
+    },
     link(
         "existing",
         "hemp-existing",
@@ -263,15 +270,18 @@ pub const LINKS: &[LinkType] = &[
         Tag::No,
         "overlap",
     ),
-    link(
-        "designs",
-        "hemp-designs",
-        &["outline-element", "process-outline", "interface", "data-statement"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "designed, but not by a data statement alone",
-    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "designs",
+            "hemp-designs",
+            &["outline-element", "process-outline", "interface", "data-statement"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "designed, but not by a data statement alone",
+        )
+    },
     link(
         "target",
         "hemp-target",
@@ -381,24 +391,30 @@ pub const LINKS: &[LinkType] = &[
             "",
         )
     },
-    link(
-        "tests",
-        "hemp-tests",
-        &["scenario-step"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "",
-    ),
-    link(
-        "reviews",
-        "hemp-reviews",
-        &["review-item"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "supported, accepted",
-    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "tests",
+            "hemp-tests",
+            &["scenario-step"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "",
+        )
+    },
+    LinkType {
+        pinned: true,
+        ..link(
+            "reviews",
+            "hemp-reviews",
+            &["review-item"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "supported, accepted",
+        )
+    },
     link(
         "drawn",
         "hemp-drawn",
@@ -430,6 +446,7 @@ const fn link(
         optional: false,
         state,
         covers_items: false,
+        pinned: false,
     }
 }
 
@@ -483,6 +500,15 @@ pub fn link_type(name: &str, from: &str) -> Option<&'static LinkType> {
 /// The registry rows of a reference type (`hemp-implements` has several).
 pub fn rows_of_ref_type(ref_type: &str) -> impl Iterator<Item = &'static LinkType> + '_ {
     LINKS.iter().filter(move |link| link.ref_type == ref_type)
+}
+
+/// The element of a round of an implementation review. The links of a round before the last are a record of what was
+/// reviewed then: they keep their pins, which are compared with nothing.
+pub const ROUND: &str = "round";
+
+/// Whether the links of a reference type carry a pin ([`LinkType::pinned`]); every row of a type agrees.
+pub fn is_pinned(ref_type: &str) -> bool {
+    rows_of_ref_type(ref_type).any(|link| link.pinned)
 }
 
 /// The flow of a reference type, or `None` when it is not a HEMP type. Every row of a type shares its flow.

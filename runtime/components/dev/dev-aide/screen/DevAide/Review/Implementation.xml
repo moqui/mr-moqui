@@ -28,6 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="story"/>
     <parameter name="showMark"/>
     <parameter name="showAcceptance"/>
+    <!-- Y: only the items whose activity is changed since -->
+    <parameter name="showChanged"/>
     <parameter name="filter"/>
 
     <transition name="startRound" method="post">
@@ -76,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const pick = lib.picker(component, rootId)
             found = lib.read('get#HempReview', {component: pick.component, rootId: pick.rootId, story: story || '',
-                support: showMark || '', accepted: showAcceptance || '', filter: filter || ''})
+                support: showMark || '', accepted: showAcceptance || '', changedOnly: showChanged === 'Y', filter: filter || ''})
             hempHead = lib.head(pick, Object.assign({}, found, {path: found.exists ? found.path : ''}), '', 'Implementation Review')
             mayWrite = !found.error && !found.readOnly
             storyName = found.story || ''
@@ -92,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
             itemRows = (found.items || []).map(item => Object.assign({}, item, {itemId: item.id, briefText: lib.brief(item.activityText),
                 markWho: when(item.supportBy, item.supportDate), acceptedWho: when(item.acceptedBy, item.acceptedDate),
                 mayAccept: item.support == 'supported' || item.support == 'not-applicable'}))
+            anyChanged = itemRows.some(item => item.changed)
             removedItems = found.removedItems || []
             earlierRounds = rounds.slice(0, -1).reverse().map(round => Object.assign({}, round, {
                 startedText: round.started + (round.startedBy ? ' by ' + round.startedBy : ''),
@@ -100,9 +103,9 @@ along with this software (see the LICENSE.md file). If not, see
             earlierRows = (found.earlierItems || []).map(item => Object.assign({}, item, {
                 markText: item.supportText + (item.supportBy ? ' (' + when(item.supportBy, item.supportDate) + ')' : ''),
                 acceptText: item.acceptedText ? item.acceptedText + ' (' + when(item.acceptedBy, item.acceptedDate) + ')' : ''}))
-            filtered = !!(showMark || showAcceptance || filter)
+            filtered = !!(showMark || showAcceptance || showChanged || filter)
             pageParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, showMark: showMark || '',
-                showAcceptance: showAcceptance || '', filter: filter || ''}
+                showAcceptance: showAcceptance || '', showChanged: showChanged || '', filter: filter || ''}
             ]]></script>
     </actions>
     <widgets>
@@ -152,9 +155,13 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="showAcceptance" from="pageParams.showAcceptance"><default-field title="Acceptance"><drop-down allow-empty="true">
                         <option key="open" text="not decided"/><option key="accepted" text="accepted"/>
                         <option key="not-accepted" text="not accepted"/></drop-down></default-field></field>
+                    <field name="showChanged" from="pageParams.showChanged">
+                        <conditional-field condition="anyChanged || showChanged" title="Links"><drop-down allow-empty="true">
+                            <option key="Y" text="changed since"/></drop-down></conditional-field>
+                        <default-field><hidden/></default-field></field>
                     <field name="filter" from="pageParams.filter"><default-field title="Text"><text-line size="20"/></default-field></field>
                     <field name="submitButton"><default-field title="Filter"><submit/></default-field></field>
-                    <field-layout><field-row-big><field-ref name="showMark"/><field-ref name="showAcceptance"/><field-ref name="filter"/>
+                    <field-layout><field-row-big><field-ref name="showMark"/><field-ref name="showAcceptance"/><field-ref name="showChanged"/><field-ref name="filter"/>
                         <field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
                 <label type="p" style="m-muted" condition="filtered &amp;&amp; !itemRows.length" text="No item of this round passes the filters."/>
@@ -164,8 +171,13 @@ along with this software (see the LICENSE.md file). If not, see
                         <parameter name="story" from="storyName"/><parameter name="hash" from="reviewHash"/></hidden-parameters>
                     <field name="itemId"><default-field><hidden/></default-field></field>
                     <field name="number"><default-field title="#"><display/></default-field></field>
-                    <field name="activityText"><default-field title="Activity"><display/></default-field></field>
+                    <field name="activityText" priority="1"><default-field title="Activity"><display/></default-field></field>
                     <field name="stateText"><default-field title="State" tooltip="The activity's derived state: its newest review item, else its analysis, design and implementation"><display/></default-field></field>
+                    <field name="changedMark" hide="!anyChanged" priority="1">
+                        <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${id}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                title="Changed since" tooltip="The activity was reworded since the round started or it was last confirmed" transition="Changed"
+                                parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                        <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="support">
                         <conditional-field condition="mayWrite" title="Mark"><drop-down allow-empty="true">
                             <option key="supported" text="functionally supported"/><option key="not-supported" text="not supported"/>
@@ -194,7 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="number"/><field-ref name="activityText"/><field-ref name="stateText"/></column>
+                        <column><field-ref name="number"/><field-ref name="activityText"/><field-ref name="stateText"/><field-ref name="changedMark"/></column>
                         <column><field-ref name="support"/><field-ref name="note"/><field-ref name="submitButton"/></column>
                         <column><field-ref name="markWho"/><field-ref name="acceptedText"/><field-ref name="rowActions"/></column>
                     </columns>

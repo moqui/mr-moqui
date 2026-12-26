@@ -56,7 +56,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="marks" type="text-long"><description>What a service, form or transition declares to be filled in
             from elsewhere (auto-parameters, implements, auto-fields, extends, a transition's calls and field-maps), for
             the parameters and fields the index expands from it; a HEMP item's removed (a tombstone) and was with the
-            references it was at before a move or rename</description></field>
+            references it was at before a move or rename; a live activity's says with its pin, a hash of what it
+            says now</description></field>
         <index name="DEVARTIFACT_FILE_LINE"><index-field name="filePath"/><index-field name="lineNumber"/></index>
         <index name="DEV_ARTIFACT_KIND"><index-field name="artifactKind"/><index-field name="shortName"/></index>
         <index name="DEV_ARTIFACT_COMP"><index-field name="component"/></index>
@@ -84,6 +85,8 @@ along with this software (see the LICENSE.md file). If not, see
             store, delete or read</description></field>
         <field name="origin" type="text-short"><description>What it was read from: xml, js, groovy, ai, observed, derived</description></field>
         <field name="originHash" type="text-short"><description>The hash of the file it was read from</description></field>
+        <field name="pin" type="text-short"><description>The pin of a HEMP link as written: a hash of what its activity
+            said when the link was made or last confirmed. The activity's present one is in its marks (says)</description></field>
         <index name="DEV_AREF_TO"><index-field name="toArtifactId"/><index-field name="refType"/></index>
         <index name="DEV_AREF_FROM"><index-field name="fromArtifactId"/></index>
         <index name="DEV_AREF_NAME"><index-field name="toName"/><index-field name="resolved"/></index>

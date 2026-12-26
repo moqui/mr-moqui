@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="se4k4" title="By story flow">
         <element id="e06es" kind="table" label="Activities and their statements">
             <shows>every activity of the component's stories in the order they tell it, from the summary story through the
-                detailed ones, with the data statements written for it</shows>
+                detailed ones, with the data statements written for it, and Changed since where the activity was reworded
+                since one was made from it (outline/ChangedLinks)</shows>
             <interaction>Add a statement on an activity's row: its data concept picked and its text written</interaction>
             <response>the statement added to the concept, with a designs link to the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#FlowRows"/>

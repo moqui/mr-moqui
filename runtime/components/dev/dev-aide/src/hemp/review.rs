@@ -33,12 +33,13 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use serde_json::{json, Value as Json};
 
+use super::changed::{Changed, Now};
 use super::ids::new_id;
 use super::items::{new_file_text, set_attribute, set_child_text, Edit};
 use super::read::{header, Catalog, Row};
 use super::{apply, attr, child_text, outline_of, qualified, set_of, story_path, written};
 use crate::tier::Tier;
-use crate::workspace::{json_value, text, Context};
+use crate::workspace::{flag, json_value, text, Context};
 
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_review), get_review)?;
@@ -369,7 +370,8 @@ fn item_row(catalog: &Catalog<'_>, component: &str, name: &str, round: usize, no
         .iter()
         .find(|link| link.name == "link" && link.attr("type") == Some("reviews"))
         .and_then(|link| link.attr("ref"))
-        .and_then(|value| qualified(value, component));
+        .and_then(|value| qualified(value, component))
+        .map(|named| catalog.present(&named));
     let support = node.attr("support").unwrap_or_default();
     let accepted = accepted_of(node);
     json!({
@@ -416,8 +418,8 @@ fn round_row(number: usize, node: &OutlineNode, last: bool) -> Json {
 }
 
 /// Whether an item's row passes the filters: its mark (`unmarked` or a mark), its acceptance (`accepted`, `not-accepted`
-/// or `open`, not decided) and a text in its activity's sentence or note, any case.
-fn passes(row: &Json, support: &str, accepted: &str, filter: &str) -> bool {
+/// or `open`, not decided), only those changed since, and a text in its activity's sentence or note, any case.
+fn passes(row: &Json, support: &str, accepted: &str, changed_only: bool, filter: &str) -> bool {
     let mark = row["support"].as_str().unwrap_or_default();
     let support_ok = match support {
         "" => true,
@@ -437,14 +439,15 @@ fn passes(row: &Json, support: &str, accepted: &str, filter: &str) -> bool {
         || ["activityText", "note"]
             .iter()
             .any(|key| row[*key].as_str().unwrap_or_default().to_lowercase().contains(&needle));
-    support_ok && accepted_ok && text_ok
+    let changed_ok = !changed_only || row["changed"].as_u64().unwrap_or_default() > 0;
+    support_ok && accepted_ok && changed_ok && text_ok
 }
 
 // hemp: dev-aide:outline/ReviewImplementation
 /// `get#HempReview`: a component's stories, each with whether it has a review and how many rounds; and of `story` (else
 /// the first) its review: the file's path and hash, its rounds with their counts, the current round's items (filtered by
-/// `support`, `accepted` and `filter`) each with its activity's sentence and derived state, its mark and acceptance with
-/// who and when, and the earlier rounds' items below.
+/// `support`, `accepted`, `changedOnly` and `filter`) each with its activity's sentence and derived state, whether it is
+/// changed since, its mark and acceptance with who and when, and the earlier rounds' items below.
 fn get_review(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -512,6 +515,8 @@ fn get_review(
         .collect();
     let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, None);
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
+    // the current round's only: an earlier round's items are records
+    let changed = Changed::of(&Now::default(), &catalog, &outline, &set.component);
     let rows_of = |number: usize, round: &OutlineNode| -> Vec<Json> {
         round
             .children
@@ -521,6 +526,7 @@ fn get_review(
             .map(|(at, node)| {
                 let mut row = item_row(&catalog, &set.component, &name, number, node);
                 row["number"] = json!(at + 1);
+                row["changed"] = json!(changed.item(node.attr("id").unwrap_or_default()));
                 if let Some(activity) = row["activity"].as_str().filter(|activity| !activity.is_empty()) {
                     let state = states.of(activity);
                     row["state"] = json!(state.key());
@@ -535,6 +541,7 @@ fn get_review(
         text(parameters, "accepted"),
         text(parameters, "filter"),
     );
+    let changed_only = flag(parameters, "changedOnly");
     let mut items = Vec::new();
     let mut removed = Vec::new();
     let mut earlier = Vec::new();
@@ -544,7 +551,7 @@ fn get_review(
             for row in rows {
                 if row["removed"] == json!(true) {
                     removed.push(row);
-                } else if passes(&row, &support, &accepted, &filter) {
+                } else if passes(&row, &support, &accepted, changed_only, &filter) {
                     items.push(row);
                 }
             }

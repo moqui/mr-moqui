@@ -29,12 +29,15 @@ use std::path::{Path, PathBuf};
 use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::Condition;
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::pin::{Said, PIN};
 use moqui_devkit::hemp::{registry, Reference, HEMP_DIR};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use serde::Serialize;
 
+use crate::hemp::changed::Pins;
+use crate::hemp::present;
 use crate::hemp::state::{State, States};
 use crate::settings::Settings;
 use crate::tier::{self, Tier};
@@ -61,12 +64,23 @@ pub(crate) struct Activity {
     pub actors: Vec<String>,
     /// The detailed story of a high-level activity, with its component (`mantle-usl:story/PackShipment`).
     pub detail: Option<String>,
+    /// The pin of what it says (`moqui_devkit::hemp::pin`).
+    pub pin: String,
 }
+
+/// The pins of an item's links to activities: each its activity, with its component, and the pin as written.
+pub(crate) type LinkPins = Vec<(String, String)>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Story {
     /// `my-site:story/FulfilOrder`.
     pub reference: String,
+    /// Its earlier references as written.
+    pub was: String,
+    /// Every activity of its file, the deleted ones too: its id and its earlier references as written
+    /// ([`crate::hemp::present`]).
+    pub known: Vec<(String, String)>,
+    /// The live ones.
     pub activities: Vec<Activity>,
 }
 
@@ -76,6 +90,8 @@ pub(crate) struct Item {
     /// The activities it names (`designs`, `objective`, `requires`, `incorporates`, `experience`, `analysed`, `tests`,
     /// `reviews`).
     pub activities: Vec<String>,
+    /// The pins of those links that have one.
+    pub pins: LinkPins,
     /// The index ids its `implements` links name.
     pub implements: Vec<String>,
     /// The index ids an overlap's `existing` links name: the upstream screens and services that support it.
@@ -89,6 +105,8 @@ pub(crate) struct Item {
 pub(crate) struct Outline {
     /// The activities its elements design.
     pub activities: Vec<String>,
+    /// The pins of those links that have one.
+    pub pins: LinkPins,
     pub prototypes: Vec<String>,
     pub implements: Vec<String>,
     pub fields: usize,
@@ -117,6 +135,8 @@ pub(crate) enum Analysed {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
     pub activities: Vec<String>,
+    /// The pins of its links that have one.
+    pub pins: LinkPins,
     pub support: String,
     pub accepted: bool,
     pub started: String,
@@ -127,6 +147,8 @@ pub(crate) struct Scenario {
     /// The story it tests, with its component.
     pub story: String,
     pub specs: Vec<String>,
+    /// The pins of its steps' links that have one.
+    pub pins: LinkPins,
 }
 
 /// What the Overview reads of a component's `hemp/` set.
@@ -153,6 +175,58 @@ pub(crate) struct HempSet {
     /// The items of its review files in file order (rounds in order), each with its round's start: the newest mark of an
     /// activity is the item of the round that started last, the later one in file order of two that started together.
     pub reviews: Vec<Review>,
+}
+
+impl HempSet {
+    /// The pins of every link of the set that has one.
+    pub(crate) fn pins(&self) -> impl Iterator<Item = &(String, String)> {
+        let items = self.analysis.iter().map(|(_, item)| item);
+        items
+            .chain(&self.statements)
+            .chain(&self.processes)
+            .chain(&self.interfaces)
+            .flat_map(|item| &item.pins)
+            .chain(self.outlines.iter().flat_map(|outline| &outline.pins))
+            .chain(self.scenarios.iter().flat_map(|scenario| &scenario.pins))
+            .chain(self.reviews.iter().flat_map(|review| &review.pins))
+    }
+
+    /// `change` on every reference of the set to a story or an activity.
+    pub(crate) fn each_reference(&mut self, change: &mut dyn FnMut(&mut String)) {
+        for detail in self.stories.iter_mut().flat_map(|story| &mut story.activities) {
+            detail.detail.iter_mut().for_each(&mut *change);
+        }
+        let items = [
+            &mut self.objectives,
+            &mut self.requirements,
+            &mut self.experiences,
+            &mut self.statements,
+            &mut self.processes,
+            &mut self.interfaces,
+        ];
+        let items = items
+            .into_iter()
+            .flatten()
+            .chain(self.ideas.iter_mut().map(|(_, item)| item))
+            .chain(self.analysis.iter_mut().map(|(_, item)| item))
+            .map(|item| (&mut item.activities, &mut item.pins));
+        let outlines = self
+            .outlines
+            .iter_mut()
+            .map(|found| (&mut found.activities, &mut found.pins));
+        let reviews = self
+            .reviews
+            .iter_mut()
+            .map(|found| (&mut found.activities, &mut found.pins));
+        for (activities, pins) in items.chain(outlines).chain(reviews) {
+            activities.iter_mut().for_each(&mut *change);
+            pins.iter_mut().for_each(|(activity, _)| change(activity));
+        }
+        for scenario in &mut self.scenarios {
+            change(&mut scenario.story);
+            scenario.pins.iter_mut().for_each(|(activity, _)| change(activity));
+        }
+    }
 }
 
 /// The `.xml` files of a directory under `hemp/`, by name.
@@ -185,17 +259,31 @@ fn removed(node: &MNode) -> bool {
 }
 
 /// The `element` items under `node` at any depth (a story's alternates and periods, an outline's sections and elements,
-/// a general objective's detailed ones), tombstones left out.
+/// a general objective's detailed ones), a tombstone left out with what is in it, as the index does.
 fn items(node: &MNode, element: &str) -> Vec<MNode> {
     let mut found = Vec::new();
-    for child in node.child_iter() {
+    for child in node.child_iter().filter(|child| !removed(child)) {
         let nested = items(&child, element);
-        if child.has_name(element) && !removed(&child) {
+        if child.has_name(element) {
             found.push(child);
         }
         found.extend(nested);
     }
     found
+}
+
+/// Every activity under `node`, the tombstones too: its id and its `was`, as written.
+fn known_activities(node: &MNode, found: &mut Vec<(String, String)>) {
+    for child in node.child_iter() {
+        if child.has_name("activity") {
+            found.extend(
+                child
+                    .attribute("id")
+                    .map(|id| (id, child.attribute("was").unwrap_or_default())),
+            );
+        }
+        known_activities(&child, found);
+    }
 }
 
 /// The reference `text` written in a file of `component`, with its component.
@@ -207,6 +295,7 @@ fn qualified(text: &str, component: &str) -> Option<String> {
 /// `implements`, `existing`, `prototype` and `spec`.
 struct Links {
     activities: Vec<String>,
+    pins: LinkPins,
     implements: Vec<String>,
     existing: Vec<String>,
     prototypes: Vec<String>,
@@ -218,6 +307,7 @@ struct Links {
 fn links(node: &MNode, component: &str) -> Links {
     let mut out = Links {
         activities: Vec::new(),
+        pins: Vec::new(),
         implements: Vec::new(),
         existing: Vec::new(),
         prototypes: Vec::new(),
@@ -231,6 +321,9 @@ fn links(node: &MNode, component: &str) -> Links {
         match kind.as_str() {
             "objective" | "requires" | "incorporates" | "experience" | "analysed" | "designs" | "tests" | "reviews" => {
                 if let Some(reference) = link.attribute("ref").and_then(|text| qualified(&text, component)) {
+                    if let Some(pin) = link.attribute(PIN).filter(|pin| !pin.trim().is_empty()) {
+                        out.pins.push((reference.clone(), pin.trim().to_string()));
+                    }
                     out.activities.push(reference);
                 }
             }
@@ -287,10 +380,18 @@ fn story_of(root: &MNode, reference: String, component: &str) -> Story {
                     .map(str::to_string)
                     .collect(),
                 detail: node.attribute("detail").and_then(|text| qualified(&text, component)),
+                pin: Said::of(node).pin(),
             })
         })
         .collect();
-    Story { reference, activities }
+    let mut known = Vec::new();
+    known_activities(root, &mut known);
+    Story {
+        reference,
+        was: root.attribute("was").unwrap_or_default(),
+        known,
+        activities,
+    }
 }
 
 fn item_of(node: &MNode, component: &str) -> Item {
@@ -298,6 +399,7 @@ fn item_of(node: &MNode, component: &str) -> Item {
     let (fields, mapped) = fields(node, component);
     Item {
         activities: found.activities,
+        pins: found.pins,
         implements: found.implements,
         existing: found.existing,
         fields,
@@ -310,7 +412,9 @@ fn item_of(node: &MNode, component: &str) -> Item {
 fn merged(root: &MNode, element: &str, component: &str) -> Item {
     let mut item = item_of(root, component);
     for child in items(root, element) {
-        item.activities.extend(links(&child, component).activities);
+        let found = links(&child, component);
+        item.activities.extend(found.activities);
+        item.pins.extend(found.pins);
     }
     item
 }
@@ -412,6 +516,7 @@ pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) 
                     for element in items(&root, "element") {
                         let found = links(&element, component);
                         outline.activities.extend(found.activities);
+                        outline.pins.extend(found.pins);
                         outline.targets += found.targets;
                     }
                     let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
@@ -431,19 +536,30 @@ pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) 
                         .and_then(|text| qualified(&text, component))
                         .unwrap_or_default(),
                     specs: links(&root, component).specs,
+                    pins: merged(&root, "step", component).pins,
                 }),
                 "review" => {
-                    for round in root.child_iter().filter(|node| node.has_name("round")) {
+                    let rounds: Vec<MNode> = root
+                        .child_iter()
+                        .filter(|node| node.has_name(registry::ROUND))
+                        .collect();
+                    for (at, round) in rounds.iter().enumerate() {
+                        // an earlier round is a record: its pins are compared with nothing
+                        let last = at + 1 == rounds.len();
                         let started = round.attribute("started").unwrap_or_default();
-                        set.reviews.extend(items(&round, "item").iter().map(|node| Review {
-                            activities: links(node, component).activities,
-                            support: node.attribute("support").unwrap_or_default(),
-                            // an xs:boolean: "true" or "1"
-                            accepted: matches!(
-                                node.attribute("accepted").as_deref().map(str::trim),
-                                Some("true" | "1")
-                            ),
-                            started: started.clone(),
+                        set.reviews.extend(items(round, "item").iter().map(|node| {
+                            let found = links(node, component);
+                            Review {
+                                activities: found.activities,
+                                pins: if last { found.pins } else { Vec::new() },
+                                support: node.attribute("support").unwrap_or_default(),
+                                // an xs:boolean: "true" or "1"
+                                accepted: matches!(
+                                    node.attribute("accepted").as_deref().map(str::trim),
+                                    Some("true" | "1")
+                                ),
+                                started: started.clone(),
+                            }
                         }));
                     }
                 }
@@ -587,6 +703,10 @@ pub(crate) struct Card {
     /// The count by component, when more than one component has a part of it (the site's, H18).
     pub split: Vec<Part>,
     pub split_text: String,
+    /// How many of the links to activities of what it counts are changed since ([`crate::hemp::changed`]; of the Process
+    /// Story's, how many activities have such a link), and that in words, "" for none.
+    pub changed: usize,
+    pub changed_text: String,
     /// Shown dimmed: an artifact Dev AIDE does not have yet (§11, Later).
     pub dimmed: bool,
 }
@@ -615,6 +735,10 @@ pub(crate) struct Overview {
     /// states some activity has; and the same in words ("5 gap, 2 overlap").
     pub states: Vec<StateCount>,
     pub states_text: String,
+    /// How many links to activities are changed since of every design, analysis, scenario and review counted, and that in
+    /// words, "" for none.
+    pub changed: usize,
+    pub changed_text: String,
 }
 
 /// How many counted activities have a derived state.
@@ -646,7 +770,7 @@ fn component_of(reference: &str) -> &str {
     reference.split_once(':').map_or("", |(component, _)| component)
 }
 
-fn reach(main: HempSet, follow: bool, load: &dyn Fn(&str) -> Option<HempSet>) -> Counted {
+fn reach(main: HempSet, follow: bool, load: &mut dyn FnMut(&str) -> Option<HempSet>) -> Counted {
     let mut counted = Counted {
         stories: main.stories.iter().map(|story| story.reference.clone()).collect(),
         activities: BTreeSet::new(),
@@ -787,7 +911,50 @@ impl Scope<'_> {
             coverage_text,
             split,
             split_text,
+            changed: 0,
+            changed_text: String::new(),
             dimmed: false,
+        }
+    }
+}
+
+/// The links changed since of what each card counts.
+#[derive(Default)]
+struct ChangedLinks(BTreeMap<&'static str, usize>);
+
+/// Where the reviews' links are counted: they have no card, and are in the total only.
+const REVIEWS: &str = "Implementation Review";
+
+/// `count` links in words, "" for none.
+fn changed_text(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        count => format!("{} changed since", plural(count, "link", "links")),
+    }
+}
+
+impl ChangedLinks {
+    /// The links of every card but the Process Story, which counts the activities they name, and the reviews'.
+    fn total(&self) -> usize {
+        let links = self.0.iter().filter(|(card, _)| **card != "Process Story");
+        links.map(|(_, count)| count).sum()
+    }
+
+    fn add(&mut self, card: &'static str, count: usize) {
+        *self.0.entry(card).or_insert(0) += count;
+    }
+
+    /// Put on each of `cards` how many are changed since, in words too.
+    fn mark(&self, cards: &mut [Card]) {
+        for card in cards {
+            card.changed = self.0.get(card.name.as_str()).copied().unwrap_or_default();
+            card.changed_text = match card.changed {
+                0 => String::new(),
+                count if card.name == "Process Story" => {
+                    format!("{} changed since", plural(count, "activity", "activities"))
+                }
+                count => changed_text(count),
+            };
         }
     }
 }
@@ -820,12 +987,20 @@ pub(crate) fn count(
 ) -> Overview {
     let own = main.component.clone();
     let has_hemp = main.present;
-    let counted = reach(main, follow, load);
-    let unreached: Vec<HempSet> = others
-        .iter()
-        .filter(|name| !counted.sets.iter().any(|set| &set.component == *name))
-        .filter_map(|name| load(name))
+    // every set is read first: a link of any of them may name a story or an activity of another by an earlier reference
+    let mut unreached: Vec<HempSet> = std::iter::once(main)
+        .chain(others.iter().filter(|name| **name != own).filter_map(|name| load(name)))
         .collect();
+    present::resolve(&mut unreached);
+    let main = unreached.remove(0);
+    let counted = reach(
+        main,
+        follow,
+        &mut |component| match unreached.iter().position(|set| set.component == component) {
+            Some(at) => Some(unreached.remove(at)),
+            None => load(component),
+        },
+    );
     let scope = Scope { own: &own, sites };
     let activities = &counted.activities;
     let names = |links: &[String]| links.iter().any(|reference| activities.contains(reference));
@@ -848,6 +1023,46 @@ pub(crate) fn count(
     ids.extend(States::ids(counted.sets.iter().chain(&unreached)));
     let existing = joins.existing(&ids);
     let states = States::new(counted.sets.iter().chain(&unreached), existing.as_ref());
+    let pins = Pins::new(counted.sets.iter().chain(&unreached));
+    let mut changed = ChangedLinks::default();
+    changed.add(
+        "Process Story",
+        activities.iter().filter(|activity| pins.to(activity) > 0).count(),
+    );
+    for set in &counted.sets {
+        let mut add = |card: &'static str, activities: &[String], links: &LinkPins| {
+            if counts(set, activities) {
+                changed.add(card, pins.changed(links));
+            }
+        };
+        for (kind, item) in &set.analysis {
+            let card = match kind {
+                Analysed::Overlap | Analysed::Partial => "Overlap Description",
+                Analysed::Gap | Analysed::NoSystem => "Gap Description",
+            };
+            add(card, &item.activities, &item.pins);
+        }
+        for outline in &set.outlines {
+            add("Screen Outline", &outline.activities, &outline.pins);
+        }
+        for (card, items) in [
+            ("Data Statement", &set.statements),
+            ("Process Outline", &set.processes),
+            ("System Interface", &set.interfaces),
+        ] {
+            for item in items {
+                add(card, &item.activities, &item.pins);
+            }
+        }
+        for review in &set.reviews {
+            add(REVIEWS, &review.activities, &review.pins);
+        }
+        for scenario in &set.scenarios {
+            if set.component == own || counted.stories.contains(&scenario.story) {
+                changed.add("High Level Test Scenario", pins.changed(&scenario.pins));
+            }
+        }
+    }
     // without the index a link cannot be verified: it counts as written
     let found = |id: &String| existing.as_ref().is_none_or(|found| found.contains(id));
     let made = |links: &[String]| links.iter().any(found);
@@ -1226,6 +1441,8 @@ pub(crate) fn count(
         });
     }
 
+    changed.mark(&mut cards);
+
     Overview {
         component: own.clone(),
         site: follow,
@@ -1238,6 +1455,8 @@ pub(crate) fn count(
         activities: total,
         upstream_activities: scope.upstream_count(&acts),
         cards,
+        changed: changed.total(),
+        changed_text: changed_text(changed.total()),
         states_text: by_state
             .iter()
             .map(|(state, count)| format!("{count} {}", state.text()))

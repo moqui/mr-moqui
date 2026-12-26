@@ -694,15 +694,8 @@ fn transfer(
             }
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = super::links::rewrite_everywhere(context, from_set, &prepared.remap, &prepared.index_ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(context, changes)?;
+    let mut out = changes::commit_moved(context, from_set, changes, &prepared.remap, &prepared.index_ids)?;
     out.insert("ids".into(), json_value(&prepared.ids));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 

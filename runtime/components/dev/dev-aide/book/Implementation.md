@@ -70,7 +70,9 @@ activity marked supported or not applicable, or does not. Each mark records who 
 an activity whose condition was not met in the review, a mark taken from Coarchy's checklist ("Condition not met").
 There are no roles in Dev AIDE: anyone who may change the component marks, and the file says who did. When the
 implementation changes after a review, the next round is added to the same file, and its items are the ones marked; the
-earlier rounds stay below it, so the file and its git history are the whole record.
+earlier rounds stay below it, so the file and its git history are the whole record. An item whose activity was reworded
+after the round started says **Changed since**: read the two sentences, and confirm with **Still fits** or review the
+activity again.
 
 The review is what finishes an activity's state: on the story's rows, in Existing System and on the Overview, an
 activity reads its newest review item first, so it is "accepted", "functionally supported", "not applicable" or "not

@@ -84,7 +84,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <span>{{ t('Phase summary') }}</span></a>
                         <a v-for="row in phase.artifacts.filter((item) => item.url)" :key="row.name" class="m-dev-ov-row"
                             :href="row.url" @click.prevent="go(row.url)" :title="[row.text, row.splitText].filter(Boolean).join(' · ')">
-                            <span>{{ t(row.name) }}</span><span class="text-caption m-muted text-right">{{ countLabel(row) }}</span>
+                            <span>{{ t(row.name) }}</span><span class="text-caption m-muted text-right">{{ countLabel(row) }}<template
+                                v-if="row.changedText"><br><span class="text-weight-medium" :data-changed="row.name"><q-icon name="sym_o_history" size="14px" color="warning"></q-icon> {{ row.changedText }}</span></template></span>
                         </a>
                         <div v-if="phase.key === 'ExistingSystem' && hemp.statesText" class="q-py-xs">
                             <div class="text-caption text-weight-medium">{{ t('Activity state') }}</div>
@@ -129,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <div class="text-body2">{{ countLabel(item.card) }}</div>
                                 <template v-if="n === 1">
                                     <div class="text-caption m-muted">{{ item.card.coverageText }}</div>
+                                    <div v-if="item.card.changedText" class="text-caption text-weight-medium"><q-icon name="sym_o_history" size="14px" color="warning"></q-icon> {{ item.card.changedText }}</div>
                                     <a class="q-mt-sm" :href="item.card.url" @click.prevent="go(item.card.url)">{{ t(item.card.hasScreen ? 'Open artifact' : 'Open in the book') }}</a>
                                 </template>
                                 <div v-if="edgeLabel(item)" class="text-caption m-muted">{{ edgeLabel(item) }}</div>
@@ -162,6 +164,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <i v-for="state in hemp.states" :key="state.state" :class="'bg-' + stateColor(state.state)" :style="{ flexGrow: state.count }"></i>
                 </div>
                 <div class="text-body2">{{ hemp.statesText || t('No activities') }}</div>
+                <div v-if="hemp.changedText" class="text-body2 text-weight-medium" id="OverviewChanged"><q-icon name="sym_o_history" color="warning"></q-icon> {{ hemp.changedText }}</div>
             </div>
         </q-card>
         <h2 class="text-h6 q-mt-md q-mb-sm">{{ t('Coverage by phase') }}</h2>
@@ -231,7 +234,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <span class="m-dev-hemp-role q-ml-xs" :style="{ borderColor: card.ink }">{{ card.role }}</span>
                 </div>
                 <div class="m-dev-hemp-count ellipsis">{{ card.countText }}</div>
-                <div class="m-dev-hemp-coverage" :class="{ 'm-dev-hemp-one-line': !card.hasScreen }">{{ card.coverageText }}</div>
+                <div v-if="card.changedText" class="m-dev-hemp-count text-weight-bold ellipsis" :data-changed="card.name"><q-icon name="sym_o_history" size="14px"></q-icon> {{ card.changedText }}</div>
+                <div class="m-dev-hemp-coverage" :class="{ 'm-dev-hemp-one-line': !card.hasScreen || card.changedText }">{{ card.coverageText }}</div>
                 <div v-if="!card.hasScreen" class="m-dev-hemp-book ellipsis"><q-icon name="sym_o_menu_book" size="14px"></q-icon>
                     {{ t('No screen yet: opens the book') }}</div>
             </a>
@@ -373,7 +377,7 @@ module.exports = {
         cardStyle(card) { return Object.assign(this.place(card), { background: card.fill, color: card.ink, borderColor: card.ink }); },
         arrowPath(arrow) { return this.pure().hempArrowPath(arrow); },
         label(card) {
-            return [card.name + ', ' + this.t('made by') + ' ' + card.roleName, card.countText, card.coverageText,
+            return [card.name + ', ' + this.t('made by') + ' ' + card.roleName, card.countText, card.coverageText, card.changedText,
                 card.splitText ? this.t('By component:') + ' ' + card.splitText : '',
                 card.hasScreen ? '' : this.t('No screen yet: opens its section of the book')].filter((part) => part).join('. ');
         },

@@ -16,10 +16,15 @@
 //! module is the contract the index, the check, the trace and Dev AIDE's HEMP services share: the file and item kinds
 //! and their ids ([`registry::FILES`], [`registry::ITEMS`], §3.2), the link registry ([`registry::LINKS`], §3.3, H29),
 //! and the one form of reference ([`Reference`], §3.1, H27). The schema is `mr-hemp.xsd`. The trace over the index's
-//! HEMP links is [`trace`] (§3.5), and the check of links, tags, ids and loops [`check`] (§3.5, §8).
+//! HEMP links is [`trace`] (§3.5), and the check of links, tags, ids and loops [`check`] (§3.5, §8). What an activity
+//! says and its pin on the links made from it are [`pin`], the pins of a file's text [`pinned`], and those of the files
+//! of the sets loaded, for the command line, [`pin_files`].
 
 pub mod check;
 pub mod owner;
+pub mod pin;
+pub mod pin_files;
+pub mod pinned;
 pub mod registry;
 pub mod trace;
 pub mod trace_text;

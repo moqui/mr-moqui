@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="findActor"/>
     <parameter name="findText"/>
     <parameter name="findState"/>
+    <parameter name="findChanged"/>
     <parameter name="after"/>
     <parameter name="alternate"/>
 
@@ -59,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="findActor"><default-field><hidden/></default-field></field>
             <field name="findText"><default-field><hidden/></default-field></field>
             <field name="findState"><default-field><hidden/></default-field></field>
+            <field name="findChanged"><default-field><hidden/></default-field></field>
             <field name="after"><default-field><hidden/></default-field></field>
             <field name="alternate"><default-field><hidden/></default-field></field>
             <field name="actorIds"><default-field title="Actors"><drop-down allow-multiple="true" allow-empty="true">

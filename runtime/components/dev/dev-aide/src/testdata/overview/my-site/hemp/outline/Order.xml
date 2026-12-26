@@ -4,7 +4,7 @@
     <link type="prototype" artifact="screen:component://my-site/screen/MySite/Order.xml"/>
     <section id="s1aaa" title="Order">
         <element id="e1aaa" kind="form" label="Order form">
-            <link type="designs" ref="story/Summary#a1aaa"/>
+            <link type="designs" ref="story/Summary#a1aaa" pin="00000000"/>
             <field id="f1aaa" label="Quantity"><link type="maps" artifact="field:mantle.order.OrderItem.quantity"/></field>
             <field id="f2aaa" label="Note"/>
         </element>
