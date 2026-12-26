@@ -163,7 +163,9 @@ container-dialog's button comes through the component's `button` slot (`q-btn de
 no header-field `submit` has a primary Find submit after Clear Parameters (`m-find-submit`; html and server-static qvt too), so it can be
 applied; a declared header-field submit is the only one ([Parity-Diffs](../../plans/Parity-Diffs.md)). A `button-menu` is a
 `q-btn-dropdown` whose menu has the class `m-button-menu`: each item is a plain row around its own button or link, the one entry of
-the action, and ArrowDown and ArrowUp (Home, End) move between those (`qvt.onButtonMenuKeydown`); Enter is the control's own.
+the action, and ArrowDown and ArrowUp (Home, End) move between those (`qvt.onButtonMenuKeydown`); Enter is the control's own. Each link,
+label and dialog that a `section`, `section-iterate` or `section-include` in it writes is an item in the browser modes; the terminal's menu
+lists the links and dialogs, no label.
 
 The `icon` attribute of `link`, `submit`, `button-menu` and the dialogs is a Quasar icon name, Material Symbols outlined (`sym_o_add`, the
 style guide's names) or Material Icons (`add`, `edit`), written as `<q-icon name="…" size="sm">`, or CSS classes when the value has a space or

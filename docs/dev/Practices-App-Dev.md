@@ -591,7 +591,10 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
 - **Links:** `target-window="_blank"`, not `target`. Other screens of the app through `sharedLinks`, not literal
-  paths.
+  paths. A link, form or drop-down that names a transition its screen does not have is drawn disabled or
+  without choices, and no error says so: a screen that takes in a section of another file (`section-include`, a form's
+  `extends`) needs the section's transitions too. mr-boss's and mr-marble's `LinkTargets` spec finds one, with the
+  framework's reader (`component://framework/test/LinkReader.js`).
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
   (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
   names the tab (`Customer360/ServiceOverview`) or carries the parameter.

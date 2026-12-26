@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     whose screen the menu does not show for the user gives no link. -->
 <!-- hemp: basic-comms:outline/VoiceLines -->
 <screen-extend>
-    <actions-extend when="append">
+    <actions-extend when="after">
         <script><![CDATA[
             navCatalog.push({group: ec.l10n.localize('Integration'), path: 'Voice', icon: 'sym_o_call'},
                 {group: ec.l10n.localize('Integration'), path: 'ChatBridges', icon: 'sym_o_forum'},

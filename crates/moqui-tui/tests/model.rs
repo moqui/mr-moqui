@@ -112,7 +112,7 @@ fn row_navigation_prefers_another_screen_and_the_total_row_opens_nothing() {
 }
 
 #[test]
-fn a_cells_row_actions_share_a_line_and_other_parts_stack() {
+fn a_cells_row_actions_share_a_line_and_other_parts_stack_and_are_copied() {
     let cell: Cell = serde_json::from_value(serde_json::json!([
         {"t":"link", "id":"rec", "text":"R1", "url":"/r"},
         "Note",
@@ -126,6 +126,8 @@ fn a_cells_row_actions_share_a_line_and_other_parts_stack() {
         .map(|line| line.iter().map(|part| part.text()).collect())
         .collect();
     assert_eq!(lines, vec![vec!["R1"], vec!["Note"], vec!["Open", "Clone"]]);
+    // a copied row has the cell's text, not what its actions say
+    assert_eq!(cell.plain(), "R1 Note");
 }
 
 #[test]

@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="fitLabel"><default-field title="Fit"><display/></default-field></field>
                         <field name="fitText"><default-field title="Memory"><display/></default-field></field>
                         <field name="lastSpeed"><default-field title="Last Try"><display/></default-field></field>
-                        <field name="variantId"><default-field title=""><link url="builtInModel" text="Set up" link-type="anchor" parameter-map="{localModelId: variantId}"/></default-field></field>
+                        <field name="variantId"><default-field title=""><link url="." text="Set up" link-type="anchor" parameter-map="{localModelId: variantId}"/></default-field></field>
                     </form-list>
                 </box-body></container-box>
             </widgets></section>

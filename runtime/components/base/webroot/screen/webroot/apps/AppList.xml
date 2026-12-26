@@ -18,7 +18,7 @@ The apps under /apps the user may open, with a suite's apps laid out by the suit
 A component adds a suite with a screen-extend of this screen (screen-extend/webroot/screen/webroot/apps/AppList.xml in the
 component) whose actions-extend appends an entry to appSuites:
 
-    <screen-extend><actions-extend when="append"><script><![CDATA[
+    <screen-extend><actions-extend when="after"><script><![CDATA[
         appSuites.push({name: 'MySuite', title: 'My Suite', component: 'my-component', order: 10,
             templates: {html: 'component://my-component/template/AppList.html.fancy',
                 qvt: 'component://my-component/template/AppList.qvt.fancy', tui: 'component://my-component/template/AppList.tui.fancy'}})

@@ -1342,7 +1342,7 @@ impl Session {
                     .map(|row| {
                         row.cells
                             .iter()
-                            .map(|cell| cell.text().trim())
+                            .map(Cell::plain)
                             .collect::<Vec<_>>()
                             .join("\t")
                     })

@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     Each renders nothing when it has nothing the user may open. The sections' actions run after the screen's, so a
     component adds or changes entries with a screen-extend of the home, as AppList.xml's suites:
 
-        <screen-extend><actions-extend when="append"><script><![CDATA[
+        <screen-extend><actions-extend when="after"><script><![CDATA[
             navCatalog.push({path: 'MyScreen', group: 'Integration'})
         ]]></script></actions-extend></screen-extend>
 -->

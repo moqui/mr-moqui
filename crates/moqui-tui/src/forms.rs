@@ -224,6 +224,19 @@ pub struct MenuInfo {
     pub dialogs: Vec<(String, String)>,
 }
 
+/// The items of a button-menu: its children, and in place of a section or another container the ones it holds. A dialog is
+/// one item, whatever its body holds.
+fn menu_items(nodes: &[Node]) -> Vec<&Node> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            Node::Dialog { .. } | Node::DynamicDialog { .. } => vec![node],
+            _ if node.children().is_empty() => vec![node],
+            _ => menu_items(node.children()),
+        })
+        .collect()
+}
+
 /// A tree: where its nodes load from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeInfo {
@@ -495,9 +508,10 @@ impl Index {
                 Node::ButtonMenu { id, text, c } => {
                     let mut links = Vec::new();
                     let mut keys = Vec::new();
-                    walk(c, &mut |inner| {
-                        if let Some(link) = LinkInfo::of_node(inner) {
-                            if let Node::Link { shortcut, .. } = inner {
+                    let items = menu_items(c);
+                    for item in &items {
+                        if let Some(link) = LinkInfo::of_node(item) {
+                            if let Node::Link { shortcut, .. } = item {
                                 if !link.disabled {
                                     keys.push((shortcut.clone(), link.id.clone(), FocusKind::Link, link.text.clone()));
                                 }
@@ -505,12 +519,13 @@ impl Index {
                             links.push(link.id.clone());
                             self.add_link(link, false);
                         }
-                    });
+                    }
                     // A dialog among the menu's items opens from the menu: it is indexed (its fields, its body) as a dialog of
                     // the screen, but is not a stop of its own. Its item reads as its button, as in the browser's menu
-                    // ("New group of any kind"), its title only when it has no button text.
+                    // ("New group of any kind"), its title only when it has no button text. A section or loop among the items
+                    // stands for what it writes.
                     let mut dialogs = Vec::new();
-                    for item in c {
+                    for item in items {
                         let (dialog_id, label, shortcut) = match item {
                             Node::Dialog {
                                 id,
