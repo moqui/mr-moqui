@@ -355,3 +355,35 @@ fn a_new_activity_leaves_the_comments_where_they_are() {
         .contains("is taken"));
     assert!(add_row_text("<process-story title=\"A\" kind=\"time-flow\"/>", "zz", "", &fields).is_err());
 }
+
+/// The only step of an alternate flow goes to the primary flow wherever the flow is on its line, and nothing else goes.
+#[test]
+fn a_step_leaves_its_flow_on_any_line() {
+    const A1: &str = "<activity id=\"a1\"/>";
+    const A2: &str = "<activity id=\"a2\"/>";
+    const FLOW: &str = "<alternate after=\"a1\"><activity id=\"b1\"/></alternate>";
+    for body in [
+        format!("\n    {A1} {FLOW}\n    {A2}\n"),
+        format!("\n    {A1} {FLOW} {A2}\n"),
+        format!("\n    {A1}{FLOW}{A2}\n"),
+        format!("\n    {A1}{FLOW} {A2}\n"),
+        format!("\n    {A1}\n    {FLOW} {A2}\n"),
+        format!("\n    {A1}\n    {FLOW}{A2}\n"),
+        format!("{A1} {FLOW} {A2}"),
+        format!("{A1} {FLOW}"),
+        format!(" {A1} {FLOW} "),
+        format!("{A1}{FLOW}{A2}"),
+        format!("\n    {A1} {FLOW} <!-- c -->\n    {A2}\n"),
+        format!("\n    {A1} <!-- c --> {FLOW}\n    {A2}\n"),
+    ] {
+        let text = format!("<process-story title=\"A\">{body}</process-story>\n");
+        let rest = if body.contains(A2) { " a2" } else { "" };
+        let out = under(&text, "b1", "", "a1").unwrap_or_else(|err| panic!("{err}: {text}"));
+        assert_eq!(shown(&out), format!("a1 b1{rest}"), "{text}{out}");
+        assert_eq!(out.contains("<!-- c -->"), body.contains("<!-- c -->"), "{out}");
+        if !rest.is_empty() {
+            let out = after(&text, "b1", "a2").unwrap_or_else(|err| panic!("{err}: {text}"));
+            assert_eq!(shown(&out), "a1 a2 b1", "{text}{out}");
+        }
+    }
+}

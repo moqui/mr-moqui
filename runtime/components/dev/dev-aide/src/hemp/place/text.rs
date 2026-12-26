@@ -88,11 +88,15 @@ pub(crate) fn put(text: &str, unit: &Unit, spot: &Spot) -> Result<String, LibErr
     let mut edits = removal(&doc, parent, &groups);
     let insertion = insertion(&doc, &groups, spot)?;
     let at = insertion.range.start;
-    // after an alternate flow that goes since it is left empty, in the space that goes with it: in its place
+    // after an alternate flow that goes since it is left empty, in the space that goes with it, or right after it when it
+    // begins a line that goes on: in its place
     let instead = edits.iter_mut().find(|edit| {
+        let begins = text[line_start(text, edit.range.start)..edit.range.start]
+            .trim()
+            .is_empty();
         insertion.range.is_empty()
             && edit.range.start < at
-            && at < edit.range.end
+            && (at < edit.range.end || at == edit.range.end && begins && !text[..at].ends_with('\n'))
             && text[at..edit.range.end].trim().is_empty()
     });
     match instead {
