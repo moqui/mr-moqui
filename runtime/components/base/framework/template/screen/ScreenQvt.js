@@ -401,15 +401,15 @@
             const has = (name) => v.classes.indexOf(name) >= 0;
             return { required: has("required") || at(sub, "required") === "true", email: has("email"), url: has("url"), number: has("number"), digits: has("digits"), v };
         };
-        // The required prop of a widget: required by its validation, else bound to its require-when (while its visible-when,
-        // if any, also holds: a hidden field is not required).
+        // The required prop of a widget: required by its validation or its required attribute, else bound to its require-when;
+        // each while its visible-when, if any, holds: a hidden field is not required.
         const requiredAttrs = (n, check) => {
-            if (check.required) return { required: true };
             const sub = n.parent;
-            const requireWhen = sub ? first(sub, "require-when") : null;
-            if (!requireWhen) return {};
+            const requireWhen = sub && !check.required ? first(sub, "require-when") : null;
+            if (!check.required && !requireWhen) return {};
+            const shown = sub ? whenExpr(first(sub, "visible-when")) : "";
+            if (check.required) return shown ? { ":required": shown } : { required: true };
             const holds = whenExpr(requireWhen) || "true";
-            const shown = whenExpr(first(sub, "visible-when"));
             return { ":required": shown ? "(" + holds + ")&&(" + shown + ")" : holds };
         };
         // The rules of a field as the template array of functions, the messages localized here.
@@ -914,7 +914,7 @@
                 class: cls(dyn ? "dynamic-options" : null, xn(at(n, "style")) || null, check.v.classes || null),
                 multiple: multiple || null, "allow-empty": allowEmpty || null, combo: at(n, "combo-box") === "true" ? true : null,
                 "required-manual-select": at(n, "required-manual-select") === "true" ? true : null,
-                "submit-on-select": at(n, "submit-on-select") === "true" ? true : null, tooltip: tip(n), ":options": js_(list)
+                "submit-on-select": at(n, "submit-on-select") === "true" ? true : null, ...requiredAttrs(n, check), tooltip: tip(n), ":options": js_(list)
             };
             if (dyn) {
                 const remoteInfo = remote(dyn, at(dyn, "transition"));

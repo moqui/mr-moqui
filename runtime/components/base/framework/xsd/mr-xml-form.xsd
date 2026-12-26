@@ -1323,8 +1323,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element minOccurs="0" ref="require-when"/>
         </xs:sequence>
         <xs:attribute name="required" type="boolean"><xs:annotation><xs:documentation>The field must have a value, as
-            when its validate-service parameter is required (a DbForm field's isRequired writes it); the server checks
-            its own rules again.</xs:documentation></xs:annotation></xs:attribute>
+            when its validate-service parameter is required (a DbForm field's isRequired writes it), while it shows
+            (visible-when). In a browser the form is not sent without it: in qvt for the text-line, password, date-time and
+            drop-down widgets. The server checks its own rules again.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="title" type="xs:string">
             <xs:annotation><xs:documentation>The name of this field that will be shown to the user; can use the ${}
                 and map.key (dot) syntax to insert values from the context.</xs:documentation></xs:annotation>
@@ -1400,7 +1401,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>
             The field is required while the value of the named field meets the operator, as visible-when decides when
             a field shows; a field hidden by its visible-when is not required. Implemented in the qvt (text-line,
-            password and date-time widgets), html (js/moqui-form-when.js, any widget) and tui render modes; the server
+            password, date-time and drop-down widgets), html (js/moqui-form-when.js, any widget) and tui render modes; the server
             checks it again (for a DbForm, evaluate#DbFormDependencies).
         </xs:documentation></xs:annotation>
         <xs:complexType><xs:attributeGroup ref="WhenAttributes"/></xs:complexType>

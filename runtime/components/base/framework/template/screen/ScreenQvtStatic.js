@@ -861,7 +861,8 @@
                 name, form: owner(), size: at(n, "size") || null, class: cls(dyn ? "dynamic-options" : null, style, check.v.classes || null), ":class": boundStyle,
                 multiple: multiple || null, ":multiple": multiple === null ? multipleExpr : null,
                 "allow-empty": allowEmpty || null, ":allow-empty": allowEmpty === null ? allowEmptyExpr : null, combo: at(n, "combo-box") === "true" ? true : null,
-                "required-manual-select": at(n, "required-manual-select") === "true" ? true : null, "submit-on-select": at(n, "submit-on-select") === "true" ? true : null
+                "required-manual-select": at(n, "required-manual-select") === "true" ? true : null, "submit-on-select": at(n, "submit-on-select") === "true" ? true : null,
+                ...requiredAttrs(n, check)
             }, idAttrs(n));
             labelAttr(n, out);
             tipOf(n, out);
@@ -1367,12 +1368,13 @@
             const operator = at(when, "operator");
             return value + "," + target + (operator && operator !== "equals" ? "," + sq(operator) : "");
         };
-        // The required prop of a widget: by its validation, else bound to its require-when while its visible-when holds.
+        // The required prop of a widget: by its validation or its required attribute, else bound to its require-when; each while its
+        // visible-when, if any, holds (a hidden field is not required).
         const requiredAttrs = (n, check) => {
-            if (check.required) return { required: true };
+            const shown = n.parent ? first(n.parent, "visible-when") : null;
+            if (check.required) return shown ? { ":required": "$mq.holds(" + whenArgs(shown) + ")" } : { required: true };
             const requireWhen = n.parent ? first(n.parent, "require-when") : null;
             if (!requireWhen) return {};
-            const shown = first(n.parent, "visible-when");
             return { ":required": "$mq.holds(" + whenArgs(requireWhen) + ")" + (shown ? "&&$mq.holds(" + whenArgs(shown) + ")" : "") };
         };
         // A field sub whose widgets only show a value, as TemplateSupport's showsOnly: this code builds the template when it is first

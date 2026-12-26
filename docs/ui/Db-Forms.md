@@ -79,7 +79,7 @@ of them), `empty` and `not-empty`. A value is data, never an expression (`${` is
   that the rules make no cycle and give no field two rules of one effect.
 - The form maps the rows in effect to `visible-when` (show) and `require-when` (require) on the target field, and a
   field's `isRequired` to `required="true"` on its sub-field. These render in every mode: `qvt` (a style, and a bound
-  `required` on text-line, password and date-time), `qvt-static` (`$mq.shown`, `$mq.holds`), `html` and `tui`. A field
+  `required` on text-line, password, date-time and drop-down), `qvt-static` (`$mq.shown`, `$mq.holds`), `html` and `tui`. A field
   hidden by its rule is not required, and counts as empty for the rules that name it.
 - In the `html` mode the field's box carries `data-visible-when` and `data-require-when` (JSON: `form`, `field`,
   `operator`, `values`), and `/js/moqui-form-when.js` applies them: a self-hosted script with no inline code, so a page
