@@ -756,7 +756,8 @@ inventory::submit! { moqui_tui::Registered(&MyInbox) }
 ```
 
 There is no `diagram` component: Revue's Mermaid widget was tried and does not draw a status flow usably, so a
-Mermaid diagram's twin is text (Tools' Status Flows lists its transitions).
+Mermaid diagram's twin is text. Tools' Status Flows is a list with `view-lanes`, shown here as its statuses with a line for each
+transition.
 
 A component implements `moqui_tui::Component`: where its data comes from (a transition under the screen's path), its
 lines at a width (spans in theme roles, so it needs no Revue), its keys (moves, and what it asks of the session: reload,

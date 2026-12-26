@@ -20,6 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/Tools/Service/ServiceRun.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/Tools/RestApi.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/Tools/StatusFlows.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/StatusFlows/Transition.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/StatusFlows/AddStatus.xml"/>
     <section id="su20e" title="Services">
         <element id="e822d" kind="table" label="Services">
             <interaction>a part of a name typed; Service Detail or Run Service</interaction>
@@ -63,12 +65,39 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="so0j5" title="Status flows">
         <element id="erc0x" kind="table" label="Status flow">
-            <shows>a drawing of the statuses and which leads to which, with both as lists</shows>
-            <interaction>a status type and a flow chosen</interaction>
+            <shows>a drawing of the statuses and which leads to which, with both as lists; who keeps the flow and where it
+                is changed, when a component does; for one of the instance's own, which records it holds</shows>
+            <interaction>a status type and a flow chosen; the flow of every type is shown for one of them, and a type
+                alone in the first flow that has it</interaction>
             <link type="designs" ref="story/LookUpDefinitions#a6td0"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#SelectStatusFlow"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#StatusItemList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#TransitionList"/>
+        </element>
+        <element id="e9k2c" kind="form" label="Copy, Rename, Delete">
+            <shows>Rename and Delete only for a flow of the instance's own</shows>
+            <interaction>a name and, if wanted, an ID for the copy</interaction>
+            <response>the copy opens, the instance's own; a flow that a record uses is not deleted</response>
+            <link type="designs" ref="story/ConfigureInstance#apz7w"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#CopyFlow"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#RenameFlow"/>
+            <link type="implements" artifact="transition:component://tools/screen/Tools/StatusFlows.xml#copyFlow:post"/>
+            <link type="implements" artifact="transition:component://tools/screen/Tools/StatusFlows.xml#renameFlow:post"/>
+            <link type="implements" artifact="transition:component://tools/screen/Tools/StatusFlows.xml#deleteFlow:post"/>
+        </element>
+        <element id="ew7hd" kind="form" label="Transitions and statuses">
+            <shows>only for a flow of the instance's own, in the drawing and in the lists</shows>
+            <interaction>an arrow drawn, named or removed; a transition's name, order and permission; a status added,
+                removed, or marked as a first one</interaction>
+            <response>refused for a status of another type, and for a transition that another flow keeps for a
+                permission; a record in a status the flow no longer leaves stays in it</response>
+            <link type="designs" ref="story/ConfigureInstance#apz7w"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#StatusItemList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#TransitionList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows/Transition.xml#FlowTransition"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows/AddStatus.xml#FlowStatus"/>
+            <link type="implements" artifact="transition:component://tools/screen/Tools/StatusFlows.xml#changeTransition:post"/>
+            <link type="implements" artifact="transition:component://tools/screen/Tools/StatusFlows.xml#changeStatus:post"/>
         </element>
     </section>
 </screen-outline>

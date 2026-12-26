@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a 
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A transition of a status flow, the dialog of Add a transition and Edit on Status Flows: from and to (chosen for a new one), its name
+    (the button's), its place among those from the same status, and the permission it is kept for. Saved by the page's
+    changeTransition. -->
+<!-- hemp: tools:outline/ServicesAndApis -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Transition" default-menu-include="false">
+
+    <parameter name="statusFlowId" required="true"/>
+    <parameter name="statusTypeId"/>
+    <parameter name="statusId"/>
+    <parameter name="toStatusId"/>
+
+    <transition name="permissionOptions" method="get" read-only="true">
+        <actions>
+            <entity-find entity-name="moqui.security.UserPermission" list="permissionList" limit="50">
+                <econditions combine="or">
+                    <econdition field-name="userPermissionId" operator="contains" from="term" ignore-if-empty="true" ignore-case="true"/>
+                    <econdition field-name="description" operator="contains" from="term" ignore-if-empty="true" ignore-case="true"/>
+                </econditions>
+                <order-by field-name="userPermissionId"/>
+            </entity-find>
+            <script>ec.web.sendJsonResponse(Array.from(permissionList, row => ({value: row.userPermissionId,
+                label: row.userPermissionId + (row.description ? ': ' + row.description : '')})))</script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+
+    <actions>
+        <set field="isNew" from="!statusId || !toStatusId"/>
+        <service-call name="moqui.tools.StatusFlowServices.get#StatusFlowOptions" in-map="{statusFlowId:statusFlowId}" out-map="options"/>
+        <if condition="!isNew">
+            <entity-find-one entity-name="moqui.basic.StatusFlowTransition" value-field="move" cache="false"/>
+        </if>
+        <!-- the name as it was typed (getOriginalDbValue), not in the user's language: the form writes it back -->
+        <set field="moveValue" from="{linkAction:(isNew ? 'add' : 'update'), statusFlowId:statusFlowId, statusTypeId:statusTypeId, statusId:statusId,
+                toStatusId:toStatusId, transitionName:(move?.getOriginalDbValue('transitionName') || ''), transitionSequence:(move?.transitionSequence ?? ''), userPermissionId:(move?.userPermissionId || '')}"/>
+    </actions>
+    <widgets>
+        <!-- hemp: tools:outline/ServicesAndApis#ew7hd -->
+        <form-single name="FlowTransition" transition="../changeTransition" map="moveValue">
+            <field name="linkAction"><default-field><hidden/></default-field></field>
+            <field name="statusFlowId"><default-field><hidden/></default-field></field>
+            <field name="statusTypeId"><default-field><hidden/></default-field></field>
+            <field name="statusId"><conditional-field condition="isNew" title="From">
+                <drop-down required-manual-select="true"><list-options list="options.statusOptions" key="${key}" text="${text}"/></drop-down></conditional-field><default-field><hidden/></default-field></field>
+            <field name="toStatusId"><conditional-field condition="isNew" title="To">
+                <drop-down required-manual-select="true"><list-options list="options.statusOptions" key="${key}" text="${text}"/></drop-down></conditional-field><default-field><hidden/></default-field></field>
+            <field name="transitionName"><default-field title="Name (the button: Approve, Begin, Hold)"><text-line size="30" maxlength="60"/></default-field></field>
+            <field name="transitionSequence"><default-field title="Sequence (its place among those from the same status)"><text-line size="5" input-type="number"/></default-field></field>
+            <field name="userPermissionId"><default-field title="Permission (none: everyone who may change the record)">
+                <drop-down allow-empty="true" current-description="${userPermissionId || ''}"><dynamic-options transition="permissionOptions"/></drop-down></default-field></field>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+        <label type="p" text="A permission here does not close the transition where another flow has it for everyone, but for a request that is on this flow." style="text-caption m-muted q-mt-xs q-mb-none"/>
+    </widgets>
+</screen>

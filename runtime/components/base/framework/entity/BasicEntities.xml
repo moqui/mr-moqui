@@ -461,9 +461,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusFlowId" type="id" is-pk="true"/>
         <field name="statusTypeId" type="id"><description>Optional. If specified uses status items with this type.</description></field>
         <field name="description" type="text-medium" enable-localization="true"/>
+        <field name="managedBy" type="text-short"><description>The component that keeps the flow: the one whose data has it, or whose
+            services make and change it with what they keep beside it (mr-mantle). Tools changes only a flow where it is empty, one of
+            the instance's own, and copies any (moqui.tools.StatusFlowServices).</description></field>
         <relationship type="one" related="moqui.basic.StatusType" short-alias="type"/>
         <seed-data>
-            <moqui.basic.StatusFlow statusFlowId="Default" description="Default status flow across entire system."/>
+            <moqui.basic.StatusFlow statusFlowId="Default" description="Default status flow across entire system." managedBy="framework"/>
         </seed-data>
     </entity>
     <entity entity-name="StatusFlowItem" package="moqui.basic" use="configuration">

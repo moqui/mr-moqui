@@ -171,7 +171,8 @@
         return { field, relationship, seed };
     };
     // A Status field (8.1): statusId and its relationship to StatusItem, and the seed records: the StatusType, a
-    // StatusItem per status, the StatusFlow of the type and a transition from each status to the next.
+    // StatusItem per status, the StatusFlow of the type and a transition from each status to the next. The flow names the
+    // component whose file the records go to (spec.component, managedBy), or Tools would take it for the instance's own.
     ops.status = (spec) => {
         const typeId = spec.statusTypeId;
         const fieldName = spec.fieldName || "statusId";
@@ -183,7 +184,8 @@
         items.forEach((item, index) => seed.push(ops.xml("moqui.basic.StatusItem", [["statusId", item.id], ["statusTypeId", typeId],
             ["sequenceNum", String((index + 1) * 10)], ["description", item.description || item.id]])));
         if (spec.flow !== false && items.length > 1) {
-            seed.push(ops.xml("moqui.basic.StatusFlow", [["statusFlowId", typeId], ["statusTypeId", typeId], ["description", (spec.typeDescription || typeId) + " flow"]]));
+            seed.push(ops.xml("moqui.basic.StatusFlow", [["statusFlowId", typeId], ["statusTypeId", typeId], ["description", (spec.typeDescription || typeId) + " flow"],
+                ["managedBy", spec.component]]));
             for (let index = 0; index + 1 < items.length; index++) {
                 seed.push(ops.xml("moqui.basic.StatusFlowTransition", [["statusFlowId", typeId], ["statusId", items[index].id],
                     ["toStatusId", items[index + 1].id], ["transitionName", items[index + 1].description || items[index + 1].id]]));
@@ -544,6 +546,7 @@
                             description: add.description, values: this.values(add.values, add.enumTypeId.replace(/Type$/, "")) })
                         : ops.status({ fieldName: add.name, statusTypeId: add.statusTypeId, description: add.description,
                             typeDescription: ops.typeDescriptionOf(add.words, add.statusTypeId, this.entityName),
+                            component: this.view.seedFile && this.view.seedFile.component,
                             items: this.values(add.items, add.statusTypeId) });
                     // one Save writes the three: the field and its relationship (one undo step), and the seed records
                     return this.seedBuffer().then((seed) => this.edit((element) => ops.addField(element, field, add.after)

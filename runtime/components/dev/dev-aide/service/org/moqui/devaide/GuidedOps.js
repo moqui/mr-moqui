@@ -294,7 +294,8 @@ function picklist(spec) {
     return {field, relationship, seed}
 }
 // A Status field (8.1): statusId and its relationship to StatusItem, and the seed records: the StatusType, a
-// StatusItem per status, the StatusFlow of the type and a transition from each status to the next.
+// StatusItem per status, the StatusFlow of the type and a transition from each status to the next. The flow names the
+// component whose file the records go to (spec.component, managedBy), or Tools would take it for the instance's own.
 function status(spec) {
     const typeId = spec.statusTypeId
     const fieldName = spec.fieldName || "statusId"
@@ -327,7 +328,8 @@ function status(spec) {
             entityXml("moqui.basic.StatusFlow", [
                 ["statusFlowId", typeId],
                 ["statusTypeId", typeId],
-                ["description", (spec.typeDescription || typeId) + " flow"]
+                ["description", (spec.typeDescription || typeId) + " flow"],
+                ["managedBy", spec.component]
             ])
         )
         for (let index = 0; index + 1 < items.length; index++) {
@@ -537,7 +539,8 @@ function valuesOf(text, prefix) {
 // Add field as the browser's addField does it, for the element edits go to: the field (and a Reference's
 // relationship, or a Picklist's or Status's relationship), and the seed records a Picklist or Status writes. On an
 // `extension` (an upstream entity's extend-entity) a primary key is refused: it would change the upstream table's key;
-// so is a related entity or values given for a kind that takes none. A refusal answers `refused`.
+// so is a related entity or values given for a kind that takes none. A refusal answers `refused`. `add.component` is the
+// component of the seed file, for a Status's flow.
 function addFieldSpec(element, entityName, add) {
     const refused = (why) => ({name: "", ops: [], seed: [], refused: why})
     if (add.isPk && add.extension)
@@ -572,6 +575,7 @@ function addFieldSpec(element, entityName, add) {
                       statusTypeId,
                       typeDescription: typeDescriptionOf(add.words, statusTypeId, entityName),
                       description: add.description,
+                      component: add.component,
                       items: valuesOf(add.values, statusTypeId)
                   })
         return {
