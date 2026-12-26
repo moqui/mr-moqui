@@ -582,7 +582,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="deployDays"
             title="Days of deployments kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="5"/>
     <moqui.server.JobRegistration jobName="purge_OldContent_daily" ownerApp="Framework" title="Purge old voicemail, mail and files"
-            description="Removes voicemail and mail older than the days kept of each, and moves files of people's drives that nobody changed for as long to the trash. What a record such as an order or a case names is kept, and so is a shared file. Mail goes from the outside mail server too"
+            description="Removes voicemail and mail past the days kept of each, the mail from its outside server too, and moves files of people's drives that nobody changed for as long to the trash. A shared file stays, and so does what a record such as an order or a case names"
             scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="25"/>
     <moqui.server.JobParameterDefinition jobName="purge_OldContent_daily" parameterName="voicemailDays"
             title="Days of voicemail kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="1"/>
