@@ -121,11 +121,9 @@ when the total is positive. Counts that depend on the index show their pending s
 left, the Gap and Overlap Descriptions to its right, Design below right, Implementation below left, Business
 Implementation under it, Test Definition at the bottom and the role legend top right, with the book's arrows, dashed
 where the book dashes them. Each card is in its role's colours and carries the role's short form, which the legend
-spells out; it shows the artifact's count and one coverage line, and opens the artifact's screen, or its section of
-the book where Dev AIDE has no screen yet. Graphic Design, End User Documentation and the Deployment and Migration Plan
-are dimmed, and the other views list them under **In the book**. Its List link opens `OverviewList.xml`, the list
-twin the terminal shows: a heading per group and a row per card with its count, coverage, split by component, maker
-and About. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
+spells out; it shows the artifact's count and one coverage line, and opens the artifact's screen. Its List link opens
+`OverviewList.xml`, the list twin the terminal shows: a heading per group and a row per card with its count, coverage,
+split by component, maker and About. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
 
 Every view reads one answer, the `overview` transition of `Overview.xml`: the counts, `Hemp.js`'s phases (with each
 phase's roles) and the diagram's groups, and the activity states' colours, which the Overlaps and Gaps chips share. In
@@ -161,6 +159,7 @@ list the total with the reviews'.
 | Screen Outline | outlines | gap activities (a gap or a partial overlap) an outline element names |
 | Functional Wireframe | outlines with a prototype the index has, or an image beside them | outlines with only a layout sketch |
 | Screen Flow Diagram | its transitions, the outlines' `target` links | |
+| Graphic Design | graphic designs and style rules | outlines a graphic design is for |
 | Data Statement | statements | statements with something made for them in the model |
 | Data Model | the component's entities and extensions (index) | |
 | Data Mapping | outline and interface fields mapped | fields without a mapping |
@@ -168,6 +167,8 @@ list the total with the reviews'.
 | Process Outline, System Interface | of each | those with a service |
 | Screen | outlines with a finished screen | |
 | Service & API | the component's services (index) | |
+| End User Documentation | pages a story or an outline links (`documents`), each page once | stories and outlines with a page |
+| Deployment and Migration Plan | plans and cut-over steps | migration items with a service or a data file the index has |
 | High Level Test Scenario | scenarios | stories with one |
 | Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | |
 

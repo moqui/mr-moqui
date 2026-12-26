@@ -415,6 +415,7 @@ pub(crate) fn story_of_rows(component: &str, path: &str, was: &str, rows: &[Row]
             })
             .collect(),
         reference,
+        ..Story::default()
     }
 }
 
