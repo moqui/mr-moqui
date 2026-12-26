@@ -57,9 +57,11 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/ConnectSystems#ac2ac"/>
         </element>
         <element id="ehpfh" kind="form" label="All fields">
-            <shows>for the instance administrator the remote system's record as stored, its credentials and keys
-                too, and the values it has for ours</shows>
-            <interaction>changed directly, without the checks of its kind</interaction>
+            <shows>for the instance administrator the remote system's record as stored, and the values it has for
+                ours. Its passwords and shared secrets are not among the fields, and its private key is not shown, only
+                that there is one</shows>
+            <interaction>changed directly, without the checks of its kind; a private key entered takes the place of the
+                stored one, and none entered keeps it</interaction>
             <link type="designs" ref="story/ConnectSystems#ac2ac"/>
             <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/ConnectionDetail.xml#SystemMessageRemoteForm"/>
