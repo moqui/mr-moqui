@@ -280,6 +280,13 @@ function joined(names) {
     return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("")
 }
 
+// What a story's row that is no activity says: in the lanes a line across them.
+function lineText(row) {
+    if (row.kind === "break") return ec.l10n.localize("(paragraph break)")
+    if (row.kind === "period") return ec.resource.expand("Period: ${period}", null, {period: row.period})
+    return row.kind === "supporting" ? ec.resource.expand("Supporting document: ${text}", null, {text: row.text}) : ""
+}
+
 // The pages that document a design of component (its documents links: docs/Packing.md, or component://my-app/docs/Packing.md
 // for another's), as {name, url}: a page of its own opens in the Workspace, another's in the Artifact Browser.
 function pageLinks(pages, component, rootId) {
@@ -348,7 +355,8 @@ function editorRows(answer, editable, filtered, commits) {
         out.withActors = joined(actors.slice(1).map(nameOf))
         const when = String(row.condition || "").replace(/[\s,]+$/, "")
         out.stepText = row.kind === "activity" ? out.number + ". " + (when ? when + ", " : "") + (row.action || "") : ""
-        out.lineKind = row.kind === "activity" ? "" : row.kind
+        out.lineText = lineText(row)
+        out.changedText = row.changed ? ec.resource.expand("Changed since (${changed})", null, {changed: row.changed}) : ""
         out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))
         out.pageLinks = pageLinks(row.pages, answer.component, answer.rootId)
         rows.push(out)
@@ -847,7 +855,7 @@ function rowChoices(component, rootId, story) {
             .filter(row => row.kind === "activity" || row.kind === "break" || row.kind === "period")
             .map(row => ({
                 value: row.key + "|" + hash,
-                label: row.kind === "break" ? "(paragraph break)" : row.kind === "period" ? "Period: " + row.period : row.text
+                label: lineText(row) || row.text
             }))
     )
 }

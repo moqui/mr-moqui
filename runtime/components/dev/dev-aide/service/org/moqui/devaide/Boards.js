@@ -767,12 +767,7 @@ function noteActivities(component, rootId, story, scene, ids) {
             .filter(row => row.rowKind !== "supporting")
             .map(row => ({
                 value: row.key,
-                label:
-                    row.rowKind === "break"
-                        ? "(paragraph break)"
-                        : row.rowKind === "period"
-                          ? "Period: " + row.period
-                          : row.number + ". " + row.text
+                label: row.lineText || row.number + ". " + row.text
             }))
     }
 }

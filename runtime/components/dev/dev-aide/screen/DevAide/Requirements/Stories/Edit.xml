@@ -507,7 +507,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <view-tree key-fields="key" parent-field="parentKey" child-count-field="childCount" max-level="3"
                         transition="placeRow" move-condition="mayWrite &amp;&amp; !filtered"/>
                 <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" card-fields="withActors,stepState"
-                        badge-field="stepChanged" divider-field="lineKind" next-field="next" transition="placeStep"
+                        badge-field="stepChanged" divider-field="lineText" next-field="next" transition="placeStep"
                         create-screen="AddActivity?fromLanes=Y" create-title="Add an activity" move-condition="mayWrite &amp;&amp; !filtered"/>
 
                 <field name="key"><default-field><hidden/></default-field></field>
@@ -567,12 +567,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
-                    <default-field title="Changed"><display text=""/></default-field></field>
-                <field name="lineKind">
-                    <conditional-field condition="rowKind == 'period'" title="Line"><display text="Period: ${period}"/></conditional-field>
-                    <conditional-field condition="rowKind == 'supporting'" title="Line"><display text="Supporting document: ${text}"/></conditional-field>
-                    <conditional-field condition="rowKind == 'break'" title="Line"><display text="(paragraph break)"/></conditional-field>
-                    <default-field title="Line"><display text=""/></default-field></field>
+                    <!-- the terminal reads a badge from here -->
+                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                <field name="lineText"><default-field title="Line"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
                     <conditional-field condition="editable" title="Save"><submit/></conditional-field>
