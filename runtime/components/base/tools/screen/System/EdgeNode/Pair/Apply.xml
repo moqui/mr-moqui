@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
             const offer = offered.offer || {}
             if (!ec.message.hasError()) {
                 // the names an XMPP SRV record may point at: the edge node's own
-                const urlHost = String(offered.edgeUrl || '').replace(/^[a-z]+:\/\//i, '').split(/[/:?#]/)[0].toLowerCase()
+                const urlHost = WebUtilities.urlParts(String(offered.edgeUrl || ''))?.host || ''
                 // an SRV target is a host name, never an address
                 const xmppHosts = Array.from(new Set(Array.from(offer.publicNames || []).concat([urlHost, offer.mail?.mxHost || ''])
                     .map((name) => String(name).trim().replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase())

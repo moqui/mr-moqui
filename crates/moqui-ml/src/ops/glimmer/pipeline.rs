@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Split-device prompt processing for Muse Glimmer (plans/Vulkan-Glimmer.md).
+//! Split-device prompt processing for Muse Glimmer (plans/archive/Vulkan-Glimmer.md).
 //! Each stage owns all the caches for its layers and visits the original chunks in order.
 //! The residual and early DFlash taps cross the host once, as in Candle's Vulkan-to-Vulkan copy.
 

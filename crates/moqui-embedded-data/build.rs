@@ -157,7 +157,7 @@ fn stage_programs() {
         let version = std::env::var("MOQUI_OPENSEARCH_VERSION").unwrap_or_default();
         assert!(
             !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
-            "MOQUI_OPENSEARCH_VERSION must be an exact version like 3.4.0 (.cargo/config.toml), not {version:?}"
+            "MOQUI_OPENSEARCH_VERSION must be an exact version like 3.10.1 (.cargo/config.toml), not {version:?}"
         );
         let archive = archive_path(
             "MOQUI_OPENSEARCH_ARCHIVE",

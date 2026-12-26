@@ -19,10 +19,10 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
+use moqui_lib::sync::{lock, read as read_lock, wait_timeout_while, write as write_lock};
 
 use super::index::ByKey;
 use super::news::Change;
@@ -243,11 +243,9 @@ impl Watches {
     #[must_use]
     pub fn wait_standing(&self, longest: Duration) -> Vec<StandingNews> {
         let waiting = lock(&self.standing.waiting);
-        let (mut waiting, _) = self
-            .standing
-            .came
-            .wait_timeout_while(waiting, longest, |waiting| waiting.news.is_empty() && !waiting.lost)
-            .unwrap_or_else(PoisonError::into_inner);
+        let (mut waiting, _) = wait_timeout_while(&self.standing.came, waiting, longest, |waiting| {
+            waiting.news.is_empty() && !waiting.lost
+        });
         let taken = std::mem::take(&mut *waiting);
         drop(waiting);
         if !taken.lost {

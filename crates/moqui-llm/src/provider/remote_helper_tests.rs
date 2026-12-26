@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server on a remote helper (plans/Candle-Vulkan.md §6, RH4; docs/interfaces/Ml-Helper.md, "A server on a remote
+//! The server on a remote helper (plans/archive/Candle-Vulkan.md §6, RH4; docs/interfaces/Ml-Helper.md, "A server on a remote
 //! helper"): a `moqui-ml-helper serve` on loopback, in this test's own process with the real engine and small model
 //! scripts, configured as an endpoint of the `chat-completions` protocol with a key, as the conf names one. Through it
 //! a chat with a tool offered comes back as a tool call, the conf's reasoning levels reach the model's script as its

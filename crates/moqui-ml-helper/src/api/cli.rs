@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui-ml-helper serve` (plans/Candle-Vulkan.md §6, RH2): its arguments, and everything read and bound before the
+//! `moqui-ml-helper serve` (plans/archive/Candle-Vulkan.md §6, RH2): its arguments, and everything read and bound before the
 //! sandbox holds (the settings, the keys, the certificate and its key, the listener).
 //!
 //! ```text

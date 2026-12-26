@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
             <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
-            <parameter name="resource"/><parameter name="scope"/>
+            <parameter name="resource"/><parameter name="scope"/><parameter name="dpop_jkt"/>
         </in-parameters>
     </service>
     <!-- hemp: framework:interface/McpServer -->
@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
             <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
-            <parameter name="resource"/><parameter name="scope"/>
+            <parameter name="resource"/><parameter name="scope"/><parameter name="dpop_jkt"/>
             <parameter name="decision"><description>approve, deny, signOut or sendEmailCode</description></parameter>
             <parameter name="access"><description>AgoaRead or AgoaAsk (the default)</description></parameter>
             <parameter name="password" allow-html="any"><description>The user's password, confirming a sign-in that is not recent</description></parameter>

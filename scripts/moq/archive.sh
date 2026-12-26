@@ -40,12 +40,6 @@ package_name() {
 # The README.txt's part on starting: a first start, which makes the seal, the database and the first administrator, or
 # with a database in the archive ($1 not empty) the unsealing of the one it has.
 archive_readme_start() {
-    if [ "$(uname -s)" = Linux ]; then
-        cat <<'EOF'
-  It needs two libraries a minimal system may lack, libgssapi_krb5 and libxml2. On Debian and Ubuntu:
-    sudo apt install libgssapi-krb5-2 libxml2      (on Ubuntu 26.04 libxml2-16, not libxml2)
-EOF
-    fi
     if [ -n "$1" ]; then
         cat <<'EOF'
 
@@ -319,7 +313,7 @@ archive_binary() {
 
 # Whether the ML helper $1 packaged has candle's Vulkan, said; one without it is refused except on macOS (Metal is its
 # GPU) or with --cpu-ml-helper (ARCHIVE_CPU_ML_HELPER), so a release does not ship a CPU-only helper by accident
-# (plans/Candle-Vulkan.md VK3).
+# (plans/archive/Candle-Vulkan.md VK3).
 archive_ml_helper_vulkan() {
     local helper=$1
     ml_helper_vulkan_system && ! dry_run || return 0
@@ -335,7 +329,7 @@ $(ml_helper_glslc_hint)"
 
 # ========== the ML helpers' downloads ==========
 
-# The helpers' downloads (plans/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
+# The helpers' downloads (plans/archive/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
 # ML helper beside the binary $2 (the default one, and the CUDA one when it was built), each moqui-ml-helper-<version>-
 # <os>-<arch>-<kind>.tar.gz (.zip on Windows) with its .sha256, in the directory $1; $3 force. A helper on its own: for
 # a GPU in another machine (moqui-ml-helper serve), or beside a server built without glslc. With $4 (check), before

@@ -647,7 +647,7 @@ function encryptedSecrets() {
 function namesEntity(row, name) {
     if (row.nameIsPattern === "Y") {
         try {
-            return new RegExp("^(?:" + row.artifactName + ")$").test(name)
+            return StringUtilities.regexTest("^(?:" + row.artifactName + ")$", name)
         } catch (err) {
             return false
         }

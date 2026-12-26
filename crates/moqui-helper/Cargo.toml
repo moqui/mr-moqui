@@ -21,18 +21,35 @@ proto = ["dep:serde", "dep:serde_json"]
 # mr-moqui's side of a helper (src/process): the process started and watched, restarted with backoff, killed with its
 # process group, and the watchdogs a protocol layer picks from.
 process = ["proto", "dep:tracing", "dep:rustix"]
+# One request answered by another run of the server's executable, which then ends (src/process/apart.rs): its limits on
+# itself, and its memory watched where the system does not hold it to them.
+apart = ["process", "dep:sysinfo", "dep:windows-sys"]
+# A process's limits on itself (src/confine.rs): Landlock and a seccomp filter on Linux, no core dump.
+confine = ["dep:rustix", "dep:landlock", "dep:seccompiler", "dep:libc"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
+sysinfo = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-# The helper's process group killed as one (process feature): rustix's safe kill_process_group, no unsafe here.
-rustix = { workspace = true, optional = true, features = ["process"] }
+# The helper's process group killed as one (process feature): rustix's safe kill_process_group, no unsafe here; and the
+# standard output given to the answer alone (apart feature).
+rustix = { workspace = true, optional = true, features = ["process", "stdio"] }
+
+[target.'cfg(windows)'.dependencies]
+# The same on Windows (SetStdHandle): the windows-sys the tree already has.
+windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true, optional = true }
+# The seccomp filter, with libc's syscall numbers.
+seccompiler = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
-moqui-helper = { workspace = true, features = ["process"] }
+moqui-helper = { workspace = true, features = ["apart", "confine"] }
 
 [lints]
 workspace = true

@@ -1238,6 +1238,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="userId" from="userAuthcFactor.get('userId')"/>
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
+            <if condition="!ec.user.loginRules.emailCodes"><return error="true" message="Codes by email are turned off here"/></if>
             <set field="emailAddress" from="userAuthcFactor.get('factorOption')"/>
 
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
@@ -1289,6 +1290,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="userId" from="userAccount.get('userId')"/>
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
+            <if condition="!ec.user.loginRules.emailCodes"><return error="true" message="Codes by email are turned off here"/></if>
             <set field="emailAddress" from="userAccount.get('emailAddress')"/>
 
             <!-- create a new single use authc factor code and get it's factorId -->
@@ -1366,7 +1368,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="create" noun="UserAuthcFactorEmail">
-        <description>Creates a UserAuthcFactor entry for email. The address is a second factor, and shown to be the user's, once a
+        <description>Creates a UserAuthcFactor entry for email; refused while user-facade/login@email-codes is false. The address is a second factor, and shown to be the user's, once a
             code sent to it was given back (needsValidation N); a caller never says so.</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
@@ -1381,6 +1383,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
+            <if condition="!ec.user.loginRules.emailCodes"><return error="true" message="Codes by email are turned off here"/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
                 a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">

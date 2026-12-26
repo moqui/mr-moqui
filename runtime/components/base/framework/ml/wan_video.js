@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// FastWan2.2-TI2V-5B, mode `video` (plans/Image-Generation.md): `generate_video(model, prompt, {width, height, frames, steps,
+// FastWan2.2-TI2V-5B, mode `video` (plans/archive/Image-Generation.md): `generate_video(model, prompt, {width, height, frames, steps,
 // seed}, on_part)`, text to a short silent video of 24 frames a second. Ported from diffusers' WanTransformer3DModel and taehv.
 //
 // - Three parts. The text encoder is UMT5-XXL's (lib/umt5.js). The transformer turns noise into a latent in three steps.

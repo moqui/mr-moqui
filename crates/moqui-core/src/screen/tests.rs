@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -38,7 +38,7 @@ fn test_cookie_key() -> String {
 }
 
 struct Env {
-    _lock: MutexGuard<'static, ()>,
+    _lock: moqui_lib::sync::MutexGuard<'static, ()>,
     names: Vec<String>,
 }
 
@@ -1028,7 +1028,10 @@ fn script_send_json_response_writes_the_web_slot() {
     .unwrap();
     let (_status, _headers, body, _sent) = crate::web::take_output();
     let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(sent, serde_json::json!({"rows": [{"fooId": "S1", "secretTextIsSet": true}]}));
+    assert_eq!(
+        sent,
+        serde_json::json!({"rows": [{"fooId": "S1", "secretTextIsSet": true}]})
+    );
 }
 
 /// SEC-RTE-90 and MD5-5: a JSON response whose request was refused (errors a script or service added, validation errors
@@ -1499,9 +1502,9 @@ fn fop_sends_the_print_document_of_the_screen_as_pdf() {
 }
 
 /// SEC-WEB-81: a request's render asks the host's check with the transition it reached, whatever render-mode extension
-/// it came by, and with its extra path too after a read-only transition, and answers the check's refusal before the
-/// transition runs; a transition through the FOP servlet, and a writing one with names after it that it declares no
-/// path-parameter for, is not found.
+/// it came by, and with its extra path too after a transition that takes one, and answers the check's refusal before the
+/// transition runs; a transition through the FOP servlet, and one with names after it, writing or reading, that it neither
+/// declares a path-parameter for nor says it reads (allow-extra-path), is not found.
 #[test]
 fn the_host_is_asked_for_the_path_a_request_reached_and_its_refusal_is_answered() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-reached-{}", std::process::id()));
@@ -1515,8 +1518,12 @@ fn the_host_is_asked_for_the_path_a_request_reached_and_its_refusal_is_answered(
     std::fs::write(
         dir.join("Root/Form.xml"),
         r#"<screen require-authentication="false">
-            <transition name="go" read-only="true">
+            <transition name="go" read-only="true" allow-extra-path="true">
                 <actions><script>ec.web.sendTextResponse('ran')</script></actions>
+                <default-response type="none"/>
+            </transition>
+            <transition name="peek" method="get">
+                <actions><script>ec.web.sendTextResponse('peeked')</script></actions>
                 <default-response type="none"/>
             </transition>
             <transition name="save" require-session-token="false">
@@ -1561,12 +1568,15 @@ fn the_host_is_asked_for_the_path_a_request_reached_and_its_refusal_is_answered(
     for (method, path) in [
         ("GET", "/fop/Form/go"),
         ("POST", "/Form/save/x"),
+        ("GET", "/Form/peek/none.css"),
+        ("POST", "/Form/item/7/none.css"),
         ("POST", "/fop/Form/save"),
     ] {
         let response = serve(method, path, false);
         assert_eq!(response.status, 404, "{path}: {}", response.body_text());
     }
     assert!(seen.lock().unwrap().is_empty(), "refused before the check");
+    assert_eq!(serve("GET", "/Form/peek", false).body_text(), "peeked");
     assert_eq!(serve("POST", "/Form/save", false).body_text(), "saved");
     assert_eq!(serve("POST", "/Form/item/7", false).body_text(), "item 7");
     let _ = std::fs::remove_dir_all(&dir);

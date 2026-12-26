@@ -38,6 +38,8 @@
 //! - **Stop** ([`Supervisor::close`]): its input closed, which ends the helper, then a kill of its process group after
 //!   [`STOP_GRACE`], so close never hangs.
 
+#[cfg(feature = "apart")]
+pub mod apart;
 mod spawn;
 mod supervise;
 mod watchdog;

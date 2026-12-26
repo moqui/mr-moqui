@@ -21,10 +21,13 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
+use super::clients::fetch_json;
 use super::consent::{challenge_of, scope_ok, verifier_ok};
+use super::keys::{self, Fetch};
+use super::proof::{self, Once};
 use super::{
-    authz_off, enabled, endpoint_reply, millis, not_found, now, preflight, resource_url, stamp, Client, OAuthError,
-    Settings, CLIENT, GRANT, SCOPE,
+    authz_off, enabled, endpoint_reply, millis, not_found, now, preflight, resource_url, stamp, token_url, Client,
+    OAuthError, Settings, CLIENT, GRANT, SCOPE,
 };
 use crate::mcp::{HttpRequest, Reply};
 use crate::text_of;
@@ -40,11 +43,13 @@ pub struct Tokens {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_in: i64,
+    /// Bound to the client's key: a `DPoP` token, which nobody uses without a proof of it.
+    pub bound: bool,
 }
 
 impl Tokens {
-    fn to_json(&self) -> Json {
-        json!({"access_token": self.access_token, "token_type": "Bearer", "expires_in": self.expires_in,
+    pub(super) fn to_json(&self) -> Json {
+        json!({"access_token": self.access_token, "token_type": if self.bound { "DPoP" } else { "Bearer" }, "expires_in": self.expires_in,
             "refresh_token": self.refresh_token, "scope": SCOPE})
     }
 }
@@ -70,7 +75,8 @@ pub fn token(factory: &ExecutionContextFactory, request: &HttpRequest) -> Reply 
             .entity()
             .ok_or_else(|| OAuthError::server("the entity facade is not installed"))?;
         let settings = Settings::of(factory);
-        exchange(&facade, &base, &settings, &form)
+        let proofs: Vec<&str> = request.headers_named("dpop").collect();
+        exchange(&facade, &base, &settings, &form, &proofs, &fetch_json)
     });
     match answered {
         Ok(tokens) => endpoint_reply(200, &tokens.to_json()),
@@ -83,7 +89,66 @@ pub fn token(factory: &ExecutionContextFactory, request: &HttpRequest) -> Reply 
     }
 }
 
-/// Answer a token request's form: the `authorization_code` or `refresh_token` grant.
+/// What a token request proves beside its code or refresh token: the key its tokens are bound to, and the proofs, each
+/// good for one request.
+#[derive(Debug, Default)]
+struct Proven {
+    thumbprint: Option<String>,
+    dpop: Option<Once>,
+    client: Option<Once>,
+}
+
+fn proof_error(description: impl Into<String>) -> OAuthError {
+    OAuthError::new(400, "invalid_dpop_proof", description)
+}
+
+impl Proven {
+    /// The DPoP proof of the token request, from its `DPoP` headers.
+    fn by_dpop(proofs: &[&str], base: &str, settings: &Settings) -> Result<Self, OAuthError> {
+        match proofs {
+            [] if settings.require_dpop => Err(proof_error(
+                "this server gives only tokens bound to a key: send a DPoP proof (RFC 9449)",
+            )),
+            [] => Ok(Self::default()),
+            [one] => {
+                let accepted = proof::dpop(one, "POST", &token_url(base), None, now())
+                    .map_err(|why| proof_error(format!("the DPoP proof is refused: {why}")))?;
+                Ok(Self {
+                    thumbprint: Some(accepted.thumbprint),
+                    dpop: Some(accepted.once),
+                    client: None,
+                })
+            }
+            _ => Err(proof_error("one DPoP proof is taken")),
+        }
+    }
+
+    /// Refuse a request without the key `grant` is bound to, if it is bound to one.
+    fn holds_key_of(&self, grant: &EntityValue) -> Result<(), OAuthError> {
+        match text_of(grant, "dpopThumbprint") {
+            Some(bound) if self.thumbprint.as_deref() != Some(bound.as_str()) => Err(OAuthError::grant(
+                "it is bound to a key: send a DPoP proof signed with that key",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Take the proofs, each a first use on every member of the cluster.
+    fn take(&self) -> Result<(), OAuthError> {
+        let first = |once: &Option<Once>, error: fn() -> OAuthError| match once.as_ref().map(Once::take) {
+            None | Some(Ok(true)) => Ok(()),
+            Some(Ok(false)) => Err(error()),
+            Some(Err(why)) => Err(OAuthError::server(format!("the proof could not be checked: {why}"))),
+        };
+        first(&self.dpop, || proof_error("the DPoP proof was used already"))?;
+        first(&self.client, || {
+            OAuthError::new(401, "invalid_client", "the client_assertion was used already")
+        })
+    }
+}
+
+/// Answer a token request's form: the `authorization_code` or `refresh_token` grant, with its `DPoP` headers. `fetch`
+/// reads a client's keys at their URL.
 ///
 /// # Errors
 ///
@@ -93,15 +158,18 @@ pub fn exchange(
     base: &str,
     settings: &Settings,
     form: &BTreeMap<String, String>,
+    proofs: &[&str],
+    fetch: Fetch<'_>,
 ) -> Result<Tokens, OAuthError> {
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
-    let client_id = field("client_id");
+    // an assertion may name the client alone; the name is checked with it
+    let asserted = proof::assertion_client(field("client_assertion")).unwrap_or_default();
+    let client_id = match field("client_id") {
+        "" => asserted.as_str(),
+        given => given,
+    };
     if client_id.is_empty() {
-        return Err(OAuthError::new(
-            401,
-            "invalid_client",
-            "client_id is required (this server's clients are public)",
-        ));
+        return Err(OAuthError::new(401, "invalid_client", "client_id is required"));
     }
     if !field("resource").is_empty() && field("resource") != resource_url(base) {
         return Err(OAuthError::new(
@@ -114,9 +182,11 @@ pub fn exchange(
         return Err(OAuthError::new(400, "invalid_scope", "the scope may be mcp only"));
     }
     let _authz = authz_off();
+    let mut proven = Proven::by_dpop(proofs, base, settings)?;
+    proven.client = keys::authenticate(facade, base, settings, form, client_id, fetch)?;
     match field("grant_type") {
-        "authorization_code" => exchange_code(facade, settings, form, client_id),
-        "refresh_token" => exchange_refresh(facade, settings, field("refresh_token"), client_id),
+        "authorization_code" => exchange_code(facade, settings, form, client_id, &proven),
+        "refresh_token" => exchange_refresh(facade, settings, field("refresh_token"), client_id, &proven),
         "" => Err(OAuthError::request("grant_type is required")),
         _ => Err(OAuthError::new(
             400,
@@ -148,6 +218,7 @@ fn exchange_code(
     settings: &Settings,
     form: &BTreeMap<String, String>,
     client_id: &str,
+    proven: &Proven,
 ) -> Result<Tokens, OAuthError> {
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
     let (code, verifier) = (field("code"), field("code_verifier"));
@@ -166,6 +237,9 @@ fn exchange_code(
     // client's retry a first use, not a reuse that would revoke the grant
     let issued_to = grant_client_id(facade, &grant)?;
     let open = account_open(facade, &text_of(&grant, "userId").unwrap_or_default())?;
+    // a code for a key is not used up by one without it
+    proven.holds_key_of(&grant)?;
+    proven.take()?;
     let (access, access_hash) = access_key(facade, &grant, settings)?;
     // used once: the update that marks it is the one that takes it, kept whatever happens after
     let taken = facade
@@ -241,6 +315,7 @@ fn exchange_code(
                             stamp(at + settings.refresh_days * 24 * 3_600_000),
                         ),
                         ("lastUsedDate".to_string(), stamp(at)),
+                        ("dpopThumbprint".to_string(), bound_to(proven)),
                     ])
             })
         })
@@ -257,7 +332,13 @@ fn exchange_code(
         access_token: access,
         refresh_token: refresh,
         expires_in: settings.access_minutes * 60,
+        bound: proven.thumbprint.is_some(),
     })
+}
+
+/// The grant's `dpopThumbprint` from here on.
+fn bound_to(proven: &Proven) -> Value {
+    proven.thumbprint.as_deref().map_or(Value::Null, Value::string)
 }
 
 /// A refresh token of `grant_id`: `<grantId>.<random>`, and its stored hash. The grant it names is found by the id, so
@@ -274,6 +355,7 @@ fn exchange_refresh(
     settings: &Settings,
     refresh: &str,
     client_id: &str,
+    proven: &Proven,
 ) -> Result<Tokens, OAuthError> {
     if refresh.is_empty() {
         return Err(OAuthError::request("refresh_token is required"));
@@ -308,6 +390,9 @@ fn exchange_refresh(
     if grant_client_id(facade, &grant)? != client_id {
         return Err(OAuthError::grant("the refresh token was issued to another client"));
     }
+    // a client that proves a key from now on has its grant bound to it
+    proven.holds_key_of(&grant)?;
+    proven.take()?;
     // an account disabled for good or past its end gets no token, and its grant ends; one that cannot be read now
     // keeps its grant, and the token presented stays good for a retry
     if !account_open(facade, &text_of(&grant, "userId").unwrap_or_default())? {
@@ -316,7 +401,15 @@ fn exchange_refresh(
     }
     let (next, next_hash) = refresh_token(grant_id)?;
     let (access, access_hash) = access_key(facade, &grant, settings)?;
-    let rotated = rotate(facade, grant_id, &hashed, &next_hash, &access_hash, at)?;
+    let rotated = rotate(
+        facade,
+        grant_id,
+        &hashed,
+        &next_hash,
+        &access_hash,
+        bound_to(proven),
+        at,
+    )?;
     after_rotation(facade, grant_id, rotated, &access_hash)?;
     // the access token it replaces ends: the client has its successor
     if let Some(old) = text_of(&grant, "loginKey") {
@@ -327,17 +420,20 @@ fn exchange_refresh(
         access_token: access,
         refresh_token: next,
         expires_in: settings.access_minutes * 60,
+        bound: proven.thumbprint.is_some(),
     })
 }
 
 /// Rotate the grant's refresh token from `presented` (a hash) to `next`, with its new access token: only from the token
-/// presented, so a second use racing this one finds it gone. Whether it rotated.
+/// presented, so a second use racing this one finds it gone. `bound_to` is the key the tokens are bound to from here on.
+/// Whether it rotated.
 pub(super) fn rotate(
     facade: &EntityFacade,
     grant_id: &str,
     presented: &str,
     next: &str,
     access_hash: &str,
+    bound_to: Value,
     at: i64,
 ) -> Result<bool, OAuthError> {
     let rotated = facade
@@ -353,6 +449,7 @@ pub(super) fn rotate(
                         ("refreshHash".to_string(), Value::string(next)),
                         ("loginKey".to_string(), Value::string(access_hash)),
                         ("lastUsedDate".to_string(), stamp(at)),
+                        ("dpopThumbprint".to_string(), bound_to.clone()),
                     ])
             })
         })

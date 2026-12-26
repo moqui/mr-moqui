@@ -716,13 +716,8 @@ pub fn text_prompt(factory: &ExecutionContextFactory, request: &PromptRequest<'_
     let _held = if request.wait {
         moqui_lib::sync::lock(&lock)
     } else {
-        match lock.try_lock() {
-            Ok(held) => held,
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                return Err(SpeechError::new("busy", "the prompt is being spoken for another call"))
-            }
-        }
+        moqui_lib::sync::try_lock(&lock)
+            .ok_or_else(|| SpeechError::new("busy", "the prompt is being spoken for another call"))?
     };
     // spoken by the one this waited for
     if let Some(wav) = read(&path) {

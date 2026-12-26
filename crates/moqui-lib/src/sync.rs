@@ -19,39 +19,72 @@
 //! guards state that stays usable after such a panic (maps, queues, counters), so the guard is taken
 //! anyway rather than spreading the panic to every later caller.
 
-use std::sync::{
-    Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
-    WaitTimeoutResult,
-};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, TryLockError, WaitTimeoutResult};
 use std::time::Duration;
 
+#[cfg(debug_assertions)]
+mod order;
+
+/// The guards [`lock`], [`read`] and [`write`] give: the standard library's, and in a debug build ones that also tell
+/// [`order`] when they are dropped. A signature names these, not `std::sync`'s.
+#[cfg(debug_assertions)]
+pub use order::{MutexGuard, RwLockReadGuard, RwLockWriteGuard};
+#[cfg(not(debug_assertions))]
+pub use std::sync::{MutexGuard, RwLockReadGuard, RwLockWriteGuard};
+
+/// What a function here gives for the standard library's guard: the guard itself, but in a debug build.
+#[cfg(not(debug_assertions))]
+macro_rules! guarded {
+    ($kind:ident, $guard:expr) => {
+        $guard
+    };
+}
+#[cfg(debug_assertions)]
+macro_rules! guarded {
+    ($kind:ident, $guard:expr) => {
+        $kind::new($guard)
+    };
+}
+
 /// Lock `mutex`, taking the guard of a poisoned lock too.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    #[cfg(debug_assertions)]
+    order::about_to_take::<T>();
+    guarded!(MutexGuard, mutex.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Lock `mutex` when no one holds it, taking the guard of a poisoned lock too; none while another holds it.
 pub fn try_lock<T: ?Sized>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    // it waits for nothing, so it may be taken in any order
     match mutex.try_lock() {
-        Ok(guard) => Some(guard),
-        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Ok(guard) => Some(guarded!(MutexGuard, guard)),
+        Err(TryLockError::Poisoned(poisoned)) => Some(guarded!(MutexGuard, poisoned.into_inner())),
         Err(TryLockError::WouldBlock) => None,
     }
 }
 
 /// Read-lock `lock`, taking the guard of a poisoned lock too.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn read<T: ?Sized>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    lock.read().unwrap_or_else(PoisonError::into_inner)
+    #[cfg(debug_assertions)]
+    order::about_to_take::<T>();
+    guarded!(RwLockReadGuard, lock.read().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Write-lock `lock`, taking the guard of a poisoned lock too.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn write<T: ?Sized>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    lock.write().unwrap_or_else(PoisonError::into_inner)
+    #[cfg(debug_assertions)]
+    order::about_to_take::<T>();
+    guarded!(RwLockWriteGuard, lock.write().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Wait on `condvar`, taking the guard back from a poisoned lock too.
 pub fn wait<'a, T>(condvar: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
-    condvar.wait(guard).unwrap_or_else(PoisonError::into_inner)
+    #[cfg(debug_assertions)]
+    let guard = guard.into_std();
+    guarded!(MutexGuard, condvar.wait(guard).unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Wait on `condvar` for at most `timeout`, taking the guard back from a poisoned lock too.
@@ -60,9 +93,27 @@ pub fn wait_timeout<'a, T>(
     guard: MutexGuard<'a, T>,
     timeout: Duration,
 ) -> (MutexGuard<'a, T>, WaitTimeoutResult) {
-    condvar
+    #[cfg(debug_assertions)]
+    let guard = guard.into_std();
+    let (guard, waited) = condvar
         .wait_timeout(guard, timeout)
-        .unwrap_or_else(PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner);
+    (guarded!(MutexGuard, guard), waited)
+}
+
+/// Wait on `condvar` while `waiting` answers true, for at most `timeout`, taking the guard back from a poisoned lock too.
+pub fn wait_timeout_while<'a, T>(
+    condvar: &Condvar,
+    guard: MutexGuard<'a, T>,
+    timeout: Duration,
+    waiting: impl FnMut(&mut T) -> bool,
+) -> (MutexGuard<'a, T>, WaitTimeoutResult) {
+    #[cfg(debug_assertions)]
+    let guard = guard.into_std();
+    let (guard, waited) = condvar
+        .wait_timeout_while(guard, timeout, waiting)
+        .unwrap_or_else(PoisonError::into_inner);
+    (guarded!(MutexGuard, guard), waited)
 }
 
 /// One installed implementation of `T` for the process, such as the client a host crate installs

@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::{lock, wait, wait_timeout};
+use moqui_lib::sync::{lock, wait, wait_timeout, wait_timeout_while};
 
 use super::call::AsyncCall;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
@@ -608,12 +608,9 @@ impl ServicePools {
     pub(crate) fn wait_empty(&self, retry_limit: u32) -> bool {
         const INTERVAL: Duration = Duration::from_millis(100);
         if let Some(shared) = &self.shared {
-            let (state, _) = shared
-                .empty
-                .wait_timeout_while(lock(&shared.state), INTERVAL * retry_limit, |state| {
-                    state.active != 0 || !state.queue.is_empty()
-                })
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (state, _) = wait_timeout_while(&shared.empty, lock(&shared.state), INTERVAL * retry_limit, |state| {
+                state.active != 0 || !state.queue.is_empty()
+            });
             return state.active == 0 && state.queue.is_empty();
         }
         // Inline work has no worker to signal completion. Keep the retry interval for a deferred drain.

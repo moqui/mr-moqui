@@ -43,7 +43,7 @@ const WEBAPP: &str = "webroot";
 
 /// The attributes answered: the `user-facade` child (or `session-config` of the web session), the attribute, and the
 /// value the code falls back to when the conf has none (`user/policy.rs`, `user/session.rs`).
-const ATTRIBUTES: [(&str, &str, &str); 25] = [
+const ATTRIBUTES: [(&str, &str, &str); 26] = [
     ("password", "min-length", "8"),
     ("password", "min-digits", "0"),
     ("password", "min-others", "0"),
@@ -62,6 +62,7 @@ const ATTRIBUTES: [(&str, &str, &str); 25] = [
     ("login", "sent-codes-per-hour", "10"),
     ("login", "authenticator-drift-steps", "1"),
     ("login", "phone-codes", "true"),
+    ("login", "email-codes", "true"),
     ("login", "history-store", "true"),
     ("factor-recovery", "customer-wait-hours", "72"),
     ("factor-recovery", "staff-code-minutes", "60"),

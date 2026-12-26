@@ -21,6 +21,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
+use super::keys::{ClientAuth, Fetch};
 use super::{
     authz_off, enabled, endpoint_reply, millis, not_found, now, preflight, stamp, OAuthError, Registration, Settings,
     CLIENT, SCOPE,
@@ -115,6 +116,8 @@ pub struct Client {
     /// Known by a metadata document at its `client_id`, whose host stands behind it; a registered client's name is its
     /// own word.
     pub cimd: bool,
+    /// How its token requests are told to be its own.
+    pub auth: ClientAuth,
 }
 
 impl Client {
@@ -131,6 +134,7 @@ impl Client {
             name: clean_name(&text_of(row, "clientName").unwrap_or_default()),
             redirect_uris,
             cimd: url.is_some(),
+            auth: ClientAuth::of_row(row),
         }
     }
 
@@ -169,19 +173,8 @@ fn redirect_uris_of(value: Option<&Json>, hosts: &[String]) -> Result<Vec<String
     Ok(uris)
 }
 
-/// Why the client metadata is not one of a public client of this server, if it is not: a token endpoint auth method
-/// of `none` (or none given), and only the code and refresh grants.
-fn check_public(metadata: &Json) -> Result<(), String> {
-    if let Some(method) = metadata
-        .get("token_endpoint_auth_method")
-        .filter(|value| !value.is_null())
-    {
-        if method.as_str() != Some("none") {
-            return Err(
-                "token_endpoint_auth_method must be none: this server takes public clients with PKCE".to_string(),
-            );
-        }
-    }
+/// Why the client metadata is not one of a client of this server, if it is not: only the code and refresh grants.
+fn check_grants(metadata: &Json) -> Result<(), String> {
     if let Some(grants) = metadata.get("grant_types").and_then(Json::as_array) {
         if grants
             .iter()
@@ -211,29 +204,31 @@ pub fn check_cimd_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The client a Client ID Metadata Document at `url` describes: its `client_id` must be `url`, it must be a public
-/// client, and its redirect URIs are checked as a registration's.
+/// The client a Client ID Metadata Document at `url` describes: its `client_id` must be `url`, how it proves
+/// its token requests and its redirect URIs are checked as a registration's.
 ///
 /// # Errors
 ///
 /// Why the document does not describe a client this server takes.
-pub fn cimd_client(url: &str, document: &Json, hosts: &[String]) -> Result<Client, String> {
+pub fn cimd_client(url: &str, document: &Json, settings: &Settings) -> Result<Client, String> {
     check_cimd_url(url)?;
     if document.get("client_id").and_then(Json::as_str) != Some(url) {
         return Err("the metadata document's client_id is not its own URL".to_string());
     }
-    check_public(document)?;
-    let redirect_uris = redirect_uris_of(document.get("redirect_uris"), hosts)?;
+    check_grants(document)?;
+    let auth = ClientAuth::of_metadata(document, settings.require_client_key)?;
+    let redirect_uris = redirect_uris_of(document.get("redirect_uris"), &settings.redirect_hosts)?;
     Ok(Client {
         client_id: url.to_string(),
         name: clean_name(document.get("client_name").and_then(Json::as_str).unwrap_or_default()),
         redirect_uris,
         cimd: true,
+        auth,
     })
 }
 
-/// Fetch a metadata document: a public https address only, no redirect, [`CIMD_BYTES`] at most, [`CIMD_TIMEOUT`].
-fn fetch_cimd(url: &str) -> Result<Json, String> {
+/// Fetch a metadata document or a key set: a public https address only, no redirect, [`CIMD_BYTES`] at most, [`CIMD_TIMEOUT`].
+pub(super) fn fetch_json(url: &str) -> Result<Json, String> {
     check_cimd_url(url)?;
     let client = moqui_lib::http::RestClient::new()
         .deny_internal_addresses(true)
@@ -246,14 +241,11 @@ fn fetch_cimd(url: &str) -> Result<Json, String> {
         .get(url)
         .header("accept", "application/json")
         .send(false)
-        .map_err(|error| format!("the client's metadata document could not be fetched: {error}"))?;
+        .map_err(|error| format!("{url} could not be fetched: {error}"))?;
     if response.status() != 200 {
-        return Err(format!(
-            "the client's metadata document answered HTTP {}",
-            response.status()
-        ));
+        return Err(format!("{url} answered HTTP {}", response.status()));
     }
-    serde_json::from_slice(response.bytes()).map_err(|_| "the client's metadata document is not JSON".to_string())
+    serde_json::from_slice(response.bytes()).map_err(|_| format!("{url} did not answer JSON"))
 }
 
 /// The client `client_id` names: a registered one by its row, or a metadata document client (an https `client_id`)
@@ -264,7 +256,7 @@ fn fetch_cimd(url: &str) -> Result<Json, String> {
 ///
 /// Why there is no such client.
 pub fn client_of(facade: &EntityFacade, client_id: &str, settings: &Settings) -> Result<Client, String> {
-    client_of_with(facade, client_id, settings, fetch_cimd)
+    client_of_with(facade, client_id, settings, false, &fetch_json)
 }
 
 /// The SHA-256 (hex) a client's row is unique by (`clientKeyHash`): of `cimd:` and a metadata document client's URL, or
@@ -275,12 +267,13 @@ pub(super) fn client_key_hash(client: &str, cimd: bool) -> String {
     moqui_lib::codec::hex_encode(&sha2::Sha256::digest(format!("{kind}:{client}").as_bytes()))
 }
 
-/// [`client_of`] with the metadata document fetched by `fetch` (the tests' fixture).
+/// [`client_of`] with the metadata document fetched by `fetch` (the tests' fixture), `again` also when its row is fresh.
 pub(super) fn client_of_with(
     facade: &EntityFacade,
     client_id: &str,
     settings: &Settings,
-    fetch: impl FnOnce(&str) -> Result<Json, String>,
+    again: bool,
+    fetch: Fetch<'_>,
 ) -> Result<Client, String> {
     let _authz = authz_off();
     if client_id.is_empty() || client_id.len() > MAX_URI {
@@ -313,7 +306,7 @@ pub(super) fn client_of_with(
         .and_then(|row| millis(row, "metadataFetched"))
         .is_some_and(|at| (0..CIMD_MILLIS).contains(&(now() - at)));
     if let Some(row) = &row {
-        if fresh || settings.registration == Registration::Off {
+        if (fresh && !again) || settings.registration == Registration::Off {
             return Ok(Client::of_row(row));
         }
     } else if settings.registration == Registration::Off {
@@ -323,7 +316,7 @@ pub(super) fn client_of_with(
     check_cimd_url(client_id)?;
     count_hit("oauth:mcp/metadata", "metadata document fetches").map_err(|error| error.description)?;
     let document = fetch(client_id)?;
-    let client = cimd_client(client_id, &document, &settings.redirect_hosts)?;
+    let client = cimd_client(client_id, &document, settings)?;
     if let Err(error) = keep_cimd(facade, row, &client, &document) {
         tracing::error!("the metadata document of the MCP OAuth client {client_id} was not kept: {error}");
     }
@@ -391,6 +384,7 @@ fn fill_cimd(value: &mut EntityValue, client: &Client, document: &Json) {
     );
     value.set("metadataJson", Value::string(document.to_string()));
     value.set("metadataFetched", stamp(now()));
+    client.auth.keep(value);
     if text_of(value, "createdDate").is_none() {
         value.set("createdDate", stamp(now()));
     }
@@ -401,7 +395,7 @@ pub(super) fn new_id() -> Result<String, Error> {
     moqui_core::user::random_string(32).map_err(Error::from)
 }
 
-/// `POST /oauth/mcp/register` (RFC 7591): a public client with its exact redirect URIs. The request counts against the
+/// `POST /oauth/mcp/register` (RFC 7591): a client with its exact redirect URIs, public or with a key. The request counts against the
 /// client address's tarpit (`oauth:mcp/register`).
 pub fn register(factory: &ExecutionContextFactory, request: &HttpRequest) -> Reply {
     if !enabled(factory) {
@@ -443,7 +437,9 @@ fn registered(factory: &ExecutionContextFactory, request: &HttpRequest) -> Resul
         .ok()
         .filter(Json::is_object)
         .ok_or_else(|| OAuthError::new(400, "invalid_client_metadata", "the body is not a JSON object"))?;
-    check_public(&metadata).map_err(|why| OAuthError::new(400, "invalid_client_metadata", why))?;
+    let auth = check_grants(&metadata)
+        .and_then(|()| ClientAuth::of_metadata(&metadata, settings.require_client_key))
+        .map_err(|why| OAuthError::new(400, "invalid_client_metadata", why))?;
     let redirect_uris = redirect_uris_of(metadata.get("redirect_uris"), &settings.redirect_hosts)
         .map_err(|why| OAuthError::new(400, "invalid_redirect_uri", why))?;
     let name = clean_name(metadata.get("client_name").and_then(Json::as_str).unwrap_or_default());
@@ -451,7 +447,7 @@ fn registered(factory: &ExecutionContextFactory, request: &HttpRequest) -> Resul
         .entity()
         .ok_or_else(|| OAuthError::server("the entity facade is not installed"))?;
     let at = now();
-    let client_id = create_client(&facade, &name, &redirect_uris, &request.client_ip, at).map_err(|error| {
+    let client_id = create_client(&facade, &name, &redirect_uris, &auth, &request.client_ip, at).map_err(|error| {
         tracing::error!("an MCP OAuth client was not registered: {error}");
         OAuthError::server("the client could not be registered")
     })?;
@@ -461,9 +457,9 @@ fn registered(factory: &ExecutionContextFactory, request: &HttpRequest) -> Resul
         "redirect_uris": redirect_uris,
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
         "scope": SCOPE,
     });
+    auth.answer(&mut body);
     if !name.is_empty() {
         body["client_name"] = json!(name);
     }
@@ -475,6 +471,7 @@ fn create_client(
     facade: &EntityFacade,
     name: &str,
     redirect_uris: &[String],
+    auth: &ClientAuth,
     client_ip: &str,
     at: i64,
 ) -> Result<String, Error> {
@@ -485,6 +482,7 @@ fn create_client(
     row.set("clientKeyHash", Value::string(client_key_hash(&client_id, false)));
     row.set("clientName", Value::string(name));
     row.set("redirectUrisJson", Value::string(json!(redirect_uris).to_string()));
+    auth.keep(&mut row);
     row.set("createdDate", stamp(at));
     let address: String = client_ip.chars().take(60).collect();
     row.set("registeredByAddress", Value::string(address));
@@ -496,7 +494,7 @@ fn create_client(
 
 /// Count a request against the caller's AT_LLM tarpit (`artifact`, `oauth:mcp/register` or `oauth:mcp/metadata`): the
 /// signed-in user's, else the client address's (`with_client_ip`). 429 past it; refused too when it cannot be counted.
-fn count_hit(artifact: &str, what: &str) -> Result<(), OAuthError> {
+pub(super) fn count_hit(artifact: &str, what: &str) -> Result<(), OAuthError> {
     use moqui_core::context::{Authz, ErrorKind, Tarpit};
     let Some(counted) = ExecutionContext::with_current(|ec| {
         let pushed = ec.push_checked("AT_LLM", artifact, "view", Authz::NotRequired, Tarpit::Count, None);

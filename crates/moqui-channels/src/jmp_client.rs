@@ -61,7 +61,7 @@ use moqui_core::service::chat_bridge::{
     of_open_accounts, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, FetchedMedia,
 };
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use moqui_xmpp::client::{self, ClientConfig, ClientError, Place};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::session::xml::attr;
@@ -551,10 +551,9 @@ impl Coordinator {
                 }
             }
             let guard = lock(&self.woken);
-            let (mut guard, _) = self
-                .signal
-                .wait_timeout_while(guard, PASS_EVERY, |woken| !*woken && !self.stop.load(Ordering::SeqCst))
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (mut guard, _) = wait_timeout_while(&self.signal, guard, PASS_EVERY, |woken| {
+                !*woken && !self.stop.load(Ordering::SeqCst)
+            });
             *guard = false;
         }
         if let Some(inner) = inner.upgrade() {

@@ -330,8 +330,41 @@ build_binary() {
         manifest=$(win_path "$manifest")
         target_dir=$(win_path "$target_dir")
     fi
+    check_crate_sources "$manifest" "$app/Cargo.lock"
     run_cmd cargo build "${package_args[@]}" --manifest-path "$manifest" --target-dir "$target_dir" "$@" >&2 \
         || die "cargo build failed"
+}
+
+# Before a build that links component crates: every crate its lock ($2, brought up to date with the manifest $1) names is
+# from crates.io or a git repository that deny.toml's [sources] allows, so a component's own dependency brings in no other
+# source without the deployer naming it there (OWASP ASVS 15.2.4). cargo metadata downloads crates and runs none of them.
+check_crate_sources() {
+    if dry_run; then
+        show_cmd cargo metadata --format-version 1 --manifest-path "$1"
+        return
+    fi
+    [ -f "$ROOT/deny.toml" ] || die "no deny.toml, which names the sources the crates of a build may come from"
+    cargo metadata --format-version 1 --manifest-path "$1" >/dev/null || die "cargo could not resolve the component crates"
+    local refused
+    refused=$(awk '
+        # deny.toml: the quoted repositories of allow-git, one a line
+        FNR == NR {
+            sub(/#.*/, "")
+            if ($0 ~ /^allow-git *=/) inside = 1
+            if (inside && match($0, /"[^"]+"/)) allowed["git+" substr($0, RSTART + 1, RLENGTH - 2)]
+            if (inside && $0 ~ /\]/) inside = 0
+            next
+        }
+        $1 == "name" { gsub(/"/, "", $3); name = $3 }
+        $1 == "source" {
+            gsub(/"/, "", $3)
+            from = $3
+            sub(/[?#].*/, "", from)
+            sub(/\.git$/, "", from)
+            if (from != "registry+https://github.com/rust-lang/crates.io-index" && !(from in allowed)) print name " from " $3
+        }' "$ROOT/deny.toml" "$2") || die "could not read the sources in $2"
+    [ -z "$refused" ] || die "crates from a source that deny.toml does not name (allow-git under [sources]; add it only if you expect it):
+$refused"
 }
 
 # The Postgres archive a package with embedded Postgres embeds (crates/moqui-drivers/build.rs): downloaded and stripped of
@@ -1197,7 +1230,7 @@ build_gpl_helper() {
 # moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
 # and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the default helper beside every
 # such package's moqui (Metal and Accelerate on macOS; candle's Vulkan elsewhere where glslc is found,
-# plans/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
+# plans/archive/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
 # looks for beside it.
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
@@ -1257,7 +1290,7 @@ ml_helper_glslc_missing() {
 }
 
 # glslc, the GLSL to SPIR-V compiler candle's Vulkan shaders are compiled with when the helper builds
-# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
+# (plans/archive/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
 # (ml_helper_glslc_compiles). Nothing else: one that does not run, or does not compile, is none (ml_helper_glslc_warning
 # says which). One without an optional extension still builds Vulkan, less the variants that need it
 # (ml_helper_glslc_partial says which).
@@ -1406,7 +1439,7 @@ ml_helper_cuda_check() {
 # Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
 # it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
 # glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
-# (plans/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
+# (plans/archive/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
 # and one without an optional extension is said (ml_helper_glslc_partial); then $2... are
 # the cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure stops the
 # build.

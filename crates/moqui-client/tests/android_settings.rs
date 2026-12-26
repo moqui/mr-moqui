@@ -526,7 +526,9 @@ fn the_android_app_trusts_no_user_authority_and_permits_no_clear_text_by_its_net
 /// no `SslErrorHandler` and no trust manager or host name verifier of its own; in the Rust of the client crates, the
 /// app and its plugins (`moqui-client`, `moqui-client-tauri`, `moqui-mobile`, `tauri-plugin-*`; tests left out) no
 /// reqwest `danger_*` option and no rustls `dangerous()` verifier, so every request and socket keeps
-/// rustls-platform-verifier's check.
+/// rustls-platform-verifier's check. One verifier is the crate's own, the key pin's (`moqui-client/src/pins.rs`,
+/// MASVS-NETWORK-2), which rustls takes in no other way: it may only add to the platform's check, so it asks that first,
+/// gives up on its refusal, and says yes to nothing by itself (`tests/key_pin.rs` shows it over TLS).
 #[test]
 fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
     let mobile = root().join("crates/moqui-mobile");
@@ -569,12 +571,33 @@ fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
         }));
     }
     assert!(rust.len() > 30, "the Rust was found: {rust:?}");
+    let mut pins = 0;
     for path in &rust {
         let within = path.strip_prefix(root()).unwrap_or(path);
         if within.components().any(|part| part.as_os_str() == "tests") {
             continue;
         }
         let code = lex(&read(path)).code;
+        let pin = within == Path::new("crates/moqui-client/src/pins.rs");
+        if pin {
+            pins += 1;
+            let count = |text: &str| code.matches(text).count();
+            assert_eq!(count("impl ServerCertVerifier for "), 1, "one verifier");
+            assert_eq!(count(".dangerous()"), 1, "used in one place");
+            assert_eq!(
+                count("self.usual.verify_server_cert(certificate, chain, name, ocsp, now)?;"),
+                1,
+                "the platform's check comes first, and its refusal is the end"
+            );
+            assert_eq!(count("rustls_platform_verifier::Verifier::new("), 1);
+            for signature in [
+                "self.usual.verify_tls12_signature(",
+                "self.usual.verify_tls13_signature(",
+            ] {
+                assert_eq!(count(signature), 1, "{signature}");
+            }
+            assert!(!code.contains("::assertion()"), "it says yes to nothing by itself");
+        }
         for refused in [
             "danger_accept_invalid",
             "tls_danger",
@@ -582,9 +605,11 @@ fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
             "danger::",
             "NoVerifier",
         ] {
-            assert!(!code.contains(refused), "{} has {refused}", path.display());
+            let taken = pin && matches!(refused, ".dangerous()" | "danger::");
+            assert!(taken || !code.contains(refused), "{} has {refused}", path.display());
         }
     }
+    assert_eq!(pins, 1, "the pin's verifier was read");
 }
 
 /// What the app's code asks for by name of one of its classes at run time.
@@ -3783,4 +3808,610 @@ fn a_pending_intent_can_be_filled_in_only_where_android_answers_by_it() {
         .map(|(name, count, _)| (name.to_string(), *count))
         .collect();
     assert_eq!(found, expected);
+}
+
+/// The least Android the app installs on (Android 8.0) and the one it is built for (Android 17). Raising them is a
+/// change here too; the least is under MASVS-CODE-1's L2 (SEC-CLI-116).
+const MIN_SDK: u32 = 26;
+const TARGET_SDK: u32 = 37;
+
+/// The Gradle files of the app and of the phone APK's libraries, but those the Tauri CLI writes at each build
+/// (`tauri.settings.gradle`, `tauri.build.gradle.kts`, git-ignored: they only include its plugins' projects).
+fn gradle_files() -> Vec<PathBuf> {
+    let gradle =
+        |name: &str| (name.ends_with(".gradle") || name.ends_with(".gradle.kts")) && !name.starts_with("tauri.");
+    let mut files = files_under(&android(), &gradle);
+    for plugin in plugin_crates() {
+        files.extend(files_under(&plugin.join("android"), &gradle));
+    }
+    assert!(files.len() >= 6, "the Gradle files were found: {files:?}");
+    files
+}
+
+/// What `code` sets each of its names that start with `prefix` to (`minSdk = 26`), as written, with the name.
+fn settings_of(code: &str, prefix: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices(prefix) {
+        if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let line = code[at..].lines().next().unwrap_or_default();
+        let end = line
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(line.len());
+        let value = line[end..].trim().trim_start_matches('=').trim();
+        found.push((line[..end].to_string(), value.to_string()));
+    }
+    found
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-1 (docs/security/proofs/clients/README.md), static: the app and the
+/// phone APK's libraries install on no Android older than [`MIN_SDK`] and are built for [`TARGET_SDK`], each set once,
+/// in plain numbers, and Tauri's own minimum is the same. No manifest sets or overrides one (`<uses-sdk>`).
+#[test]
+fn the_android_app_installs_on_and_is_built_for_no_older_android_than_named_here() {
+    let one = |path: &Path, prefix: &str, name: &str, least: u32| {
+        let set = settings_of(&lex(&read(path)).code, prefix);
+        assert!(
+            set.len() == 1 && set[0].0 == name,
+            "{}: one {name}, and no other {prefix}*: {set:?}",
+            path.display()
+        );
+        let value: u32 = set[0]
+            .1
+            .parse()
+            .unwrap_or_else(|_| panic!("{}: {name} is no plain number: {}", path.display(), set[0].1));
+        assert!(value >= least, "{}: {name} {value} is under {least}", path.display());
+        value
+    };
+    let app = android().join("app/build.gradle.kts");
+    let min = one(&app, "minSdk", "minSdk", MIN_SDK);
+    let target = one(&app, "targetSdk", "targetSdk", TARGET_SDK);
+    let compile = one(&app, "compileSdk", "compileSdk", TARGET_SDK);
+    assert!(compile >= target, "built with {compile} for {target}");
+    let libraries: Vec<PathBuf> = plugin_crates()
+        .iter()
+        .map(|plugin| plugin.join("android/build.gradle.kts"))
+        .collect();
+    for library in &libraries {
+        assert_eq!(one(library, "minSdk", "minSdk", MIN_SDK), min, "{}", library.display());
+        one(library, "compileSdk", "compileSdk", TARGET_SDK);
+    }
+    for path in gradle_files() {
+        if path != app && !libraries.contains(&path) {
+            let code = lex(&read(&path)).code;
+            for prefix in ["minSdk", "targetSdk", "compileSdk"] {
+                assert!(settings_of(&code, prefix).is_empty(), "{}: {prefix}", path.display());
+            }
+        }
+    }
+    let conf: serde_json::Value =
+        serde_json::from_str(&read(&root().join("crates/moqui-mobile/tauri.conf.json"))).unwrap();
+    assert_eq!(conf["bundle"]["android"]["minSdkVersion"], min, "tauri.conf.json");
+    for (_, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if path.exists() {
+            assert!(
+                !without_xml_comments(&read(&path)).contains("<uses-sdk"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The dependencies named with no version in the Gradle files, each with what pins it instead.
+const UNVERSIONED: [(&str, &str); 3] = [
+    // the version of the Rust crate it belongs to, in the committed crates/moqui-mobile/Cargo.lock
+    (
+        "org.rustls:rustls-platform-verifier",
+        "useVersion(rustlsPlatformVerifierVersion.get())",
+    ),
+    // Firebase's bill of materials, itself at a version
+    (
+        "com.google.firebase:firebase-messaging",
+        "platform(\"com.google.firebase:firebase-bom:",
+    ),
+    (
+        "com.google.firebase:firebase-installations",
+        "platform(\"com.google.firebase:firebase-bom:",
+    ),
+];
+
+/// Whether `version` is one release: it starts with a digit and has no range, `+`, variable or `SNAPSHOT`
+/// (`latest.release` and the like start with a letter).
+fn pinned(version: &str) -> bool {
+    version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !version.to_ascii_lowercase().contains("snapshot")
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-3 (docs/security/proofs/clients/README.md), static: every library
+/// and plugin the Gradle files name is at one release, so a build takes no version its review did not: no dynamic
+/// version (`1.+`, a range, `latest.release`), no `SNAPSHOT`, none from a variable. The ones with no version are
+/// [`UNVERSIONED`]. The Maven archive rustls-platform-verifier keeps on GitHub is read at a commit, not a branch.
+#[test]
+fn every_gradle_dependency_of_the_android_app_is_pinned_to_one_release() {
+    let mut named = 0;
+    let mut unversioned = Vec::new();
+    for path in gradle_files() {
+        let lexed = lex(&read(&path));
+        let shown = path.display();
+        if path.extension().is_some_and(|extension| extension == "gradle") {
+            // Groovy, whose strings lex does not read: the project's settings, which name none
+            assert!(!lexed.code.contains("dependencies"), "{shown} names dependencies");
+            continue;
+        }
+        for (at, _) in lexed.bare.match_indices("dependencies {") {
+            let (open, close) = block_around(&lexed, at + "dependencies {".len()).unwrap();
+            let (code, bare) = (&lexed.code[open..close], &lexed.bare[open..close]);
+            for other in ["group =", "version", "strictly", "isChanging"] {
+                assert!(
+                    !bare.contains(other),
+                    "{shown}: a dependency not written group:name:version ({other})"
+                );
+            }
+            let quotes: Vec<usize> = bare.match_indices('"').map(|(quote, _)| quote).collect();
+            for pair in quotes.chunks(2) {
+                let text = &code[pair[0] + 1..pair[1]];
+                // `:tauri-android` is a project of this build, `*.aar` a build's own files
+                if text.starts_with(':') || !text.contains(':') {
+                    continue;
+                }
+                named += 1;
+                match text.splitn(3, ':').collect::<Vec<_>>()[..] {
+                    [_, _, version] => assert!(pinned(version), "{shown}: {text} is not one release"),
+                    _ => {
+                        let pin = UNVERSIONED
+                            .iter()
+                            .find(|(name, _)| *name == text)
+                            .map(|(_, pin)| *pin)
+                            .unwrap_or_else(|| panic!("{shown}: {text} has no version"));
+                        assert!(lexed.code.contains(pin), "{shown}: {text} without {pin}");
+                        unversioned.push(text.to_string());
+                    }
+                }
+            }
+        }
+        // `id("...") version "..."` of a plugins block
+        for (at, _) in lexed.bare.match_indices(") version \"") {
+            let version = lexed.code[at..].split('"').nth(1).unwrap_or_default();
+            assert!(pinned(version), "{shown}: a plugin at {version}");
+        }
+        let moved = lexed.code.matches("useVersion(").count();
+        let from_lock = lexed.code.matches(UNVERSIONED[0].1).count();
+        assert_eq!(moved, from_lock, "{shown}: a version set by a rule");
+    }
+    assert!(named >= 20, "the dependencies were found: {named}");
+    unversioned.sort();
+    let mut expected: Vec<&str> = UNVERSIONED.iter().map(|(name, _)| *name).collect();
+    expected.sort_unstable();
+    assert_eq!(unversioned, expected);
+    assert!(pinned("1.2.0-alpha03") && !pinned("1.+") && !pinned("[1.0,2.0)") && !pinned("latest.release"));
+    assert!(!pinned("1.0-SNAPSHOT") && !pinned("$version") && !pinned(""));
+
+    let app = lex(&read(&android().join("app/build.gradle.kts"))).code;
+    assert!(app.contains("lockFile.set(layout.projectDirectory.file(\"../../../Cargo.lock\"))"));
+    let commit = app
+        .split_once("\"https://github.com/rustls/rustls-platform-verifier/raw/\" +")
+        .and_then(|(_, rest)| rest.split('"').nth(1))
+        .and_then(|path| path.split('/').next())
+        .expect("the rustls-platform-verifier archive");
+    assert!(
+        commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "the archive is read at {commit}, not a commit"
+    );
+    let catalogs = files_under(&android(), &|name| name.ends_with(".versions.toml"));
+    assert!(
+        catalogs.is_empty(),
+        "a version catalog this test does not read: {catalogs:?}"
+    );
+}
+
+/// Every permission a manifest of the app or of the phone APK's libraries asks for: the source set, the permission
+/// (`android.permission.` left out), the last Android it is asked on when it has one, and what it is for.
+const PERMISSIONS: &[(&str, &str, &str, &str)] = &[
+    ("main", "INTERNET", "", "the user's server, over TLS"),
+    (
+        "main",
+        "POST_NOTIFICATIONS",
+        "",
+        "messages, mentions and calls told with the app closed",
+    ),
+    (
+        "main",
+        "USE_FULL_SCREEN_INTENT",
+        "",
+        "an incoming call over the lock screen",
+    ),
+    (
+        "main",
+        "MANAGE_OWN_CALLS",
+        "",
+        "the app's calls told to Telecom, so they do not cross the phone's own",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE",
+        "",
+        "what each service type below needs too",
+    ),
+    ("main", "FOREGROUND_SERVICE_PHONE_CALL", "", "an ongoing call"),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "",
+        "a call's microphone when the app is left",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_CAMERA",
+        "",
+        "a call's camera when the app is left",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "",
+        "the screen shared in a call",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "",
+        "a page's audio or video in the background",
+    ),
+    ("main", "WAKE_LOCK", "", "the screen off at the ear in a voice call"),
+    (
+        "main",
+        "RECORD_AUDIO",
+        "",
+        "calls, and what a page of the app's records",
+    ),
+    ("main", "CAMERA", "", "video calls, and photos and videos taken to send"),
+    (
+        "main",
+        "MODIFY_AUDIO_SETTINGS",
+        "",
+        "a call's speaker, earpiece or headset",
+    ),
+    (
+        "main",
+        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        "",
+        "pushes that arrive while the phone sleeps, from the user's tap",
+    ),
+    ("main", "ACCESS_NETWORK_STATE", "", "a call moved to another network"),
+    (
+        "main",
+        "CHANGE_WIFI_MULTICAST_STATE",
+        "",
+        "the server found on the local network",
+    ),
+    (
+        "main",
+        "READ_CONTACTS",
+        "",
+        "names and search on the phone, and the contacts sync",
+    ),
+    (
+        "main",
+        "WRITE_CONTACTS",
+        "",
+        "the contacts sync, once the user turns it on",
+    ),
+    ("main", "READ_SYNC_SETTINGS", "", "the contacts sync's schedule"),
+    ("main", "WRITE_SYNC_SETTINGS", "", "the contacts sync's schedule"),
+    ("main", "READ_SYNC_STATS", "", "the contacts sync's last run"),
+    (
+        "main",
+        "READ_PHONE_NUMBERS",
+        "34",
+        "whether the app's calling account is on, which Android 12 to 14 tell only with it",
+    ),
+    (
+        "main",
+        "ACCESS_COARSE_LOCATION",
+        "",
+        "a place or a live location the user shares",
+    ),
+    (
+        "main",
+        "ACCESS_FINE_LOCATION",
+        "",
+        "the same, exact; and a Bluetooth scan before Android 12",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_LOCATION",
+        "",
+        "a live location share while it lasts",
+    ),
+    (
+        "main",
+        "ACCESS_BACKGROUND_LOCATION",
+        "",
+        "a share resumed after the phone restarts",
+    ),
+    (
+        "main",
+        "RECEIVE_BOOT_COMPLETED",
+        "",
+        "a share resumed after the phone restarts",
+    ),
+    (
+        "main",
+        "ACCESS_LOCAL_NETWORK",
+        "",
+        "from Android 17, a server or the user's Wi-Fi mesh radio on the local network",
+    ),
+    (
+        "main",
+        "HIDE_OVERLAY_WINDOWS",
+        "",
+        "no other app's window over the live location confirmation",
+    ),
+    (
+        "main",
+        "USE_BIOMETRIC",
+        "",
+        "the vault's device memory opened with the phone's lock",
+    ),
+    ("main", "VIBRATE", "", "a page's vibration"),
+    ("main", "BLUETOOTH", "30", "the user's mesh radio, before Android 12"),
+    (
+        "main",
+        "BLUETOOTH_ADMIN",
+        "30",
+        "the scan for the user's mesh radio, before Android 12",
+    ),
+    (
+        "main",
+        "BLUETOOTH_SCAN",
+        "",
+        "the scan for the user's mesh radio, never for the location",
+    ),
+    (
+        "main",
+        "BLUETOOTH_CONNECT",
+        "",
+        "the connection to the user's mesh radio",
+    ),
+    (
+        "main",
+        "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "",
+        "a mesh radio the user keeps in the background",
+    ),
+    (
+        "main",
+        "CHANGE_NETWORK_STATE",
+        "",
+        "what Android 14 asks of the service of a Wi-Fi mesh radio",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "CALL_PHONE",
+        "",
+        "a call placed on the SIM",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "READ_CALL_LOG",
+        "",
+        "the phone's calls in the app",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "WRITE_CALL_LOG",
+        "",
+        "the phone's calls in the app",
+    ),
+    (
+        "tauri-plugin-sim-dialer/main",
+        "READ_PHONE_STATE",
+        "",
+        "the SIMs to call from",
+    ),
+    ("tauri-plugin-sim-sms/main", "SEND_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "READ_SMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_MMS", "", "the SMS role"),
+    ("tauri-plugin-sim-sms/main", "RECEIVE_WAP_PUSH", "", "the SMS role"),
+    (
+        "tauri-plugin-sim-sms/main",
+        "READ_PHONE_STATE",
+        "",
+        "the SIMs a text goes from",
+    ),
+];
+
+/// The permissions of the manifest `xml`, `android.permission.` left out, with their `maxSdkVersion` or empty; one a
+/// library asks for and the manifest takes out (`tools:node="remove"`) is none.
+fn permissions_of(xml: &str) -> Vec<(String, String)> {
+    ["uses-permission", "uses-permission-sdk-23"]
+        .iter()
+        .flat_map(|element| start_tags(xml, element))
+        .filter(|tag| attribute_values(tag, "tools:node") != ["remove"])
+        .map(|tag| {
+            let one = |name: &str| attribute_values(tag, name).into_iter().next().unwrap_or_default();
+            let name = one("android:name");
+            let short = name.strip_prefix("android.permission.").unwrap_or(&name).to_string();
+            (short, one("android:maxSdkVersion"))
+        })
+        .collect()
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-1 (docs/security/proofs/clients/README.md), static: the app's
+/// manifests and the phone APK's libraries' ask for the permissions of [`PERMISSIONS`] and no other, so a new one is
+/// listed there with its reason first. The scan for Bluetooth radios stays declared as never for the location. What
+/// the Maven libraries' own manifests add to a built APK is not seen here (docs/Build-Test.md, the merged manifest).
+#[test]
+fn the_android_app_asks_for_no_permission_but_those_listed_here_with_their_reason() {
+    let mut asked = Vec::new();
+    for (set, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if !path.exists() {
+            continue;
+        }
+        let xml = without_xml_comments(&read(&path));
+        for tag in start_tags(&xml, "uses-permission") {
+            if attribute_values(tag, "android:name") == ["android.permission.BLUETOOTH_SCAN"] {
+                assert_eq!(
+                    attribute_values(tag, "android:usesPermissionFlags"),
+                    ["neverForLocation"]
+                );
+            }
+        }
+        asked.extend(
+            permissions_of(&xml)
+                .into_iter()
+                .map(|(name, max)| (set.clone(), name, max)),
+        );
+    }
+    // the links' manifest is written by the build
+    assert!(!lex(&read(&android().join("app/build.gradle.kts")))
+        .code
+        .contains("uses-permission"));
+    asked.sort();
+    let mut listed: Vec<(String, String, String)> = PERMISSIONS
+        .iter()
+        .map(|(set, name, max, _)| (set.to_string(), name.to_string(), max.to_string()))
+        .collect();
+    listed.sort();
+    let unlisted: Vec<_> = asked.iter().filter(|one| !listed.contains(one)).collect();
+    assert!(
+        unlisted.is_empty(),
+        "asked for and not in PERMISSIONS with a reason: {unlisted:?}"
+    );
+    let gone: Vec<_> = listed.iter().filter(|one| !asked.contains(one)).collect();
+    assert!(gone.is_empty(), "in PERMISSIONS and not asked for: {gone:?}");
+}
+
+/// Android's runtime permissions (protection level `dangerous`), `android.permission.` left out, from the platform's own
+/// manifest at API 37 (`aapt2 dump xmltree <sdk>/platforms/android-37.0/android.jar --file AndroidManifest.xml`).
+const RUNTIME_PERMISSIONS: [&str; 44] = [
+    "READ_CONTACTS",
+    "WRITE_CONTACTS",
+    "READ_CALENDAR",
+    "WRITE_CALENDAR",
+    "SEND_SMS",
+    "RECEIVE_SMS",
+    "READ_SMS",
+    "RECEIVE_WAP_PUSH",
+    "RECEIVE_MMS",
+    "READ_CELL_BROADCASTS",
+    "READ_EXTERNAL_STORAGE",
+    "READ_MEDIA_AUDIO",
+    "READ_MEDIA_VIDEO",
+    "READ_MEDIA_IMAGES",
+    "READ_MEDIA_VISUAL_USER_SELECTED",
+    "WRITE_EXTERNAL_STORAGE",
+    "ACCESS_MEDIA_LOCATION",
+    "ACCESS_FINE_LOCATION",
+    "ACCESS_COARSE_LOCATION",
+    "ACCESS_BACKGROUND_LOCATION",
+    "READ_CALL_LOG",
+    "WRITE_CALL_LOG",
+    "PROCESS_OUTGOING_CALLS",
+    "READ_PHONE_STATE",
+    "READ_PHONE_NUMBERS",
+    "CALL_PHONE",
+    "com.android.voicemail.permission.ADD_VOICEMAIL",
+    "USE_SIP",
+    "ANSWER_PHONE_CALLS",
+    "ACCEPT_HANDOVER",
+    "RECORD_AUDIO",
+    "ACTIVITY_RECOGNITION",
+    "CAMERA",
+    "BODY_SENSORS",
+    "BODY_SENSORS_BACKGROUND",
+    "POST_NOTIFICATIONS",
+    "BLUETOOTH_SCAN",
+    "BLUETOOTH_CONNECT",
+    "BLUETOOTH_ADVERTISE",
+    "UWB_RANGING",
+    "NEARBY_WIFI_DEVICES",
+    "ACCESS_LOCAL_NETWORK",
+    "RANGING",
+    "GET_ACCOUNTS",
+];
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-3 (docs/security/proofs/clients/README.md), static: each
+/// permission the default APK asks the person for (Android's `dangerous` ones) is named in what the project declares to
+/// Google Play, the Declarations and Data safety entries of docs/Build-Test.md, which say what it reads and what is sent.
+#[test]
+fn each_permission_the_person_is_asked_for_is_named_in_the_play_declarations() {
+    let guide = read(&root().join("docs/Build-Test.md"));
+    let entry = |name: &str| {
+        let start = format!("\n- **{name}");
+        let (_, rest) = guide.split_once(&start).unwrap_or_else(|| panic!("no {name} entry"));
+        rest.split("\n- **").next().unwrap_or_default().to_string()
+    };
+    let declared = entry("Declarations:**") + &entry("Data safety**");
+    let mut runtime = 0;
+    for (name, dir) in source_sets() {
+        let path = dir.join("AndroidManifest.xml");
+        if !path.exists() {
+            continue;
+        }
+        for (permission, _) in permissions_of(&without_xml_comments(&read(&path))) {
+            // health data's are runtime permissions too, in a group of their own
+            if RUNTIME_PERMISSIONS.contains(&permission.as_str()) || permission.starts_with("health.") {
+                runtime += 1;
+                assert!(
+                    declared.contains(&format!("`{permission}`")),
+                    "{name}: {permission} is not named in docs/Build-Test.md, Declarations or Data safety"
+                );
+            }
+        }
+    }
+    assert!(runtime >= 11, "the runtime permissions were found: {runtime}");
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-1 (docs/security/proofs/clients/README.md), static: the local
+/// network, which Android 17 opens to an app built for it only by `ACCESS_LOCAL_NETWORK`, is asked for in one place, after
+/// the app's dialog that says why, and only where Rust says it is needed: no activity asks for it as the app starts.
+#[test]
+fn the_android_app_asks_for_the_local_network_only_when_it_needs_it_and_says_why_first() {
+    let app = root().join("crates/moqui-mobile/gen/android/app/src/main");
+    let mut asking = Vec::new();
+    for entry in std::fs::read_dir(app.join("java/org/moqui/mobile")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "kt") {
+            let code = read(&path);
+            if code.contains("ACCESS_LOCAL_NETWORK") || code.contains("LocalNetwork.ask") {
+                asking.push((path.file_name().unwrap().to_string_lossy().into_owned(), code));
+            }
+        }
+    }
+    assert_eq!(
+        asking.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        ["LocalNetwork.kt"]
+    );
+    let code = &asking[0].1;
+    assert_eq!(code.matches("requestPermissions(").count(), 1);
+    let at = |text: &str| {
+        code.find(text)
+            .unwrap_or_else(|| panic!("no {text} in LocalNetwork.kt"))
+    };
+    let order = [
+        at("ObscuredTouches.show("),
+        at("R.string.ask_local_network_reason"),
+        at(".setPositiveButton(R.string.ask_continue)"),
+        at("requestPermissions("),
+        at(".setNegativeButton(R.string.ask_not_now"),
+    ];
+    assert!(
+        order.is_sorted(),
+        "the reason, then Continue, then Android's question: {order:?}"
+    );
+    assert!(read(&app.join("res/values/strings.xml")).contains("<string name=\"ask_local_network_reason\">"));
+    let main = read(&app.join("java/org/moqui/mobile/MainActivity.kt"));
+    assert!(main.contains("LocalNetwork.ASK_LOCAL_NETWORK) LocalNetwork.answered()"));
+    // Rust asks where the local network is needed (moqui-client's own tests cover each place)
+    let mobile = read(&root().join("crates/moqui-mobile/src/lib.rs"));
+    assert!(mobile.contains("moqui_client::local_network::set_ask(Box::new(android::local_network_ask))"));
 }

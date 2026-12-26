@@ -34,7 +34,7 @@
 //! [`Parked::resume`] writes it back into a context's caches (see the `park` module).
 //!
 //! **A prompt in pieces.** A prompt given to [`Context::queue`] runs a piece at each [`Context::step_many`] in the same
-//! call of the main model as the other contexts' tokens (plans/Qwen4-Local.md §6, "A long prompt holds up the others'
+//! call of the main model as the other contexts' tokens (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the others'
 //! replies"): a step's prompt rows are the model's prefill chunk less the others' rows, so the others keep getting a
 //! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
 //!

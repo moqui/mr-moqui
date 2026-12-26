@@ -137,7 +137,7 @@ fn qwen3_1_7b_answers_title_and_summarize_through_their_bindings() {
     );
 }
 
-/// Opt-in (plans/Qwen4-Local.md §5): Qwen4-35B-A3B on the built-in engine answers through a binding as the server runs
+/// Opt-in (plans/archive/Qwen4-Local.md §5): Qwen4-35B-A3B on the built-in engine answers through a binding as the server runs
 /// it: the framework's catalog entry, `ml/qwen4.js` over `ec.ml.Qwen4`, admitted as a model that places itself, on
 /// `cuda:0` (and a second GPU where there is one), its files in the main checkout's
 /// `runtime/models/qwen4-35b-a3b-ud-q4_k_xl/UD-Q4_K_XL` (the store may be a link to a directory holding that folder;

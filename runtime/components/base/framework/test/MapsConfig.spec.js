@@ -865,6 +865,30 @@ feature("readiness: the default profile and the outline in use, an untested prov
     }
 })
 
+// ASVS 5.0.0-1.5.3: an origin is read as the call that goes there reads the URL
+feature("the origin of a map's URL is the one a call goes to, and an address with credentials or a backslash has none", {
+    when() {
+        const {originOf} = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js")
+        return {
+            plain: originOf("https://Tiles.cfg.example:443/a?b=1#c"),
+            port: originOf("http://tiles.cfg.example:8080"),
+            number: originOf("http://2130706433/a"),
+            six: originOf("https://[0:0:0:0:0:0:0:1]:8443/a"),
+            none: [
+                "https://tiles.cfg.example@evil.example/a", "https://evil.example\\@tiles.cfg.example/a", "https://a.example;b/c",
+                "https://a.example%3Bb/c", "ftp://tiles.cfg.example/a", "/apps/maps", ""
+            ].filter(url => originOf(url) != null)
+        }
+    },
+    then(out) {
+        out.plain == "https://tiles.cfg.example"
+        out.port == "http://tiles.cfg.example:8080"
+        out.number == "http://127.0.0.1"
+        out.six == "https://[::1]:8443"
+        out.none.length == 0
+    }
+})
+
 feature("a user with no group but ALL_USERS draws a map and reads their preferences, and changes none of Maps' records", {
     when() {
         return as(users.plain, () => ({

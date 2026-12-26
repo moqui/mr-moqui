@@ -3,8 +3,7 @@
 # and a tmpfs at /tmp; the server mounts a copy of its own moqui, read only, so none is in the image.
 #
 # The base is the host's own release (podman/build.sh --agent-image reads /etc/os-release): a moqui built on the host needs
-# a glibc no older than the host's. In the image: the libraries embedded Postgres loads (libxml2.so.2 from the
-# server's shim where the release has only libxml2.so.16), the time zones with their old names (tzdata-legacy: US/Central
+# a glibc no older than the host's. In the image: the time zones with their old names (tzdata-legacy: US/Central
 # and the like, which a user's or an organization's time zone may be stored as), and what a command needs: git, bash, curl,
 # ripgrep, jq and Node with npm (Containerfile.build's).
 # With --chromium, Chromium for the browser specs too: Debian's own package, or where the release has none (Ubuntu's is a
@@ -27,8 +26,6 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 ARG WITH_CHROMIUM=0
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && xml2=libxml2 \
-    && if apt-cache show libxml2-16 >/dev/null 2>&1; then xml2=libxml2-16; fi \
     && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
@@ -37,12 +34,9 @@ RUN apt-get update \
         git \
         jq \
         libgcc-s1 \
-        libgssapi-krb5-2 \
         liblz4-1 \
-        libpq5 \
         libssl3t64 \
         libstdc++6 \
-        "$xml2" \
         libzstd1 \
         patch \
         perl \

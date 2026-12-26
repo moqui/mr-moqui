@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, MutexGuard};
+use std::sync::{Arc, Condvar};
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -35,7 +35,7 @@ use moqui_db::sql::{
 use moqui_lib::codec::hex_encode;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::{lock, wait};
+use moqui_lib::sync::{lock, wait, MutexGuard};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 

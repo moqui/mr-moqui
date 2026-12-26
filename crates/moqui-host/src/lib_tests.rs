@@ -480,7 +480,9 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// result borrows and that only `Drop` frees, the operator socket's inherited descriptor (sealed start), and the ML
 /// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
 /// which the model store never does), the two Windows calls that read a model file's id and its volume's file system
-/// (moqui-ml-meta `store/checked.rs`, built only for Windows), the two that read and set the console's mode, for a secret
+/// (moqui-ml-meta `store/checked.rs`, built only for Windows), the one that reads its free memory
+/// (`hardware/windows.rs`, built only for Windows), the one that gives a file's reader a closed output
+/// (`process/apart.rs`, built only for Windows), the two that read and set the console's mode, for a secret
 /// typed with no echo (`echo.rs`, built only for Windows), the five that hold a
 /// pipeline step's processes in a job object and end them with it (moqui-git `ci/runner/job_object.rs`, built only for
 /// Windows); and the
@@ -495,11 +497,13 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         ("crates/moqui-drivers/src/embedded.rs", 1),
         ("crates/moqui-drivers/src/mysql.rs", 4),
         ("crates/moqui-git/src/ci/runner/job_object.rs", 5),
+        ("crates/moqui-helper/src/process/apart.rs", 1),
         ("crates/moqui-host/src/detach.rs", 3),
         ("crates/moqui-host/src/echo.rs", 2),
         ("crates/moqui-host/src/operator/socket.rs", 1),
         ("crates/moqui-host/src/systemd_notify.rs", 1),
         ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),
+        ("crates/moqui-ml-meta/src/hardware/windows.rs", 1),
         ("crates/moqui-ml-meta/src/store/checked.rs", 2),
         ("crates/moqui-ml/src/weights/gguf.rs", 1),
         ("crates/moqui-vault/src/wasm.rs", 5),

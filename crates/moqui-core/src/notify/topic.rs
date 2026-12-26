@@ -223,7 +223,7 @@ impl Bus {
     }
 }
 
-fn lock() -> std::sync::MutexGuard<'static, Bus> {
+fn lock() -> moqui_lib::sync::MutexGuard<'static, Bus> {
     static BUS: OnceLock<Mutex<Bus>> = OnceLock::new();
     moqui_lib::sync::lock(BUS.get_or_init(|| Mutex::new(Bus::new())))
 }

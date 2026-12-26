@@ -1416,7 +1416,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
             the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
-            after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
+            after a day). No client has a secret: one may have keys (jwksJson, jwksUri). One with no grant is removed a day after it was made or last
             used (clean#McpOAuth).</description>
         <field name="mcpOAuthClientId" type="id" is-pk="true"/>
         <field name="clientName" type="text-medium"><description>As the client gave it, cut to 100 characters; not
@@ -1428,6 +1428,10 @@ along with this software (see the LICENSE.md file). If not, see
             of dcr: and the mcpOAuthClientId: one row per client, unique where the URL itself is too long to index</description></field>
         <field name="metadataJson" type="text-very-long"><description>The metadata document as fetched</description></field>
         <field name="metadataFetched" type="date-time"/>
+        <field name="jwksJson" type="text-very-long"><description>The public keys (a JWK Set) of a client that signs its
+            token requests (private_key_jwt): its own, or those read from jwksUri</description></field>
+        <field name="jwksUri" type="text-long"><description>The https URL of its key set, fetched again after a day</description></field>
+        <field name="jwksFetched" type="date-time"/>
         <field name="createdDate" type="date-time"/>
         <field name="lastUsedDate" type="date-time"/>
         <field name="registeredByAddress" type="text-medium"/>
@@ -1457,6 +1461,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="codeUsedDate" type="date-time"/>
         <field name="loginKey" type="text-medium"><description>The hash of the current access token's UserLoginKey</description></field>
         <field name="refreshHash" type="text-medium"/>
+        <field name="dpopThumbprint" type="text-medium"><description>The SHA-256 thumbprint of the client's key (RFC 9449)
+            its code and tokens are bound to; empty for tokens any holder can use</description></field>
         <field name="refreshExpireDate" type="date-time"><description>Set once, when the code is exchanged: the
             grant's hard end (oauth-refresh-days)</description></field>
         <field name="approvedDate" type="date-time"/>

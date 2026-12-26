@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         const say = (template, values) => String(L(template)).replace(/\$\{(\w+)\}/g, (all, name) => String((values || {})[name] ?? ''))
         const out = ec.service.sync().name('org.moqui.admin.CertificateServices.get#Certificates').call() || {}
         const STATES = {AcmeOrdering: [L('Ordering'), 'info'], AcmeIssued: [L('Issued'), 'positive'], AcmeFailed: [L('Failed'), 'negative']}
-        const host = (url) => String(url || '').replace(/^https:\/\//, '').replace(/[/:].*$/, '')
+        const host = (url) => WebUtilities.urlParts(String(url || ''))?.host || ''
         const authority = (url) => url === out.stagingUrl ? L('Let\'s Encrypt staging')
             : host(url) === 'acme-v02.api.letsencrypt.org' ? L('Let\'s Encrypt') : host(url)
         // what the HTTPS listener does now: bound, switched off, failed, or not running for want of a certificate that loads

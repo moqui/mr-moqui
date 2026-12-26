@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Z-Image-Turbo, mode `image` (plans/Image-Generation.md): `generate_image(model, prompt, {width, height, steps, seed},
+// Z-Image-Turbo, mode `image` (plans/archive/Image-Generation.md): `generate_image(model, prompt, {width, height, steps, seed},
 // on_step)`, text to an image. Ported from diffusers' ZImagePipeline and ZImageTransformer2DModel.
 //
 // - Three parts. The text encoder is Qwen3-4B (lib/transformer.js), whose state before its last layer describes the

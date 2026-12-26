@@ -20,6 +20,10 @@ The `client` mode is configuration 3, a client of a remote server with no node h
 offline use ([Client of a server](#client-of-a-server)). The checks on installed apps that close MD1 to MD4 are in
 [Mobile-Desktop-Exit-Checks](../../plans/Mobile-Desktop-Exit-Checks.md).
 
+On macOS the app needs 13.0 or later: `bundle.macOS.minimumSystemVersion` in `tauri.conf.json`, which is what the CEF 156
+framework in the bundle is built for. A new CEF release may need more: `otool -l` on its `Chromium Embedded Framework`
+says so (`minos`).
+
 The crate is not a member of the repository's workspace, so Tauri and CEF stay out of the server builds. It depends on
 `target/moqui-app`, the crate `./moq` generates to link the framework and the component crates.
 

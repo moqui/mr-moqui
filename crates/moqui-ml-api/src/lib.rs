@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! OpenAI's API for the built-in engine's models (plans/Candle-Vulkan.md §6, "One translation"; docs/ai/Gateway.md):
+//! OpenAI's API for the built-in engine's models (plans/archive/Candle-Vulkan.md §6, "One translation"; docs/ai/Gateway.md):
 //! what the server's gateway (moqui-llm `gateway`) and the helper's serve mode both speak, implemented once. No engine,
 //! no framework and no transport: a caller hands it a request's bytes or fields and the engine's events, and sends what
 //! it gives back.

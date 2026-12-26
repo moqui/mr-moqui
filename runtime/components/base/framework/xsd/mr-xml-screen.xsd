@@ -585,6 +585,12 @@ along with this software (see the LICENSE.md file). If not, see
                 a link to it is an anchor, and its authz-action defaults to view. A transition with method="get"
                 is read-only whatever this says, and so is one with no actions.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="allow-extra-path" type="boolean" default="false">
+            <xs:annotation><xs:documentation>The transition reads the path names after its own
+                (sri.getScreenUrlInfo().extraPathNameList), however many, as a REST or a map tile transition does.
+                Without it a request may name one for each path-parameter, and a request that names more is answered 404,
+                so no cache takes the transition's answer for a file such as [transition]/none.css.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="require-session-token" default="true" type="boolean"><xs:annotation><xs:documentation>
             If not false (default true) moquiSessionToken (from ec.web.sessionToken) must be passed to this
             transition for all requests in a session after the first.</xs:documentation></xs:annotation></xs:attribute>

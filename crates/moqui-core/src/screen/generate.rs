@@ -223,7 +223,7 @@ impl Generated {
         }
     }
 
-    pub(super) fn static_build_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+    pub(super) fn static_build_lock(&self) -> moqui_lib::sync::MutexGuard<'_, ()> {
         lock(&self.static_build)
     }
 

@@ -2663,7 +2663,7 @@ fn sent_mail(letter: Letter) -> SentMail {
 #[cfg(test)]
 pub(crate) struct SharedSinkGuard {
     current: Arc<std::sync::Mutex<Vec<Letter>>>,
-    _turn: std::sync::MutexGuard<'static, ()>,
+    _turn: moqui_lib::sync::MutexGuard<'static, ()>,
 }
 
 #[cfg(test)]

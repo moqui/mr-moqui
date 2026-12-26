@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Z-Image-Turbo (`z_image.js`) and FLUX.2 klein 4B (`flux2_klein.js`, plans/Image-Generation.md) on the real weights
+//! Z-Image-Turbo (`z_image.js`) and FLUX.2 klein 4B (`flux2_klein.js`, plans/archive/Image-Generation.md) on the real weights
 //! against diffusers' tensors, opt-in since the files are over 9 GB:
 //! `cargo test -p moqui-ml --release --features cuda --test image_models -- --ignored --nocapture --test-threads 1`.
 //!

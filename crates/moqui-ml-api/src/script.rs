@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A chat script's `generate` read as the reply (plans/Candle-Vulkan.md §6, RH2; docs/ai/Built-In-Models.md): what the
+//! A chat script's `generate` read as the reply (plans/archive/Candle-Vulkan.md §6, RH2; docs/ai/Built-In-Models.md): what the
 //! server's local protocol (moqui-llm `local::chat`) and the helper's serve mode both read of a chat model's tokens and
 //! of the script's answer, so the two read them alike.
 //!

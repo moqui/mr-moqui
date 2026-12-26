@@ -44,10 +44,10 @@ fn scratch(name: &str) -> std::path::PathBuf {
 fn an_archive_is_unpacked_without_its_top_directory_once() {
     let root = scratch("unpack");
     let bytes = tar_gz(&[
-        ("opensearch-3.4.0/bin/opensearch", "#!/bin/sh\n"),
-        ("opensearch-3.4.0/config/opensearch.yml", "cluster.name: x\n"),
+        ("opensearch-3.10.1/bin/opensearch", "#!/bin/sh\n"),
+        ("opensearch-3.10.1/config/opensearch.yml", "cluster.name: x\n"),
     ]);
-    let dir = root.join("install/opensearch/3.4.0");
+    let dir = root.join("install/opensearch/3.10.1");
     let done = |dir: &Path| dir.join("bin/opensearch").exists();
     install(&bytes, &dir, "OpenSearch", &done).unwrap();
     assert_eq!(
@@ -69,7 +69,7 @@ fn an_archive_is_unpacked_without_its_top_directory_once() {
         .collect();
     assert_eq!(
         leftovers,
-        vec![std::ffi::OsString::from("3.4.0")],
+        vec![std::ffi::OsString::from("3.10.1")],
         "no unpack directory is left"
     );
 

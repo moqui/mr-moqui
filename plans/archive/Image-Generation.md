@@ -1,5 +1,9 @@
 # Local image generation, and a video spike
 
+> Archived 2026-12-25: built, with editing and video as jobs. Video from a first image, pages for people who are not
+> administrators and Vulkan's group norm are in [ML-Helper-Initial](../ML-Helper-Initial.md#after-010); the guide is
+> [Built-In-Models](../../docs/ai/Built-In-Models.md).
+
 Status 2026-12-23: images and video are built. The built-in engine did embedding, reranking, speech and chat; this adds
 images and short videos, on one 8 to 16 GB GPU of a mid-range desktop or laptop.
 
@@ -130,7 +134,7 @@ The same day and machine, 1024 by 1024, 4 steps, as the catalog has them, throug
   changing an image 0.99982 and 0.99997, and the image it ends with 0.99997 and 0.99999.
 - **Beside Z-Image** on six prompts, two seeds each (klein Q8_0, Z-Image Q4_K_M): klein misspelled a sign's words in both and
   drew three apples for five in both; Z-Image wrote the sign right in both and drew five once. So Z-Image is recommended for
-  new images and klein for changes and speed ([Which model](../docs/ai/Built-In-Models.md#making-images)).
+  new images and klein for changes and speed ([Which model](../../docs/ai/Built-In-Models.md#making-images)).
 
 A server with one feature had either Z-Image's new images or klein's changes, hence `image-edit` ([below](#the-edits-own-model)).
 

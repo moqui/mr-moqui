@@ -52,7 +52,7 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::chat_bridge::{note_status, of_open_accounts, BridgeInfo};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use serde_json::{json, Value as Json};
 
 use super::api::{encode, ApiError, ServerInfo};
@@ -704,10 +704,9 @@ impl Coordinator {
                 timing.pass
             };
             let guard = lock(&self.woken);
-            let (mut guard, _) = self
-                .signal
-                .wait_timeout_while(guard, pass, |woken| !*woken && !self.stop.load(Ordering::SeqCst))
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (mut guard, _) = wait_timeout_while(&self.signal, guard, pass, |woken| {
+                !*woken && !self.stop.load(Ordering::SeqCst)
+            });
             *guard = false;
         }
         lock(&self.state).known.clear();

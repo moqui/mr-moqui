@@ -42,8 +42,8 @@ const signInRelay = emailServerId =>
 
 // The host of a URL as get#OwnHostNames gives names: lower case, no port or trailing dot, an IPv6 address in brackets.
 function hostOf(url) {
-    const parts = /^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#@]*@)?(\[[^\]]+\]|[^\/?#:]+)/i.exec(text(url))
-    return parts ? parts[1].toLowerCase().replace(/\.$/, "") : ""
+    const host = WebUtilities.urlParts(text(url))?.host || ""
+    return host.includes(":") ? "[" + host + "]" : host.replace(/\.$/, "")
 }
 const ownHosts = () =>
     Array.from(ec.service.sync().name("org.moqui.admin.ConfigurationServices.get#OwnHostNames").disableAuthz().call()?.hostNameList || [])

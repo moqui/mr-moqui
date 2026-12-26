@@ -40,7 +40,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use moqui_lib::tls_pin::{hex, parse_hex};
 
 use crate::account::{Account, Accounts};
@@ -293,8 +293,12 @@ impl Routes {
         base: &str,
         mut attempt: impl FnMut(&Target) -> Result<T, Tried<E>>,
     ) -> Result<T, Tried<E>> {
+        crate::local_network::request_to(base);
         let Some(conf) = self.conf(base) else {
             let result = attempt(&Target::Internet);
+            if matches!(result, Err(Tried::Unreachable(_))) {
+                crate::local_network::not_reached(base);
+            }
             self.note(base, &result);
             return result;
         };
@@ -326,6 +330,9 @@ impl Routes {
                 Ok(value) => return Ok(self.reached(base, &target, value)),
                 Err(Tried::Answered(err)) => return Err(Tried::Answered(err)),
                 Err(unreachable) => {
+                    if target == Target::Internet {
+                        crate::local_network::not_reached(base);
+                    }
                     if target == Target::Internet || first_failure.is_none() {
                         first_failure = Some(unreachable);
                     }
@@ -379,10 +386,7 @@ impl Routes {
         };
         if !leads {
             let found = lock(&scan.found);
-            let (found, _) = scan
-                .ready
-                .wait_timeout_while(found, SCAN_WAIT, |found| found.is_none())
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (found, _) = wait_timeout_while(&scan.ready, found, SCAN_WAIT, |found| found.is_none());
             return *found;
         }
         // stores a result, wakes the waiters and lets the next scan start however this one ends, a panic included
@@ -397,8 +401,12 @@ impl Routes {
         Some(found)
     }
 
-    /// The listed addresses of `conf`, then those DNS-SD finds, raced: the first that answers with a pinned key.
+    /// The listed addresses of `conf`, then those DNS-SD finds, raced: the first that answers with a pinned key. None while
+    /// the person has not let the app use the local network ([`crate::local_network`]).
     fn find(&self, base: &str, conf: &LanConf) -> Option<SocketAddr> {
+        if !crate::local_network::may_search() {
+            return None;
+        }
         let listed = candidates(conf, default_port(base));
         if let Some(found) = self.race(&listed, &conf.pins) {
             return Some(found);
@@ -736,7 +744,7 @@ impl Routes {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .connect_timeout(LAN_CONNECT)
-            .user_agent(concat!("moqui-client/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::outdated::USER_AGENT)
             .build()
             .map_err(|err| Error::new(format!("LAN HTTP client: {err}")))?;
         let mut clients = lock(&self.clients);
@@ -787,19 +795,12 @@ fn probe(address: SocketAddr, pins: &[[u8; 32]]) -> bool {
     handshake(address, config, name, HANDSHAKE_LIMIT)
 }
 
-/// Whether the public name `host` answers a TLS handshake that the OS trust store takes, within [`LAN_CONNECT`].
+/// Whether the public name `host` answers a TLS handshake that the requests would take ([`crate::pins::tls_config`]),
+/// within [`LAN_CONNECT`].
 fn public_answers(host: &str, port: u16) -> bool {
-    use rustls_platform_verifier::BuilderVerifierExt;
-    let built = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .ok()
-        .and_then(|builder| builder.with_platform_verifier().ok())
-        .map(|builder| builder.with_no_client_auth());
-    let Some(config) = built else {
+    let Ok(config) = crate::pins::tls_config(&[]) else {
         return false;
     };
-    #[cfg(debug_assertions)]
-    let config = moqui_lib::dev_ca::platform_config().ok().flatten().unwrap_or(config);
     let Ok(name) = rustls::pki_types::ServerName::try_from(host.to_string()) else {
         return false;
     };

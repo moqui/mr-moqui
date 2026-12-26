@@ -905,6 +905,13 @@ function expireItem(p) {
   return { deleted: true }
 }
 
+/** One message past the days voicemail is kept (admin/OldContent.js), whatever its folder. */
+function purgeItem(p) {
+  const voicemail = one(VOICEMAIL, { voicemailId: p.voicemailId })
+  if (voicemail) purge(voicemail)
+  return { deleted: !!voicemail }
+}
+
 // ---------- settings ----------
 
 /** The longest greeting as text: what fits the greeting's minute (voicemail.rs MAX_GREETING_SECONDS) when spoken. */
@@ -1142,7 +1149,7 @@ function greeting(p) {
 
 const operations = {
   routing, begin, store, receiveEdge, transcribe, notice, checkPin, phoneAct, findVoicemails, countUnheard, getVoicemail, audio, mark, remove,
-  restore, emptyTrash, retryTranscript, expireTrash, expireItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
+  restore, emptyTrash, retryTranscript, expireTrash, expireItem, purgeItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
   greeting, audioUploads, conversionRefusal, convertUpload,
 }
 

@@ -269,8 +269,39 @@ pub fn answered(
     })
 }
 
-/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages').
+/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages'). The shell's for the
+/// account's settings says in `X-Moqui-Outdated` the oldest version of this app the server takes, when this one is older
+/// ([`moqui_client::outdated`]), whether the server refused the request or answered it, and in
+/// `X-Moqui-Wrong-Key` that the server's key is not one this app was built for ([`moqui_client::pins`]).
 pub fn answer(
+    state: &ClientState,
+    label: &str,
+    request: tauri::http::Request<Vec<u8>>,
+    origin: &str,
+    hooks: &dyn SchemeHooks,
+) -> Response<Vec<u8>> {
+    let settings = origin == SHELL_ORIGIN && request.uri().path() == "/qapps/clientConfig";
+    let mut response = answer_by_path(state, label, request, origin, hooks);
+    if let (true, Some((account, _))) = (settings, state.account_of(label)) {
+        let oldest = state.core.outdated(&account.id);
+        say_refused(&mut response, oldest.as_deref(), state.core.wrong_key(&account.id));
+    }
+    response
+}
+
+/// Why the account's server is refused or refuses, on the answer the shell gets.
+fn say_refused(response: &mut Response<Vec<u8>>, oldest: Option<&str>, wrong_key: bool) {
+    let headers = response.headers_mut();
+    if let Some(oldest) = oldest.and_then(|oldest| tauri::http::HeaderValue::from_str(oldest).ok()) {
+        headers.insert("X-Moqui-Outdated", oldest);
+    }
+    if wrong_key {
+        headers.insert("X-Moqui-Wrong-Key", tauri::http::HeaderValue::from_static("1"));
+    }
+}
+
+/// [`answer`] by the path.
+fn answer_by_path(
     state: &ClientState,
     label: &str,
     request: tauri::http::Request<Vec<u8>>,
@@ -537,19 +568,25 @@ pub fn check_key(app: &AppHandle, account: &Account) {
         let Ok(state) = crate::state(&app) else {
             return;
         };
-        let still = state.core.keys().get(&account.id).map(|key| {
-            std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
-                .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
-        });
-        state.checking.store(false, Ordering::SeqCst);
-        if let Some(Ok(None)) = still {
-            tracing::info!(
-                "The device key of {} no longer signs in; signing it out here",
-                account.id
-            );
-            crate::commands::signed_out(&app, &account.id);
-        }
+        check_key_in(&state, &account);
     }));
+}
+
+/// [`check_key`]'s check and what follows, on the client's state. Only the server's 401 to the check signs the account
+/// out: another refusal, or no answer, says nothing of the key.
+pub(crate) fn check_key_in(state: &ClientState, account: &Account) {
+    let still = state.core.keys().get(&account.id).map(|key| {
+        std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
+            .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
+    });
+    state.checking.store(false, Ordering::SeqCst);
+    if let Some(Ok(None)) = still {
+        tracing::info!(
+            "The device key of {} no longer signs in; signing it out here",
+            account.id
+        );
+        crate::commands::signed_out_in(state, &account.id, false);
+    }
 }
 
 /// The `deviceId` of a `/ChatKeys/storeKey` request's JSON body.

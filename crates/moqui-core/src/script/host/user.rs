@@ -710,6 +710,7 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
         sent_code_minutes,
         sent_codes_per_hour,
         phone_codes,
+        email_codes,
     } = crate::user::policy_login_rules();
     let mut map = indexmap::IndexMap::default();
     map.insert("maxFailures".to_string(), Value::I64(max_failures));
@@ -721,6 +722,7 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
     map.insert("sentCodeMinutes".to_string(), Value::I64(sent_code_minutes));
     map.insert("sentCodesPerHour".to_string(), Value::I64(sent_codes_per_hour));
     map.insert("phoneCodes".to_string(), Value::Bool(phone_codes));
+    map.insert("emailCodes".to_string(), Value::Bool(email_codes));
     Ok(Ret::Value(Value::Map(map)))
 }
 

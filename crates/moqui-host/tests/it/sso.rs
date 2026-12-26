@@ -772,4 +772,47 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
         &http_request("GET", "/qapps/AppList", &[("Cookie", &cookie)], ""),
     );
     assert_eq!(status, 200, "{apps}");
+    // a server that takes the apps from a later version refuses this one's requests and its sign-in, but its sign-out
+    // (MASVS-CODE-2, client-pages@oldest-client); the browser and a later app go on
+    let factory = gate.server.factory();
+    let app = |method: &str, path: &str, version: &str| {
+        let agent = format!("moqui-client/{version}");
+        let headers = [("login_key", renewed), ("User-Agent", agent.as_str())];
+        exchange(server, &http_request(method, path, &headers, ""))
+    };
+    assert_eq!(
+        app("GET", "/qapps/clientConfig", "0.1.0").0,
+        200,
+        "as shipped every app"
+    );
+    factory
+        .set_conf_value("client-pages@oldest-client", Some("0.2.0"), false)
+        .unwrap();
+    for (method, path) in [
+        ("GET", "/qapps/clientConfig"),
+        ("POST", "/rest/login"),
+        ("GET", "/notws"),
+    ] {
+        let (status, headers, text) = app(method, path, "0.1.0");
+        assert_eq!(status, 426, "{path}: {text}");
+        assert!(
+            headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("x-moqui-oldest-client") && value == "0.2.0"),
+            "{path}: {headers:?}"
+        );
+    }
+    let (status, _, config) = app("GET", "/qapps/clientConfig", "0.2.0");
+    assert_eq!(status, 200, "{config}");
+    let parsed: serde_json::Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(parsed["server"]["oldestClient"], "0.2.0", "{config}");
+    let (status, _, _) = exchange(
+        server,
+        &http_request("GET", "/qapps/AppList", &[("Cookie", &cookie)], ""),
+    );
+    assert_eq!(status, 200, "a browser is no app");
+    assert_ne!(app("POST", "/rest/logout", "0.1.0").0, 426, "an old app signs out");
+    factory
+        .set_conf_value("client-pages@oldest-client", None, false)
+        .unwrap();
 }

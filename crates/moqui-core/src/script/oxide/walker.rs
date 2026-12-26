@@ -165,6 +165,10 @@ impl Host for GeneratorHost {
                 .with(std::cell::Cell::get)
                 .is_some_and(|deadline| std::time::Instant::now() >= deadline)
     }
+
+    fn regexp_step_limit(&mut self) -> Option<u64> {
+        Some(crate::script::REGEXP_STEPS)
+    }
 }
 
 /// The thread's generator runtime: the walker, and the macro chains loaded on it by their key.

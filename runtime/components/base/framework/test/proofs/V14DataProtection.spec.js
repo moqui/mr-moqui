@@ -147,7 +147,9 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
 // The shell answers any path under /qapps, for the screens there, and menuData the user's menu for it; a path that ends in a
 // file's name and is no screen's is not found, so neither a browser nor a cache takes the answer for the file. Also when the
 // name is written another way that a cache may read as the file's: escaped, with a path parameter or with a slash at its end.
-// Does not prove: a screen that takes extra path of its own (a wiki page, a file of a repository), which answers for it.
+// A transition that takes no name after its own, such as the user's JSON of /shellData and /userStatus, answers none either.
+// Does not prove: a screen or transition that takes extra path of its own (a wiki page, a file of a repository, a REST
+// resource), which answers for it.
 feature("v5.0.0-14.2.5: a missing file is a 404 that no cache keeps, not the shell's page", {
     when() {
         const { username, password } = account()
@@ -156,11 +158,12 @@ feature("v5.0.0-14.2.5: a missing file is a 404 that no cache keeps, not the she
             "none.css%23x", "none.css%3Fa/b", "none.css%00", "AppList;none.css"]
         // one script decides for the page and for menuData, so menuData is asked with a few
         const menu = ["none.css", "none.css;x", "none.css%3Fx"].map((name) => "/menuData/qapps/" + name)
-        const missing = ["/js/none.js", "/none.png", ...names.map((name) => "/qapps/" + name), ...menu].map((path) => s.get(path))
+        const under = ["/shellData/none.css", "/userStatus/none.css"]
+        const missing = ["/js/none.js", "/none.png", ...under, ...names.map((name) => "/qapps/" + name), ...menu].map((path) => s.get(path))
         return {
             missing: missing.map((res) => `${res.url} ${res.status}`),
             kept: missing.filter((res) => /public|max-age=[1-9]/i.test(res.header("Cache-Control") ?? "")).map((res) => res.url),
-            shell: ["/qapps", "/qapps/AppList", "/qapps/AppList/", "/menuData/qapps", "/menuData/qapps/AppList"].map((path) => s.get(path).status),
+            shell: ["/qapps", "/qapps/AppList", "/qapps/AppList/", "/menuData/qapps", "/menuData/qapps/AppList", "/shellData", "/userStatus"].map((path) => s.get(path).status),
         }
     },
     then({ missing, kept, shell }) {

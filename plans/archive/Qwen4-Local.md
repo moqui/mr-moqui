@@ -1,5 +1,8 @@
 # Qwen4-35B-A3B on the built-in engine
 
+> Archived 2026-12-25: built. Of §7, QV2 and QV3 are built; QV1 (the larger files) and QV4 to QV6 are in
+> [ML-Helper-Initial](../ML-Helper-Initial.md#larger-qwen4-files). The guide is [Built-In-Models](../../docs/ai/Built-In-Models.md).
+
 2026-12-14: two 3 bit files run on a Mac's GPU: ISTA-DASLab's GSQ-RCO IQ3_S, in 5 GB less than UD-IQ4_NL, and
 UD-Q3_K_XL, in 2 GB less (§7, "A 3 bit file").
 
@@ -8,7 +11,7 @@ UD-Q3_K_XL, in 2 GB less (§7, "A 3 bit file").
 Status 2026-12-11: the spike's S0 to S2 are done. On candle (at moqui's fork) the whole text model runs on the CPU
 and on one 16 GB GPU with the rest of the experts on the CPU, and it agrees with llama.cpp. The user's decision that
 day: commit to this path for the 30B class Assist model
-([Future-Plans, Machine learning](Future-Plans.md#machine-learning)). Next is S3 (§4), closing the speed gap to
+([Future-Plans, Machine learning](../Future-Plans.md#machine-learning)). Next is S3 (§4), closing the speed gap to
 llama.cpp, then the engine (§5).
 
 ## 1. The model
@@ -44,7 +47,7 @@ The references are cloned in `../3p_other`:
 ## 3. The spike (S0 to S2)
 
 - **S0, candle.** candle is at moqui's fork, its `main`: upstream's `main` with ours merged; it was branch
-  `moqui/0.11.1` until 2026-12-12 ([Build-Test, Forks](../docs/Build-Test.md#forks)):
+  `moqui/0.11.1` until 2026-12-12 ([Build-Test, Forks](../../docs/Build-Test.md#forks)):
   - the IQ4_NL and IQ4_XS quantizations;
   - Q8_0 weights kept off the x86 repack path, which quantized their activations at Q8_K: the hyper-connection
     projections came out 1-3% off ggml's;
@@ -973,7 +976,7 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
 - *At 131,072 tokens* (fp8, no drafts, 2026-12-16): 126 tok/s on both cards with 1 context, the first 5 layers on the
   5060 Ti, which keeps 12.5 GiB free (7.1 with 4 contexts); 84 on the 5070 Ti alone with 8 layers' experts in RAM, and
   about 0.45 ms a token more for each layer moved there. What it does when other models need the GPU is measured in
-  [Assist-Upgrades2, part I](archive/Assist-Upgrades2.md#measured).
+  [Assist-Upgrades2, part I](Assist-Upgrades2.md#measured).
 - *The CPU.* The AVX2 forms run IQ3_S at 4.7 GB/s a thread (portable 1.8) and IQ4_XS at 15.5 (1.7); the prompt went
   from 51 to 69 tok/s and decode from 13.3 to 14.3. What is left is the experts: 5.7 of the prompt's 7.5 s, as the
   i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot
@@ -1001,7 +1004,7 @@ cover automatic Vulkan placement, the two-GPU prompt pipeline and the wider IQ3_
 
 ### Phases
 
-QV2's storage and setup work is in the [built-in model store](../docs/ai/Built-In-Models.md#unique-files-and-read-only-directories)
+QV2's storage and setup work is in the [built-in model store](../../docs/ai/Built-In-Models.md#unique-files-and-read-only-directories)
 and the comparison group on the catalog variants. The recommendation compares download size and fit
 at the chosen context. Establish quality and performance defaults separately on the target hardware.
 
@@ -1022,7 +1025,7 @@ candidate) and only if QV4 supports it. Any other file can be added by hand (a m
 
 ## 8. Vision
 
-Part F of [Assist-Upgrades](archive/Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
+Part F of [Assist-Upgrades](Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
 `crates/moqui-ml/src/ops/qwen4/vision`; its checks are `tests/qwen4_vision.rs`, and
 `testdata/gen/qwen4_vision.*` records llama.cpp's.
 

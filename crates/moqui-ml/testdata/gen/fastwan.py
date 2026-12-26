@@ -10,7 +10,7 @@
 # along with this software (see the LICENSE.md file). If not, see
 # <http://creativecommons.org/publicdomain/zero/1.0/>.
 
-"""Records what diffusers computes with FastWan2.2-TI2V-5B, for tests/video_model.rs (plans/Image-Generation.md).
+"""Records what diffusers computes with FastWan2.2-TI2V-5B, for tests/video_model.rs (plans/archive/Image-Generation.md).
 
     python -I fastwan.py <FastWan2.2-TI2V-5B-FullAttn-Diffusers> <out.safetensors> [width height frames]
 

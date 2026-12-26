@@ -17,7 +17,8 @@ use super::{formats, json, Document, Result};
 use crate::screen::{PdfPageRange, PdfRenderer};
 use std::sync::Arc;
 
-pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) -> Result<()> {
+/// The kind of a document, by its first bytes, its name's extension or its declared type; and that type alone.
+pub(super) fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<(String, String)> {
     let mut ext = name
         .rsplit_once('.')
         .map(|(_, x)| x.to_ascii_lowercase())
@@ -52,6 +53,12 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
     } else {
         ext.as_str()
     };
+    Ok((kind.to_owned(), mime))
+}
+
+pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) -> Result<()> {
+    let (kind, mime) = kind_of(name, mime, bytes)?;
+    let kind = kind.as_str();
     doc.format = kind.to_owned();
     // A transcript must not reinterpret markup, delimiters or message bodies
     // as raw timestamped lines and skip the format's own visibility rules.

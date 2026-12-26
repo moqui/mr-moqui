@@ -81,11 +81,11 @@ mod conf_cmd;
 // `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
 mod detach;
 mod devtools_cmd;
-#[cfg(any(unix, all(windows, feature = "vault")))]
-mod echo;
 #[cfg(feature = "tui")]
 #[doc(hidden)]
 pub mod devtools_remote;
+#[cfg(any(unix, all(windows, feature = "vault")))]
+mod echo;
 pub mod edge;
 #[cfg(feature = "edge")]
 pub mod edge_link;
@@ -259,6 +259,8 @@ mod listeners;
 mod llm;
 #[cfg(feature = "axum")]
 mod notws;
+#[cfg(feature = "axum")]
+mod oldest_client;
 // the listener list and its busy ports; the check itself runs only where a server boots
 mod port_check;
 #[cfg(feature = "rtc")]
@@ -933,13 +935,18 @@ pub fn main() {
 /// it and answer its exit status, else `None`. `term-exec` becomes the program of a host session on its pty, and
 /// answers only when it could not; `term-hold` is the holder of host sessions (`term::hold`), which outlives the
 /// server; `browser-worker` runs the presenter's browsers (plans/archive/Assist-Presenter.md §2.2); `calc-try` tries an
-/// agent's edit of a sheet, where it can be ended (`moqui_calc::apart`). Every binary that
-/// hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
+/// agent's edit of a sheet, where it can be ended (`moqui_calc::apart`); `parse` reads one file that someone else wrote
+/// (`moqui_core::apart`). Every binary that hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
 /// own executable. It takes no conf and starts no runtime.
 pub fn terminal_helper(args: &[String]) -> Option<i32> {
     #[cfg(feature = "xlsx")]
-    moqui_calc::apart::offer();
+    {
+        moqui_calc::apart::offer();
+        moqui_calc::book::offer_apart();
+    }
+    moqui_core::apart::offer();
     match args.first().map(String::as_str) {
+        Some(moqui_core::apart::MODE) => Some(moqui_core::apart::serve()),
         #[cfg(feature = "xlsx")]
         Some(moqui_calc::apart::MODE) => Some(moqui_calc::apart::serve()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]

@@ -68,8 +68,12 @@
         published in /qapps/clientConfig as server.features.webHosts and mediaHosts; the app takes no host from a page.
         web-hosts, the hosts of moquiDesktop.webRequest (a page that relays a sandboxed script's API calls); media-hosts,
         the hosts of the media its pages play through the app's media relay (moquiDesktop.mediaRelay). Each a list of
-        DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
-    <client-pages web-hosts="" media-hosts=""/>
+        DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none.
+        oldest-client, the oldest version of the mobile and desktop apps this server takes, as 0.2.0: an older app is
+        refused on every request (426) but its sign-out, says to update, and keeps what it has, its unsent work included;
+        empty takes every version. It goes by what the app says of itself, so it is no access check. Raise it once the
+        newer version can be had by everyone who uses the server. -->
+    <client-pages web-hosts="" media-hosts="" oldest-client=""/>
 
     <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
         public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with
@@ -1035,9 +1039,12 @@
             good for about 90 seconds and a phone's clock may be off by that; 0 takes the present code only (OWASP ASVS
             v5.0.0-6.5.5, 30 seconds at most). phone-codes: false takes text
             messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
-            by email. -->
+            by email. email-codes: false takes emailed codes out of them too (OWASP ASVS v5.0.0-6.3.6), and out of confirming
+            an account with no password: none is set up or sent. An account that owes a second factor and has no other cannot
+            sign in until it is recovered, so have people set up an authenticator first; Admin Readiness counts those
+            accounts. -->
         <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
-               phone-codes="true" history-store="true" initial-admin-enabled="false"
+               phone-codes="true" email-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
             customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it
@@ -1167,15 +1174,24 @@
             them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
         <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- What is asked of each file a person gives the server by a form, DAV, SFTP, PASS or in a service's own form, before it is
-            kept; both are off.
+            kept; all are off.
             refuse-archive-links: a zip, tar or tar.gz that holds a symbolic or hard link, cannot be read or unpacks to over
             1 GB is refused. remove-image-metadata: a jpeg, png or webp is kept without where and when it was taken, with what and
             by whom (EXIF, XMP, IPTC, comments); its picture, colors and the way up it is shown stay. One it cannot be taken
             off is refused; other kinds of files are kept as they came.
+            image-max-pixels: the most pixels (width times height) of a jpeg, png, gif, webp, bmp, tiff, heic or avif, by its
+            header; one of more, or whose size cannot be read, is refused. Empty is no limit, since a phone may take photos of
+            200 million pixels; 64000000 is the most this server makes a thumbnail of.
             personal-drive-max-bytes and personal-drive-max-files: the most each user's own drive (My files) may hold, also
             when the drive's own limits are higher; empty is no limit but the drive's. -->
-        <uploads refuse-archive-links="false" remove-image-metadata="false" personal-drive-max-bytes=""
-                personal-drive-max-files=""/>
+        <uploads refuse-archive-links="false" remove-image-metadata="false" image-max-pixels=""
+                personal-drive-max-bytes="" personal-drive-max-files=""/>
+        <!-- apart: a file that someone else wrote (an Office file, a workbook, mail, an archive, a SQLite file, a picture) is
+            read by a process of its own, which starts for it and ends with it: one that crashes its reader, or takes too much
+            time or memory (1.5 GB), costs its own reading only. On Linux that process reads no file of the server and makes
+            no connection. false reads files in the server's own process, as a mobile app does, which can start none: each file
+            is read some 20 ms sooner. -->
+        <parsers apart="true"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
@@ -1427,7 +1443,10 @@
             oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
             oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
             or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
-            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
+            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken;
+            oauth-require-dpop takes only clients that bind their tokens to a key (DPoP, RFC 9449), and
+            oauth-require-client-key only those that sign their token requests (private_key_jwt, RFC 7523): both are
+            offered to any client, and false here since not every client can. OAuth
             needs public-url in production (its issuer and resource), and is off when public-url has a path.
             turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
             after the message that woke it the member may reply and ask for approvals in its room, and how many replies
@@ -1436,8 +1455,8 @@
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait-seconds="20"
                 max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
-                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
-                turn-replies="3"/>
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"
+                oauth-require-dpop="false" oauth-require-client-key="false" turn-minutes="30" turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout-seconds="300">
@@ -2131,15 +2150,19 @@
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
         address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
         "hidden" for each IP address in a line but loopback's, and in a stored request trace, for a server that is to
-        keep none of its clients' there (a public demo); an operator needs them to see who was refused. -->
+        keep none of its clients' there (a public demo); an operator needs them to see who was refused. personal-data:
+        false masks mail addresses (all but the domain) and phone, card, account and identity numbers (all but the last
+        two digits) in the same places, by their shape. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
-            client-address="true"/>
+            client-address="true" personal-data="true"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's
-        own device, shared for a hot desk or point of sale); choose has the sign-in ask. The server does not read it. -->
+        own device, shared for a hot desk or point of sale); choose has the sign-in ask. A build for one server may pin its
+        key: pin-host, the server's name, and pin-keys, the SHA-256 of two or more public keys it may have (the one in use
+        and a backup; docs/ui/Desktop-Client.md "A pin of the server's key"). The server does not read it. -->
     <client-conf device-mode="choose" mirror-days="90" prefetch-rooms="20" prefetch-mail="100" store-max-mb="512"
-        packages-max-mb="4096" start-path=""/>
+        packages-max-mb="4096" start-path="" pin-host="" pin-keys=""/>
 
     <!-- Deploying a component on this server (docs/tools/Component-Deploy.md "The gate"), read once at start.
         attestation-secret is the secret this server issued to a source server (the token of the source's

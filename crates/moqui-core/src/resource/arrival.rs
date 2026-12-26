@@ -13,8 +13,9 @@
  */
 
 //! What a deployer asks of the files people give the server, as they arrive and before anything keeps them: an archive
-//! that holds links is refused (`resource-facade/uploads@refuse-archive-links`), and a picture is written again without
-//! its metadata (`resource-facade/uploads@remove-image-metadata`). Both are off as shipped.
+//! that holds links is refused (`resource-facade/uploads@refuse-archive-links`), a picture of too many pixels is refused
+//! (`resource-facade/uploads@image-max-pixels`), and a picture is written again without its metadata
+//! (`resource-facade/uploads@remove-image-metadata`). All are off as shipped.
 //!
 //! **Where.** Before the malware scan ([`super::malware`]), which then reads what is kept: a form's upload (drives, records,
 //! chat, mail being written, wiki pages), a DAV `PUT` and PASS's uploads once they have arrived, and a file an SFTP client
@@ -27,11 +28,16 @@
 //! archives and other formats (7z, rar, a tar compressed another way), and a tar whose first block is no header, are not
 //! opened. One that cannot be read, or in which two readers may see different files, is refused too.
 //!
+//! **Pixels.** A small file may open to gigabytes in whatever draws it: how many a jpeg, png, gif, webp, bmp, tiff, heic or
+//! avif says it has is read from its header ([`pixels`]), and one whose size cannot be read is refused too. The image
+//! module has limits of its own for what it decodes, whatever this says.
+//!
 //! **Metadata.** Where and when a photo was taken, with what, by whom, its thumbnail and its edits: EXIF, XMP, IPTC and
 //! comments of a jpeg, png or webp. The picture's own data is kept bit for bit, with its color profile and the way up it is
 //! shown. Other kinds (gif, tiff, heic, avif, svg, video, sound, PDF and Office files) are kept as they came.
 
 mod links;
+mod pixels;
 pub(crate) use links::OneRequest;
 
 use std::sync::Arc;
@@ -42,6 +48,7 @@ use crate::context::conf_env;
 
 const LINKS: &str = "resource-facade/uploads@refuse-archive-links";
 const METADATA: &str = "resource-facade/uploads@remove-image-metadata";
+const PIXELS: &str = "resource-facade/uploads@image-max-pixels";
 /// The largest picture that is written again; a larger one is refused. It is held twice for that, in one of the places the
 /// work on pictures has (`resource-facade@image-max-concurrent`).
 const MAX_IMAGE: u64 = 128 * 1024 * 1024;
@@ -53,18 +60,30 @@ pub const AT_A_TIME: usize = 4;
 pub struct Rules {
     pub refuse_archive_links: bool,
     pub remove_image_metadata: bool,
+    /// The most pixels of a picture.
+    pub image_max_pixels: Option<u64>,
 }
 
 impl Rules {
-    /// The rules that are on; none when neither is.
+    /// The rules that are on; none when none is. A most that is no whole number takes no picture, and is told of.
     #[must_use]
     pub fn now() -> Option<Self> {
         let on = |selector| conf_env::setting(selector).trim() == "true";
         let rules = Self {
             refuse_archive_links: on(LINKS),
             remove_image_metadata: on(METADATA),
+            image_max_pixels: Self::most_pixels(conf_env::setting(PIXELS).trim()),
         };
-        (rules.refuse_archive_links || rules.remove_image_metadata).then_some(rules)
+        (rules.refuse_archive_links || rules.remove_image_metadata || rules.image_max_pixels.is_some()).then_some(rules)
+    }
+
+    fn most_pixels(text: &str) -> Option<u64> {
+        (!text.is_empty()).then(|| {
+            text.parse().unwrap_or_else(|_| {
+                tracing::error!("{PIXELS} is {text:?}, no whole number: no picture is taken");
+                0
+            })
+        })
     }
 
     /// Hold a text that is to be kept as a file to the rules: it may be an archive, and is no picture.
@@ -75,6 +94,7 @@ impl Rules {
     pub fn check_text(self, text: &str) -> Result<(), Refusal> {
         let links_alone = Self {
             remove_image_metadata: false,
+            image_max_pixels: None,
             ..self
         };
         let content: Arc<dyn ByteSource> = Arc::new(MemorySource::new(text.as_bytes().to_vec()));
@@ -92,6 +112,13 @@ impl Rules {
         let head = content.read_at(0, 512).map_err(unread)?;
         if self.refuse_archive_links && links::holds_links(&head, content).unwrap_or(true) {
             return Err(Refusal::Links);
+        }
+        if let Some(most) = self.image_max_pixels {
+            match pixels::of(&head, &**content) {
+                pixels::Pixels::NoPicture => {}
+                pixels::Pixels::Count(count) if count <= most => {}
+                pixels::Pixels::Count(_) | pixels::Pixels::Unread => return Err(Refusal::Pixels(most)),
+            }
         }
         if !self.remove_image_metadata {
             return Ok(None);

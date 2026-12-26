@@ -122,10 +122,7 @@ impl Gate {
             return true;
         }
         while state.asking && state.page == began.page {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = moqui_lib::sync::wait(&self.changed, state);
         }
         if state.page != began.page || state.refused.as_ref().is_some_and(|no| no.server == server) {
             return false;

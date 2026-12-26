@@ -940,7 +940,7 @@ impl Engine {
         if let Some(kernels) = config.kernel_cache.clone().or_else(beside) {
             crate::device::set_kernel_cache(&kernels);
             // auto meets a GPU that is not discrete alone: its probe against the CPU, on the pool just sized, says
-            // whether auto takes it (plans/Candle-Vulkan.md VK4), before the session threads are sized for the device
+            // whether auto takes it (plans/archive/Candle-Vulkan.md VK4), before the session threads are sized for the device
             // auto takes
             if config.device == DeviceKind::Auto {
                 crate::device::weigh_probed_gpu(&kernels);

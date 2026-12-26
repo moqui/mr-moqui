@@ -80,6 +80,20 @@ impl HttpRequest {
             .map(|(_, value)| value.as_str())
     }
 
+    /// Every value of a header that must be there once.
+    pub fn headers_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.headers
+            .iter()
+            .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The token of an `Authorization` header of `scheme`, in any case (RFC 9110 §11.1).
+    pub fn authorization(&self, scheme: &str) -> Option<&str> {
+        let (given, token) = self.header("authorization")?.trim().split_once(' ')?;
+        given.eq_ignore_ascii_case(scheme).then(|| token.trim())
+    }
+
     pub fn query_value(&self, name: &str) -> Option<&str> {
         self.query
             .iter()
@@ -298,11 +312,10 @@ pub(crate) fn log_in(
     };
     let credential = moqui_core::user::with_client_ip(&request.client_ip, || -> Option<Credential> {
         if let Some(header) = authorization {
-            if let Some(token) = header
-                .strip_prefix("Bearer ")
-                .or_else(|| header.strip_prefix("bearer "))
-            {
-                return if bearer { by_key(token.trim()) } else { None };
+            // a DPoP token (RFC 9449) is a key of the scope; that server checks its proof (mcp/server.rs authenticate)
+            let dpop = request.authorization("DPoP").filter(|_| scope.is_some());
+            if let Some(token) = request.authorization("Bearer").or(dpop) {
+                return if bearer { by_key(token) } else { None };
             }
             let (username, password) = moqui_core::web::basic_credentials(header)?;
             if moqui_core::user::looks_like_app_password(&password)

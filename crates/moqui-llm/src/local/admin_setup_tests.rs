@@ -176,7 +176,7 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
     // installed and no helper has said hello yet: where it is, which ml@helper auto takes
     let note = helper_note(&entry, None, &some).expect("a note");
     assert!(note.contains("no helper has started yet"), "{note}");
-    // a Vulkan model asks for the default helper built with glslc (plans/Candle-Vulkan.md V6)
+    // a Vulkan model asks for the default helper built with glslc (plans/archive/Candle-Vulkan.md V6)
     let vulkan = entry_with_vulkan();
     let note = helper_note(&vulkan, Some(&["cuda"]), &none).expect("a note");
     assert!(

@@ -438,6 +438,16 @@ pub(crate) async fn listen(
             Arc::new(move || factory.conf_setting("telemetry", "query-values") == "all")
         },
     };
+    // an app older than the server takes (client-pages@oldest-client), before every route and socket; a request forwarded
+    // from an edge node is for the node behind it to judge
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        {
+            let factory = Arc::clone(&factory);
+            Arc::new(move || moqui_core::context::conf_env::setting_on(&factory, crate::oldest_client::SETTING))
+                as crate::oldest_client::Setting
+        },
+        crate::oldest_client::refuse_older,
+    ));
     // inside the request log: on an edge node, a terminate host's request goes down its node's link here
     let app = app.layer(axum::middleware::from_fn(edge_forward));
     let app = app.layer(axum::middleware::from_fn_with_state(request_telemetry, log_http));
@@ -1736,24 +1746,26 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     let version = request.version();
     let referrer = request_header(request.headers(), "referer");
     let agent = request_header(request.headers(), "user-agent");
+    let kept = |text: &str| crate::logging::kept_in_trace(text, (state.hide_addresses)());
+    let kept_url = |text: &str| crate::logging::kept_url_in_trace(text, (state.hide_addresses)());
     span.set_attribute("http.request.method", Value::string(&method));
-    span.set_attribute("url.path", Value::string(&path));
+    span.set_attribute("url.path", Value::string(kept_url(&path)));
     span.set_attribute("url.scheme", Value::string(if https { "https" } else { "http" }));
     span.set_attribute("server.address", Value::string(&host));
-    let kept = |text: &str| match (state.hide_addresses)() {
-        true => crate::logging::without_addresses(text).into_owned(),
-        false => text.to_string(),
-    };
     span.set_attribute("client.address", Value::string(kept(&client_ip)));
-    span.set_attribute("user_agent.original", Value::string(&agent));
+    // not by the shape of an address: 120.0.0.0 is a version of a browser
+    span.set_attribute(
+        "user_agent.original",
+        Value::string(crate::logging::kept_in_trace(&agent, false)),
+    );
     let all_values = (state.all_query_values)();
     span.set_attribute(
         "url.query",
-        Value::string(redacted_query(&query, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_query(&query, &token_routes, all_values))),
     );
     span.set_attribute(
         "http.request.header.referer",
-        Value::string(redacted_referer(&referrer, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_referer(&referrer, &token_routes, all_values))),
     );
     span.set_attribute("network.protocol.version", Value::string(format!("{version:?}")));
     // A browser page's later requests name the page's trace; it is recorded, never used as a parent.

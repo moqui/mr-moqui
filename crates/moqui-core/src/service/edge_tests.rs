@@ -18,7 +18,7 @@ use super::*;
 use crate::edge::{EdgeLink, LinkState, LinkStatus, PairResult, PairingCode};
 
 /// The tests install into the one process-wide slot, so they take turns.
-fn slot_lock() -> std::sync::MutexGuard<'static, ()> {
+fn slot_lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     moqui_lib::sync::lock(&LOCK)
 }

@@ -29,7 +29,7 @@ use moqui_git::ci::driver::docker::{ContainerInfo, DockerHost, Engine};
 use moqui_git::ci::driver::{runtime_key, server_id, server_name_part, LABEL_SERVER};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 
 use self::folder::Size;
 use crate::tier::Tier;
@@ -751,8 +751,7 @@ impl Line {
                     return Some(Turn(self));
                 }
                 if told == Some(before) {
-                    let waited = self.changed.wait_timeout(state, Duration::from_millis(250));
-                    drop(waited.unwrap_or_else(std::sync::PoisonError::into_inner));
+                    drop(wait_timeout(&self.changed, state, Duration::from_millis(250)));
                     continue;
                 }
                 before

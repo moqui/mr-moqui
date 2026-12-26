@@ -198,7 +198,7 @@ impl Drop for Clean {
     }
 }
 
-fn lock() -> std::sync::MutexGuard<'static, ()> {
+fn lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     crate::user::session::cookie_property_lock()
 }
 

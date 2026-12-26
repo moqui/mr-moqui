@@ -19,10 +19,12 @@ use super::*;
 const LINKS_ONLY: Rules = Rules {
     refuse_archive_links: true,
     remove_image_metadata: false,
+    image_max_pixels: None,
 };
 const METADATA_ONLY: Rules = Rules {
     refuse_archive_links: false,
     remove_image_metadata: true,
+    image_max_pixels: None,
 };
 
 fn check(rules: Rules, bytes: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {

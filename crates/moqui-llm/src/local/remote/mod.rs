@@ -53,7 +53,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::checked::CheckedFile;
@@ -807,11 +807,7 @@ impl RemoteEngine {
                     "the ML helper is still being chosen (ml@helper auto probes the GPU helpers installed)",
                 ));
             }
-            choice = inner
-                .chose
-                .wait_timeout(choice, (until - now).min(GIVE_UP_POLL))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            choice = wait_timeout(&inner.chose, choice, (until - now).min(GIVE_UP_POLL)).0;
         }
     }
 
@@ -1065,7 +1061,7 @@ pub fn held_on(kind: DeviceKind, hello: Option<&Hello>) -> HeldOn {
 /// The GPU of `hello` a session on `kind` loads on: the one named, or for `auto` the first GPU there as the helper's
 /// `auto` takes it (its hello lists CUDA's GPUs,
 /// then Vulkan's, discrete first, then Metal's): an integrated one only when it won its probe against the CPU
-/// (`DeviceInfo::beats_cpu`, plans/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
+/// (`DeviceInfo::beats_cpu`, plans/archive/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
 /// the hello does not name.
 fn gpu_of(hello: &Hello, kind: DeviceKind) -> Option<&DeviceInfo> {
     // a GPU of a kind this side knows (the hello lists only those that opened)
@@ -1235,7 +1231,7 @@ pub fn hardware_of(hello: Option<&Hello>) -> Hardware {
 }
 
 /// `hello`'s GPUs that are not discrete with their probe against the CPU as the record in `kernel_cache` keeps it for
-/// the helper's revision (plans/Candle-Vulkan.md VK4): for a reader that did not configure the helper and so got no
+/// the helper's revision (plans/archive/Candle-Vulkan.md VK4): for a reader that did not configure the helper and so got no
 /// ready status (`moqui models`), so it takes the GPU `auto` takes. A GPU the record has no such probe of is left as
 /// not weighed.
 pub fn take_recorded_probes(hello: &mut Hello, kernel_cache: &std::path::Path) {

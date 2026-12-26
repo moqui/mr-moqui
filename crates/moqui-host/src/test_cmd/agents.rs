@@ -91,6 +91,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         )));
     }
     as_dev_instance(runtime, &components);
+    keep_spans();
     let started = Instant::now();
     let fixture = fixture::open(runtime, framework, args.db, args.keep)?;
     for name in drop_unloaded(&mut components, &fixture.factory) {
@@ -254,6 +255,17 @@ pub(super) fn as_dev_instance(runtime: &Path, components: &[TestComponent]) {
     let name = moqui_core::context::conf_env::env_name_of(moqui_core::context::conf_env::PURPOSE);
     if super::needs_dev_purpose(runtime, components) && moqui_lib::env::get_prop_or_env(&name).is_empty() {
         moqui_lib::env::set_property(&name, "dev");
+    }
+}
+
+/// Every span is stored, where the default keeps one in a hundred: a task on Monitor's Traces reads its own setup's. The
+/// telemetry takes its ratios when the server starts, so a task cannot set them. A value already set stays.
+fn keep_spans() {
+    for selector in ["telemetry@sample-ratio", "telemetry@root-sample-ratio"] {
+        let name = moqui_core::context::conf_env::env_name_of(selector);
+        if moqui_lib::env::get_prop_or_env(&name).is_empty() {
+            moqui_lib::env::set_property(&name, "1");
+        }
     }
 }
 

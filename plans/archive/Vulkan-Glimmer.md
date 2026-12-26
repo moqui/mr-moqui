@@ -1,5 +1,8 @@
 # Faster Vulkan inference for Glimmer
 
+> Archived 2026-12-25: built. The last round (2026-12-25) found no gain that keeps the logits, and the kernels take only fixes until
+> 0.1.0. What a later round would try is in [ML-Helper-Initial](../ML-Helper-Initial.md#where-speed-work-resumes).
+
 Investigation on 2026-12-21, starting from MR Moqui `820e80654` and moqui/candle `ba749e04`. See
 [Candle-Vulkan](Candle-Vulkan.md) for the other models, the backend design and the decision to accumulate in FP32.
 
@@ -13,8 +16,8 @@ The experiments used isolated Cargo workspaces overriding `candle-core` and `can
 
 ## Where the time went
 
-The native helper uses [Glimmer's forward pass](../crates/moqui-ml/src/ops/glimmer/mod.rs) and
-[cache](../crates/moqui-ml/src/ops/glimmer/cache.rs). In a profiled two-card run of Muse Glimmer 1.5 30B INT4
+The native helper uses [Glimmer's forward pass](../../crates/moqui-ml/src/ops/glimmer/mod.rs) and
+[cache](../../crates/moqui-ml/src/ops/glimmer/cache.rs). In a profiled two-card run of Muse Glimmer 1.5 30B INT4
 Q4_K with the draft loaded and FP16 KV, the last 512 tokens of a 2,560-token prompt took about a second.
 The 427 Q4_K matrix products took about 516 ms and 52 gated attention calls about 403 ms. The first chunk
 spent only about 48 ms on attention. The profile reported no CPU fallbacks. Host waits overlap GPU work.
@@ -291,13 +294,13 @@ This pass starts from MR Moqui `50386b491` and Candle `d09abe78`. It combines th
    128 tokens and 1,024 output channels, a 32-lane subgroup, 16 × 16 × 16 cooperative matrices
    and sufficient shared memory. Smaller and partial products retain the old paths.
    Inputs to the matrix operations are FP16, accumulators FP32.
-2. At load time [Glimmer](../crates/moqui-ml/src/ops/glimmer/projection.rs) pairs query and gate
+2. At load time [Glimmer](../../crates/moqui-ml/src/ops/glimmer/projection.rs) pairs query and gate
    rows by head and stacks keys above values. On the 30B Q4_K target these are two matrices
    of 8,192 and 512 rows. The GPU keeps one copy of each original row with its exact GGUF bytes.
    The two products replace four and preserve the ≤8,192-row reduction order during decode.
    The gate kernel reads the second half of each head and takes the normalized query separately.
    Other geometries, mixed types and other backends retain separate weights.
-3. The [pipeline](../crates/moqui-ml/src/ops/glimmer/pipeline.rs) overlaps the first layers of
+3. The [pipeline](../../crates/moqui-ml/src/ops/glimmer/pipeline.rs) overlaps the first layers of
    chunk i+1 on the secondary card with the remaining layers of chunk i on the primary. The devices
    keep their own KV, exchanging residuals and early DFlash features through host memory. A rendezvous
    channel bounds work in flight. No model replica or peer-memory extension is required. Existing
@@ -493,7 +496,7 @@ GLIMMER_SPLIT=18 bench
 ```
 
 For llama.cpp `08c00f2`, a local copy of llama-bench used the same prompt IDs as
-`prompt_ids` in [pipeline_tests.rs](../crates/moqui-ml/src/ops/glimmer/pipeline_tests.rs).
+`prompt_ids` in [pipeline_tests.rs](../../crates/moqui-ml/src/ops/glimmer/pipeline_tests.rs).
 The base command was `llama-bench -m "$GLIMMER_GGUF" -fa 1 -ngl 999 -b 512 -ub 512 -t 12 -r 5 -p 512,2560 -n 64`.
 Use `-dev Vulkan1`, `-dev Vulkan1/Vulkan2 -ts 11/6` or `-dev Vulkan2/Vulkan1 -ts 18/34`
 on this machine.
@@ -690,7 +693,7 @@ benchmark gives a cleaner measure of the effect on full prompt tiles.
    same dimensions, precision and inputs. Compare the cost of producing
    FP16 inputs separately from the matrix products. The 95 ms gap is
    larger than the entire attention and normalization time at 512 tokens.
-2. In [Glimmer's forward pass](../crates/moqui-ml/src/ops/glimmer/mod.rs),
+2. In [Glimmer's forward pass](../../crates/moqui-ml/src/ops/glimmer/mod.rs),
    try writing the tiled FP16 inputs as part of RMS normalization and
    sharing them across the gate and up projections. Retain FP32 results
    for paths that consume them. Check scaling and rounding against the

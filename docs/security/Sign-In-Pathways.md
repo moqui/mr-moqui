@@ -171,6 +171,11 @@ set before still signs in, and is checked when it is next changed.
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
   recovers it.
+- Whoever holds a mailbox reads its codes, so `user-facade/login@email-codes` `false` takes none: no email factor is set up,
+  no code is sent to one there is or to the account's address, and an account with no password confirms who it is through its
+  provider. Nobody comes in by less for it: an account that owed such a code still owes a second factor, and with no other an
+  administrator recovers it. For OWASP ASVS v5.0.0-6.3.6 set `password@admin-reset-only` `true` and
+  `factor-recovery@customer-enabled` `false` with it, since both mail what a sign-in takes.
 - A lost factor is [recovered](Factor-Recovery.md) by the password and a one-time code: an administrator hands it over after
   verifying the person, or a PASS site mails it after a wait. Nobody ends or adds a factor of somebody else's account that
   a sign-in asks one of.
@@ -188,6 +193,10 @@ One function answers it for every pathway, page and report: `sign_in_factors` (`
 | only a phone never verified, or a phone while `login@phone-codes` is `false` | a code sent to the account's email address |
 | none, in a group with `requireAuthcFactor` | a code sent to the account's email address |
 | none | the password alone |
+
+While `login@email-codes` is `false` an email factor counts as a phone does while phones are off, and no code goes to the
+account's address: the accounts of the second and third rows, and those with an email factor alone, sign in once they are
+recovered.
 
 Required of the group `ALL_USERS`, it holds for everyone, a site's customers included, and then no customer replaces a lost
 factor themselves: an administrator verifies each ([Factor-Recovery](Factor-Recovery.md#settings)).

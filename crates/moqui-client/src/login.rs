@@ -30,6 +30,7 @@ use crate::http::{client, form_body};
 /// Returns the server's reason for a refused sign-in, a refusal for a sign-in with no key, or the transport's error
 /// for a server that did not answer.
 pub fn sign_in(base: &str, username: &str, password: &str, code: &str, device: &str) -> Result<SignIn, Error> {
+    crate::local_network::person_connects(base)?;
     moqui_lib::remote_login::sign_in(&client()?, base, username, password, code, Some(device))
 }
 
@@ -131,6 +132,9 @@ pub fn client_config(base: &str, key: &str) -> Result<Option<serde_json::Value>,
     if status == 401 {
         return Ok(None);
     }
+    if let Some(oldest) = crate::outdated::by_refusal(&response) {
+        return Err(Error::new(crate::outdated::message(&oldest)));
+    }
     let text = response.text().unwrap_or_default();
     if status >= 400 {
         return Err(Error::new(format!("{url}: HTTP {status}")));
@@ -138,6 +142,23 @@ pub fn client_config(base: &str, key: &str) -> Result<Option<serde_json::Value>,
     serde_json::from_str(&text)
         .map(Some)
         .map_err(|err| Error::new(format!("{url}: {err}")))
+}
+
+/// [`client_config`] of a sign-in's new `key`, which the sign-in ends without when it cannot be used: a server that takes
+/// no app of this version ([`crate::outdated::by_config`]) has the key revoked, and the person is told to update.
+///
+/// # Errors
+///
+/// Returns what [`client_config`] does, a refusal of the new key, or the message to update.
+pub fn new_key_config(base: &str, key: &str) -> Result<serde_json::Value, Error> {
+    let config = client_config(base, key)?.ok_or_else(|| Error::new("The server did not take the new key"))?;
+    if let Some(oldest) = crate::outdated::by_config(&config) {
+        if let Err(err) = sign_out(base, key) {
+            tracing::info!("The key of a sign-in this app is too old for was not revoked: {err}");
+        }
+        return Err(Error::new(crate::outdated::message(&oldest)));
+    }
+    Ok(config)
 }
 
 /// The newest `server.clientApi` of `/qapps/clientConfig` this client knows: 1 the first, 2 added `renewClientDevice`,
@@ -178,6 +199,9 @@ pub struct ServerSync {
     /// `server.features.simSync`: the server keeps the phone's SIM threads as rooms (`chat@sim-sync`,
     /// plans/archive/Comms-Messaging2.md §2), so the phone APK's `sim-in` and `sim-sent` may be queued.
     pub sim_sync: bool,
+    /// `server.oldestClient` when this app is older than it ([`crate::outdated`]): the app says to update and sends and
+    /// reads nothing by itself.
+    pub outdated: Option<String>,
 }
 
 impl ServerSync {
@@ -199,6 +223,7 @@ impl ServerSync {
                 .filter(|url| !url.is_empty())
                 .map(str::to_string),
             sim_sync: features["simSync"].as_bool() == Some(true),
+            outdated: crate::outdated::by_config(config),
         }
     }
 

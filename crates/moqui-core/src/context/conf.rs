@@ -777,13 +777,14 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         None,
     );
     // the share link limits (SEC-BOS-83), the rich-text image limits (SEC-CLI-92), the malware scan, the limits of uploads
-    // and those of the document reader, one element each
+    // and those of the document reader, and whether parsers run apart, one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {
         base_resource.merge_single_child(&over_resource, "drive-share");
         base_resource.merge_single_child(&over_resource, "rich-text-images");
         base_resource.merge_single_child(&over_resource, "malware-scan");
         base_resource.merge_single_child(&over_resource, "uploads");
         base_resource.merge_single_child(&over_resource, "document-reader");
+        base_resource.merge_single_child(&over_resource, "parsers");
     }
 }
 

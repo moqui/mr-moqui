@@ -26,7 +26,8 @@ pub(crate) mod links;
 pub(crate) mod sandbox;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, OnceLock};
+use moqui_lib::sync::MutexGuard;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, Url};

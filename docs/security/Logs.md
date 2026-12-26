@@ -88,7 +88,9 @@ row of `EntityAuditLog`, which `purge_EntityAuditLog_daily` deletes when someone
 
 `purge_EventRecords_daily` (`purge#EventRecords`) is the same for the calls, incidents, runs, looks at others' conversations and
 deployments: it ships paused, with 365 days for calls and runs and 1095 for the others, and is turned on and set in the same place.
-Until one of the two is, its tables keep every row ([Logs that grow](../Run-Deploy.md#logs-that-grow)).
+`purge_OldContent_daily` (`purge#OldContent`) is not for logs but for voicemail, mail and drive files
+([Data-Classes](Data-Classes.md#how-long-each-is-kept)); it ships paused with 0 days of each.
+Until one of the first two is, its tables keep every row ([Logs that grow](../Run-Deploy.md#logs-that-grow)).
 
 ## Used for
 

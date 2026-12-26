@@ -83,15 +83,18 @@ const serviceOf = provider => (own(KINDS, text(provider?.providerKindEnumId)) ? 
 
 // ===== URLs =====
 // {origin, path, query} of an http(s) URL (the query without the reserved parameters), or null; null too for a URL with
-// credentials (user@host), whose host is not the part a reader sees first
+// credentials (user@host), whose host is not the part a reader sees first. The path and query are as written: a template's
+// placeholders are in them.
 function splitUrl(url) {
-    const found = /^(https?:\/\/[^\/?#@\s\\]+)((?:\/[^?#]*)?)(?:\?([^#]*))?(?:#.*)?$/i.exec(text(url))
+    const found = /^https?:\/\/[^\/?#@\s\\]+((?:\/[^?#]*)?)(?:\?([^#]*))?(?:#.*)?$/i.exec(text(url))
     if (!found) return null
-    const query = text(found[3])
+    const origin = mapConfig.originOf(url)
+    if (!origin) return null
+    const query = text(found[2])
         .split("&")
         .filter(pair => pair && !RESERVED.includes(decodeName(pair.split("=")[0]).toLowerCase()))
         .join("&")
-    return {origin: found[1], path: found[2] || "/", query, rawQuery: text(found[3])}
+    return {origin, path: found[1] || "/", query, rawQuery: text(found[2])}
 }
 function decodeName(value) {
     try {
@@ -666,7 +669,7 @@ function allowedRequests(provider) {
     return allowed
 }
 // Whether a request's path matches a tile template of a layer the caller may be offered (a wmtsrest rule's)
-const restAllowed = (provider, path) => allowedRequests(provider).rest.some(pattern => new RegExp(pattern).test(path))
+const restAllowed = (provider, path) => allowedRequests(provider).rest.some(pattern => StringUtilities.regexTest(pattern, path))
 
 // A request's parameters checked by themselves, by their upper-case names; the names of what is drawn (IDENTITY) are compared
 // with a layer the caller may be offered

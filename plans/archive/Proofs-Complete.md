@@ -1,30 +1,24 @@
 # Security proofs: completing the set
 
-Status 2026-12-24: every batch is built and reviewed; what stays open is in [What is left](#what-is-left). It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+> Archived 2026-12-25: built; what stays open is in [Future-Plans](../Future-Plans.md#security-proofs) and in the rows of the
+> [matrix](../../docs/security/proofs/README.md).
+
+Status 2026-12-25: every batch is built and reviewed ([What is left](#what-is-left)). It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
 the clients, and the items other plans left to the proofs. The lost-factor design is
 [Factor-Recovery](Factor-Recovery.md).
 
 ## What is left
 
-The matrices give each open row its reason and size. Of the framework's 31, by what would close them (the owner put off
-pushed authorization requests, 10.4.13, and certificates of a few days, 12.1.4, too):
-
-| What it needs | Requirements |
-| --- | --- |
-| A larger feature: sender-constrained tokens, pushed authorization requests, private-key clients for the MCP sign-in | 10.3.5, 10.4.13, 10.4.14, 10.4.16 |
-| A larger feature: certificate revocation, Encrypted Client Hello, an isolated module for keys, parsers in a process of their own, secrets cleared from memory after use, device and risk checks for administrators | 8.4.2, 11.7.2, 12.1.4, 12.1.5, 13.3.3, 15.2.5 |
-| Put off by the owner (2026-12-24): each cluster member with keys of its own | 11.1.1 |
-| A change of what a deployment or the other end of a link does | 6.3.6, 11.2.2, 11.2.3, 12.3.5, 13.2.1, 13.3.4 |
-| More of what is there: retention of mail, voicemail and drive files; masking by class of data; locks' order checked as the server runs | 14.2.4, 14.2.7, 15.4.3, 16.2.5 |
-| Kept as they are, with the reason in the row: chat keys stay in a browser after a sign-out; a sign-in page may answer the window that opened it; the bundled programs are in no advisory check, and an add-on adds crates of its own | 3.4.8, 14.3.1, 15.1.2, 15.2.1, 15.2.4 |
-| Smaller: a step limit for a script's patterns, one reader of URLs for the map and connection scripts, a pixel limit for stored images, the documented times tested, a name after a page's own refused | 1.3.12, 1.5.3, 5.2.6, 13.2.6, 14.2.5 |
-
-The clients' own gaps are in their [matrix](../docs/security/proofs/clients/README.md); what needs a phone is in
-[Testing-Needed](Testing-Needed.md).
+Of the framework's 31 gaps of 2026-12-24, the ones chosen the same day are built (2026-12-25): the step limit of a script's
+patterns, one reader of URLs, a pixel limit for stored pictures, the documented times tested, extra path names refused, emailed codes
+turned off by a setting, retention, data classes and masking, the lock order checked in debug builds, the inventory and advisory
+checks of bundled programs, bound tokens and private-key clients for the MCP sign-in, and the parsers in a process of their own. So
+are the applications' and the clients' smaller ones. What stays open has its reason in its row and is listed in
+[Future-Plans](../Future-Plans.md#security-proofs); what needs a phone is in [Testing-Needed](../Testing-Needed.md).
 
 ## Context
 
-The ASVS proofs for levels 1 and 2 are written wherever a requirement holds (`plans/Proofs-Initial.md`, P1 to P8). What
+The ASVS proofs for levels 1 and 2 are written wherever a requirement holds ([Proofs-Initial](Proofs-Initial.md), P1 to P8). What
 is left is 78 Gap rows in the framework's matrix, 53 in PASS's and 52 in BOSS's, the MASVS client gaps, level 3 (not
 graded), and work noted in other plans. Three readers checked the gaps against today's code on 2026-12-23: about 20
 framework rows and most of PASS's and BOSS's own rows already hold and need only a proof or a citation. The rest need a
@@ -45,13 +39,13 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 | Java encryption formats | Refused by default; a setting turns them on for a migration; an error at start names old values |
 | Large items in scope | Malware scan hook, least-privilege database role, BOSS method declarations, lost-factor recovery |
 | Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |
-| Data protection | Goals for each class of data, in [Data-Classes](../docs/security/Data-Classes.md#goals) |
-| Migration | None between builds: no live systems, every database starts fresh ([README](../README.md)). The Java import stays |
-| Keys | Replaced after a year, and after three for the identities another end pins: goals, in [Key-Policy](../docs/security/Key-Policy.md#when-each-is-replaced). Members of a cluster go on sharing their private keys |
-| Recent sign-in | Asked, with a five minute window, for snapshots (upload, import, download, a job that imports one), data exports, backups, the SQL Runner and the command line when opened, component deploys, conf edits and grants of access; never of a schedule, or of access given by single sign-on, hiring or seed data ([Recent-Auth](../docs/security/Recent-Auth.md)) |
+| Data protection | Goals for each class of data, in [Data-Classes](../../docs/security/Data-Classes.md#goals) |
+| Migration | None between builds: no live systems, every database starts fresh ([README](../../README.md)). The Java import stays |
+| Keys | Replaced after a year, and after three for the identities another end pins: goals, in [Key-Policy](../../docs/security/Key-Policy.md#when-each-is-replaced). Members of a cluster go on sharing their private keys |
+| Recent sign-in | Asked, with a five minute window, for snapshots (upload, import, download, a job that imports one), data exports, backups, the SQL Runner and the command line when opened, component deploys, conf edits and grants of access; never of a schedule, or of access given by single sign-on, hiring or seed data ([Recent-Auth](../../docs/security/Recent-Auth.md)) |
 | Added 2026-12-24 | Yes: a recent sign-in for System and BOSS settings, authorization filters, payment runs, payroll and bank details, terminals on the server's own machine, and approving an agent's conf write; mails about suspicious sign-ins, changed sign-in details and credentials that end soon; a method named on each transition of Marble and Dev-AIDE; the most files of a drive in BOSS. No: a recent sign-in for conf files that git writes. Later: pushed authorization requests, certificates of a few days |
 | Tests | Focused tests for each commit and merge; the whole regression suite once, at the end. Budgets and the 15 second limit are not looked at until then |
-| Builds | One Rust build on the machine at a time: batches are committed unbuilt, merged in one worktree, and linted, built and tested there once ([Build-Test](../docs/Build-Test.md#several-checkouts-on-one-machine)) |
+| Builds | One Rust build on the machine at a time: batches are committed unbuilt, merged in one worktree, and linted, built and tested there once ([Build-Test](../../docs/Build-Test.md#several-checkouts-on-one-machine)) |
 
 ## How the work runs
 
@@ -153,7 +147,7 @@ passkeys, are listed with a size for the owner.
 
 6.4.4. I write a two-page design for PASS customers and BOSS staff while the lanes run and **stop for the owner's approval**.
 Then one agent builds it. The rest does not wait for it. Built 2026-12-23
-([Factor-Recovery](../docs/security/Factor-Recovery.md)).
+([Factor-Recovery](../../docs/security/Factor-Recovery.md)).
 
 ### F. Close
 
@@ -180,7 +174,7 @@ A reviewer takes the slot of the lane whose batch it reviews.
 
 - **Each commit:** focused specs and crate tests, as above.
 - **Each merge:** the same on the merge; the typegen golden when a host member is added.
-- **At the end**, one [full run](../docs/Build-Test.md#the-full-run): `cargo lint` and `cargo lint-min`,
+- **At the end**, one [full run](../../docs/Build-Test.md#the-full-run): `cargo lint` and `cargo lint-min`,
   `scripts/check-packages.sh` when features or dependencies changed, `./moq test-framework`, `./moq test-apps`, `./moq test-clients`, `./moq test-limits`, `moqui lint --screens`
   and `--scripts`. JavaScript tests need Zed's Node 24 on the PATH.
 - **By hand, in the browser:** sign in, change a password, sign out with a draft, and open one page of each app under the

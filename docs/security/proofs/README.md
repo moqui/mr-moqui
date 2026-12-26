@@ -1,20 +1,15 @@
 # Security proofs
 
 The framework's standing against the OWASP Application Security Verification Standard (ASVS) 5.0.0, requirement by
-requirement, and the proofs that show it. The plan is [Proofs-Initial](../../../plans/Proofs-Initial.md).
+requirement, and the proofs that show it. The plans they were built
+by are archived ([Proofs-Initial](../../../plans/archive/Proofs-Initial.md),
+[Proofs-Complete](../../../plans/archive/Proofs-Complete.md)); what stays open is in
+[Future-Plans](../../../plans/Future-Plans.md#security-proofs).
 
-Status 2026-12-23: the set is being completed ([Proofs-Complete](../../../plans/Proofs-Complete.md)). The matrix now holds
-level 3 too, from one reading of the code at mr-moqui `7b552bee5`; its rows, and the Gap rows of levels 1 and 2 that
-later fixes closed, get their proofs batch by batch.
-
-Status 2026-11-18: the responsibility matrix (phase P1) is written for levels 1 and 2, the harness that runs the
-proofs (P2) is built, the framework's security client specs that prove a requirement are moved into proofs (P3), and
-every level 1 row that can take a proof has one (P4), and so does every level 2 Framework and Configuration row (P5):
-client features in a spec file per chapter, and in-process proofs (Rust tests and framework specs) where a client cannot
-see the claim. The cross-references to five other standards and the certifier's guide are
-written (P6); BOSS has its matrix and proofs (P7); and the desktop and mobile apps theirs against OWASP MASVS (P8).
-A status is one reading of the code at mr-moqui `bf7034ec9`, mr-pass `d2dfa67` and mr-mantle `dff2c9fe`. A Framework
-status is a claim until a proof shows it, and a Gap closes when its fix lands and a proof shows it.
+The matrix holds levels 1 to 3. A row that can take a proof has one: client features in a spec file per chapter, and
+in-process proofs (Rust tests and framework specs) where a client cannot see the claim. BOSS and PASS have matrices and
+proofs of their own, and the desktop and mobile apps theirs against OWASP MASVS. A Framework status is a claim until a
+proof shows it, and a Gap closes when its fix lands and a proof shows it.
 
 To check a deployment, start with the [certifier's guide](Certifier-Guide.md). To find where mr-moqui stands from
 another standard (the OWASP Top 10, the API and LLM Top 10s, NIST SP 800-63B, the CWE Top 25), see the
@@ -55,24 +50,24 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 18 | 2 | 3 | 2 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 20 | 2 | 3 | 0 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
 | [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 24 | 5 | 1 | 1 | 0 |
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 11 | 2 | 1 | 0 | 2 |
-| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 3 | 2 | 1 | 0 |
-| [V6 Authentication](V6-Authentication.md) | 47 | 36 | 7 | 0 | 1 | 3 |
+| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 4 | 2 | 0 | 0 |
+| [V6 Authentication](V6-Authentication.md) | 47 | 36 | 8 | 0 | 0 | 3 |
 | [V7 Session Management](V7-Session-Management.md) | 19 | 14 | 2 | 3 | 0 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 7 | 0 | 5 | 1 | 0 |
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 7 | 0 | 0 | 0 | 0 |
-| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 0 | 0 | 4 | 5 |
+| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 3 | 0 | 1 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 18 | 2 | 0 | 4 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 13 | 4 | 0 | 4 | 0 |
-| [V14 Data Protection](V14-Data-Protection.md) | 13 | 5 | 1 | 3 | 4 | 0 |
-| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 9 | 3 | 4 | 5 | 0 |
-| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 3 | 0 | 1 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 14 | 4 | 0 | 3 | 0 |
+| [V14 Data Protection](V14-Data-Protection.md) | 13 | 7 | 2 | 3 | 1 | 0 |
+| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 14 | 3 | 4 | 0 | 0 |
+| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 4 | 0 | 0 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
-| **All** | 345 | 227 | 40 | 32 | 31 | 15 |
+| **All** | 345 | 237 | 47 | 32 | 14 | 15 |
 
 ## Running the proofs
 

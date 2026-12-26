@@ -14,7 +14,7 @@ or more of these:
 | --- | --- | --- | --- |
 | AWS-LC (`aws-lc-sys`) | C, Input | All cryptography: TLS, SSH, WebRTC, signatures | The only crypto library: `deny.toml` refuses ring and a second copy |
 | Chromium, for PDF and the presenter | C, Input | Rendering pages; the presenter opens web pages | A process of its own; the presenter's runs with its sandbox or not at all, behind the server's proxy ([Process](Attack-Surface-Process.md)) |
-| Postgres with its extensions; OpenSearch | C (Postgres) | The database; search | Processes of their own; the embedded database has no TCP port on Unix |
+| Postgres with its extensions; OpenSearch | C (Postgres) | The database; search | Processes of their own; the embedded database has no TCP port on Unix. The embedded Postgres brings the libraries it loads (OpenSSL, ICU, libxml2, lz4, zstd; on Linux Kerberos too), so their fixes come with a new Postgres archive, not with the system's updates; their notices are in its `dependency-notices` |
 | The GPL media helper (`moqui-gpl-helper`), with FFmpeg and its codecs | C, Input | Converting uploaded media | A process of its own, never linked. Its crates are in the advisory checks; FFmpeg and the codecs, pinned by version and sum, are in none |
 | jemalloc | C | Memory allocation of the binaries | - |
 | SQLite; CEF, GTK and the system's web views | C, Input | The apps' local store and windows; not in the server | - |

@@ -15,9 +15,8 @@ publish.workspace = true
 moqui-core = { workspace = true, features = ["xlsx"] }
 moqui-lib = { workspace = true }
 moqui-tools = { workspace = true }
-# The process an agent's edit is tried in (src/apart.rs): started with a scrubbed environment, its memory read.
-moqui-helper = { workspace = true, features = ["process"] }
-sysinfo = { workspace = true }
+# The process an agent's edit is tried in (src/apart.rs): started with a scrubbed environment, its time and memory held.
+moqui-helper = { workspace = true, features = ["apart"] }
 base64 = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true }
@@ -26,10 +25,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-# That process holds itself to its time and memory.
-rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 # moqui_core::testing, the in-memory entity facade the tests open.

@@ -64,6 +64,7 @@ bad() {
 }
 
 # check <name> <expected exit> <grep -E pattern for the output, or ""> -- command...
+# The output is no pipe: grep -q ends at its match, and pipefail would take the broken pipe for no match.
 check() {
     local name=$1 want=$2 pattern=$3 out status
     shift 4
@@ -71,7 +72,7 @@ check() {
     status=$?
     if [ "$status" != "$want" ]; then
         bad "$name: exit $status, wanted $want" "$out"
-    elif [ -n "$pattern" ] && ! printf '%s\n' "$out" | grep -Eq -- "$pattern"; then
+    elif [ -n "$pattern" ] && ! grep -Eq -- "$pattern" <<<"$out"; then
         bad "$name: no match for /$pattern/" "$out"
     else
         ok
@@ -83,7 +84,7 @@ lacks() {
     local name=$1 pattern=$2 out
     shift 3
     out=$("$@" 2>&1)
-    if printf '%s\n' "$out" | grep -Eq -- "$pattern"; then
+    if grep -Eq -- "$pattern" <<<"$out"; then
         bad "$name: unwanted match for /$pattern/" "$out"
     else
         ok
@@ -119,11 +120,11 @@ run_on_tty() {
 R=$FIX/root
 mkdir -p "$R/target/release" "$R/runtime/components/base/framework/data" "$R/runtime/components/base/framework/conf" \
     "$R/runtime/conf" "$R/runtime/components/addon" \
-    "$R/runtime/install/postgres/18.6.0" "$R/runtime/db/install/18.6.0" "$R/runtime/log" "$R/runtime/tmp" "$R/runtime/opensearch/data/nodes" "$R/runtime/opensearch/logs"
+    "$R/runtime/install/postgres/18.7.0" "$R/runtime/db/install/18.7.0" "$R/runtime/log" "$R/runtime/tmp" "$R/runtime/opensearch/data/nodes" "$R/runtime/opensearch/logs"
 cp "$SRC/moq" "$R/moq"
 chmod +x "$R/moq"
 mkdir -p "$R/scripts/moq"
-cp "$SRC"/scripts/moq/*.sh "$R/scripts/moq/"
+cp "$SRC"/scripts/moq/*.sh "$SRC"/scripts/moq/*.txt "$R/scripts/moq/"
 cp "$SRC/scripts/js-state.pl" "$R/scripts/"
 # need_cargo downloads NASM on Windows (scripts/nasm.sh), and the desktop task CMake and Ninja (cmake.sh, ninja.sh), all
 # with scripts/win-tool.sh. The fixture is this tree, so the scripts have to be here.
@@ -421,7 +422,7 @@ check "build --ml-helper vulkan is gone, naming the default helper's Vulkan" 1 \
 check "build --ml-helper takes cuda" 1 'takes cuda \(the default helper' -- mlh "$M" build --ml-helper gpu
 check "build --ml-helper needs a kind" 1 'needs cuda' -- mlh "$M" build --ml-helper
 check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper cuda
-# candle's Vulkan in the default helper where glslc is found (plans/Candle-Vulkan.md VK2): GLSLC when set, else the
+# candle's Vulkan in the default helper where glslc is found (plans/archive/Candle-Vulkan.md VK2): GLSLC when set, else the
 # PATH; without it a warning naming each system's package, and the helper without Vulkan
 if [ "$(uname -s)" != Darwin ]; then
     check "build gives the ML helper Vulkan with GLSLC" 0 \
@@ -567,6 +568,33 @@ check "the desktop bundle refuses a missing ML helper" 1 'no ML helper beside ta
     env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
 mv "$FIX/mlh.keep" "$R/target/release/moqui-ml-helper"
 rm -rf "$FIX/desktop-bin"
+# the desktop app's CEF: the newer build of the line patches/download-cef names, one distribution for every tool, and the
+# archive's pinned hash whatever its compression
+cef_app=$R/crates/moqui-desktop
+cef_file=cef_binary_1.0.9+gabc_linux64_minimal.tar.xz
+mkdir -p "$cef_app/patches/download-cef/src" "$FIX/cef/1.0.9/cef_linux_x86_64" "$FIX/cef/1.0.3/cef_linux_x86_64"
+printf 'const NEWER_BUILDS: &[(&str, &str)] = &[\n    ("1.0.3", "1.0.9"),\n];\n' >"$cef_app/patches/download-cef/src/lib.rs"
+printf '[[package]]\nname = "cef"\nversion = "1.5.0+1.0.3"\n' >"$FIX/cef.lock"
+printf '[[package]]\nname = "cef"\nversion = "1.6.0+1.1.0"\n' >"$FIX/cef-new.lock"
+printf archive >"$FIX/cef/1.0.9/$cef_file"
+cat >"$FIX/cef-use.sh" <<'EOF'
+ROOT=$1
+RUNTIME_DIR=$1/runtime
+for part in core build archive desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+use_cef_distribution "$2" --target x86_64-unknown-linux-gnu
+echo "CEF_PATH=$CEF_PATH"
+EOF
+use_cef() { env CEF_PATH="$FIX/cef" bash "$FIX/cef-use.sh" "$R" "$FIX/cef.lock"; }
+check "CEF is the newer build of its line" 0 '^1\.0\.9$' -- bash "$FIX/moq-fn.sh" "$R" cef_version "$FIX/cef.lock"
+check "a cef crate that names another build decides" 0 '^1\.1\.0$' -- bash "$FIX/moq-fn.sh" "$R" cef_version "$FIX/cef-new.lock"
+check "CEF's directory for an Intel Mac" 0 '^cef_macos_x86_64$' -- bash "$FIX/moq-fn.sh" "$R" cef_target_dir x86_64-apple-darwin
+check "CEF's directory for 32-bit Windows" 0 '^cef_windows_x86$' -- bash "$FIX/moq-fn.sh" "$R" cef_target_dir i686-pc-windows-msvc
+printf '%s  %s\n' "$( (sha256sum 2>/dev/null || shasum -a 256) <"$FIX/cef/1.0.9/$cef_file" | awk '{print $1}')" "$cef_file" \
+    >"$cef_app/cef-archives.sha256"
+check "the build's tools get that one distribution" 0 '^CEF_PATH=.*/cef/1\.0\.9/cef_linux_x86_64$' -- use_cef
+printf '%064d  %s\n' 0 "$cef_file" >"$cef_app/cef-archives.sha256"
+check "a .tar.xz of another hash stops the build" 1 'is not the CEF archive' -- use_cef
+rm -rf "$FIX/cef" "$cef_app/patches/download-cef" "$cef_app/cef-archives.sha256"
 # the macOS bundle, with a uname and tools of its own: the .app kept beside a dmg, ad hoc signing, Finder asked first
 mkdir -p "$FIX/mac-bin" "$FIX/mac-bundle/MR-Moqui.app"
 printf '#!/bin/sh\necho Darwin\n' >"$FIX/mac-bin/uname"
@@ -601,6 +629,18 @@ check "a signature that does not verify stops the build" 1 'does not verify' -- 
 MAC_ENV=
 check "a build that left no app stops" 1 'no app bundle' -- mac_fn check_desktop_signature "$FIX/mac-bin"
 rm -rf "$FIX/mac-bin" "$FIX/mac-bundle"
+# the security proof of OWASP MASVS v2.1.0 MASVS-CRYPTO-1 (docs/security/proofs/clients/README.md): an update must be
+# signed with its version, so an older release signed with the same key is not served as a newer one (SEC-CLI-98)
+updater_fn() {
+    env MOQUI_DESKTOP_UPDATER_PUBKEY="$1" MOQUI_DESKTOP_UPDATER_ENDPOINT="$2" TAURI_SIGNING_PRIVATE_KEY="$3" \
+        bash "$FIX/moq-fn.sh" "$R" desktop_updater_config
+}
+check "an update feed takes only updates signed with their version" 0 \
+    '^\{"bundle":\{"createUpdaterArtifacts":true\},"plugins":\{"updater":\{"pubkey":"cHVi","endpoints":\["https://updates\.example\.com/a\.json"\],"requireSignedVersion":true\}\}\}$' -- \
+    updater_fn cHVi https://updates.example.com/a.json key
+check "an update feed is https" 1 'is not an https:// URL' -- updater_fn cHVi http://updates.example.com/a.json key
+check "an update feed needs its public key" 1 'set both MOQUI_DESKTOP_UPDATER_PUBKEY' -- updater_fn '' https://updates.example.com/a.json key
+check "an update feed needs the signing key" 1 'need TAURI_SIGNING_PRIVATE_KEY' -- updater_fn cHVi https://updates.example.com/a.json ''
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -725,6 +765,7 @@ printf '[workspace]\n\n[patch.crates-io]\n# a patched crate\ncrate-p = { path = 
 : >"$R/Cargo.lock"
 check "single build refuses to omit a Rust component" 1 'generated application crate' -- dry "$M" test-framework --single-build
 lacks "a native component selects the package build by default" 'CARGO_PROFILE_TEST_OPT_LEVEL' -- dry "$M" test-framework
+cp "$SRC/deny.toml" "$R/deny.toml"
 check "build links an add-on component crate" 0 'Linking component crate crate-x' -- "$M" build --debug
 # On Windows the path in that Cargo.toml is a forward-slash drive path (D:/...), which cargo.exe can open. A Git Bash
 # /d/... path is not: cargo.exe looks for D:\d\... and does not find the crate. A backslash in a TOML basic string is
@@ -751,6 +792,23 @@ case $(uname -s) in
         fi
         ;;
 esac
+# what the component crates bring in comes from crates.io or a repository that deny.toml names (ASVS 15.2.4)
+lock_from() {
+    printf '[[package]]\nname = "serde"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n'
+    printf '[[package]]\nname = "crate-x"\nversion = "0.1.0"\n\n[[package]]\nname = "its-dependency"\nsource = "%s"\n' "$1"
+}
+for from in 'git+https://github.com/moqui/candle?rev=abc#abc' 'registry+https://github.com/rust-lang/crates.io-index'; do
+    lock_from "$from" >"$R/target/moqui-app/Cargo.lock"
+    check "a build takes a component's crate from $from" 0 '' -- "$M" build --debug
+done
+for from in 'git+https://github.com/moqui/candle-2?rev=abc#abc' 'git+https://git.example.com/moqui/candle#abc' \
+    'registry+https://crates.example.com/index' 'sparse+https://crates.example.com/index/'; do
+    lock_from "$from" >"$R/target/moqui-app/Cargo.lock"
+    rm -f "$R/cargo.log"
+    check "a build refuses a component's crate from $from" 1 "its-dependency from " -- "$M" build --debug
+    lacks "and builds nothing" ' build ' -- cat "$R/cargo.log"
+done
+rm -f "$R/deny.toml"
 lacks "the generated crate takes no other table of the repository's" '^lto = true' -- cat "$R/target/moqui-app/Cargo.toml"
 rm -rf "$R/runtime/components/addon/crate-x" "$R/patches" "$R/Cargo.toml" "$R/Cargo.lock" "$R/target/moqui-app" "$R/cargo.log"
 check "release flag is gone" 1 'unknown option -r' -- "$M" run -r
@@ -852,8 +910,8 @@ check "clean-db" 0 'Deleting runtime/db/embedded' -- "$M" clean-db
 check "clean-db removed cluster" 1 '' -- test -e "$R/runtime/db/embedded"
 check "clean-db removed opensearch data" 1 '' -- test -e "$R/runtime/opensearch/data"
 check "clean-db removed opensearch logs" 1 '' -- test -e "$R/runtime/opensearch/logs/gc.log"
-check "clean-db kept install" 0 '' -- test -d "$R/runtime/db/install/18.6.0"
-check "clean-db kept runtime/install" 0 '' -- test -d "$R/runtime/install/postgres/18.6.0"
+check "clean-db kept install" 0 '' -- test -d "$R/runtime/db/install/18.7.0"
+check "clean-db kept runtime/install" 0 '' -- test -d "$R/runtime/install/postgres/18.7.0"
 check "clean-db kept instance_id" 0 '' -- test -f "$R/runtime/db/instance_id"
 check "reload-save" 0 'Restored t1' -- "$M" reload-save t1
 check "reload-save restored db" 0 'dump of' -- cat "$R/runtime/db/embedded/data/restored"
@@ -1678,7 +1736,7 @@ check "release-test archives into its results directory" 0 'moq archive .*/targe
 check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
     dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 if [ "$(uname -s)" != Darwin ]; then
-    # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
+    # a release's helper has candle's Vulkan (plans/archive/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
     check "release-test refuses to start without glslc" 1 \
         "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
         env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
@@ -1749,6 +1807,12 @@ check "import-rehearsal refuses a password argument" 1 'private --settings file'
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full
+case $(uname -s)/$(uname -m) in
+    Linux/x86_64 | Darwin/*)
+        check "chromium-download takes the pinned snapshot" 0 'curl .*chromium-browser-snapshots/[A-Z][A-Za-z0-9_]*/[0-9]{7}/chrome-(linux|mac).zip' -- \
+            dry "$M" chromium-download --cache-only
+        ;;
+esac
 check "chromium-download bad revision" 1 'snapshot number' -- "$M" chromium-download 12x
 if [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] && have curl && have unzip; then
     check "chromium-download dry run" 0 'curl .*Linux_x64/1697588/chrome-linux.zip' -- dry "$M" chromium-download 1697588
@@ -2378,7 +2442,7 @@ if have zip && have unzip && have tar && have gzip; then
         "$M" archive --binary --no-downloads "$O/b.gz"
     rm -rf "$R/runtime/models" "$R/runtime/chromium" "$R/runtime/worktrees" "$R/runtime/sftp"
     check "archive --conf" 0 'Created' -- "$M" archive -c conf/MoquiDevConf.xml "$O/dev.zip"
-    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/Candle-Vulkan.md VK3)
+    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/archive/Candle-Vulkan.md VK3)
     if [ "$(uname -s)" != Darwin ]; then
         check "archive says the ML helper has Vulkan" 0 'The ML helper packaged has candle.s Vulkan' -- \
             "$M" archive "$O/vk.zip"
@@ -2388,7 +2452,7 @@ if have zip && have unzip && have tar && have gzip; then
             env GLSLC="$FIX/no-glslc" "$M" archive --cpu-ml-helper "$O/novk.zip"
         env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
     fi
-    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/Candle-Vulkan.md §6, RH5), with its
+    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/archive/Candle-Vulkan.md §6, RH5), with its
     # sample settings, README, licence, notices (moqui-release notices: the cargo stub here) and SHA-256
     rm -f "$R/target/release/moqui-ml-helper-cuda"
     mkdir -p "$O/dl"

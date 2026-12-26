@@ -72,6 +72,7 @@ more waiting up to 10 seconds for a place. "No" under "Tried again" means that t
 | OpenTelemetry collector | One, and 64 batches waiting | 2 s; 5 s | 2 retries on 429 and 503, each wait at most 15 s | Batches past the 64 are dropped |
 | Docker or Podman host | One a job or action | 60 s; a pull 5 minutes | No | The job or action fails |
 | Printers over IPP | One a print | 60 s | No | The print job keeps the error |
+| Map providers and geocoders, asked by the server (a provider's test, the proxy, a search) | As many as are asked for | 10 s | No; a redirect is not followed | The map or the search says that the provider did not answer |
 | Media helper | Its workers | `media@job-timeout-seconds` | At the next job | The feature answers that it is not available |
 
 ## What this does not do

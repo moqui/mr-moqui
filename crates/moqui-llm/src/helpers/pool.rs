@@ -13,7 +13,7 @@
  */
 
 //! Eligible managed endpoints for one model. Resolve locality once, before computing affinity,
-//! so the retry path cannot widen the set (plans/Candle-Vulkan.md §7).
+//! so the retry path cannot widen the set (plans/archive/Candle-Vulkan.md §7).
 
 use crate::conf::{EndpointConf, ProtocolId, Secret};
 use crate::registry::{Endpoint, Registry, Source, Target};

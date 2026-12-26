@@ -81,9 +81,6 @@ On the server:
    sudo chown -R root:root /opt/moqui/moqui* /opt/moqui/MoquiConf.xml /opt/moqui/conf   # read-only to the server
    ```
 
-   The embedded Postgres loads `libgssapi_krb5.so.2` and libxml2, which a minimal system may lack: on Debian and Ubuntu,
-   `sudo apt install libgssapi-krb5-2 libxml2` (on Ubuntu 26.04 `libxml2-16`).
-
 2. Put the certificate for your host in `/opt/moqui/cert/`, for example certbot's `cert/erp.example.com/fullchain.pem`
    and `privkey.pem` ([certificates](#certificates)), or set a name up with ACME once the server runs. A key file
    there works and is named in a warning; once unsealed, `moqui operator secret put tls-key/<name> --file <key>` keeps
@@ -281,7 +278,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Data**: no demo data, so no `john.doe` with password `moqui` ([first start](#data-and-the-first-start)).
 - **Passwords and sign-in codes**: a new password is refused when it is common or breached, or has a name of the person,
   the server or the organization in it. Put your own words (products, sites, projects) in
-  `user-facade/password@refuse-words`. `user-facade/login@phone-codes` `false` takes no codes by text message
+  `user-facade/password@refuse-words`. `user-facade/login@phone-codes` `false` takes no codes by text message, and
+  `user-facade/login@email-codes` `false` none by email
   ([passwords and sign-in codes](#passwords-and-sign-in-codes)).
 - **HTTPS**: a certificate in `runtime/cert`, or a proxy in front with `webapp-list/webapp[webroot]@trusted-proxies` set
   ([HTTPS](#https-ports-and-proxies)). Until one is there HTTPS serves a self-signed certificate, which the System
@@ -847,6 +845,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@leave-notice` | `false` | `true` asks before a link in the browser client goes to another site, naming its host |
 | `webapp-list/webapp[webroot]@show-version` | `true` | `false` takes the version of MR Moqui out of the account menu and of what the browser and desktop clients are given |
 | `webapp-list/webapp[webroot]@csp-append` | empty | Directives added to every Content-Security-Policy, such as `report-uri https://reports.example.com/csp`, where browsers then report what the policy refused, each report with the page's address |
+| `client-pages@oldest-client` | empty | The oldest version of the mobile and desktop apps this server takes, such as `0.2.0`; empty takes every one. An older app is refused on every request but its sign-out (426), shows that it must be updated, and keeps its data, drafts and unsent work until it is ([Desktop-Client](ui/Desktop-Client.md#an-app-too-old-for-the-server)). It goes by the version the app says of itself, so it is no access check: a changed app can say another. Set it once everyone who uses the server can get the newer version |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Any client that offers this ALPN gets the certificate, before it signs in, and the certificate names the product and stays the same as long as the key does: set `false` on a server that no app reaches on a local network, such as one on the internet alone. Read when HTTPS starts |
 | `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance whose web listeners other machines reach (`http-bind` not loopback), `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (the client config lists every member's pin) or share one |
@@ -968,6 +967,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line and in a stored request trace but loopback's, for a server that is to keep none of its clients' there (a public demo); an operator needs them to see who signed in, failed to or was refused |
+| `logging@personal-data` | `true` | `false` masks mail addresses (all but the domain) and phone, card, account and identity numbers (all but the last two digits) in a log line and in the root span of a request trace. It goes by their shape: another number of nine digits or more is masked too, but not a time in milliseconds, and names stay. Support then finds a person's lines by user id |
 | `server-stats@visit-enabled` | `true` | `false` keeps no `moqui.server.Visit`, the row of a session's browser and address. A session is still listed while it lives, as "Device not recorded", and can be ended; the lists show none that ended, the sign-in history does not say where a successful sign-in came from (it names the session by a key of its own, `UserLoginHistory.sessionKey`), and there is no [notice of a new device](security/Attack-Surface-Admin.md#the-new-device-notice) |
 | `server-stats@visitor-enabled` | `true` | `false` makes no `moqui.server.Visitor` and no `moqui.visitor` cookie, which knows a browser again for a year |
 | `server-stats@visit-ip-info-on-login` | `true` | A sign-in calls `org.moqui.impl.ServerServices.get#VisitClientIpData` for the place of its visit's address. The framework's own service asks nobody; a component's of the same name may ask another party, which `false` turns off |
@@ -980,7 +980,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `resource-facade/malware-scan@over-size` | `refuse` | What becomes of a file over `max-bytes`: `refuse`, or `allow`, which lets it through unscanned and names it in the log |
 | `resource-facade/uploads@refuse-archive-links` | `false` | `true` refuses a zip, tar or gzipped tar that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB (with the others of its request), as it arrives by a form, WebDAV, SFTP or PASS, or is given to a service as text or Base64 |
 | `resource-facade/uploads@remove-image-metadata` | `false` | `true` takes the place, device, author and time out of a JPEG, PNG or WebP as it arrives; one it cannot be taken out of, or of over 128 MB, is refused, and other kinds of files are kept as they came ([Attack-Surface-Files](security/Attack-Surface-Files.md#what-is-asked-of-a-file-as-it-arrives)) |
+| `resource-facade/uploads@image-max-pixels` | empty | The most pixels, width times height, of a JPEG, PNG, GIF, WebP, BMP, TIFF, HEIC or AVIF as it arrives, read from its header; one of more, or whose size cannot be read, is refused. Empty is no limit: a phone may take photos of 200 million. `64000000` is the most the server makes a thumbnail of. With anything but a whole number no picture is taken |
 | `resource-facade/uploads@personal-drive-max-bytes`, `personal-drive-max-files` | empty | The most each user's own drive (My files) holds, also when the drive's own limits are higher; empty is the drive's alone. Whole numbers: with anything else (`10g`) those drives take nothing more, and the log says why |
+| `resource-facade/parsers@apart` | `true` | An Office file, workbook, mail, archive, SQLite file or picture is read by a process of its own, started for it and ended with it, held to a time and 1.5 GB and on Linux to no file of the server and no connection. A container needs that memory beside the server's. `false` reads them in the server's process ([Attack-Surface-Files](security/Attack-Surface-Files.md#the-process-that-reads-a-file)) |
 | `entity-facade@csv-formula-guard` | `false` | `true` puts a `'` before a cell that a spreadsheet would run as a formula in the CSV of entities' rows that a browser is given (Tools › Data › Export, entity REST); the file then loads back with the mark |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
@@ -1206,6 +1208,7 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
 | `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
 | `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
+| `login@email-codes` | `true` | Whether a code sent by email may be a second factor, stand in for one that is owed, or confirm an account with no password. Before you set `false`, have people set up an authenticator: an account that owes a second factor and has no other cannot sign in until it is [recovered](security/Factor-Recovery.md), and Admin's Readiness counts those |
 | `factor-recovery@customer-wait-hours` | 72 | Hours a PASS site's customer waits for the code that replaces a lost second factor, while notices let the owner cancel; 24 at least |
 | `factor-recovery@staff-code-minutes` | 60 | Minutes the code is good for that an administrator hands to a person they verified; 5 to 1440 |
 | `factor-recovery@customer-enabled` | `true` | Whether customers may start one themselves; `false` leaves it to an administrator, as a second factor required of `ALL_USERS` does |
@@ -1332,6 +1335,10 @@ their parameters (System, Jobs), and the others run once they are no longer paus
 - `purge_EventRecords_daily`, which ships paused too, removes calls and the runs of entity syncs and data loads after 365 days, and
   resolved incidents, looks at others' conversations and deployments after 1095. A call with a recording, transcript or
   voicemail stays until that is gone.
+- `purge_OldContent_daily` ships paused and with 0 days of each kind, which keep everything. Once set, it removes voicemail and mail past
+  their days (mail from the outside mail server as well) and moves files of people's own and shared drives that nobody changed for
+  as long to the drive's trash. What a record names and what is shared is kept
+  ([Data classes](security/Data-Classes.md#how-long-each-is-kept)). Try it on a copy first: removed mail does not come back.
 
 On Postgres a DBA may instead partition a log table by time, with a key in the database wider than the model's
 (`PRIMARY KEY (audit_history_seq_id, changed_date)`), and drop old partitions: the table check, finds, updates and deletes by

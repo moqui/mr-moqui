@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Making videos (plans/Image-Generation.md, "Video"; docs/ai/Built-In-Models.md, "Making videos"): a few seconds of silent
+//! Making videos (plans/archive/Image-Generation.md, "Video"; docs/ai/Built-In-Models.md, "Making videos"): a few seconds of silent
 //! video from a prompt, by the model bound to the `video` feature, which is one of the built-in engine's
 //! ([`crate::local::LocalEngine::generate_video`]): no endpoint makes them for this server.
 //!

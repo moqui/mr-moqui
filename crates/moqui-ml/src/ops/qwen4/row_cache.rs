@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A RAM cache of the engram's rows (plans/Qwen4-Local.md §5): the table stays on disk, and the rows read most lately
+//! A RAM cache of the engram's rows (plans/archive/Qwen4-Local.md §5): the table stays on disk, and the rows read most lately
 //! are kept as their quantized bytes, about 14 times as many per gigabyte as the page cache keeps (which holds a 4 KB
 //! page for each row of 72 bytes it serves).
 //!

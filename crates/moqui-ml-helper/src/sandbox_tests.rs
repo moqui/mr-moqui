@@ -22,7 +22,8 @@ use moqui_ml_proto::types::EngineConfig;
 
 use moqui_ml_meta::device::BuiltWith;
 
-use super::{how_held, reach, reach_built};
+use super::{reach, reach_built};
+use moqui_helper::confine::how_held;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-ml-sandbox-{name}-{}", std::process::id()));

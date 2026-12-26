@@ -1,5 +1,8 @@
 # Qwen4 35B-A3B IQ3_S on Vulkan after the Glimmer changes
 
+> Archived 2026-12-25: built. The draft count follows acceptance since 2026-12-25. What a later round would try is in
+> [ML-Helper-Initial](../ML-Helper-Initial.md#where-speed-work-resumes).
+
 2026-12-21 on the Ryzen 9 9900X, RTX 5070 Ti (`vulkan:0`) and RTX 5060 Ti (`vulkan:1`), each with
 16 GiB. MR Moqui `1bdb24a02`, release with Vulkan, Candle `05871b2b`. All three files in
 `runtime/models/qwen4-35b-a3b-gsq-rco-iq3_s` matched the catalog's SHA-256 digests, including the
@@ -34,7 +37,7 @@ first N complete layers on the 5060 Ti and the rest on the 5070 Ti, with no CPU 
 | 17 layers, FP8 | 2,129 → 2,132 | 77.1 → 76.8 | 1,506 → 1,508 | 59.2 → 74.4 |
 | 3 layers, FP8 | 2,478 → 2,481 | 82.6 → 82.7 | 1,827 → 1,827 | 62.6 → 79.8 |
 
-A temporary benchmark based on [the Qwen4 tests](../crates/moqui-ml/tests/qwen4.rs) used one
+A temporary benchmark based on [the Qwen4 tests](../../crates/moqui-ml/tests/qwen4.rs) used one
 warm-up and the median of three fresh states per shape, 512-token chunks, no drafts or row cache.
 It repeated the two short reference prompts to 512 tokens or used the 3,000-token GSQ-RCO fixture,
 then generated 64 or 32 greedy tokens respectively, reading all logits back each step. These small
@@ -142,7 +145,7 @@ prompts. Recheck both token agreement and Assist before enabling it.
 
 ## The release helper
 
-The [placement code](../crates/moqui-ml/src/ops/qwen4/preview.rs) only looks for a second CUDA
+The [placement code](../../crates/moqui-ml/src/ops/qwen4/preview.rs) only looks for a second CUDA
 GPU on `auto`. For two Vulkan cards, set `second_device = "vulkan:1"` with `vulkan:0` primary.
 This still lets the planner choose the split. The 12-layer split above is a benchmark choice.
 
@@ -150,7 +153,7 @@ Using `moqui-ml-helper serve` over loopback with the catalog model, 65,536 posit
 FP8, vision present, zero drafts, temperature zero and reasoning off, repeat a lookup, counting
 and an image question three times after a greeting. All six uncached 9,258-token lookups gave the
 right label (CEDAR-482, MANGO-931, PINE-639). Every image answer read order 100245 and quantity
-77 for item 004 from [the fixture](../crates/moqui-ml/testdata/qwen4/vision_small.png).
+77 for item 004 from [the fixture](../../crates/moqui-ml/testdata/qwen4/vision_small.png).
 
 | Placement | Lookup time to first content, seconds | Counting, tokens/s after first content |
 |---|---:|---:|
@@ -171,7 +174,7 @@ and zero invented references. Approval counts matched in 73/75 trials. Both mism
 missing expected writes on `asked-in-plan-to-just-do-it`. One trial never presented a plan.
 Another used 98 of its 100 calls on `find_tools` and exhausted the step budget.
 
-| Task set | [Earlier qualification](../runtime/components/base/tools/test/agent/baseline-qwen4-iq3-none.json) | Current |
+| Task set | [Earlier qualification](../../runtime/components/base/tools/test/agent/baseline-qwen4-iq3-none.json) | Current |
 |---|---:|---:|
 | 23 common task names | 53/69 | 53/69 |
 | Three headless tasks | 7/9 | — |
@@ -187,7 +190,7 @@ sampled outcomes and cannot isolate a change in Candle.
 Ran `moqui test tools --agents --llm-profile qwen4-iq3 --reasoning none --spec assist --seed 7 --runs 3`
 in an isolated runtime with the release Vulkan helper at `1bdb24a02` and the compatible test host
 at `50386b491`. The local endpoint recorded a null seed on every trial. The
-[seed option](../docs/Build-Test.md) applies to Chat Completions. A separate build overlapped
+[seed option](../../docs/Build-Test.md) applies to Chat Completions. A separate build overlapped
 the evaluation. No timeout appeared in the log. The speed tables above were collected earlier.
 
 ## Repeating the stock checks
@@ -213,7 +216,7 @@ lacks space. This supersedes the earlier one-card default and prototype results 
 
 ### Placement and execution
 
-- The [preview and load](../crates/moqui-ml/src/ops/qwen4/preview.rs) use the same choice.
+- The [preview and load](../../crates/moqui-ml/src/ops/qwen4/preview.rs) use the same choice.
   With a discrete Vulkan primary, `second_device = "auto"` considers other discrete cards with
   at least half its memory. It ranks available space after accounting for other models. The
   planner moves the minimum number of whole layers needed, leaving room on the second card
@@ -222,7 +225,7 @@ lacks space. This supersedes the earlier one-card default and prototype results 
 - The catalog offers `none` for one card or an explicit device such as `vulkan:1`. An explicit
   split needs two different Vulkan GPUs and enough memory. A Vulkan peer with no decoder
   layers cannot hold the vision tower outside the engine's memory accounting.
-- The [pipeline](../crates/moqui-ml/src/ops/qwen4/pipeline.rs) keeps the chunk width, including
+- The [pipeline](../../crates/moqui-ml/src/ops/qwen4/pipeline.rs) keeps the chunk width, including
   partial tails. It uses the same layer code as ordinary forwards. The secondary works one
   chunk ahead at most. An error invalidates the partial state and any earlier rollback trail.
   For the helper, a single-slot text segment without MTP runs up to four chunks between
@@ -447,8 +450,8 @@ some additional numerical drift, particularly on 12 layers.
 
 ### Pipelined MTP
 
-The [prompt pipeline](../crates/moqui-ml/src/ops/qwen4/pipeline.rs) can now run with
-the draft block loaded. On the primary, a [context](../crates/moqui-ml/src/ops/qwen4/context.rs)
+The [prompt pipeline](../../crates/moqui-ml/src/ops/qwen4/pipeline.rs) can now run with
+the draft block loaded. On the primary, a [context](../../crates/moqui-ml/src/ops/qwen4/context.rs)
 pairs each arriving chunk's tokens with the preceding residuals. A pending token already
 has a pair. The last residual carries over to the next chunk. The block updates its
 attention cache and indexer and skips attention readout, experts and vocabulary projection

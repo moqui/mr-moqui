@@ -119,7 +119,9 @@ For a request to a transition (`render.rs` `run_transition_steps`), in one trans
    of theirs. An error they left refuses the transition: neither its `<service-call>` nor its `<actions>` run, and the
    `error-response` (or the `default-response`) is used. (The `actions` transition and `scanResolve` answer the errors
    as JSON.) An error held before them (a failed login) is no refusal of the path, so a REST body still answers it 401.
-2. The transition's `path-parameter` names take the extra path segments, and the `parameter` elements of the screen
+2. The transition's `path-parameter` names take the path names after the transition's own (a request with more names than
+   that is answered 404 before step 1, unless the transition says `allow-extra-path="true"` and reads them from
+   `sri.getScreenUrlInfo().extraPathNameList`), and the `parameter` elements of the screen
    and of the transition are set in the context: `from` as an expression, `value` as text, else the context or
    request value. A missing `required` parameter answers 400.
 3. The transition's `<condition>`. When it fails, an error is added, nothing runs, and the `error-response` (or the

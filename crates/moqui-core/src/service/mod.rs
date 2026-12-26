@@ -63,6 +63,8 @@ mod idle;
 mod images;
 #[cfg(feature = "image")]
 pub(crate) use images::decode_at as decode_image;
+#[cfg(feature = "image")]
+pub(crate) use images::{work_apart as picture_apart, APART as APART_PICTURE};
 pub mod http_fixtures;
 pub mod info;
 mod initial_admin;
@@ -87,6 +89,7 @@ mod queued_authz;
 mod recent_auth;
 mod remote;
 mod replay_store;
+pub use replay_store::take_once;
 mod request_pool;
 mod rest;
 pub(crate) mod rule_actions;

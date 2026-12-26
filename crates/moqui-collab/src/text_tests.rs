@@ -27,7 +27,7 @@ use super::{TextAccess, ACCESS_FOR_TEST, ON_ACCESS_FOR_TEST, TEXT_NAME};
 use crate::{Event, Joined};
 
 /// The rooms and their events are the process's: these tests take turns with every other test that uses them.
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+fn serial() -> moqui_lib::sync::MutexGuard<'static, ()> {
     crate::test_serial()
 }
 

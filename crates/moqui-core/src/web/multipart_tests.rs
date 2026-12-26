@@ -468,6 +468,7 @@ fn only_a_piece_on_its_own_route_waits_for_the_rules() {
     let rules = Rules {
         refuse_archive_links: true,
         remove_image_metadata: false,
+        image_max_pixels: None,
     };
     let dir = std::env::temp_dir().join(format!("moqui-spool-piece-{}", std::process::id()));
     let spool = Spool {

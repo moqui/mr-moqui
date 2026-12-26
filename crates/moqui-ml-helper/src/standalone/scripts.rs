@@ -13,7 +13,7 @@
  */
 
 //! The framework's model scripts and catalog (`runtime/components/base/framework/ml`) carried in the binary
-//! (plans/Candle-Vulkan.md §6, RH3; build.rs lists them), for a helper with no server to name its script directories.
+//! (plans/archive/Candle-Vulkan.md §6, RH3; build.rs lists them), for a helper with no server to name its script directories.
 //!
 //! A session reads its script and `ec.ml.require` its libraries as files (the engine takes no script text), so they are
 //! written out to a directory of the user's own: `ml-<hash of the files>` in the user's cache (`$XDG_CACHE_HOME` or

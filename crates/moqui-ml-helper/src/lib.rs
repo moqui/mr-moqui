@@ -27,7 +27,7 @@
 //!   and a seccomp filter against new sockets.
 //! - [`log`]: the engine's own log, to standard error, which the server keeps and passes on; a model script's log lines
 //!   go to the server as messages.
-//! - [`api`]: the serve mode, `moqui-ml-helper serve` (plans/Candle-Vulkan.md §6, RH2): OpenAI's API over HTTP from
+//! - [`api`]: the serve mode, `moqui-ml-helper serve` (plans/archive/Candle-Vulkan.md §6, RH2): OpenAI's API over HTTP from
 //!   this engine, for a server or a desktop on another machine.
 //! - [`standalone`]: the helper with no server (RH3): its own settings, the framework's scripts and catalog in the
 //!   binary, and `moqui-ml-helper pull` and `list`.

@@ -327,6 +327,8 @@ pub static CATALOG: &[Unit] = &[
             single("malware-scan", Class::Live),
             // what is asked of each file as it arrives (resource::arrival)
             single("uploads", Class::Live),
+            // whether a stranger's file is read by a process of its own (moqui_core::apart)
+            single("parsers", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
@@ -390,6 +392,8 @@ pub static CATALOG: &[Unit] = &[
                 ("oauth-code-seconds", Class::Live),
                 ("oauth-registration", Class::Live),
                 ("oauth-redirect-hosts", Class::Live),
+                ("oauth-require-dpop", Class::Live),
+                ("oauth-require-client-key", Class::Live),
                 // a remote chat member's turn, read as each turn starts and each call checks it
                 ("turn-minutes", Class::Live),
                 ("turn-replies", Class::Live),
@@ -430,7 +434,10 @@ pub static CATALOG: &[Unit] = &[
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         // csv-formula-guard: read for each CSV that is given
-        .attrs(&[("csv-formula-guard", Class::Live), ("sync-account-identity", Class::Live)])
+        .attrs(&[
+            ("csv-formula-guard", Class::Live),
+            ("sync-account-identity", Class::Live),
+        ])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(
@@ -513,7 +520,8 @@ pub static CATALOG: &[Unit] = &[
     ]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
-    // the hosts the server's pages may reach through a client app, read at each client config
+    // the hosts the server's pages may reach through a client app, read at each client config, and the oldest app taken,
+    // read at each request of one
     single("client-pages", Class::Live),
     // the apps' LAN path (plans/archive/Chat-Mesh.md §4.8): its switch and DNS-SD's are read when the HTTPS listener
     // starts; the addresses announced at each client config
@@ -745,6 +753,7 @@ pub static CATALOG: &[Unit] = &[
     .attrs(&[
         ("request-log", Class::Restart("read once")),
         ("client-address", Class::Restart("read once")),
+        ("personal-data", Class::Restart("read once")),
     ]),
     single("report", Class::Live),
     // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)

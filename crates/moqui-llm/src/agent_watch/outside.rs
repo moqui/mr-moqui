@@ -22,7 +22,7 @@
 //!   last of them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{AgentOrigin, ExecutionContextFactory};
@@ -30,7 +30,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 
 use super::{on_row, WatchRow, WATCH};
 use crate::gateway::Credential;
@@ -281,10 +281,7 @@ pub(crate) fn wait(
                 return Ok((found, false));
             }
             let left = until.saturating_duration_since(Instant::now()).min(STOP);
-            let (_guard, timed_out) = CAME
-                .1
-                .wait_timeout_while(lock(&CAME.0), left, |came| *came == seen)
-                .unwrap_or_else(PoisonError::into_inner);
+            let (_guard, timed_out) = wait_timeout_while(&CAME.1, lock(&CAME.0), left, |came| *came == seen);
             if !timed_out.timed_out() {
                 break;
             }

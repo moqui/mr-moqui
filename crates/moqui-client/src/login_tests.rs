@@ -127,6 +127,58 @@ fn a_key_signed_out_unheard_is_revoked_at_a_later_pass() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The security proof of OWASP MASVS v2.1.0 MASVS-AUTH-1 (docs/security/proofs/clients/README.md): a sign-out posts
+/// `revokeLoginKey=true` to the account's server with its key as the `login_key` header, so the server ends the key. A
+/// server that refuses is an error, which keeps the key to revoke later; its 401 is not, as the key is dead there.
+#[test]
+fn a_sign_out_asks_the_server_to_revoke_the_key() {
+    use std::io::{Read as _, Write as _};
+    for (status, heard) in [
+        ("200 OK", true),
+        ("401 Unauthorized", true),
+        ("403 Forbidden", false),
+        ("500 Internal Server Error", false),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            // to the end of the body, as long as the head says
+            loop {
+                let text = String::from_utf8_lossy(&request).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let head = head.to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .map_or(0, |length| length.trim().parse::<usize>().unwrap());
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+                match stream.read(&mut buffer).unwrap() {
+                    0 => break,
+                    read => request.extend_from_slice(&buffer[..read]),
+                }
+            }
+            let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            stream.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        assert_eq!(sign_out(&base, "the-key").is_ok(), heard, "{status}");
+        let request = served.join().unwrap();
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /rest/logout HTTP/1.1\r\n"), "{head}");
+        assert!(
+            head.lines().any(|line| line.eq_ignore_ascii_case("login_key: the-key")),
+            "{head}"
+        );
+        assert_eq!(body, "revokeLoginKey=true");
+    }
+}
+
 /// A sign-in that reaches no server (the Android app's first open with no network, Mobile-Desktop-Exit-Checks MD6
 /// check 2) says so in words the sign-in page shows, not the transport's "error sending request".
 #[test]

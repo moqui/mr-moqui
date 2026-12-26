@@ -58,7 +58,7 @@ use indexmap::IndexMap;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, wait_timeout_while, write};
 use sha2::Digest;
 
 use crate::context::framework_thread;
@@ -1119,10 +1119,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                 if let Some(at) = looked {
                     let woken = {
                         let guard = lock(&worker.wake);
-                        let (mut guard, _) = worker
-                            .signal
-                            .wait_timeout_while(guard, SWEEP, |woken| !*woken)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (mut guard, _) = wait_timeout_while(&worker.signal, guard, SWEEP, |woken| !*woken);
                         std::mem::take(&mut *guard)
                     };
                     let due = woken || worker.active.load(Ordering::SeqCst) && at.elapsed() >= SWEEP;
@@ -1254,15 +1251,11 @@ fn renew_while_running(factory: &Weak<ExecutionContextFactory>, worker: &Worker)
         let sending = {
             let state = lock(&worker.state);
             // a send that began a moment ago has its whole lease; with none, look now and then whether the server is gone
-            let (state, _) = worker
-                .renewing
-                .wait_timeout_while(state, SWEEP, |state| !state.stopped && state.sending.is_empty())
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (state, _) = wait_timeout_while(&worker.renewing, state, SWEEP, |state| {
+                !state.stopped && state.sending.is_empty()
+            });
             let sending = !state.sending.is_empty();
-            let (state, _) = worker
-                .renewing
-                .wait_timeout_while(state, RENEW, |state| !state.stopped && sending)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (state, _) = wait_timeout_while(&worker.renewing, state, RENEW, |state| !state.stopped && sending);
             if state.stopped {
                 return;
             }

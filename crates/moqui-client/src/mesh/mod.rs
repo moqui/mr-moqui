@@ -436,6 +436,8 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
                             .to_string(),
                     );
                 }
+                // asked now that the radio is added, as the phone's other radios' permissions are
+                crate::local_network::person_connects(setting.host.trim()).map_err(|err| err.to_string())?;
             }
             _ => return Err("A radio needs its port or device, or its host and port".to_string()),
         }

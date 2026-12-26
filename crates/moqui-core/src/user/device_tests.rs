@@ -34,7 +34,7 @@ impl Drop for Key {
 }
 
 fn setup() -> (
-    std::sync::MutexGuard<'static, ()>,
+    moqui_lib::sync::MutexGuard<'static, ()>,
     crate::context::ExecutionContext,
     EntityFacade,
     Key,

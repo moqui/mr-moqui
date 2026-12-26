@@ -21,7 +21,8 @@
 //! - `known-issues`: the project's open issues in the file a self audit reads (known_issues.rs);
 //! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs);
 //! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
-//! - `advisories`: the security advisories of the crates against the project's patching goals (advisories.rs);
+//! - `advisories`: the security advisories of the crates, and newer releases of the pinned programs, against the
+//!   project's patching goals (advisories.rs, programs.rs);
 //! - `mirror-sets`: the generated lists of the components' git-mirrors.xml, written from the locks (mirror_sets.rs).
 
 mod advisories;
@@ -36,6 +37,7 @@ mod licenses;
 mod lock_fields_tests;
 mod mirror_sets;
 mod notices;
+mod programs;
 mod report;
 mod repos;
 mod sbom;
@@ -60,7 +62,7 @@ const USAGE: &str = "usage:
   moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]
   moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--lock FILE]... [--pins FILE]... [--version X] [--out FILE]
                      [--root DIR]
-  moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]
+  moqui-release advisories [--release] [--app DIR=TARGET]... [--pins FILE]... [--root DIR]
   moqui-release mirror-sets [component...] [--check] [--check-urls] [--root DIR]";
 
 #[derive(Default)]
@@ -161,6 +163,7 @@ fn main() -> ExitCode {
             root,
             apps: args.apps,
             release: args.release,
+            pins: args.pins,
         }),
         "mirror-sets" => run_mirror_sets(root, args),
         "known-issues" => {

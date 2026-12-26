@@ -1389,6 +1389,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Whether a text message to a phone may be a second factor. False sets up and
                     sends none; an account with a phone still needs its second factor, by its other factors or, with none,
                     a code to its email address</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="email-codes" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a code sent by email may be a second factor, stand in for one an
+                    account owes and does not have, or confirm an account with no password. False sets up and sends none; an
+                    account that owes a second factor and has no other cannot sign in until it is
+                    recovered.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="reauth-email-codes-per-hour" type="xs:nonNegativeInteger" default="5">
                 <xs:annotation><xs:documentation>The re-authentication codes mailed to an account's verified address
                     (send#ReauthEmailCode, for an account with no password) in an hour, whoever asks; past it one is
@@ -1535,8 +1540,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:complexType>
                         <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off, or of over 128 MB, is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="image-max-pixels" type="xs:string" default=""><xs:annotation><xs:documentation>The most pixels, width times height, of a jpeg, png, gif, webp, bmp, tiff, heic or avif, read from its header; one of more, or whose size cannot be read, is refused. A whole number; with any other text no picture is taken. Empty: no limit. An image is decoded here only up to 64000000 pixels whatever this says.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="parsers">
+                    <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
+                        Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
             </xs:sequence>
@@ -2342,6 +2355,12 @@ along with this software (see the LICENSE.md file). If not, see
                     The hosts, comma separated, a client's https redirect URI may name; empty for none. A redirect URI to
                     loopback (127.0.0.1, [::1], localhost; Claude Code and other clients on the user's computer) is always
                     taken.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-dpop" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Give and take only tokens bound to a key of the client (DPoP, RFC 9449), which are of no use to whoever
+                    copies one. Any client may ask for them; true refuses the clients that do not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-client-key" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Take only clients that sign their token requests with a key (private_key_jwt, RFC 7523), registered with
+                    a jwks or a jwks_uri. Any client may register so; true refuses the public ones.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by
@@ -3099,6 +3118,10 @@ along with this software (see the LICENSE.md file). If not, see
                 moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
                 the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="oldest-client" type="xs:string" default=""><xs:annotation><xs:documentation>The oldest
+                version of the mobile and desktop apps this server takes, such as 0.2.0; empty takes every one. An older
+                app is refused on every request but its sign-out, says to update, and keeps its data and unsent work.
+                It goes by the version the app says of itself, so it is no access check.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="client-lan">
@@ -3956,6 +3979,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-files" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Only this many of the newest rolled files of each kind are kept.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="request-log" type="boolean" default="false"><xs:annotation><xs:documentation>true logs one info line per HTTP request (target moqui_host::request_log): method, path redacted as the request span's, status, milliseconds, user, client address and route; no query and no headers. For tracing a client's failing calls. Read once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, and in the spans of a request trace, for a server that is to keep none of its clients' there, such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="personal-data" type="boolean" default="true"><xs:annotation><xs:documentation>false masks each mail address (all but its domain) and each phone, card, account and identity number (all but its last two digits) in a log line (stderr, the files, the telemetry's logs) and in the root span of a request trace, by their shape; any other number of nine digits or more loses its digits too, but for a time in milliseconds. Names and other words stay. Read once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -4146,6 +4170,15 @@ along with this software (see the LICENSE.md file). If not, see
                 size cap of an account's offline map packages on the device, in MB, outside store-max-mb
                 (plans/archive/Maps-Offline.md §2.4): a download that would pass it is refused. At least 1.</xs:documentation>
                 </xs:annotation></xs:attribute>
+            <xs:attribute name="pin-host" type="xs:string" default=""><xs:annotation><xs:documentation>The host name
+                (no port) of the one server whose public key this build of the apps knows, with pin-keys; empty for no
+                pin.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="pin-keys" type="xs:string" default=""><xs:annotation><xs:documentation>The SHA-256 of
+                each public key (SubjectPublicKeyInfo) the certificate of pin-host may have, in hex or base64, space or
+                comma separated: at least two, the one in use and a backup. Checked beside the usual check of the
+                certificate, never in place of it. A pin that is not set right refuses the server, or every server
+                when pin-host is not a host name (docs/ui/Desktop-Client.md, "A pin of the server's
+                key").</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

@@ -45,8 +45,8 @@ along with this software (see the LICENSE.md file). If not, see
         if (tokenRoute.name === 'location') {
             ec.web.response.setHeader('Referrer-Policy', 'strict-origin')
             ec.web.response.setHeader('Cache-Control', 'no-store')
-            const originOf = (url) => { const found = /^(https?:\/\/[^/?#\s'";]+)/.exec(String(url || '')); return found ? found[1] : null }
-            const basemap = ec.resource.script('component://framework/service/org/moqui/maps/MapConfig.js').publicBasemap()
+            const {originOf, publicBasemap} = ec.resource.script('component://framework/service/org/moqui/maps/MapConfig.js')
+            const basemap = publicBasemap()
             const tiles = Array.from(new Set(Array.from(basemap.allowedOrigins || []).map(originOf).filter(Boolean))).join(' ')
             const theme = (type) => Array.from(new Set(sri.getThemeValues(type).map(originOf).filter(Boolean))).join(' ')
             const scripts = [theme('STRT_SCRIPT'), theme('STRT_SCRIPT_FOOTER')].filter(Boolean).join(' ')

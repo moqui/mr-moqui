@@ -1,6 +1,9 @@
 # Security proofs: the initial plan
 
-Status 2026-11-18: analysis and plan; phase P1, the responsibility matrix for the framework and PASS at levels 1 and 2, is written ([security proofs](../docs/security/proofs/README.md), and mr-pass's `docs/ASVS-Matrix.md`); phase P2, the harness (`moqui test-client --proofs`, the profiles and the summary by requirement), is built; phase P3 moved the security client specs that prove a requirement into the framework's `test/proofs/` (42 features under 20 requirements); phase P4 gave every level 1 row that can take one a proof (56 framework features under 34 requirements, eight of PASS's).
+> Archived 2026-12-25: built (P1 to P8), and completed by [Proofs-Complete](Proofs-Complete.md). The proofs and the matrix are in
+> [docs/security/proofs](../../docs/security/proofs/README.md).
+
+Status 2026-11-18: analysis and plan; phase P1, the responsibility matrix for the framework and PASS at levels 1 and 2, is written ([security proofs](../../docs/security/proofs/README.md), and mr-pass's `docs/ASVS-Matrix.md`); phase P2, the harness (`moqui test-client --proofs`, the profiles and the summary by requirement), is built; phase P3 moved the security client specs that prove a requirement into the framework's `test/proofs/` (42 features under 20 requirements); phase P4 gave every level 1 row that can take one a proof (56 framework features under 34 requirements, eight of PASS's).
 
 This plan is for a public library of security proofs: executable tests that show mr-moqui meets a published security
 standard's requirements. The library is organized by a standard, as the OWASP lists are. Its readers are the project,
@@ -8,7 +11,7 @@ which wants to know whether the framework meets the standard by default, and the
 certify what they build. A certifier should be able to read which requirements the framework meets, which their
 configuration or their application must meet, and then run the proofs against their own deployment.
 
-The library is not the security review's register ([Security-Review](archive/Security-Review.md)) and not a list of every bug
+The library is not the security review's register ([Security-Review](Security-Review.md)) and not a list of every bug
 that review found. A proof exists for a requirement of a published standard. A fixed finding gets a proof only when its
 class is such a requirement; the rest stay regression tests.
 
@@ -19,7 +22,7 @@ Sections: [what exists](#what-exists) · [standards and licenses](#standards-and
 
 ## What exists
 
-- [Proof-Tests](../docs/security/Proof-Tests.md) is a catalog of security controls and their tests. Each control
+- [Proof-Tests](../../docs/security/Proof-Tests.md) is a catalog of security controls and their tests. Each control
   names an OWASP Top 10:2025 category and a client spec. It also has tables for the Tools database rules and for stored
   secrets, the latter with eight `known_gap_` Rust tests that pin weaknesses, and a "Proof strength" section saying
   what a green run does not prove. It mentions "ASVS L1 ideas", but no spec or document uses an ASVS id.
@@ -30,14 +33,14 @@ Sections: [what exists](#what-exists) · [standards and licenses](#standards-and
   they need are made by `test/ClientFixtures.spec.js` (`sec.view.only`, `sec.none.only`, `sec.lock.test`,
   `sec.mfa.totp` and eleven more). `Java-Port-Catalog.md` maps the Moqui Java pytest suite they port.
   `SecurityDevice` is in neither the catalog nor the client README.
-- `moqui test-client` (`crates/moqui-host/src/test_client/`, [JS-Test-Client](../docs/dev/JS-Test-Client.md)) runs
+- `moqui test-client` (`crates/moqui-host/src/test_client/`, [JS-Test-Client](../../docs/dev/JS-Test-Client.md)) runs
   a spec against any server: `--server https://host` with no database or conf of its own. A feature that needs a
   fixture user skips and says so. It speaks HTTP with cookie jars, WebSocket, raw TCP and TLS, and SSH, and drives a
   headless Chromium. Its output is the console and JUnit (`--junit dir`); there is no JSON report of all results.
-- The directory decides the suite ([Build-Test, The two suites](../docs/Build-Test.md#the-two-suites)): `test/client`
+- The directory decides the suite ([Build-Test, The two suites](../../docs/Build-Test.md#the-two-suites)): `test/client`
   is regression, where a spec over 15 seconds fails the run, and `test/acceptance/client` is acceptance. `ci.xml` runs
   `./moq test-framework`, client specs included, on every push.
-- There is no docs site; [docs/README.md](../docs/README.md) is a hand-kept index.
+- There is no docs site; [docs/README.md](../../docs/README.md) is a hand-kept index.
 
 ## Standards and licenses
 
@@ -160,7 +163,7 @@ Those that check an internal rule with no standard behind it stay in `test/clien
   PASS, and name the evidence. This is the largest analysis step. PASS's statuses lean on the security review's PASS
   units (round 3, C1 to C9) and the Apps-PASS maps.
 - **P2, the harness** (built). `test/proofs` as a suite kind, `--proofs`, the per-requirement summary in JSON and
-  Markdown, the deployment profile; [AGENTS.md](../AGENTS.md), Build-Test and JS-Test-Client say what the third kind
+  Markdown, the deployment profile; [AGENTS.md](../../AGENTS.md), Build-Test and JS-Test-Client say what the third kind
   is. As built: `moqui test-client <component> --proofs` reads only `test/proofs/` (no pool with `test/client/`); its
   `suite.js` declares the server and names the matrix (`matrix: "..."`); `--profile fixtures|deployment`, fixtures
   with `--serve` and deployment otherwise, reaches the specs as `profile`, and `needsFixtures(what)` skips a feature
@@ -267,5 +270,5 @@ The owner's, 2026-11-18:
 - The repository holds ids and links only, never a standard's text.
 - The matrix covers the framework and PASS, at levels 1 and 2.
 
-Level 3 and what the first phases left are in [Proofs-Complete](Proofs-Complete.md) (2026-12). Still open: whether the documents
-are published as a site.
+Level 3 and what the first phases left are in [Proofs-Complete](Proofs-Complete.md) (2026-12). Whether the documents
+are published as a site is in [Future-Plans](../Future-Plans.md#security-proofs).

@@ -55,14 +55,23 @@ On by default:
   "Response headers" in the checklist before you put the server under a name that has other sites below it.
 - **Signing out** removes the drafts and unsent messages kept in the browser, and asks first when there are some. Chat keys stay,
   but on a shared device.
+- **Files from outside** (Office files, workbooks, mail, archives, pictures) are each read by a process of its own, held to 1.5 GB,
+  so a container needs that memory beside the server's; `resource-facade/parsers@apart` turns it off
+  ([the process that reads a file](docs/security/Attack-Surface-Files.md#the-process-that-reads-a-file)).
 - **The embedded database** is used by a role that is no superuser
   ([the database's role](docs/Run-Deploy.md#the-databases-role)).
 - **Requests.** Each address takes only the HTTP method it is made for, a form's action only a POST; another is answered 405. A
-  password in an address's query signs nobody in. Every login key says what it opens, and one that says nothing opens nothing.
+  password in an address's query signs nobody in. A transition that reads the path names after its own says so
+  (`allow-extra-path`), or a request with such names is answered 404. Every login key says what it opens, and one that says nothing opens nothing.
+
+- **The build** takes Rust crates only from the sources `deny.toml` names, and the Chromium an instance downloads for its PDFs
+  and browser tests is a pinned one, checked by its sum (`./moq chromium-download`; `--stable` takes the newest).
 
 Off until you set it: a [malware scanner](docs/Run-Deploy.md#malware-scan), a second factor for everyone, the most hours a
 session lasts ([session limits](docs/Run-Deploy.md#session-limits)), limits on each client, a list of the hosts the server may
-call, and limits on a user's files. The [certifier's guide](docs/security/proofs/Certifier-Guide.md#the-settings-a-deployment-makes)
+call, limits on a user's files, how long old mail, voicemail and files are kept, whether a sign-in code may come by
+mail or phone, masked mail addresses and phone numbers in the logs, and MCP clients that must hold a key. A field of your own forms
+that takes such as a tax number is marked `isRestricted`, and its answers are kept encrypted ([forms](docs/ui/Db-Forms.md)). The [certifier's guide](docs/security/proofs/Certifier-Guide.md#the-settings-a-deployment-makes)
 names the setting for each requirement of OWASP ASVS that one decides.
 
 From a Moqui Java database, encrypted fields are read only while `entity-facade@crypt-read-java` is on, for the migration, and

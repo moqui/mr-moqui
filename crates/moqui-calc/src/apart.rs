@@ -27,11 +27,12 @@
 
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::Error;
-use moqui_helper::process::{CommandSpawn, HelperProcess, Spawn};
+use moqui_helper::process::apart::{answer_output, hold_to, this_program, Bounds, Frames, Run};
+use moqui_helper::process::Spawn;
 use serde_json::{json, Value as Json};
 
 use crate::log::LogRow;
@@ -41,25 +42,10 @@ use crate::room::{Copied, Room};
 pub const MODE: &str = "calc-try";
 
 /// What the process may take.
-#[derive(Clone, Copy, Debug)]
-pub struct Bounds {
-    /// From its start to its answer.
-    pub time: Duration,
-    /// Its memory, in bytes.
-    pub memory: u64,
-}
-
-impl Default for Bounds {
-    fn default() -> Self {
-        Self {
-            time: Duration::from_secs(6),
-            memory: 1024 * 1024 * 1024,
-        }
-    }
-}
-
-/// How often a process at work is looked at.
-const LOOK: Duration = Duration::from_millis(10);
+const BOUNDS: Bounds = Bounds {
+    time: Duration::from_secs(6),
+    memory: 1024 * 1024 * 1024,
+};
 /// The most processes at once, and how long another edit waits for one of them to end.
 const AT_ONCE: usize = 3;
 const WAIT: Duration = Duration::from_secs(20);
@@ -177,8 +163,9 @@ impl Request {
 /// status.
 #[must_use]
 pub fn serve() -> i32 {
-    hold_to(Bounds::default());
-    match answer_one(&mut io::stdin().lock(), &mut io::stdout().lock()) {
+    hold_to(BOUNDS);
+    let answered = answer_output().and_then(|mut output| answer_one(&mut io::stdin().lock(), &mut output));
+    match answered {
         Ok(()) => 0,
         Err(err) => {
             eprintln!("{MODE}: {err}");
@@ -192,52 +179,7 @@ fn answer_one(input: &mut dyn Read, output: &mut dyn Write) -> io::Result<()> {
         Ok(answer) => json!({"answer": answer}),
         Err(refused) => json!({"refused": refused.message()}),
     };
-    output.write_all(answer.to_string().as_bytes())?;
-    output.flush()
-}
-
-/// Hold this process to `bounds`: the time it computes, and on Linux its memory, as address space past what it has, where
-/// an allocation past it fails and ends it. It leaves no core dump.
-fn hold_to(bounds: Bounds) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{setrlimit, Resource, Rlimit};
-        let hold = |resource, most: u64| {
-            let limit = Rlimit {
-                current: Some(most),
-                maximum: Some(most),
-            };
-            if let Err(err) = setrlimit(resource, limit) {
-                eprintln!("{MODE}: a limit was not set: {err}");
-            }
-        };
-        hold(Resource::Cpu, bounds.time.as_secs().max(1));
-        hold(Resource::Core, 0);
-        #[cfg(target_os = "linux")]
-        {
-            hold(Resource::As, address_space().saturating_add(bounds.memory));
-            // when memory is short the kernel ends this before the server that asked
-            if let Err(err) = std::fs::write("/proc/self/oom_score_adj", "1000") {
-                eprintln!("{MODE}: the kernel was not told to end this first: {err}");
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = bounds;
-}
-
-/// The address space this process has, in bytes.
-#[cfg(target_os = "linux")]
-fn address_space() -> u64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let kilobytes = status.lines().find_map(|line| {
-        line.strip_prefix("VmSize:")?
-            .split_whitespace()
-            .next()?
-            .parse::<u64>()
-            .ok()
-    });
-    kilobytes.unwrap_or(0).saturating_mul(1024)
+    Frames(output).send(answer.to_string().as_bytes())
 }
 
 /// The processes at work, held to [`AT_ONCE`].
@@ -275,64 +217,28 @@ pub fn run(request: Request) -> Result<Json, Error> {
     if !OFFERED.load(Ordering::Relaxed) {
         return Err(Error::new(NONE_HERE));
     }
-    let program = std::env::current_exe().map_err(|err| {
+    let program = this_program().map_err(|err| {
         tracing::error!("A CalcGrid edit is not tried: this program's path is not known: {err}");
         Error::new(NONE_HERE)
     })?;
-    let spawn = CommandSpawn {
-        program: program.to_string_lossy().into_owned(),
-        env: Vec::new(),
-    };
-    run_with(&spawn, Bounds::default(), request)
+    run_with(&program, BOUNDS, request)
 }
 
 fn run_with(spawn: &dyn Spawn, bounds: Bounds, request: Request) -> Result<Json, Error> {
     let Some(_place) = Place::take() else {
         return Err(Error::new("The server is busy with other edits: try again in a moment"));
     };
-    let HelperProcess {
-        mut stdin,
-        stdout,
-        stderr,
-        mut child,
-    } = spawn.spawn(&[MODE.to_string()]).map_err(|err| {
+    let started = Instant::now();
+    let request = move |out: &mut dyn Write| request.write(out);
+    let log = |text: &str| tracing::info!(text, "A CalcGrid edit tried apart");
+    let mut tried = Run::start(spawn, &[MODE.to_string()], bounds, MAX_ANSWER, request, log).map_err(|err| {
         tracing::error!("A CalcGrid edit is not tried: {} did not start: {err}", spawn.program());
         Error::new(NONE_HERE)
     })?;
-    let started = Instant::now();
-    // each pipe has a thread of its own, so neither side waits on the other; they end as the process does
-    std::thread::spawn(move || {
-        let _ = request.write(&mut *stdin);
-    });
-    let (read, answered) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let whole = stdout.take(MAX_ANSWER).read_to_end(&mut text);
-        let _ = read.send(whole.map(|_| text));
-    });
-    if let Some(stderr) = stderr {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.take(4_096).read_to_string(&mut text);
-            if !text.trim().is_empty() {
-                tracing::info!(text = text.trim(), "A CalcGrid edit tried apart");
-            }
-        });
-    }
-    let memory = Memory::of(child.id());
-    let ended = loop {
-        match answered.recv_timeout(LOOK) {
-            Ok(text) => break text.ok(),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break None,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        if started.elapsed() > bounds.time || memory.bytes().is_some_and(|bytes| bytes > bounds.memory) {
-            break None;
-        }
-    };
-    // one that answered has ended or is about to; one that did not is not waited for
-    child.kill();
-    let answer = ended.and_then(|text| serde_json::from_slice::<Json>(&text).ok());
+    let answer = tried
+        .next(&|| false)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Json>(&text).ok());
     let Some(mut answer) = answer else {
         tracing::info!(
             ms = started.elapsed().as_millis(),
@@ -343,32 +249,6 @@ fn run_with(spawn: &dyn Spawn, bounds: Bounds, request: Request) -> Result<Json,
     match answer["refused"].as_str() {
         Some(refused) => Err(Error::new(refused.to_string())),
         None => Ok(answer["answer"].take()),
-    }
-}
-
-/// The resident memory of a process.
-struct Memory {
-    pid: Option<sysinfo::Pid>,
-    system: std::cell::RefCell<sysinfo::System>,
-}
-
-impl Memory {
-    fn of(pid: Option<u32>) -> Self {
-        Self {
-            pid: pid.map(sysinfo::Pid::from_u32),
-            system: std::cell::RefCell::new(sysinfo::System::new()),
-        }
-    }
-
-    fn bytes(&self) -> Option<u64> {
-        let pid = self.pid?;
-        let mut system = self.system.borrow_mut();
-        system.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::Some(&[pid]),
-            true,
-            sysinfo::ProcessRefreshKind::nothing().with_memory(),
-        );
-        system.process(pid).map(sysinfo::Process::memory)
     }
 }
 

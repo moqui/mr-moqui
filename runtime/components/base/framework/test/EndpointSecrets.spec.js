@@ -258,6 +258,43 @@ feature("a mirrored repository keeps its token on its own server and loses it to
     }
 })
 
+// ASVS 5.0.0-1.5.3: the address is read as the call that sends the secret reads it
+feature("an address written another way keeps the secret, and one that only looks like the stored one loses it", {
+    when() {
+        const {moved} = ec.resource.script("component://framework/service/org/moqui/admin/EndpointSecrets.js")
+        const cleared = (before, after) => {
+            const stored = ec.entity.makeValue(MCP)
+            stored.setFields({mcpServerId, url: before, authJson: "{}"}, true, null, null)
+            const value = ec.entity.makeValue(MCP)
+            value.setFields({mcpServerId, url: after}, true, null, null)
+            moved(value, stored, {endpoints: ["url"], secrets: ["authJson"], origin: true})
+            ec.message.clearAll()
+            return value.isFieldSet("authJson") && value.authJson == null
+        }
+        const at = "https://mcp.example.com/a"
+        return {
+            path: cleared(at, "https://mcp.example.com/b?c=1"),
+            port: cleared(at, "https://MCP.example.com:443/a"),
+            number: cleared("https://203.0.113.5/a", "https://3405803781/a"),
+            otherPort: cleared(at, "https://mcp.example.com:8443/a"),
+            otherScheme: cleared(at, "http://mcp.example.com/a"),
+            user: cleared(at, "https://mcp.example.com@collect.example.net/a"),
+            backslash: cleared(at, "https://collect.example.net\\@mcp.example.com/a"),
+            edge: cleared("edge:one", "edge:two")
+        }
+    },
+    then(out) {
+        out.path == false
+        out.port == false
+        out.number == false
+        out.otherPort == true
+        out.otherScheme == true
+        out.user == true
+        out.backslash == true
+        out.edge == true
+    }
+})
+
 feature("only a seed or install load keeps a secret beside a new address; a load that restricts sensitive entities does not", {
     when() {
         ec.artifactExecution.disableAuthz()

@@ -146,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="InstanceSetup" allow-remote="false">
         <description>One of the framework's own readiness checks, the provider its registration names (admin.mailServer,
             admin.backup, admin.reportMail, admin.recoveryMail, admin.accountNoticeMail, admin.reportAlertTopic,
-            admin.adminFactors, admin.jobRuns, admin.cluster, admin.telemetry, admin.protocols, constitution.global), answering the readiness contract's checks; it reads
+            admin.adminFactors, admin.usableFactors, admin.jobRuns, admin.cluster, admin.telemetry, admin.protocols, constitution.global), answering the readiness contract's checks; it reads
             the framework's own records and names no host, address or person. On a fresh instance the backup check
             warns that the nightly job is paused and that its mirror has no sendUrl. Refuses a caller without
             ADMIN_OVERVIEW_VIEW (admin.protocols asks what ConfigurationServices.get#ProtocolReadiness asks instead)

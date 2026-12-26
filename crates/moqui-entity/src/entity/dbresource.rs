@@ -658,7 +658,7 @@ impl EntityFacade {
     /// made; so the node is read again after and the oldest taken.
     fn make_directory(&self, parent: Option<&str>, name: &str) -> Result<Node, Error> {
         let lately_made = self.made_directories();
-        let mut held: Option<std::sync::MutexGuard<'_, Vec<MadeDirectory>>> = None;
+        let mut held: Option<moqui_lib::sync::MutexGuard<'_, Vec<MadeDirectory>>> = None;
         let made =
             self.transactions_for(DB_RESOURCE)?
                 .run(crate::transaction::TransactionAttribute::ForceNew, None, || {

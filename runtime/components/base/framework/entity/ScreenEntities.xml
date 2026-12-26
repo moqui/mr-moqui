@@ -483,6 +483,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tooltip" type="text-medium"/>
         <field name="fieldTypeEnumId" type="id" enable-audit-log="true"><description>Field type for presentation, validation;
             always stored as plain text FormResponseAnswer</description></field>
+        <field name="isRestricted" type="text-indicator" enable-audit-log="true"><description>Y: what is answered is kept
+            encrypted (FormResponseAnswer.restrictedText), as a taxpayer's number is. For answers given from then on.</description></field>
         <field name="layoutSequenceNum" type="number-integer"/>
         <field name="isRequired" type="text-indicator" enable-audit-log="true"/>
         <field name="fromDate" type="date-time" enable-audit-log="true"><description>When the field starts. On a dated
@@ -649,6 +651,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fieldName" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="valueText" type="text-long"/>
+        <field name="restrictedText" type="text-long" encrypt="true"><description>The answer to a field that is
+            restricted (DbFormField.isRestricted), in place of valueText; ScreenServices get#FormResponse answers either</description></field>
         <relationship type="one" related="moqui.screen.form.FormResponse"/>
         <relationship type="one" related="moqui.screen.form.DbForm" short-alias="dbForm"/>
         <!-- this is nofk because for forms other than DbForms fieldName may be populated but formId null -->

@@ -720,3 +720,48 @@ fn an_image_is_told_by_its_first_bytes() {
         assert!(!is_image(other));
     }
 }
+
+/// Decoded by a process of its own, a picture is the one decoded here: its samples of every kind, the way up it is, its
+/// color profile and its refusal.
+#[test]
+fn a_picture_decoded_apart_is_the_one_decoded_here() {
+    let side = 5;
+    let kinds = [
+        DynamicImage::new_luma8(side, 3),
+        DynamicImage::new_luma_a8(side, 3),
+        DynamicImage::new_rgb8(side, 3),
+        halves(),
+        DynamicImage::ImageRgb16(::image::ImageBuffer::from_fn(side, 3, |x, y| {
+            ::image::Rgb([x as u16 * 9_999, y as u16 * 20_000, 7])
+        })),
+        DynamicImage::new_rgba16(side, 3),
+        DynamicImage::new_luma16(side, 3),
+        DynamicImage::new_luma_a16(side, 3),
+    ];
+    for image in kinds {
+        let mut png = Cursor::new(Vec::new());
+        image.write_to(&mut png, ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let here = decode(&png).unwrap();
+        assert_eq!(here.0.color(), image.color());
+        assert_eq!(crate::apart::tests::apart(|| decode(&png)).unwrap(), here);
+    }
+    let read = |bytes: &[u8]| {
+        decode_with_metadata(bytes)
+            .map(|read| (read.image, read.format, read.orientation, read.icc_profile))
+            .map_err(|err| err.message().to_string())
+    };
+    let mut turned = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut turned, 90);
+    ::image::ImageEncoder::set_icc_profile(&mut encoder, b"a profile".to_vec()).unwrap();
+    ::image::ImageEncoder::set_exif_metadata(&mut encoder, exif_block(6)).unwrap();
+    DynamicImage::ImageRgb8(halves().into_rgb8())
+        .write_with_encoder(encoder)
+        .unwrap();
+    let here = read(&turned).unwrap();
+    assert!(here.3.is_some() && here.2 != Orientation::NoTransforms);
+    assert_eq!(crate::apart::tests::apart(|| read(&turned)).unwrap(), here);
+    for refused in [&turned[..turned.len() / 3], b"no picture"] {
+        assert_eq!(crate::apart::tests::apart(|| read(refused)), read(refused));
+    }
+}

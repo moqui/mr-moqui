@@ -31,7 +31,7 @@ use moqui_core::context::{framework_thread, ExecutionContextFactory};
 use moqui_core::entity::{Condition, EntityFacade};
 use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use moqui_mesh::ConnectOptions;
 
 use super::radio::{update_radio, RadioRow, Session};
@@ -198,10 +198,9 @@ impl Coordinator {
                 timing.pass
             };
             let guard = lock(&self.woken);
-            let (mut guard, _) = self
-                .signal
-                .wait_timeout_while(guard, pass, |woken| !*woken && !self.stop.load(Ordering::SeqCst))
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (mut guard, _) = wait_timeout_while(&self.signal, guard, pass, |woken| {
+                !*woken && !self.stop.load(Ordering::SeqCst)
+            });
             *guard = false;
         }
         // stopped: every worker, and the leases go

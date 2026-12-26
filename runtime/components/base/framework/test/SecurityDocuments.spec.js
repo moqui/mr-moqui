@@ -117,7 +117,7 @@ feature("a field named for a secret is encrypted, a hash, or on the list of what
     when() {
         const text = document("Data-Classes.md")
         const start = text.indexOf("### Fields named for a secret")
-        const section = text.slice(start, text.indexOf("\n## ", start))
+        const section = text.slice(start, text.indexOf("\n### ", start))
         const listed = [...section.matchAll(/`(\w+\.\w+)`/g)].map(([, name]) => name)
         const clear = []
         let encrypted = 0
@@ -137,6 +137,35 @@ feature("a field named for a secret is encrypted, a hash, or on the list of what
     then({encrypted, unlisted, gone}) {
         // the control: the entity files were read
         encrypted > 15
+        unlisted == []
+        gone == []
+    }
+})
+
+// ASVS 14.2.4, the class Restricted. By names too: people's content in a field with another name is not seen.
+feature("a field named for what a person wrote, said or was is encrypted, or in the list with the reason it is not", {
+    when() {
+        const text = document("Data-Classes.md")
+        const start = text.indexOf("### Restricted fields")
+        const listed = new Set(Array.from(text.slice(start, text.indexOf("\n## ", start)).matchAll(/`([A-Z]\w+\.\w+)`/g)).map(([, name]) => name))
+        const NAMED = /^(body|bodyText|bodyHtml|bodyJson|contentJson|messageText|text|valueText|snippet|subject|headersString|latitude|longitude|summary|compactionSummary|resultSummary|argumentsJson|resultText|resultJson|parameters|results|noteText|answerText)$|ssn|taxId|birth|passport|idValue|medical|salary/i
+        const fields = new Set()
+        const clear = []
+        for (const child of ec.resource.getLocationReference("component://framework/entity").getDirectoryEntries()) {
+            if (!child.getFileName().endsWith(".xml")) continue
+            let entity = ""
+            for (const [tag, name] of child.getText().replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(?:extend-)?entity\s[^>]*?entity-name="([^"]+)"|<field\s[^>]*>/g)) {
+                if (name) { entity = name.split(".").pop(); continue }
+                const field = tag.match(/\sname="([^"]+)"/)[1]
+                fields.add(entity + "." + field)
+                if (NAMED.test(field) && !/addressName/i.test(field) && !tag.includes('encrypt="true"')) clear.push(entity + "." + field)
+            }
+        }
+        return {clear: clear.length, unlisted: clear.filter(name => !listed.has(name)), gone: [...listed].filter(name => !fields.has(name))}
+    },
+    then({clear, unlisted, gone}) {
+        // the control: the entity files were read
+        clear > 30
         unlisted == []
         gone == []
     }

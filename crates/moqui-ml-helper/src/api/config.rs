@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's settings (plans/Candle-Vulkan.md §6, RH2, RH3), read in this one place, in either of two forms:
+//! The serve mode's settings (plans/archive/Candle-Vulkan.md §6, RH2, RH3), read in this one place, in either of two forms:
 //!
 //! - **Standalone** (RH3, [`crate::standalone`]): a TOML file (`--config helper.toml`) and flags (`--models`,
 //!   `--model`, ...) naming catalog models with their own settings, which this builds into the `configure` and model

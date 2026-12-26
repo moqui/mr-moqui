@@ -200,6 +200,9 @@
     <string name="mesh_bluetooth_unpaired">The radio is not paired: pair it with its PIN (open the app to be asked)</string>
     <string name="mesh_mtu_too_small">The phone and the radio agreed a Bluetooth MTU of %1$d; a whole frame needs 179</string>
     <string name="mesh_mtu_given_up">The radio\'s Bluetooth MTU is too small for a whole frame: not tried again until it is saved again</string>
+    <!-- the local network, from Android 17 (LocalNetwork.kt) -->
+    <string name="ask_local_network_title">Your local network</string>
+    <string name="ask_local_network_reason">Allow nearby devices so the app can connect to what is on your own network: your server when it is there or its internet name cannot be reached, and a Wi-Fi mesh radio you add. The app looks for nothing else on the network.</string>
     <string name="channel_mesh_radio">Mesh radio</string>
     <string name="mesh_radio_kept_title">Mesh radio connected</string>
     <string name="mesh_radio_kept_text">Kept in the background, so messages by your mesh radio still come</string>

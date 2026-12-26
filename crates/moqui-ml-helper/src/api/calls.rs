@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's calls on the engine (plans/Candle-Vulkan.md §6, RH2), each on a thread of its own: a session of
+//! The serve mode's calls on the engine (plans/archive/Candle-Vulkan.md §6, RH2), each on a thread of its own: a session of
 //! the model opened within the engine's bounds (its queue, its share for the caller, its admission; a chat's on the
 //! session that keeps its conversation's cache), the request sent, and the answer written as moqui-ml-api writes it.
 //!

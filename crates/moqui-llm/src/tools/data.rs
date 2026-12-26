@@ -31,7 +31,7 @@
 //! out, at most 8 columns unless `fields` names them, `limit` rows (25 by default or the model's `list-limit`, at most
 //! 100), then a `rows link to …` line, the dates the phrases resolved to and a `more:` line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::ZonedDateTime;
@@ -228,6 +228,16 @@ impl AgentTool for Data {
                 Ok(None) => read_artifact(ctx, &artifact, &page),
                 Err(error) => Err(error),
             }
+        } else if let Some(grep) = text("grep") {
+            // read without it, a small model takes the rows for those with the text and pages through the whole table
+            Err(ToolError::new(
+                "grep_without_artifact",
+                format!(
+                    "grep picks lines of an earlier result, with artifact. Pick rows by their fields with where: \
+                     {{\"<field>\": \"{grep}\"}} for the whole value, {{\"<field>\": \"%{grep}%\"}} for one that contains it."
+                ),
+            )
+            .skill("data-reads"))
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {
@@ -1077,7 +1087,13 @@ fn read_list(ctx: &TurnContext<'_>, path: &str, list: Option<&str>, read: &Read<
         rows,
         total: total_rows,
     };
-    Ok(answer(&table, read, &after))
+    let mut text = answer(&table, read, &after);
+    if let Some(note) = unknown_filters(&tests, &document, chosen) {
+        // under the title: the end of a long result is not shown
+        let title = text.find('\n').unwrap_or(text.len());
+        text.insert_str(title, &format!("\n{note}"));
+    }
+    Ok(text)
 }
 
 /// A form-list of a `tui` render, as `data` reads it.
@@ -1102,6 +1118,39 @@ struct ListRow {
     cells: Vec<String>,
     /// The row's first link.
     link: Option<String>,
+}
+
+/// Says which fields of `where` neither the list nor an input of the page has: a list leaves out a find parameter it does
+/// not know, and its rows would pass for the ones asked for. A note, as a screen's actions may read a parameter that no
+/// input shows.
+fn unknown_filters(tests: &[(String, Test)], document: &Json, list: &ListData) -> Option<String> {
+    fn walk<'a>(value: &'a Json, out: &mut BTreeSet<&'a str>) {
+        match value {
+            Json::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            Json::Object(map) => {
+                out.extend(map.get("name").and_then(Json::as_str).map(find_field_of));
+                map.iter()
+                    .filter(|(key, _)| *key != "rows")
+                    .for_each(|(_, item)| walk(item, out));
+            }
+            _ => {}
+        }
+    }
+    let mut known: BTreeSet<&str> = list.keys.iter().map(String::as_str).collect();
+    walk(document, &mut known);
+    let unknown: BTreeSet<&str> = tests
+        .iter()
+        .map(|(field, _)| field.as_str())
+        .filter(|field| !known.contains(field))
+        .collect();
+    let first = unknown.first()?;
+    let near = suggest::nearest(first, list.keys.iter().map(String::as_str), 3);
+    let fields = if near.is_empty() { list.keys.clone() } else { near };
+    Some(format!(
+        "not a field of this list, so probably not applied: {}. Its fields: {}",
+        unknown.into_iter().collect::<Vec<_>>().join(", "),
+        fields.join(", ")
+    ))
 }
 
 /// The form-lists of a `tui` document (`{"t": "formList", …}` nodes wherever they are), in order.

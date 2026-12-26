@@ -1623,10 +1623,7 @@ impl Flusher {
     /// Wait for a wake, or `timeout`.
     fn wait(&self, timeout: Duration) {
         let guard = moqui_lib::sync::lock(&self.woken);
-        let (mut woken, _) = self
-            .signal
-            .wait_timeout_while(guard, timeout, |woken| !*woken)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut woken, _) = moqui_lib::sync::wait_timeout_while(&self.signal, guard, timeout, |woken| !*woken);
         *woken = false;
     }
 }
@@ -1704,6 +1701,14 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             }
             continue;
         }
+        // a server that takes no app this old, by its kept client config: the outbox waits for the update
+        let mut server = client.server_sync_of(&account.id);
+        if server.outdated.is_some() {
+            if client.waits_for_update(&account, &key) {
+                continue;
+            }
+            server = client.server_sync_of(&account.id);
+        }
         let transport = ProxyTransport {
             host,
             client,
@@ -1722,7 +1727,7 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             comms_root: client.comms_root_of(&account.id),
             now: &now_ms,
             claimed: &|| host.notify_pages(&account.id, &json!({ "kind": "changed" })),
-            server: client.server_sync_of(&account.id),
+            server,
             until,
             mesh: mesh.as_deref(),
         };

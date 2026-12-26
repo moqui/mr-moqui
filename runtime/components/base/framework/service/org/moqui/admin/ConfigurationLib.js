@@ -82,11 +82,10 @@ function plainText(value, what, maxLength = 255) {
 function urlText(value, what) {
     const found = plainText(value, what)
     if (!found) return ""
-    const parts = /^(https?):\/\/([^\/?#@\s]+)(\/[^\s#]*)?(\?[^\s#]*)?$/.exec(found)
-    if (!parts) throw new Error(what + " is not an http(s) URL with a host and no credentials or fragment")
-    const host = parts[2].replace(/:\d+$/, "").toLowerCase()
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(host)
-    if (parts[1] === "http" && (!local || text(ec.factory.getConfValue("instance@purpose")) === "production"))
+    const parts = /^https?:\/\/[^\/?#@\s\\]+(\/[^\s#]*)?(\?[^\s#]*)?$/.test(found) ? WebUtilities.urlParts(found) : null
+    if (!parts || !parts.host) throw new Error(what + " is not an http(s) URL with a host and no credentials or fragment")
+    const local = ["localhost", "127.0.0.1", "::1"].includes(parts.host)
+    if (parts.scheme === "http" && (!local || text(ec.factory.getConfValue("instance@purpose")) === "production"))
         throw new Error(what + " must be https")
     return found
 }

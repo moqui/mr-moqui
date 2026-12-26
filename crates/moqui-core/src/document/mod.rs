@@ -22,6 +22,7 @@ use crate::resource::blob::blob_id;
 use crate::screen::PdfStop;
 use serde_json::{json, Value as Json};
 
+mod away;
 mod formats;
 mod page;
 mod readers;
@@ -30,6 +31,7 @@ mod service;
 mod specialist_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) use away::{work_apart, APART};
 pub(crate) use service::register;
 pub use service::{resolve, Source};
 
@@ -102,6 +104,12 @@ pub(crate) struct Document {
     case_sensitive: bool,
     vision: bool,
     pub(crate) views: Vec<&'static str>,
+    /// Where a reader may write, in a process of its own; none in the server, whose readers make their own.
+    #[cfg_attr(
+        not(feature = "sqlite"),
+        expect(dead_code, reason = "a SQLite file's reader alone writes")
+    )]
+    pub(crate) scratch: Option<std::path::PathBuf>,
 }
 
 impl Document {
@@ -284,7 +292,7 @@ fn decode(name: &str, mime: &str, bytes: &[u8], request: &Json, stop: PdfStop) -
         ..Document::default()
     };
     doc.check()?;
-    readers::parse(name, mime, bytes, &mut doc)?;
+    away::parse(name, mime, bytes, &mut doc)?;
     if let Some((child, data)) = doc.member.take() {
         if data.len() > max_bytes() {
             return Err("limit");
@@ -297,7 +305,7 @@ fn decode(name: &str, mime: &str, bytes: &[u8], request: &Json, stop: PdfStop) -
         if !doc.range["member"].is_null() {
             return Err("limit");
         }
-        readers::parse(&child, "", &data, &mut doc)?;
+        away::parse(&child, "", &data, &mut doc)?;
         for part in &mut doc.parts {
             part["at"]["member"] = id.clone();
         }

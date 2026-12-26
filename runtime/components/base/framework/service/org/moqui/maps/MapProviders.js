@@ -1258,12 +1258,10 @@ const defaultPort = scheme => (scheme === "https" ? "443" : "80")
 // too), a host with an optional scheme (a source without one has the page's, and an http page's also allows https), a
 // wildcard subdomain, a port (the scheme's default when none is given) and a path (a prefix when it ends with /).
 function sourceAllows(sources, url, pageScheme) {
-    const parts = /^(https?):\/\/([^\/?#:]+)(?::(\d+))?([^?#]*)/i.exec(url)
-    if (!parts) return false
-    const scheme = parts[1].toLowerCase()
-    const host = parts[2].toLowerCase()
-    const port = parts[3] || defaultPort(scheme)
-    const path = parts[4] || "/"
+    const parts = WebUtilities.urlParts(url)
+    if (!parts || !parts.host || !/^https?$/.test(parts.scheme)) return false
+    const {scheme, host, path} = parts
+    const port = String(parts.port)
     const schemeOk = given => given === scheme || (given === "http" && scheme === "https")
     for (const raw of sources) {
         const source = raw.toLowerCase()

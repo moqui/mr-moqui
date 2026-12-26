@@ -1,8 +1,10 @@
 # Recovering a lost second factor
 
+> Archived 2026-12-25: built, nothing open. The guide is [docs/security/Factor-Recovery](../../docs/security/Factor-Recovery.md).
+
 Status 2026-12-23: design approved as written, and built: the guide is
-[docs/security/Factor-Recovery](../docs/security/Factor-Recovery.md), and [As built](#as-built) has where it differs. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
-SEC-BOS-145 ([proofs](../docs/security/proofs/V6-Authentication.md), [Remaining-Work](Remaining-Work.md)).
+[docs/security/Factor-Recovery](../../docs/security/Factor-Recovery.md), and [As built](#as-built) has where it differs. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
+SEC-BOS-145 ([proofs](../../docs/security/proofs/V6-Authentication.md), [Remaining-Work](../Remaining-Work.md)).
 
 ## The problem
 

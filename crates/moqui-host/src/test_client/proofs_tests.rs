@@ -386,9 +386,9 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
                     missing.push(format!("{id}: no test {name}"));
                 }
             }
-            // a proof of PASS's, BOSS's or Marble's follows its own word, to the next proof
+            // a proof of an application's, or of Mantle's, follows its own word, to the next proof
             for part in proof.split("; ").filter(|part| {
-                !["mr-pass", "mr-boss", "mr-marble"]
+                !["mr-pass", "mr-boss", "mr-marble", "mr-mantle"]
                     .iter()
                     .any(|application| part.contains(application))
             }) {
@@ -407,4 +407,565 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// A time or a count of the code that `docs/security/External-Systems.md` gives for a system: the system's row (how it
+/// begins), the source file, the code that says it, and the document's words for it.
+type Documented = (&'static str, &'static str, &'static str, &'static str);
+
+const DOCUMENTED: &[Documented] = &[
+    (
+        "Postgres (external)",
+        "crates/moqui-drivers/src/pgwire.rs",
+        "CONNECT_TIMEOUT: Duration = Duration::from_secs(10);",
+        "10 s, with TLS and startup",
+    ),
+    (
+        "Postgres (external)",
+        "crates/moqui-drivers/src/pgwire.rs",
+        "CANCEL_TIMEOUT: Duration = Duration::from_secs(5);",
+        "a cancel 5 s",
+    ),
+    (
+        "MySQL",
+        "crates/moqui-drivers/src/mysql.rs",
+        "CONNECT_TIMEOUT: Duration = Duration::from_secs(10);",
+        "| 10 s;",
+    ),
+    (
+        "MySQL",
+        "crates/moqui-drivers/src/mysql.rs",
+        "READ_TIMEOUT: Duration = Duration::from_secs(600);",
+        "a read 600 s",
+    ),
+    (
+        "MySQL",
+        "crates/moqui-drivers/src/mysql.rs",
+        "WRITE_TIMEOUT: Duration = Duration::from_secs(60);",
+        "a write 60 s",
+    ),
+    (
+        "MySQL",
+        "crates/moqui-drivers/src/mysql.rs",
+        "CANCEL_TIMEOUT: Duration = Duration::from_secs(5);",
+        "a cancel 5 s",
+    ),
+    (
+        "Malware scanner (clamd)",
+        "crates/moqui-core/src/resource/malware/clamd.rs",
+        "CONNECT: Duration = Duration::from_secs(5);",
+        "| 5 s, the lookup",
+    ),
+    (
+        "SMTP server of an `EmailServer`",
+        "crates/moqui-mail/src/implementation.rs",
+        "SMTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);",
+        "60 s to connect",
+    ),
+    (
+        "SMTP server of an `EmailServer`",
+        "crates/moqui-mail/src/implementation.rs",
+        "SMTP_SESSION_LIMIT: Duration = Duration::from_secs(120);",
+        "120 s a session",
+    ),
+    (
+        "Mail to MX hosts",
+        "crates/moqui-mail/src/mx.rs",
+        "SMTP_TIMEOUT: Duration = Duration::from_secs(60);",
+        "60 s a command",
+    ),
+    (
+        "Mail to MX hosts",
+        "crates/moqui-mail/src/mx.rs",
+        "SESSION_DEADLINE: Duration = Duration::from_secs(10 * 60);",
+        "10 minutes a domain",
+    ),
+    (
+        "Mail to MX hosts",
+        "crates/moqui-mail/src/mx.rs",
+        "MAX_RETRY: Duration = Duration::from_secs(4 * 3600);",
+        "doubling to 4 hours",
+    ),
+    (
+        "IMAP and POP",
+        "crates/moqui-mail/src/idle.rs",
+        "FIRST_BACKOFF: Duration = Duration::from_secs(30);",
+        "IDLE after 30 s",
+    ),
+    (
+        "IMAP and POP",
+        "crates/moqui-mail/src/idle.rs",
+        "MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);",
+        "doubling to 15 minutes",
+    ),
+    (
+        "Mail OAuth provider",
+        "crates/moqui-mail/src/oauth.rs",
+        "HTTP_TIMEOUT: Duration = Duration::from_secs(20);",
+        "| 20 s |",
+    ),
+    (
+        "Sign-in provider (OIDC)",
+        "crates/moqui-host/src/sso.rs",
+        "TIMEOUT: Duration = Duration::from_secs(30);",
+        "| 30 s |",
+    ),
+    (
+        "PASS authority over gRPC",
+        "crates/moqui-host/src/pass_authority/client.rs",
+        "CONNECT_TIMEOUT: Duration = Duration::from_secs(10);",
+        "| 10 s;",
+    ),
+    (
+        "PASS authority over gRPC",
+        "crates/moqui-host/src/pass_authority/client.rs",
+        "CALL_TIMEOUT: Duration = Duration::from_secs(30);",
+        "; 30 s |",
+    ),
+    (
+        "Edge link",
+        "crates/moqui-host/src/edge_link/mod.rs",
+        "connect_timeout: Duration::from_secs(10),",
+        "| 10 s;",
+    ),
+    (
+        "Edge link",
+        "crates/moqui-host/src/edge_link/mod.rs",
+        "ping_every: Duration::from_secs(15),",
+        "a ping each 15 s",
+    ),
+    (
+        "Cluster members",
+        "crates/moqui-core/src/cluster/mod.rs",
+        "RETRIES: u32 = 3;",
+        "3 tries",
+    ),
+    (
+        "Cluster members",
+        "crates/moqui-core/src/cluster/mod.rs",
+        "[Duration::from_millis(100), Duration::from_millis(500)];",
+        "100 and 500 ms apart",
+    ),
+    (
+        "Cluster members",
+        "crates/moqui-core/src/cluster/mod.rs",
+        "PEER_BACKOFF: Duration = Duration::from_secs(5);",
+        "left out for 5 s",
+    ),
+    (
+        "Model provider",
+        "crates/moqui-llm/src/provider/classify.rs",
+        "MAX_ATTEMPTS: u32 = 3;",
+        "3 attempts",
+    ),
+    (
+        "Model provider",
+        "crates/moqui-llm/src/provider/classify.rs",
+        "MAX_RETRY_AFTER: Duration = Duration::from_secs(60);",
+        "`Retry-After` up to 60 s",
+    ),
+    (
+        "A2A push",
+        "crates/moqui-llm/src/a2a/push.rs",
+        "BACKOFF: [i64; 4] = [60_000, 300_000, 1_800_000, 7_200_000];",
+        "After 1, 5 and 30 minutes, then 2 hours",
+    ),
+    (
+        "AI task webhook",
+        "crates/moqui-llm/src/ai_task.rs",
+        ".timeout(std::time::Duration::from_secs(15))",
+        "| 15 s |",
+    ),
+    (
+        "Web Push and FCM",
+        "crates/moqui-core/src/service/web_push.rs",
+        "TIMEOUT: Duration = Duration::from_secs(3);",
+        "| 3 s;",
+    ),
+    (
+        "Web Push and FCM",
+        "crates/moqui-core/src/service/fcm.rs",
+        "TIMEOUT: Duration = Duration::from_secs(10);",
+        "FCM 10 s",
+    ),
+    (
+        "Web Push and FCM",
+        "crates/moqui-core/src/service/chat_push.rs",
+        "FIRST_WAIT_MILLIS: i64 = 10_000;",
+        "From 10 s",
+    ),
+    (
+        "Web Push and FCM",
+        "crates/moqui-core/src/service/chat_push.rs",
+        "MAX_WAIT_MILLIS: i64 = 3_600_000;",
+        "doubling to an hour",
+    ),
+    (
+        "Web Push and FCM",
+        "crates/moqui-core/src/service/chat_push.rs",
+        "MAX_ATTEMPTS: i64 = 12;",
+        "12 attempts",
+    ),
+    (
+        "SMS and RCS providers",
+        "crates/moqui-channels/src/sms.rs",
+        ".connect_timeout(Duration::from_secs(10))",
+        "| 10 s;",
+    ),
+    (
+        "SMS and RCS providers",
+        "crates/moqui-channels/src/sms.rs",
+        ".timeout(Duration::from_secs(30))",
+        "; 30 s |",
+    ),
+    (
+        "SMS and RCS providers",
+        "crates/moqui-core/src/service/chat_bridge.rs",
+        "BACKOFF: [i64; 6] = [5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000];",
+        "after 5 and 30 s, 2, 10 and 30 minutes, then an hour",
+    ),
+    (
+        "GroupMe",
+        "crates/moqui-channels/src/groupme/api.rs",
+        "timeout: Some(Duration::from_secs(60)),",
+        "an upload 60 s",
+    ),
+    (
+        "GroupMe",
+        "crates/moqui-channels/src/groupme/mod.rs",
+        ".timeout(Duration::from_secs(20))",
+        "a file 20 s",
+    ),
+    (
+        "GroupMe",
+        "crates/moqui-channels/src/groupme/mod.rs",
+        "RETRY_ATTEMPTS: i64 = 3;",
+        "3 times at most",
+    ),
+    (
+        "GroupMe",
+        "crates/moqui-channels/src/groupme/push.rs",
+        "MAX_BACKOFF: Duration = Duration::from_secs(300);",
+        "doubling to 5 minutes",
+    ),
+    (
+        "BlueBubbles (iMessage)",
+        "crates/moqui-channels/src/bluebubbles/mod.rs",
+        ".connect_timeout(Duration::from_secs(10))",
+        "| 10 s;",
+    ),
+    (
+        "BlueBubbles (iMessage)",
+        "crates/moqui-channels/src/bluebubbles/mod.rs",
+        ".timeout(Duration::from_secs(90))",
+        "90 s for the text",
+    ),
+    (
+        "BlueBubbles (iMessage)",
+        "crates/moqui-channels/src/bluebubbles/api.rs",
+        ".timeout(Duration::from_secs(60))",
+        "a file read 60 s",
+    ),
+    (
+        "BlueBubbles (iMessage)",
+        "crates/moqui-channels/src/bluebubbles/sync.rs",
+        "SYNC_AGAIN: Duration = Duration::from_secs(60);",
+        "what was missed after 60 s",
+    ),
+    (
+        "JMP (XMPP)",
+        "crates/moqui-channels/src/jmp_commands.rs",
+        "ANSWER_WAIT: Duration = Duration::from_secs(20);",
+        "an answer 20 s",
+    ),
+    (
+        "JMP (XMPP)",
+        "crates/moqui-channels/src/jmp_client.rs",
+        "UPLOAD_PUT: Duration = Duration::from_secs(120);",
+        "a file sent 120 s",
+    ),
+    (
+        "JMP (XMPP)",
+        "crates/moqui-channels/src/jmp.rs",
+        "FETCH_TIMEOUT: Duration = Duration::from_secs(30);",
+        "a file read 30 s",
+    ),
+    (
+        "JMP (XMPP)",
+        "crates/moqui-channels/src/jmp_client.rs",
+        "BACKOFF: [u64; 5] = [2, 5, 15, 30, 60];",
+        "after 2, 5, 15 and 30 s, then each 60 s",
+    ),
+    (
+        "A mesh radio",
+        "crates/moqui-mesh/src/link.rs",
+        "connect_timeout: Duration::from_secs(5),",
+        "5 s to connect",
+    ),
+    (
+        "SIP trunk",
+        "crates/moqui-sip/src/ua.rs",
+        "CONNECT_WAIT: Duration = Duration::from_secs(5);",
+        "| 5 s;",
+    ),
+    (
+        "SIP trunk",
+        "crates/moqui-sip/src/ua.rs",
+        "TLS_HANDSHAKE: Duration = Duration::from_secs(10);",
+        "TLS 10 s",
+    ),
+    (
+        "SIP trunk",
+        "crates/moqui-sip/src/ua.rs",
+        "REGISTER_WAIT: Duration = Duration::from_secs(32);",
+        "registration 32 s",
+    ),
+    (
+        "SIP trunk",
+        "crates/moqui-sip/src/ua.rs",
+        "MAX_BACKOFF: Duration = Duration::from_secs(300);",
+        "doubling to 5 minutes",
+    ),
+    (
+        "Git webhooks",
+        "crates/moqui-git/src/service/hosting.rs",
+        "WEBHOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);",
+        "| 10 s |",
+    ),
+    (
+        "Git mirrors",
+        "crates/moqui-git/src/server/smart_http.rs",
+        "ADVERTISEMENT_TIMEOUT: Duration = Duration::from_secs(60);",
+        "60 s to the first answer",
+    ),
+    (
+        "Git mirrors",
+        "crates/moqui-git/src/server/smart_http.rs",
+        "TRANSFER_TIMEOUT: Duration = Duration::from_secs(30 * 60);",
+        "30 minutes to transfer",
+    ),
+    (
+        "ACME authority",
+        "crates/moqui-host/src/acme/order.rs",
+        "START_LIMIT: Duration = Duration::from_secs(60);",
+        "60 s to start",
+    ),
+    (
+        "ACME authority",
+        "crates/moqui-host/src/acme/order.rs",
+        "FINISH_LIMIT: Duration = Duration::from_secs(180);",
+        "180 s to finish",
+    ),
+    (
+        "ACME authority",
+        "crates/moqui-host/src/acme/order.rs",
+        "RETRY_AFTER_MILLIS: i64 = 6 * 60 * 60 * 1000;",
+        "6 hours after a failure",
+    ),
+    (
+        "Federated XMPP servers",
+        "crates/moqui-xmpp/src/s2s/stream.rs",
+        "HANDSHAKE: Duration = Duration::from_secs(10);",
+        "10 s for a handshake",
+    ),
+    (
+        "Federated XMPP servers",
+        "crates/moqui-xmpp/src/s2s/stream.rs",
+        "AUTHENTICATE_WITHIN: Duration = Duration::from_secs(60);",
+        "60 s to authenticate",
+    ),
+    (
+        "Cloud KMS and Vault Transit",
+        "crates/moqui-core/src/seal/methods/kms.rs",
+        ".connect_timeout(Duration::from_secs(10))",
+        "| 10 s;",
+    ),
+    (
+        "Cloud KMS and Vault Transit",
+        "crates/moqui-core/src/seal/methods/kms.rs",
+        ".timeout(Duration::from_secs(30))",
+        "; 30 s |",
+    ),
+    (
+        "Remote agents and MCP servers",
+        "crates/moqui-llm/src/remote.rs",
+        "CONNECT_TIMEOUT: Duration = Duration::from_secs(5);",
+        "| 5 s;",
+    ),
+    (
+        "Report alert webhook",
+        "crates/moqui-report/src/alert.rs",
+        "timeout: Some(std::time::Duration::from_secs(10)),",
+        "| 10 s;",
+    ),
+    (
+        "Recovery webhook",
+        "crates/moqui-report/src/recovery/execute.rs",
+        "timeout: Some(std::time::Duration::from_secs(10)),",
+        "| 10 s |",
+    ),
+    (
+        "Recovery webhook",
+        "crates/moqui-report/src/recovery/execute.rs",
+        "MAX_ATTEMPTS: i64 = 5;",
+        "5 attempts",
+    ),
+    (
+        "S3 for backups",
+        "crates/moqui-lib/src/s3.rs",
+        "Duration::from_secs(60 + (len / 100_000) as u64)",
+        "60 s a request, and a second more for each 100 KB",
+    ),
+    (
+        "S3 for backups",
+        "crates/moqui-lib/src/s3.rs",
+        "request.timeout = Duration::from_secs(3600);",
+        "an hour to complete or copy",
+    ),
+    (
+        "S3 for backups",
+        "crates/moqui-lib/src/s3.rs",
+        "ATTEMPTS: u32 = 4;",
+        "4 tries",
+    ),
+    (
+        "S3 for backups",
+        "crates/moqui-lib/src/s3.rs",
+        "Duration::from_secs(1 << (2 * attempt))",
+        "4, 16 and 64 s apart",
+    ),
+    (
+        "SFTP servers",
+        "crates/moqui-host/src/ssh/client.rs",
+        "TIMEOUT: Duration = Duration::from_secs(120);",
+        "120 s for a connection",
+    ),
+    (
+        "SFTP servers",
+        "crates/moqui-host/src/ssh/client.rs",
+        "EXEC_DEADLINE: Duration = Duration::from_secs(30 * 60);",
+        "a command 30 minutes",
+    ),
+    (
+        "A CI runner's server",
+        "crates/moqui-git/src/ci/runner/http.rs",
+        "CALL_TIMEOUT: Duration = Duration::from_secs(120);",
+        "120 s a call",
+    ),
+    (
+        "A CI runner's server",
+        "crates/moqui-git/src/ci/runner/http.rs",
+        "TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);",
+        "an hour a transfer",
+    ),
+    (
+        "A CI runner's server",
+        "crates/moqui-git/src/ci/runner/http.rs",
+        "ATTEMPTS: u32 = 4;",
+        "4 tries",
+    ),
+    (
+        "OpenTelemetry collector",
+        "crates/moqui-core/src/telemetry/otlp.rs",
+        ".connect_timeout(Duration::from_secs(2))",
+        "| 2 s;",
+    ),
+    (
+        "OpenTelemetry collector",
+        "crates/moqui-core/src/telemetry/otlp.rs",
+        "timeout: Some(Duration::from_secs(5)),",
+        "; 5 s |",
+    ),
+    (
+        "OpenTelemetry collector",
+        "crates/moqui-core/src/telemetry/otlp.rs",
+        "DEFAULT_MAX_RETRIES: u32 = 2;",
+        "2 retries",
+    ),
+    (
+        "OpenTelemetry collector",
+        "crates/moqui-core/src/telemetry/otlp.rs",
+        "DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(15);",
+        "at most 15 s",
+    ),
+    (
+        "Docker or Podman host",
+        "crates/moqui-lib/src/docker/mod.rs",
+        "CALL_TIMEOUT: Duration = Duration::from_secs(60);",
+        "| 60 s;",
+    ),
+    (
+        "Docker or Podman host",
+        "crates/moqui-lib/src/docker/mod.rs",
+        "PULL_TIMEOUT: Duration = Duration::from_secs(5 * 60);",
+        "a pull 5 minutes",
+    ),
+    (
+        "Printers over IPP",
+        "crates/moqui-host/src/ipp.rs",
+        "TIMEOUT: Duration = Duration::from_secs(60);",
+        "| 60 s |",
+    ),
+    (
+        "Map providers",
+        "runtime/components/base/framework/service/org/moqui/maps/MapProviders.js",
+        ".timeout(10)",
+        "| 10 s |",
+    ),
+    (
+        "Map providers",
+        "runtime/components/base/framework/service/org/moqui/maps/MapGeocoders.js",
+        ".timeout(10)",
+        "| 10 s |",
+    ),
+];
+
+/// The systems whose row has no time of the code's own: settings, fields of their records, or the default client.
+const BY_SETTING: &[&str] = &[
+    "An external database a developer connects",
+    "OpenSearch",
+    "System messages to a remote",
+    "Media helper",
+];
+
+/// v5.0.0-13.2.6: the times and retries that are constants of the code are the ones the document gives, and a system added
+/// to the document is looked for in the code. It reads the source, so it does not prove that a call uses its constant: the
+/// tests of each client do (`http_tests.rs`).
+#[test]
+fn the_times_of_connections_to_other_systems_are_the_documented_ones() {
+    let Some(root) = repository() else { return };
+    let text = std::fs::read_to_string(root.join("docs/security/External-Systems.md")).unwrap();
+    let source = |file: &str| std::fs::read_to_string(root.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+    let default_client = source("crates/moqui-lib/src/http.rs");
+    for code in [
+        "CONNECT_TIMEOUT: Duration = Duration::from_secs(10);",
+        "DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);",
+    ] {
+        assert!(default_client.contains(code), "the default client: {code}");
+    }
+    assert!(
+        text.contains("10 seconds to connect, 30 in all"),
+        "the default client's times"
+    );
+    let (_, table) = text.split_once("| System |").expect("the table of systems");
+    let rows: Vec<&str> = table.lines().skip(2).take_while(|line| line.starts_with('|')).collect();
+    assert!(rows.len() > 35, "{} systems", rows.len());
+    for (system, file, code, said) in DOCUMENTED {
+        let row = rows
+            .iter()
+            .find(|row| row.starts_with(&format!("| {system}")))
+            .unwrap_or_else(|| panic!("no row of {system}"));
+        assert!(row.contains(said), "{system}: the document does not say '{said}'");
+        assert!(
+            source(file).contains(code),
+            "{system}: '{said}' is documented, and {file} has no '{code}'"
+        );
+    }
+    for row in rows {
+        let known = DOCUMENTED.iter().map(|item| item.0).chain(BY_SETTING.iter().copied());
+        assert!(
+            known.into_iter().any(|system| row.starts_with(&format!("| {system}"))),
+            "a system whose times nobody compares with the code: {row}"
+        );
+    }
 }

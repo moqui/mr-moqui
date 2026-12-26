@@ -236,7 +236,14 @@ pub(crate) fn decode_at(resources: &ResourceFacade, location: &str) -> Result<Op
 
 /// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too), and the name of its format
 /// as a file suffix. A HEIC or HEIF goes to [`heic`].
+///
+/// In a process of its own where there is one ([`crate::apart`]).
 pub(super) fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
+    if crate::apart::on() {
+        let mut picture = away::picture(bytes)?;
+        picture.image.apply_orientation(picture.orientation);
+        return Ok((picture.image, picture.suffix));
+    }
     if is_heif(bytes) {
         let (image, suffix) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS)?;
         return Ok((image, suffix.to_string()));
@@ -346,6 +353,15 @@ struct Decoded {
 }
 
 fn decode_with_metadata(bytes: &[u8]) -> Result<Decoded, LibError> {
+    // a HEIC is not read by this one, which refuses it by its first bytes
+    if crate::apart::on() && !is_heif(bytes) {
+        return away::decoded(bytes);
+    }
+    decode_with_metadata_here(bytes)
+}
+
+/// [`decode_with_metadata`] in this process.
+fn decode_with_metadata_here(bytes: &[u8]) -> Result<Decoded, LibError> {
     let (reader, format) = limited_reader(bytes)?;
     let mut decoder = reader.into_decoder().map_err(read_error)?;
     // the whole image held to the allocation limit before it is read, as ImageReader::decode does
@@ -1012,6 +1028,9 @@ fn write_image_service(
     Ok(out)
 }
 
+#[path = "images_apart.rs"]
+mod away;
+pub(crate) use away::{work_apart, APART};
 #[cfg(feature = "heic")]
 #[path = "images_heic.rs"]
 mod heic;

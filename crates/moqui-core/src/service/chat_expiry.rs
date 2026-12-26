@@ -35,7 +35,7 @@ use std::time::Duration;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 
 use super::chat_bridge::{current_factory, millis_of, now_millis, param};
 use crate::context::framework_thread;
@@ -217,10 +217,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                         if wait.is_zero() {
                             break;
                         }
-                        let (next, timed_out) = worker
-                            .signal
-                            .wait_timeout(guard, wait)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (next, timed_out) = wait_timeout(&worker.signal, guard, wait);
                         guard = next;
                         if timed_out.timed_out() && guard.is_none() {
                             break;

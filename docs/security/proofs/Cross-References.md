@@ -4,10 +4,10 @@ The [matrix](README.md) is filed by OWASP ASVS 5.0.0. This file maps five other 
 the other standard, the ASVS 5.0.0 requirements that answer to it, each with the framework's status and proof as the
 chapter files give them. A reader who works from one of these standards finds here where mr-moqui stands, and
 follows the requirement to its chapter file for the evidence. The plan is
-[Proofs-Initial](../../../plans/Proofs-Initial.md), phase P6.
+[Proofs-Initial](../../../plans/archive/Proofs-Initial.md), phase P6.
 
-Status 2026-11-19: statuses and proofs are those of the chapter files at mr-moqui `cc338a81f`. Where a chapter file
-has changed since, the chapter file is right.
+The statuses are those of the chapter files on 2026-12-25, the proofs those of 2026-11-19 (`in the row`: the chapter file
+names them). Where a chapter file has changed since, the chapter file is right.
 
 Sections: [the standards](#the-standards) · [where the mappings come from](#where-the-mappings-come-from) ·
 [reading the tables](#reading-the-tables) · [OWASP Top 10](#owasp-top-102025) ·
@@ -89,9 +89,9 @@ listed under both.
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
 | A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition of a component that names no method for it (3.5.3). |
-|  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
-|  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |
-|  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
+|  | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row |  |
+|  | [v5.0.0-8.2.2](V8-Authorization.md) | Application | in the row |  |
+|  | [v5.0.0-8.2.3](V8-Authorization.md) | Application | in the row |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
@@ -123,8 +123,8 @@ listed under both.
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies); an inventory of the release's components (`./moq sbom`), and `cargo deny` every night ([ci.xml](../../../ci.xml)). Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
-|  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-|  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
+|  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Framework | in the row |  |
+|  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Framework | in the row |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | `SecurityDocuments` (part) | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), and a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is refused unless a migration turns `entity-facade@crypt-read-java` on. The [key policy](../Key-Policy.md) names each key and its life, with no period for the keys outside the keyring; the keys are under a sealed root key (13.3.1). Transport is proved. |
 |  | [v5.0.0-11.1.2](V11-Cryptography.md) | Framework | `SecurityDocuments` |  |
@@ -152,7 +152,7 @@ listed under both.
 |  | [v5.0.0-4.4.1](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` (deployment) |  |
 |  | [v5.0.0-13.3.1](V13-Configuration.md) | Framework | `secrets_out_of_the_runtime` (`tests/it/sealed_start.rs`) |  |
 | A05:2025 Injection | [v5.0.0-1.1.1](V1-Encoding-and-Sanitization.md) | Framework | `the_envelope_gives_each_levels_menu_title` (`screen/tests/tui.rs`) | Escaping is on by default, but raw `<text>`, `.fancy` and `encode="false"` output is the builder's (1.2.1). URL building (1.2.2), JSON in scripts (1.2.3), Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps, and terminal output keeps control characters (1.1.2). Formula injection (1.2.10) is level 3. |
-|  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |
 |  | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none |  |
 |  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Framework | `sri_methods_called_from_actions` (`screen/tests/widgets.rs`) |  |
 |  | [v5.0.0-1.2.3](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding` |  |
@@ -166,8 +166,8 @@ listed under both.
 |  | [v5.0.0-1.3.2](V1-Encoding-and-Sanitization.md) | Framework | `WikiPageTypes`, `DocumentExpression` (specs) |  |
 |  | [v5.0.0-1.3.3](V1-Encoding-and-Sanitization.md) | Application | none |  |
 |  | [v5.0.0-1.3.4](V1-Encoding-and-Sanitization.md) | Framework | `a_users_file_asked_inline_is_shown_only_when_passive_and_then_sandboxed` (`web/tests.rs`) |  |
-|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |
-|  | [v5.0.0-1.3.7](V1-Encoding-and-Sanitization.md) | Gap | part: `urls_forms_and_assembled_expressions` (`script/theme/tests.rs`) |  |
+|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |
+|  | [v5.0.0-1.3.7](V1-Encoding-and-Sanitization.md) | Framework | part: `urls_forms_and_assembled_expressions` (`script/theme/tests.rs`) |  |
 |  | [v5.0.0-1.3.8](V1-Encoding-and-Sanitization.md) | N/A | - |  |
 |  | [v5.0.0-1.3.9](V1-Encoding-and-Sanitization.md) | N/A | - |  |
 |  | [v5.0.0-1.3.10](V1-Encoding-and-Sanitization.md) | Framework | `a_format_string_from_untrusted_text_resolves_to_nothing_but_its_text` (`l10n_tests.rs`) |  |
@@ -208,7 +208,7 @@ listed under both.
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.1.2](V9-Self-contained-Tokens.md) | Framework | `an_id_token_is_taken_only_signed_with_an_algorithm_of_the_allowlist_never_none` (`sso_tests.rs`) |  |
 |  | [v5.0.0-9.1.3](V9-Self-contained-Tokens.md) | Framework | `the_keys_of_an_id_token_come_only_from_the_providers_jwks_never_its_header` (`sso_tests.rs`) |  |
-|  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
+|  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Framework | in the row |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Framework | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`) |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `SecurityDocuments` | The [logs](../Logs.md) are listed with their readers and retention. The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
@@ -216,10 +216,10 @@ listed under both.
 |  | [v5.0.0-16.2.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_log_lines_stamp_is_its_instant_in_utc` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `log_lines_are_written_only_to_the_named_files` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
-|  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Configuration | in the row |  |
 |  | [v5.0.0-16.3.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `every_sign_in_attempt_is_logged_with_its_method_and_no_credential` (`login_tests.rs`) |  |
 |  | [v5.0.0-16.3.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_failed_check_leaves_an_authz_failure_row` (`authz_tests.rs`) |  |
-|  | [v5.0.0-16.3.3](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.3.3](V16-Security-Logging-and-Error-Handling.md) | Framework | in the row |  |
 |  | [v5.0.0-16.3.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `an_unexpected_error_and_a_backend_tls_failure_are_logged_at_error` (`web/tests.rs`) |  |
 |  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_value_forges_no_entry_and_no_terminal_sequence` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |
@@ -232,7 +232,7 @@ listed under both.
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
 |  | [v5.0.0-5.2.3](V5-File-Handling.md) | Framework | `a_zip_past_its_entries_or_bytes_is_refused_before_a_row_is_loaded` (`load_feed/tests.rs`) |  |
-|  | [v5.0.0-17.2.4](V17-WebRTC.md) | Gap | none |  |
+|  | [v5.0.0-17.2.4](V17-WebRTC.md) | Framework | in the row |  |
 |  | [v5.0.0-17.3.2](V17-WebRTC.md) | Framework | `V17WebRTC` |  |
 
 ## OWASP API Security Top 10 (2023)
@@ -246,7 +246,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
-| API1:2023 Broken Object Level Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | Entity REST rows are held to the caller only by `EntityFilterSet` row filters and checks in services, which the application writes. A2A tasks and MCP approvals are found by the caller's user id (map, not a proof). The PASS authority holds a delegation to its client and site (mr-mantle `PassAuthority`). |
+| API1:2023 Broken Object Level Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Application | in the row | Entity REST rows are held to the caller only by `EntityFilterSet` row filters and checks in services, which the application writes. A2A tasks and MCP approvals are found by the caller's user id (map, not a proof). The PASS authority holds a delegation to its client and site (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 | API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). None of these servers takes OAuth access tokens (10.3, N/A). |
@@ -254,9 +254,9 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.2.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`) |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Framework | part: `V14DataProtection` |  |
 | API3:2023 Broken Object Property Level Authorization | [v5.0.0-8.1.2](V8-Authorization.md) | Application | none | Entity REST drops password and secret fields and answers the rest of the row (15.3.1). `PATCH /rest/s1/moqui/users/{userId}` writes fields past the recent sign-in guard (SEC-ADM-81). The PASS authority answers a field its schema does not list with 422 (mr-mantle `PassAuthority`). |
-|  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
+|  | [v5.0.0-8.2.3](V8-Authorization.md) | Application | in the row |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
 | API4:2023 Unrestricted Resource Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | Per-client limits are off until web protection is on. The A2A and MCP bodies (4 MiB) are read before the login, and at most 64 KiB of a gateway's (SEC-AI-88); messages to a working A2A task are not counted (SEC-AI-85); one user can fill the agent pool (SEC-AI-89). |
@@ -265,7 +265,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
 |  | [v5.0.0-4.3.1](V4-API-and-Web-Service.md) | N/A | - |  |
 | API5:2023 Broken Function Level Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | A `/rest/s1` path is authorized as `AT_REST_PATH` (a record is needed for its last node) and each entity operation as `AT_ENTITY`; a method-override header is authorized as the method it names (the 8.3.1 proof). Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
-|  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
+|  | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 | API6:2023 Unrestricted Access to Sensitive Business Flows | [v5.0.0-2.1.3](V2-Validation-and-Business-Logic.md) | Application | none | The flows are the application's. Tools: `record#Attempt`, `ArtifactTarpit` rows, web protection. |
 |  | [v5.0.0-2.3.2](V2-Validation-and-Business-Logic.md) | Application | none |  |
@@ -301,20 +301,20 @@ map, and the tests named there are regression tests of the control, not filed un
 | Item | Requirement | Status | Proof | mr-moqui's controls and register entries (not proofs) |
 | --- | --- | --- | --- | --- |
 | LLM01:2025 Prompt Injection | none | - | - | No ASVS counterpart. `moqui_llm::prompt::untrusted` wraps remote agents' and MCP servers' text, chat history, trigger records, attachments, learned skills, lessons and summaries. The results of the `screen`, `data`, `search` and service tools are not wrapped; for them the controls are the core prompt's rule and the approval of every write. READ tools run under the read fence. Register: SEC-AI-97, SEC-AI-93, SEC-AI-96. Regression tests: `remote_schemas_and_errors_reach_the_model_only_as_untrusted_text`, `the_summary_goes_in_as_untrusted_text_so_a_note_in_a_tool_result_cannot_close_it`. |
-| LLM02:2025 Sensitive Information Disclosure | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none | The `data` tool never reads an encrypted or `ai-opt-out` field, and secret-named fields only with `secret-fields`; an agent's render shows a placeholder for an opted-out field. The content log is off by default and redacted; conversations and tool results are stored unencrypted. Register: SEC-AI-83 (Medium, Evals shows every user's prompts to an `AgentAdmin`), SEC-AI-91, SEC-AI-94, SEC-AI-98. Regression tests: `AiOptOut` (spec), `data_reads_no_text_of_ai_opt_out_columns_and_entity_fields`, `redaction_takes_secret_keys_and_token_shaped_words`. |
+| LLM02:2025 Sensitive Information Disclosure | [v5.0.0-8.2.3](V8-Authorization.md) | Application | in the row | The `data` tool never reads an encrypted or `ai-opt-out` field, and secret-named fields only with `secret-fields`; an agent's render shows a placeholder for an opted-out field. The content log is off by default and redacted; conversations and tool results are stored unencrypted. Register: SEC-AI-83 (Medium, Evals shows every user's prompts to an `AgentAdmin`), SEC-AI-91, SEC-AI-94, SEC-AI-98. Regression tests: `AiOptOut` (spec), `data_reads_no_text_of_ai_opt_out_columns_and_entity_fields`, `redaction_takes_secret_keys_and_token_shaped_words`. |
 |  | [v5.0.0-14.1.1](V14-Data-Protection.md) | Application | none |  |
-|  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Configuration | in the row |  |
 | LLM03:2025 Supply Chain | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals for a vulnerable dependency in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies). The server process loads no model: a model is a remote endpoint, or a file that the ML helper, a process of its own, loads in its sandbox after its download is checked against the catalog's sha256 (to be read in units A20 and A21 of [Security-Review2](../../../plans/Security-Review2.md#units)). Endpoints, remote A2A agents and MCP servers are rows an `AgentAdmin` writes: https unless a private network is allowed, each call held to the row's origin, no redirect. A remote MCP schema is rebuilt from an allowlist. The provider address check reads only an address written in the URL (map). No register entry. |
-|  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-|  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
+|  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Framework | in the row |  |
+|  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Framework | in the row |  |
 | LLM04:2025 Data and Model Poisoning | none | - | - | No ASVS counterpart, and mr-moqui trains no model. What carries into later prompts: memory (one user's, a confirm card when tool output came last; SEC-AI-93), learned skills (wrapped; a site copy published only by an admin), lessons (the author's until `review#AgentLesson`), eval datasets (SEC-AI-96). Regression tests: `a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrusted`, `a_lesson_is_its_authors_until_an_admin_approves_it_and_never_in_a_prefix`. |
 | LLM05:2025 Improper Output Handling | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none | The drawer renders assistant Markdown with HTML escaped, then DOMPurify; images only from the site's static images (SEC-AI-03, fixed); a link carrying data past its host opens only after a confirm (SEC-AI-04, fixed); the terminal pane writes no control character. Canvases: OpenUI is validated, Vue SFC runs in a sandboxed frame. Open: SEC-AI-81 (Medium, a Vue SFC canvas navigates its frame to another site), SEC-AI-82 (Medium, dev instances only, a `screen-xml` canvas runs script in the application's origin), SEC-AI-05. |
 |  | [v5.0.0-1.3.1](V1-Encoding-and-Sanitization.md) | Framework | `the_rich_text_editor_output_survives_the_safe_cleaning` (`service/validate.rs`) |  |
-|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |
 |  | [v5.0.0-3.2.2](V3-Web-Frontend-Security.md) | Application | none (to write) |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| LLM06:2025 Excessive Agency | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | A service is a tool only through an `AgentToolExposure` row (`AgentAdmin`), and the user's permission is checked before it runs; a tool runs as the run's user. READ tools run under the read fence; every other class waits for an approval decided only from a browser render or the terminal (a policy approves by itself only for a background agent); DESTRUCTIVE needs `allowDestructive`. Fixed: SEC-AI-01, SEC-AI-02. Open: SEC-AI-13, SEC-AI-87, SEC-AI-90, SEC-AI-95. Regression tests: `an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write`, `a_waiting_call_goes_on_only_to_the_origin_it_was_approved_for`. |
+| LLM06:2025 Excessive Agency | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row | A service is a tool only through an `AgentToolExposure` row (`AgentAdmin`), and the user's permission is checked before it runs; a tool runs as the run's user. READ tools run under the read fence; every other class waits for an approval decided only from a browser render or the terminal (a policy approves by itself only for a background agent); DESTRUCTIVE needs `allowDestructive`. Fixed: SEC-AI-01, SEC-AI-02. Open: SEC-AI-13, SEC-AI-87, SEC-AI-90, SEC-AI-95. Regression tests: `an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write`, `a_waiting_call_goes_on_only_to_the_origin_it_was_approved_for`. |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 | LLM07:2025 System Prompt Leakage | none | - | - | No ASVS counterpart. The drawer's constitution readers leave out `instructions` and `documentText`. A model key goes in the request's auth header, not the prompt. Mantle's user facts put the user's organizations' names and ids in the prompt. No register entry. |
 | LLM08:2025 Vector and Embedding Weaknesses | none | - | - | No ASVS counterpart. Semantic find is off on the default conf (no embedder). `/find/rank` needs a signed-in user, refuses an `EXTERNAL_USER`, and counts the user's quota and a tarpit (SEC-AI-07, fixed); it ranks the texts the request sends. `get#SkillRetrieval` ranks skills as any user it is given (`AgentAdmin`, SEC-AI-98). Regression test: `an_embedding_call_for_an_external_or_over_quota_user_is_refused`. |
@@ -412,8 +412,8 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-3.2.2](V3-Web-Frontend-Security.md) | Application | none (to write) |  |  |
 |  | [v5.0.0-1.3.1](V1-Encoding-and-Sanitization.md) | Framework | `the_rich_text_editor_output_survives_the_safe_cleaning` (`service/validate.rs`) |  |  |
 |  | [v5.0.0-1.3.4](V1-Encoding-and-Sanitization.md) | Framework | `a_users_file_asked_inline_is_shown_only_when_passive_and_then_sandboxed` (`web/tests.rs`) |  |  |
-|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
-|  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
+|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |  |
+|  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
 | 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition of a component that names no method for it (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
@@ -422,7 +422,7 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-7.6.2](V7-Session-Management.md) | Framework | `moqui-host/tests/it/sso.rs` |  |  |
 | 4. [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | none | Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
-|  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |
+|  | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
 | 5. [CWE-787](https://cwe.mitre.org/data/definitions/787.html) Out-of-bounds Write | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none | Safe Rust; `unsafe` only at ten listed sites, which the proof pins. |
 | 6. [CWE-22](https://cwe.mitre.org/data/definitions/22.html) Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') | [v5.0.0-5.3.2](V5-File-Handling.md) | Framework | `a_name_that_climbs_out_of_its_folder_is_refused` (`context/resource/tests.rs`) | none (it gives 5.3.2 CWE-73) | The facade refuses a `..` after a named folder, and each feature checks the names it takes. Static files refuse `..` and hidden names (the 13.4.1 proof's Rust test). |
@@ -430,8 +430,8 @@ ours is wider or the export's row is level 3.
 | 8. [CWE-125](https://cwe.mitre.org/data/definitions/125.html) Out-of-bounds Read | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none |  |
 | 9. [CWE-78](https://cwe.mitre.org/data/definitions/78.html) Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection') | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) | 1.2.5 |  |
 | 10. [CWE-94](https://cwe.mitre.org/data/definitions/94.html) Improper Control of Generation of Code ('Code Injection') | [v5.0.0-1.3.2](V1-Encoding-and-Sanitization.md) | Framework | `WikiPageTypes`, `DocumentExpression` (specs) | 1.3.5, 1.3.7 | Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps; on a dev instance a `screen-xml` canvas runs model-written script (SEC-AI-82). |
-|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
-|  | [v5.0.0-1.3.7](V1-Encoding-and-Sanitization.md) | Gap | part: `urls_forms_and_assembled_expressions` (`script/theme/tests.rs`) |  |  |
+|  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Framework | in the row |  |  |
+|  | [v5.0.0-1.3.7](V1-Encoding-and-Sanitization.md) | Framework | part: `urls_forms_and_assembled_expressions` (`script/theme/tests.rs`) |  |  |
 |  | [v5.0.0-5.3.1](V5-File-Handling.md) | Framework | `WikiPageTypes` (spec); `a_write_at_a_location_with_a_hash_is_refused` (`resource/tests.rs`) |  |  |
 | 11. [CWE-120](https://cwe.mitre.org/data/definitions/120.html) Buffer Copy without Checking Size of Input ('Classic Buffer Overflow') | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | 1.4.1 |  |
 | 12. [CWE-434](https://cwe.mitre.org/data/definitions/434.html) Unrestricted Upload of File with Dangerous Type | [v5.0.0-5.2.2](V5-File-Handling.md) | Application | none | 5.2.2 | No extension-to-content check (5.2.2); files are scanned for malware when the deployer sets a scanner (5.4.3); a stored file is served inert and never run (3.2.1, 5.3.1). |
@@ -442,8 +442,8 @@ ours is wider or the export's row is level 3.
 | 14. [CWE-121](https://cwe.mitre.org/data/definitions/121.html) Stack-based Buffer Overflow | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none |  |
 | 15. [CWE-502](https://cwe.mitre.org/data/definitions/502.html) Deserialization of Untrusted Data | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | 1.5.2 |  |
 | 16. [CWE-122](https://cwe.mitre.org/data/definitions/122.html) Heap-based Buffer Overflow | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none |  |
-| 17. [CWE-863](https://cwe.mitre.org/data/definitions/863.html) Incorrect Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | none | Record and field access are Gaps; tenants are the application's (8.4.1). |
-|  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |  |
+| 17. [CWE-863](https://cwe.mitre.org/data/definitions/863.html) Incorrect Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Application | in the row | none | Record and field access are Gaps; tenants are the application's (8.4.1). |
+|  | [v5.0.0-8.2.3](V8-Authorization.md) | Application | in the row |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |  |
 | 18. [CWE-20](https://cwe.mitre.org/data/definitions/20.html) Improper Input Validation | [v5.0.0-2.1.1](V2-Validation-and-Business-Logic.md) | Application | none | 2.1.1, 2.1.2, 2.2.1, 2.2.3 | The rules are the application's; the framework runs them on the server for every service call (2.2.2). |
@@ -451,27 +451,27 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-2.2.1](V2-Validation-and-Business-Logic.md) | Application | none |  |  |
 |  | [v5.0.0-2.2.2](V2-Validation-and-Business-Logic.md) | Framework | `V2Validation` |  |  |
 |  | [v5.0.0-2.2.3](V2-Validation-and-Business-Logic.md) | Application | none |  |  |
-| 19. [CWE-284](https://cwe.mitre.org/data/definitions/284.html) Improper Access Control | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | none | A class over CWE-862 and CWE-863. |
-|  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |  |
+| 19. [CWE-284](https://cwe.mitre.org/data/definitions/284.html) Improper Access Control | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row | none | A class over CWE-862 and CWE-863. |
+|  | [v5.0.0-8.2.2](V8-Authorization.md) | Application | in the row |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
 | 20. [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information to an Unauthorized Actor | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) | 14.2.3, 16.4.2, 13.4.6 (level 3) | Entity REST answers the whole row less secret fields (15.3.1). |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |  |
 |  | [v5.0.0-14.2.3](V14-Data-Protection.md) | Framework | `V14DataProtection` |  |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |  |
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Framework | part: `V14DataProtection` |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
 | 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are documented together ([Sign-In-Pathways](../Sign-In-Pathways.md)). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |  |
-|  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |
+|  | [v5.0.0-8.2.1](V8-Authorization.md) | Framework | in the row |  |  |
 | 22. [CWE-918](https://cwe.mitre.org/data/definitions/918.html) Server-Side Request Forgery (SSRF) | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Configuration | `a_request_under_the_guard_goes_only_to_a_listed_host` (`outbound.rs`) | 1.3.6, 13.2.5 | An internal-address guard, and an allowlist a deployer fills (`resource-facade@outbound-hosts`). |
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |  |
 | 23. [CWE-77](https://cwe.mitre.org/data/definitions/77.html) Improper Neutralization of Special Elements used in a Command ('Command Injection') | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) | none |  |
 |  | [v5.0.0-1.3.11](V1-Encoding-and-Sanitization.md) | Framework | `a_call_gives_its_subject_sender_relay_and_bounce_address` (`moqui-mail` `implementation_tests.rs`) |  |  |
-| 24. [CWE-639](https://cwe.mitre.org/data/definitions/639.html) Authorization Bypass Through User-Controlled Key | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | 8.2.2 | Rows are the caller's only by row filters and checks the application writes (8.2.2). |
+| 24. [CWE-639](https://cwe.mitre.org/data/definitions/639.html) Authorization Bypass Through User-Controlled Key | [v5.0.0-8.2.2](V8-Authorization.md) | Application | in the row | 8.2.2 | Rows are the caller's only by row filters and checks the application writes (8.2.2). |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |  |
 | 25. [CWE-770](https://cwe.mitre.org/data/definitions/770.html) Allocation of Resources Without Limits or Throttling | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | 2.4.1, 4.3.1, 5.2.4 (level 3) | Per-client limits need web protection; uploads and archives are bounded (5.2.1, 5.2.3). |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |  |

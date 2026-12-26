@@ -13,7 +13,7 @@
  */
 
 use std::collections::BTreeMap;
-use std::sync::{mpsc, Arc, MutexGuard};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use base64::Engine;
@@ -3314,7 +3314,7 @@ impl Drop for KeyGuard {
 }
 
 fn setup() -> (
-    MutexGuard<'static, ()>,
+    moqui_lib::sync::MutexGuard<'static, ()>,
     crate::context::ExecutionContext,
     EntityFacade,
     KeyGuard,
@@ -3326,7 +3326,7 @@ fn setup() -> (
 fn setup_with(
     session_config: &str,
 ) -> (
-    MutexGuard<'static, ()>,
+    moqui_lib::sync::MutexGuard<'static, ()>,
     crate::context::ExecutionContext,
     EntityFacade,
     KeyGuard,
@@ -3354,7 +3354,7 @@ fn set_off(factory: &ExecutionContextFactory, names: &[&str]) {
     factory.set_conf_overlay(settings.collect());
 }
 
-fn cookie_tests_lock() -> MutexGuard<'static, ()> {
+fn cookie_tests_lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     super::cookie_property_lock()
 }
 

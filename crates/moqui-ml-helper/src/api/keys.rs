@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's API keys (plans/Candle-Vulkan.md §6, RH2): a file of one key per line (blank lines and lines
+//! The serve mode's API keys (plans/archive/Candle-Vulkan.md §6, RH2): a file of one key per line (blank lines and lines
 //! starting with `#` passed over, a byte order mark dropped), read before the sandbox holds and kept only as each
 //! key's SHA-256; a file its group or others may read is said in the log. A request's
 //! bearer key is hashed and compared with every key's hash in constant time, so neither the time nor an early end tells

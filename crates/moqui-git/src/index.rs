@@ -26,8 +26,9 @@
 //! what it read when the time ends and goes on from there at the next call, and few builds run at once ([`Builds`]). An
 //! index has limits ([`MAX_INDEX_COMMITS`], [`MAX_INDEX_BYTES`], [`MAX_BUILD_TIME`]); older history is then not in it.
 
+use moqui_lib::sync::MutexGuard;
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gix::objs::tree::EntryMode;

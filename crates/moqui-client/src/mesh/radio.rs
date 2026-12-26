@@ -212,11 +212,7 @@ impl RadioLink {
             if left.is_zero() || self.stopped() {
                 return false;
             }
-            heard = self
-                .signal
-                .wait_timeout(heard, left)
-                .map(|(guard, _)| guard)
-                .unwrap_or_else(|err| err.into_inner().0);
+            heard = moqui_lib::sync::wait_timeout(&self.signal, heard, left).0;
         }
     }
 
@@ -232,11 +228,7 @@ impl RadioLink {
             if left.is_zero() || self.stopped() {
                 return None;
             }
-            heard = self
-                .signal
-                .wait_timeout(heard, left)
-                .map(|(guard, _)| guard)
-                .unwrap_or_else(|err| err.into_inner().0);
+            heard = moqui_lib::sync::wait_timeout(&self.signal, heard, left).0;
         }
     }
 
