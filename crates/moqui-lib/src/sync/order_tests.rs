@@ -54,6 +54,32 @@ fn two_locks_taken_in_both_orders_are_refused() {
     );
 }
 
+/// Three locks of which each two were taken in one order alone, but the three in a circle, stop the last.
+#[test]
+fn locks_taken_in_a_circle_are_refused() {
+    struct One;
+    struct Two;
+    struct Three;
+    let (one, two, three) = (Mutex::new(One), Mutex::new(Two), Mutex::new(Three));
+    assert_eq!(refused(|| drop((lock(&one), lock(&two)))), None);
+    assert_eq!(refused(|| drop((lock(&two), lock(&three)))), None);
+    // the control: the first and the last in the same order
+    assert_eq!(refused(|| drop((lock(&one), lock(&three)))), None);
+    for _ in 0..2 {
+        let message = refused(|| drop((lock(&three), lock(&one)))).unwrap();
+        assert!(message.contains("::One is taken at"), "{message}");
+    }
+    // by way of the second alone
+    struct Four;
+    let four = Mutex::new(Four);
+    assert_eq!(refused(|| drop((lock(&three), lock(&four)))), None);
+    let message = refused(|| drop((lock(&four), lock(&two)))).unwrap();
+    assert!(
+        message.contains("::Three while") && message.contains("::Four while"),
+        "{message}"
+    );
+}
+
 /// One let go before the other is taken gives no order, and neither does a wait, a try, two locks of one type, or a type that
 /// guards many things.
 #[test]

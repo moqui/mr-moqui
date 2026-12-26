@@ -13,8 +13,8 @@
  */
 
 //! In a debug build (a developer's and the tests'), the order in which locks are taken: a thread that takes a lock while it
-//! holds another says that the one comes after the other, and a thread that takes the two the other way round panics, where it
-//! could wait for ever once both run at the same moment (OWASP ASVS v5.0.0-15.4.3). So a test that never meets the
+//! holds another says that the one comes after the other, and a thread that takes the two the other way round panics, itself or by
+//! way of others (A then B, B then C, C then A), where it could wait for ever once they run at the same moment (OWASP ASVS v5.0.0-15.4.3). So a test that never meets the
 //! deadlock still fails for it. A release build has none of this.
 //!
 //! A lock is told by the type it guards, so the places that take one need no name for it. That holds for a type of this
@@ -48,7 +48,7 @@ fn is_told(name: Name) -> bool {
 ///
 /// # Panics
 ///
-/// Another thread, or this one, took it before one of those held here.
+/// Another thread, or this one, took it before one of those held here, or before one that was held for one of those.
 #[track_caller]
 pub(super) fn about_to_take<T: ?Sized>() {
     let taken = std::any::type_name::<T>();
@@ -65,17 +65,53 @@ pub(super) fn about_to_take<T: ?Sized>() {
         let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
         let seen = seen.get_or_insert_with(HashMap::new);
         for held in held {
-            opposite = opposite.or_else(|| seen.get(&(taken, held)).map(|place| (held, *place)));
-            seen.entry((held, taken)).or_insert(here);
+            // a pair that is there was looked at when it came; one that is refused is not kept, and is refused again
+            if seen.contains_key(&(held, taken)) {
+                continue;
+            }
+            match way(seen, taken, held) {
+                Some(steps) => opposite = opposite.or(Some((held, steps))),
+                None => {
+                    seen.insert((held, taken), here);
+                }
+            }
         }
     }
     // a thread that is panicking already runs its drops: a second panic would end the process
-    if let Some((held, place)) = opposite.filter(|_| !std::thread::panicking()) {
+    if let Some((held, steps)) = opposite.filter(|_| !std::thread::panicking()) {
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(first, then, place)| format!("{place} took {then} while {first} was held"))
+            .collect();
         panic!(
-            "lock order: {taken} is taken at {here} while {held} is held, and {place} took {held} while {taken} was held; \
-             two threads that do both at once wait for each other. Take them in one order, or let the first go"
+            "lock order: {taken} is taken at {here} while {held} is held, and {}; threads that do these at once wait for \
+             each other. Take them in one order, or let the first go",
+            steps.join(", ")
         );
     }
+}
+
+/// One lock taken while another was held: (held, taken, where).
+type Step = (Name, Name, &'static Location<'static>);
+
+/// The steps by which `to` was taken after `from`, itself or with others between; None when it never was.
+fn way(seen: &HashMap<(Name, Name), &'static Location<'static>>, from: Name, to: Name) -> Option<Vec<Step>> {
+    let mut reached: Vec<(Name, Vec<Step>)> = vec![(from, Vec::new())];
+    let mut at = 0;
+    while let Some((name, steps)) = reached.get(at).cloned() {
+        for ((held, taken), place) in seen.iter().filter(|((held, _), _)| *held == name) {
+            if reached.iter().any(|(other, _)| other == taken) {
+                continue;
+            }
+            let steps = [&steps[..], &[(*held, *taken, *place)]].concat();
+            if *taken == to {
+                return Some(steps);
+            }
+            reached.push((*taken, steps));
+        }
+        at += 1;
+    }
+    None
 }
 
 fn hold(name: Name) {
