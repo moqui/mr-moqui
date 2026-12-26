@@ -112,7 +112,8 @@ deployer who has a period to keep to turns it on in System › Operations › Jo
 
 **What a record names is held.** `purge_OldContent_daily` keeps a message, a voicemail or a file that a record of any
 component names, however old: it looks in every entity for a field whose name ends in `emailMessageId`, `voicemailId` or
-`location` that holds it, and keeps everything it was looking at while one of them cannot be read. The hold ends with that record:
+`location` that holds it, and for a file for a path beside a `driveId` (a map's overlay, a favorite, a folder of records), and
+keeps everything it was looking at while one of them cannot be read. The hold ends with that record:
 a notification's mail goes once the notification is gone. A shared file is kept too. A link in a
 text (a chat message, a wiki page) is not seen, which is why a file goes to the trash first. An application whose record names
 content another way gives it such a field.

@@ -13,6 +13,7 @@ const TEMPLATE = "moqui.basic.email.EmailTemplate"
 const ago = days => new Date(Date.now() - days * DAY)
 const find = (entityName, fields) => ec.entity.find(entityName).condition(fields || {}).useCache(false).disableAuthz()
 const make = (entityName, fields) => ec.entity.makeValue(entityName).setAll(fields).create()
+const OVERLAY = "moqui.maps.MapOverlay"
 const own = (entityName, key) => ec.entity.find(entityName).condition(key, "like", "OCP_%").useCache(false).disableAuthz()
 const ids = (entityName, key) => Array.from(own(entityName, key).orderBy(key).list()).map(row => row[key].slice(4)).join()
 // as the job runs it, with nobody signed in
@@ -36,6 +37,9 @@ const clean = () => {
     own(VOICEMAIL, "voicemailId").deleteAll()
     own("moqui.call.VoicemailBox", "voicemailBoxId").deleteAll()
     own("moqui.resource.ResourceShare", "resourceShareId").deleteAll()
+    own("moqui.maps.MapOverlayTiles", "overlayId").deleteAll()
+    own(OVERLAY, "overlayId").deleteAll()
+    own("moqui.resource.ResourceDriveRecordFolder", "driveId").deleteAll()
     own("moqui.resource.ResourceTrash", "driveId").deleteAll()
     own("moqui.resource.ResourceDrive", "driveId").deleteAll()
     if (ec.resource.getLocationReference(ROOT).exists) ec.resource.makeChangeSet("dbresource://spec").delete("oldcontent").commit(null)
@@ -72,7 +76,9 @@ function makeMail() {
     make("moqui.screen.ScreenDocument", {screenLocation: "OCP_SCREEN", docIndex: 1, docLocation: ROOT + "/mail/FILE.txt"})
 }
 const DRIVE_ROOT = ROOT + "/drive"
-const FILES = ["old.txt", "sub/old.txt", "named.txt", "shared/in.txt", "new.txt"]
+// old, but for the last: an overlay's file and its tiles, and one in a folder of records, are named by their paths in the drive
+const HELD = ["named.txt", "shared/in.txt", "area.geojson", "area.tiles", "orders/1/in.txt"]
+const FILES = ["old.txt", "sub/old.txt", ...HELD, "new.txt"]
 function makeDrive() {
     for (const name of FILES) ec.resource.getLocationReference(DRIVE_ROOT + "/" + name).putText(name)
     make("moqui.resource.ResourceDrive", {driveId: "OCP_DRIVE", driveName: "Old content", driveKindEnumId: "RdkShared", rootLocation: DRIVE_ROOT,
@@ -80,8 +86,11 @@ function makeDrive() {
     make("moqui.resource.ResourceShare", {resourceShareId: "OCP_SHARE", driveId: "OCP_DRIVE", path: "shared", isDirectory: "Y", userId: ec.user.userId,
         permissionEnumId: "RspView"})
     make(TEMPLATE, {emailTemplateId: "OCP_FILE", bodyScreenLocation: DRIVE_ROOT + "/named.txt"})
+    make(OVERLAY, {overlayId: "OCP_MAP", ownerUserId: ec.user.userId, driveId: "OCP_DRIVE", path: "area.geojson"})
+    make("moqui.maps.MapOverlayTiles", {overlayId: "OCP_MAP", tilesPath: "area.tiles"})
+    make("moqui.resource.ResourceDriveRecordFolder", {driveId: "OCP_DRIVE", folderPath: "orders/*"})
     // the files' last change, as if long ago
-    const old = Array.from(ec.entity.find("moqui.resource.DbResource").condition("filename", "in", ["old.txt", "named.txt", "in.txt"]).disableAuthz().list())
+    const old = Array.from(ec.entity.find("moqui.resource.DbResource").condition("filename", "in", ["old.txt", "named.txt", "in.txt", "area.geojson", "area.tiles"]).disableAuthz().list())
         .map(row => row.resourceId)
     ec.entity.find("moqui.resource.DbResourceFileHistory").condition("resourceId", "in", old).disableAuthz().updateAll({versionDate: ago(4000)})
     return FILES.map(name => Number(ec.resource.getLastChange(DRIVE_ROOT + "/" + name).date) < ago(3650).getTime())
@@ -155,9 +164,9 @@ feature("what is past its days goes with its parts; what a record names or is sh
         mail == "DRAFT,FILE,LATER,NAMED,NEW,UNDATED"
         attachments == "FILE"
         // files, by their last change, to the drive's trash
-        dates.join() == "true,true,true,true,false"
+        dates.filter(isOld => !isOld).length == 1 && dates.at(-1) == false
         result.removed["moqui.resource.ResourceDrive"] == 2
-        files == "named.txt,shared/in.txt,new.txt"
+        files == [...HELD, "new.txt"].join()
         trash == "old.txt,sub/old.txt"
     }
 })

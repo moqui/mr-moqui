@@ -223,8 +223,8 @@ along with this software (see the LICENSE.md file). If not, see
             their own: voicemail that came more than voicemailDays ago, with its audio and transcript; mail of every account,
             and what the server sent itself, more than mailDays old by the last of its dates, also on the outside server it is
             synced with, but not a draft or a message still to be sent; and files of people's own and shared drives not
-            changed for driveFileDays, into the drive's trash. What a record of any component names by an id or a location is
-            kept, and so is a file that is shared, or anything while that cannot be asked (OldContent.js). 0, the default of
+            changed for driveFileDays, into the drive's trash. What a record of any component names by an id, a location or
+            a path in a drive is kept, and so is a file that is shared, or anything while that cannot be asked (OldContent.js). 0, the default of
             each, keeps all. The job purge_OldContent_daily runs it, paused until a deployer who has a period to keep to turns
             it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the job's own days.</description>
         <in-parameters>

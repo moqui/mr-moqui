@@ -4,8 +4,9 @@
 //
 // What a record names stays, whatever its age: an order's mail, the message a case began with, a file an invoice points to. The
 // records are found by their fields, in every entity of the server whatever component defines it: one whose name ends in
-// emailMessageId or voicemailId, and for a file one that ends in location and holds the file's own. A kind of record that keeps
-// its reference another way (a link in a text) is not seen. Where the records cannot all be asked, such as an entity whose table
+// emailMessageId or voicemailId, and for a file one that ends in location and holds the file's own, or one that ends in path
+// beside a driveId (a map's overlay, a favorite, a folder of records). A kind of record that keeps its reference another way (a
+// link in a text) is not seen. Where the records cannot all be asked, such as an entity whose table
 // cannot be read, nothing of that page goes.
 const {find, toMillis: ms} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const MESSAGE = "moqui.basic.email.EmailMessage"
@@ -17,13 +18,35 @@ const PAGE = 500
 // Every stored field that may name content, [entityName, fieldName]: read once a run, since it goes through every definition.
 const NAMING = /(emailMessageId|voicemailId|location)$/i
 let naming = null
+// Those that name a file or a folder by its path in the drive of their driveId. Not the trash; not a share, whose own dates say
+// whether it counts (driveFiles); not what a person opened last, which is no record of theirs.
+const NO_RECORD = ["ResourceTrash", "ResourceShare", "ResourceRecent"].map(name => "moqui.resource." + name)
+let pathNaming = null
 function allNaming() {
     if (naming) return naming
     naming = []
-    for (const {fullEntityName} of Array.from(ec.entity.getAllEntitiesInfo("fullEntityName", null, false, true)))
-        for (const fieldName of ec.entity.getEntityDefinition(fullEntityName).getAllFieldNames())
-            if (NAMING.test(fieldName)) naming.push([fullEntityName, fieldName])
+    // an overlay's tiles, whose row has the path and its overlay's the drive
+    pathNaming = [["moqui.maps.MapOverlayAndTiles", "tilesPath"]]
+    for (const {fullEntityName} of Array.from(ec.entity.getAllEntitiesInfo("fullEntityName", null, false, true))) {
+        const names = Array.from(ec.entity.getEntityDefinition(fullEntityName).getAllFieldNames())
+        for (const fieldName of names) if (NAMING.test(fieldName)) naming.push([fullEntityName, fieldName])
+        if (names.includes("driveId") && !NO_RECORD.includes(fullEntityName))
+            for (const fieldName of names) if (/path$/i.test(fieldName)) pathNaming.push([fullEntityName, fieldName])
+    }
     return naming
+}
+// The paths in a drive that a record names; of one with a * for each record's id, the folder above it. It throws when an entity
+// cannot be asked.
+function pathsNamed(driveId) {
+    allNaming()
+    const paths = new Set()
+    for (const [entityName, fieldName] of pathNaming)
+        for (const row of find(entityName, {driveId}).selectField(fieldName).distinct(true).list()) {
+            const path = String(row[fieldName] || "").replace(/^\/+|\/+$/g, "")
+            // a favorite of the drive itself names no file of it
+            if (path) paths.add(path.split("/*")[0])
+        }
+    return paths
 }
 // Those whose name ends as `ending` does, without the entities whose names begin with one of `own`, which are the content's own.
 const fieldsNamed = (ending, own) =>
@@ -176,6 +199,9 @@ function driveFiles(cutoff, left) {
                 .filter(row => row.revokedDate == null && row.declinedDate == null && (ms(row.expireDate) ?? Infinity) > now)
                 .map(row => String(row.path || ""))
             const isShared = path => shared.some(item => item === "" || item === path || path.startsWith(item + "/"))
+            const paths = pathsNamed(drive.driveId)
+            // itself, or a folder it is in
+            const isNamed = path => path.split("/").some((part, index, parts) => paths.has(parts.slice(0, index + 1).join("/")))
             let waiting = []
             let held = 0
             const take = () => {
@@ -196,7 +222,7 @@ function driveFiles(cutoff, left) {
                     ),
                 onFile(child, path) {
                     if (child.date != null && ms(child.date) < cutoff.getTime()) {
-                        if (isShared(path)) held++
+                        if (isShared(path) || isNamed(path)) held++
                         else old.push(path)
                     }
                     return left() > 0
@@ -217,6 +243,7 @@ function driveFiles(cutoff, left) {
 
 ;(() => {
     naming = null
+    pathNaming = null
     return {
         job: "purge_OldContent_daily",
         title: "voicemail, mail and files",
