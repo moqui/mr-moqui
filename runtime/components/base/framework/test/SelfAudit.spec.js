@@ -29,7 +29,8 @@ function conversation(conversationId, day, fields = {}, question = "How do I clo
     const run = call("create#" + P + "AgentRun", {agentRunId: conversationId + "_R", conversationId, agentId: "assist", userId: "SA_T_USER", statusId: "AgrCompleted", submittedDate: at, endedDate: at})
     for (const [messageSeq, role, textValue] of [[1, "user", question], [2, "assistant", "Open the period and close it."]]) {
         const agentMessageId = conversationId + "_M" + messageSeq
-        call("create#" + P + "AgentMessage", {agentMessageId, conversationId, messageSeq, agentRunId: run.agentRunId, role, createdDate: at})
+        // createdDate is set on the value: create# and setAll leave a creation stamp out, and it would be now
+        ec.entity.makeValue(P + "AgentMessage").setAll({agentMessageId, conversationId, messageSeq, agentRunId: run.agentRunId, role}).set("createdDate", at).create()
         call("create#" + P + "AgentMessagePart", {agentMessageId, partSeq: 1, partKindEnumId: "AgpkText", textValue})
     }
 }
@@ -210,5 +211,53 @@ feature("a security finding is in its own report alone, and a group that comes b
         ends == true
         once == false
         spread == false
+    }
+})
+
+feature("a failed request of a person's page near what they asked is a sign of that conversation, and of no other", {
+    when() {
+        asAdmin()
+        // a period of its own, with one user more
+        const START_DAY = 100
+        const AT = FROM + START_DAY * DAY
+        const page = path => ({pageStateJson: JSON.stringify({path})})
+        call("create#moqui.security.UserAccount", {userId: "SA_T_OTHER", username: "sa.other", userFullName: "Other person"})
+        conversation("SA_T_ERR", START_DAY, page("/qapps/tools/Entity"))
+        conversation("SA_T_ERR_PAGE", START_DAY, page("/qapps/tools/EntityOther"))
+        conversation("SA_T_ERR_TIME", START_DAY + 1, page("/qapps/tools/Entity"))
+        conversation("SA_T_ERR_USER", START_DAY, {userId: "SA_T_OTHER", ...page("/qapps/tools/Entity")})
+        conversation("SA_T_ERR_PRIVATE", START_DAY, {isPrivate: "Y", privateDate: new Date(AT), ...page("/qapps/tools/Entity")})
+        const failed = (id, at, fields = {}) => ({_type: "otel_spans", _id: id, trace_id: id, span_id: id, kind: "SERVER", status_code: "ERROR", start: new Date(at).toISOString(),
+            "user.id": "SA_T_USER", "url.path": "/apps/tools/Entity/save", "exception.type": "SaTestError", "exception.message": "no such column " + id, ...fields})
+        const spans = [failed("SA_T_SPAN_NEAR", AT - 60000), failed("SA_T_SPAN_LATE", AT + 3600000), failed("SA_T_SPAN_OK", AT, {status_code: "OK"}), failed("SA_T_SPAN_CLIENT", AT, {kind: "CLIENT"})]
+        ec.search.indexDocuments(spans)
+        try {
+            const its = {fromDate: new Date(AT - DAY), thruDate: new Date(AT + 3 * DAY), modelId: "SA_T_MODEL"}
+            const without = call(S + "estimate#SelfAudit", {...its, sources: "conversations"})
+            const plan = call(S + "estimate#SelfAudit", {...its, sources: "conversations,errors"})
+            const {signsOf, conversationText} = lib()
+            const rows = ["SA_T_ERR"].map(conversationId => one(P + "AgentConversation", {conversationId}))
+            const id = call(S + "start#SelfAudit", {...its, sources: "conversations,errors"}).selfAuditId
+            advance()
+            return {without, plan, signs: [...signsOf(rows, ["conversations"]).get("SA_T_ERR")], said: conversationText(rows[0], true, 60000, true), untold: conversationText(rows[0], true, 60000, false),
+                done: auditOf(id).getMap(), found: items(id), facet: one(P + "AgentSelfAuditFacet", {conversationId: "SA_T_ERR"})}
+        } finally { for (const span of spans) ec.search.deleteDocument("otel_spans", span._id) }
+    },
+    then({without, plan, signs, said, untold, done, found, facet}) {
+        without.wholeCount == 0
+        plan.wholeCount == 1
+        signs.length == 0
+        said.includes("[a request of the page failed: SaTestError: no such column SA_T_SPAN_NEAR]")
+        said.split("a request of the page failed").length == 2
+        !untold.includes("a request of the page failed")
+        done.statusId == "SaCompleted"
+        done.internalReport.includes("Requests that failed on a person's screen")
+        found.SA_T_ERR.signs == "pageError"
+        found.SA_T_ERR_PAGE.signs == null || found.SA_T_ERR_PAGE.signs == ""
+        found.SA_T_ERR_TIME.signs == null || found.SA_T_ERR_TIME.signs == ""
+        found.SA_T_ERR_USER.signs == null || found.SA_T_ERR_USER.signs == ""
+        found.SA_T_ERR_PRIVATE.leftOut == "private"
+        found.SA_T_ERR_PRIVATE.signs == null || found.SA_T_ERR_PRIVATE.signs == ""
+        facet.readWhole == "Y"
     }
 })

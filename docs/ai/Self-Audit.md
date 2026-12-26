@@ -26,7 +26,7 @@ on from there with a higher one. The model is the one you pick, else the one bou
 ## What it reads
 
 Conversations with Assist whose last message is in the period, and with them what tools failed, what people refused and why, what they took
-back, and thumbs down with their notes. A conversation with such a sign is read whole and any other in its first lines.
+back, and thumbs down with their notes, and the requests of their page that failed. A conversation with such a sign is read whole and any other in its first lines.
 What was made of one (its facet: what was wanted, where, whether it worked, what went wrong) is kept, and the next audit reads it
 again only when the conversation has new messages, a sign it had not, or the instructions changed.
 
@@ -40,7 +40,14 @@ Left out always, and counted in the report by reason:
 Whether a conversation may be read is asked when it is gathered and again right before it is read. One that becomes private takes
 its facet along.
 
-Monitoring's errors are its error groups of the period: they are kept with no user, so they are not tied to a conversation.
+With Monitoring's errors chosen, two things are read:
+
+- The requests that failed for a person near what they asked, with that conversation, as a sign of trouble in it: the same user, from
+  10 minutes before to 2 minutes after one of their messages, on the path of their screen or below it. They come from the request
+  spans, which are kept `telemetry@span-retention-days` (7), so in older conversations none are found. Only the screen a
+  conversation was last on is known: an error on an earlier one is not matched.
+- The error groups of the period, for the system as a whole. They are kept longer and with no user, so they are not tied to a
+  conversation. Errors of a page's own JavaScript are only here.
 
 ## How it runs
 

@@ -13,7 +13,7 @@ shows. When you are not sure, say so or leave it out: a short true list helps, a
 You get one conversation. Say what the person wanted, on which screen, whether it worked, and what went wrong.
 - `worked`: they got it, with no more than a detail to correct. `partly`: they got some of it, or only after going round.
   `failed`: they did not get it. `unclear`: the text does not show it.
-- A refusal, something taken back, the same question again or a failed tool is a sign of trouble. Say what led to it: did the
+- A refusal, something taken back, the same question again, a failed tool or a failed request of the page is a sign of trouble. Say what led to it: did the
   assistant misread, did the screen mislead, did a right lack, did something break?
 - Describe the kind of thing and never the thing: "an invoice of a customer", not its number, its amount or the customer.
 - `security` is true only when the system let someone see or do what they should not, or showed a secret.
