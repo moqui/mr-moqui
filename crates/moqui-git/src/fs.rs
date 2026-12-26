@@ -1155,6 +1155,13 @@ pub(crate) fn fetch(
         if let Some(passed) = &passed {
             return Error::new(format!("fetching {shown} was ended: {passed}"));
         }
+        // the answer has gitoxide's first line; what was under it (a connection cut, a full disk, a broken pack) is for
+        // the log, as it can say more of the network than who asked may know
+        let causes = error_text(&err);
+        if causes.lines().count() > 1 {
+            let causes = redact_error(&causes, secret.as_deref());
+            tracing::warn!("fetching {shown} failed: {}", causes.trim_end().replace('\n', ": "));
+        }
         // gitoxide says of a redirect it refused only that the handshake failed, as of a repository that is not there
         let text = match web.as_ref().and_then(|remote| redirect_of(remote, deny_internal)) {
             Some(to) => format!(
