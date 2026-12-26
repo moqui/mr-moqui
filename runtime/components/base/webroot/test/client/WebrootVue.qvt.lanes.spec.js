@@ -1,7 +1,7 @@
 // The lanes of a list (form-list view-lanes, m-list-lanes; docs/ui/Qvt-Client.md, "Lanes"): the layout and the moves as pure rules, and
 // one page of the view with its keys, a drag, its arrows, changes made one after another and a refused one.
 // WebrootVue.qvt.js starts the Vue app only when the page has #moqui-config plus Vue and Quasar.
-spec({ server: false, timeout: 60 })
+spec({ server: false, timeout: 60, setupSpec() { openPage() } })
 
 browser.runInPage({
     scripts: ["/js/MoquiLib.js", "/js/WebrootVue.qvt.js"],
@@ -10,46 +10,71 @@ browser.runInPage({
 
 // Four steps in three lanes, the last one empty, and a form above them; a save waits for held[n](ok), and the list, read again, for
 // load(ids, more): the steps in that order, with a new version and other values of the page; load(null) is a list that does not load.
-// With vm.whole the list is not read in place: the page loads again.
-const lanesPage = (viewport) => {
-    const page = browser.newPage({ settleAfterAction: false, viewport })
+// asked has what was read: the list's rows, or the page. With vm.merged the list is as the server writes it into a page: its rows are read
+// from the page's address and then the page loads, which has a container with a form of the same name; and as the server does it gives what
+// a refused form posted to the next request, so the form of a page that is that request has the old version again.
+// All cases have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
+let shared = null
+const lanesPage = () => {
+    shared.setViewport(1100, 700)
+    shared.evaluate(() => begin())
+    shared.waitFor(() => !!document.querySelector("[data-lane-step]"))
+    return shared
+}
+function openPage() {
+    const page = shared = browser.newPage({ settleAfterAction: false })
     page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
-        <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app">
-            <m-form :key="'n'+page" name="Note" action="/apps/x/note" :fields-initial="{version:String(version),note:''}" v-slot="form"><m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>
-            <m-list-views :key="page" id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="['lanes','list']" :rows="rows"
-                :lanes="{laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',parameterName:'lane',transition:'/apps/x/move',
-                    linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
-                    createTransition:'/apps/x/create',parameters:{version},createParameters:{version}}" :reload="whole ? null : reload" shown="lanes" chosen="lanes"></m-list-views>
-        </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+        <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app"></div>
+        <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
         <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-        window.sent=[]; window.held=[];
-        const json={'Content-Type':'application/json'};
+        const text='<m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>';
+        const template='<div :key="page"><m-form name="Note" action="/apps/x/note" :fields-initial="{version:String(given||version),note:&quot;&quot;}" v-slot="form">'+text+
+            '<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
+            '<m-list-views id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="[&quot;lanes&quot;,&quot;list&quot;]" :rows="rows" :lanes="lanes"'+
+            ' :rows-url="merged?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload" shown="lanes" chosen="lanes"></m-list-views></div>';
+        const json={'Content-Type':'application/json'},html={'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'};
         // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
         const columns=['Buyer','Seller','Bank'].map((value)=>({value,label:value==='Bank'?'The bank':value}));
-        window.fetch=(url,init)=>{if(String(url).startsWith('/listViewColumns'))return Promise.resolve(new Response(JSON.stringify({columns}),{status:200,headers:json}));
-            const [path,query]=String(url).split('?');sent.push({path,params:Object.fromEntries(new URLSearchParams(query||init&&init.body||''))});
-            return new Promise((done)=>held.push((ok)=>done(ok?new Response('{}',{status:200,headers:json}):new Response(JSON.stringify({errorCode:400,errors:'Not there'}),{status:400,headers:json}))));};
-        window.loads=[];
-        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);if(vm.whole)vm.page++;vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
+        const answer=(body,status,headers)=>new Response(body,{status,headers});
+        window.fetch=(url,init)=>{if(String(url).startsWith('/listViewColumns'))return Promise.resolve(answer(JSON.stringify({columns}),200,json));
+            const [path,query]=String(url).split('?');
+            if(path==='/x/Box.qvt')return Promise.resolve(answer('<m-form name="Note" action="/apps/x/inner" :fields-initial="{note:&quot;&quot;}" v-slot="form">'+text,200,html));
+            if(path==='/x/Items.qvt'){asked.push('rows');refused='';return new Promise((done)=>loads.push(()=>
+                done(answer('<m-list-view-rows view="lanes" :rows="$root.rows" :lanes="$root.lanes"></m-list-view-rows>',200,html))));}
+            const params=Object.fromEntries(new URLSearchParams(query||init&&init.body||''));sent.push({path,params});
+            return new Promise((done)=>held.push((ok)=>{if(!ok&&path==='/apps/x/note')refused=params.version;
+                done(ok?answer('{}',200,json):answer(JSON.stringify({errorCode:400,errors:'Not there'}),400,json));}));};
+        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
         window.look=()=>({steps:Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane),
             lanes:Array.from(document.querySelectorAll('.m-lanes-head .m-lanes-title'),(lane)=>lane.textContent),arrows:document.querySelectorAll('.m-lanes-arrow').length,
-            said:document.querySelector('.m-list-lanes [role=status]').textContent,focus:document.activeElement.dataset.laneStep||'',reloads:vm.reloads});
+            said:document.querySelector('.m-list-lanes [role=status]').textContent,focus:document.activeElement.dataset.laneStep||'',reloads:asked.length});
         window.drag=(from,to,kind)=>{const at=(el)=>{const box=el.getBoundingClientRect();return {clientX:box.left+box.width/2,clientY:box.top+box.height/2};};
             const fire=(el,type,where)=>el.dispatchEvent(new PointerEvent(type,Object.assign({bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:kind||'mouse'},where)));
             fire(from,'pointerdown',at(from));return {move:(where)=>fire(window,'pointermove',where||at(to)),up:()=>fire(window,'pointerup',at(to))};};
-        const app=Vue.createApp({data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
-                {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-            appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},reloads:0,page:0,version:1,label:null,screen:null,whole:false,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:'/x/Items'};},computed:{currentLinkUrl(){return '/qapps/x/Items';}},methods:{getCsrfToken(){},addNotify(){},reload(){this.reloads++;return new Promise((done)=>loads.push(done));},reloadSubscreens(){this.reload();},addContainer(){},removeContainer(){}}});
-        app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
-        window.vm=moqui.webrootVue=app.mount('#app');
+        let app=null,apps=0,refused='';
+        window.begin=()=>{
+            if(app)app.unmount();
+            Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();
+            document.querySelectorAll('.q-notification').forEach((note)=>note.remove());
+            // another address for each, so that none has the changes of the one before
+            const at='/x/Items'+(++apps);
+            app=Vue.createApp({template,data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
+                    {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
+                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:at};},
+                computed:{currentLinkUrl(){return '/qapps'+at;},lanes(){const {version,label,screen,order}=this;return {laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',
+                    parameterName:'lane',transition:'/apps/x/move',linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
+                    createTransition:'/apps/x/create',parameters:{version},createParameters:{version}};}},
+                methods:{getCsrfToken(){},addNotify(){},reload(){asked.push('list');return new Promise((done)=>loads.push(done));},addContainer(){},removeContainer(){},
+                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.page++;});}}});
+            app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');return true;};
         </script></body></html>`)
-    page.waitFor(() => !!(window.vm && document.querySelector("[data-lane-step]")))
-    return page
+    page.waitFor(() => !!window.begin)
 }
 
 feature("a step moves by keys, Alt and a key, and a drag, each posting its lane and the row before it; a refused one goes back", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         const look = () => page.evaluate(() => look())
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
         assert.deepEqual([look().lanes, look().steps], [["Buyer", "Seller", "The bank"], ["a:Buyer", "b:Seller", "c:Buyer", "d:Seller"]])
@@ -81,7 +106,7 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
         page.waitFor(() => sent.length === 2)
         assert.deepEqual(page.evaluate(() => [sent[1].params.lane, sent[1].params.previousSiblingId]), ["Seller", "c"])
         page.evaluate(() => { held[1](true); return true })
-        page.waitFor(() => vm.reloads === 2)
+        page.waitFor(() => asked.length === 2)
         page.evaluate(() => load(["a", "c", "b", "d"]))
         page.waitFor(() => look().focus === "b")
 
@@ -102,7 +127,7 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
 
 feature("an arrow is added by a drag from a step's handle and removed with a click on it; a phone has the steps in order with a menu", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
         page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })
         page.waitFor(() => sent.length === 1)
@@ -137,7 +162,7 @@ feature("an arrow is added by a drag from a step's handle and removed with a cli
 
 feature("changes made quickly show at once and are saved one after another, each from the list that has the one before; a refusal takes back the rest", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         const look = () => page.evaluate(() => look())
         const answer = (ok) => { page.evaluate((good) => { held[held.length - 1](good); return true }, ok); page.waitFor(() => loads.length === 1) }
         const press = (id, keys) => { page.evaluate((step) => { document.querySelector(`[data-lane-step=${step}]`).focus(); return true }, id); page.press(keys) }
@@ -184,7 +209,7 @@ feature("changes made quickly show at once and are saved one after another, each
 
 feature("a new step shows though its answer names no screen, and a list that loads without the lane of a step picked up puts it down", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         page.evaluate(() => { document.querySelector("[data-lane-step=d]").focus(); return true })
         page.press("n")
         page.locator("input[name=name]").fill("Pays")
@@ -206,26 +231,44 @@ feature("a new step shows though its answer names no screen, and a list that loa
     },
 })
 
-feature("the page does not load under the user after a change, and what was typed in another form of it stays, with Entity Watch off too", {
+feature("after a change the page does not load under the user; what was typed stays in its own form, and a refused form is sent again with the present version", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
-        page.evaluate(() => { vm.whole = true; document.querySelector("[data-lane-step=a]").focus(); return true })
+        const page = lanesPage()
+        page.evaluate(() => { vm.merged = true; return true })
+        page.waitFor(() => document.querySelectorAll("input[name=note]").length === 2)
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
         page.press("Alt+ArrowDown")
-        page.locator("input[name=note]").fill("Call them")
-        page.evaluate(() => { held[0](true); window.since = Date.now(); return true })
+        // a form of the same name in a container of the page
+        page.locator("input[name=note]").nth(1).fill("Inside")
+        page.locator("input[name=note]").nth(0).fill("Call them")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => { load(["b", "a", "c", "d"]); window.since = Date.now(); return true })
         page.waitFor(() => Date.now() - since > 1300)
-        assert.deepEqual(page.evaluate(() => [vm.reloads, document.activeElement.name]), [0, "note"])
-        page.press("Tab")
-        page.waitFor(() => vm.reloads === 1)
+        assert.deepEqual(page.evaluate(() => [asked, document.activeElement.name]), [["rows"], "note"])
+
+        // sent from the field with the version it was drawn with, while something else loads, and refused: the list takes what the server
+        // kept of it, then the page loads though the cursor is there
+        page.allowProblems(/Not there/)
+        page.evaluate(() => { vm.loading = 1; return true })
+        page.press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { held[1](false); return true })
+        page.waitFor(() => asked.length === 2)
         page.evaluate(() => load(["b", "a", "c", "d"]))
-        page.waitFor(() => document.querySelector("input[name=note]").value === "Call them")
-        assert.deepEqual(page.evaluate(() => moqui.screenForms.filter((form) => form.fields).map((form) => [form.fields.version, form.fields.note])), [["2", "Call them"]])
+        page.waitFor(() => asked.length === 3)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => vm.page === 1 && document.querySelectorAll("input[name=note]").length === 2 && document.activeElement.name === "note")
+        assert.deepEqual(page.evaluate(() => [asked, Array.from(document.querySelectorAll("input[name=note]"), (field) => field.value), vm.loading]), [["rows", "rows", "page"], ["Call them", "Inside"], 1])
+        page.press("Enter")
+        page.waitFor(() => sent.length === 3)
+        assert.deepEqual(page.evaluate(() => [1, 2].map((at) => [sent[at].params.version, sent[at].params.note])), [["1", "Call them"], ["4", "Call them"]])
     },
 })
 
 feature("a new step waits for all changes, and one refused is sent again from the list as it is; the view of another list is no other record", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         const press = (id, keys) => { page.evaluate((step) => { document.querySelector(`[data-lane-step=${step}]`).focus(); return true }, id); page.press(keys) }
         const answer = (ok, order) => {
             page.evaluate((good) => { held[held.length - 1](good); return true }, ok)
@@ -259,7 +302,7 @@ feature("a new step waits for all changes, and one refused is sent again from th
 
 feature("an arrow just drawn has the cursor in its name, and one with a screen is edited there with its two steps and what the list posts", {
     expect() {
-        const page = lanesPage({ width: 1100, height: 700 })
+        const page = lanesPage()
         page.evaluate(() => { Object.assign(vm, { label: "label", screen: "/apps/x/Arrow?kind=1" }); return true })
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
         page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })

@@ -32,7 +32,7 @@ Apply shows the page as it is now and keeps what was typed:
   is shown, to be copied.
 - Text that Apply cannot keep (outside the forms, or in a row that cannot be told from another) is named first, and is
   given up only with **Apply anyway**.
-- What was typed in the forms stays in the same way when the page loads by itself after changes in a list's lanes
+- What was typed in the forms, or chosen as a file, stays in the same way when the page loads by itself after changes in a list's lanes
   ([Qvt-Client](../ui/Qvt-Client.md), List views), also with Entity Watch turned off.
 - An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
 
