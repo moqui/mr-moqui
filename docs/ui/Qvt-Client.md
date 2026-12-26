@@ -1420,8 +1420,9 @@ revision, in `hidden-parameters`) and since a place depends on the change before
   key); a load on its way is given up when the user goes into a field, types or sends a form. The view is made anew then, scrolled where
   it was with the focus on its step. The queue is kept apart from it, so a change made meanwhile waits for the new one and goes on there.
 - What was typed in the page's forms is put in those made anew, with Entity Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`),
-  chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the container
-  or dialog it is in. The same goes when a form of the page is saved and its answer shows the page again.
+  chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the
+  container or dialog it is in, and the text stays at its page and record (`moqui.pageAt`): it is not put in a form of another one, nor
+  in a container that was given another address. The same goes when a form of the page is saved and its answer shows the page again.
 - A form of the page posts what it was drawn with, so one sent soon after a change, or after a refused one, may be refused by a check of
   a version. The list is read then, and the page loads again though the cursor is in that form or in its dialog, once the user pauses
   for a second: the form has the present version, what was typed and the cursor, its dialog is open again, and it can be sent again. The

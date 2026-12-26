@@ -68,6 +68,14 @@
     };
     // the same form of the same place, maybe made again
     const sameForm = (a, b) => a === b || (nameOf(a) === nameOf(b) && a.coEdit === b.coEdit && boxOf(a) === boxOf(b));
+    // The containers a form is in, with what they show. Two of them are the same when they show the same, or are both where the page has
+    // them, whose address may have a version in it: one that was sent to another record is not.
+    const shownIn = (form) => {
+        const all = [];
+        for (let at = form; at; at = at.$parent) if (at.$options && at.$options.name === "mDynamicContainer") all.push({ url: at.shownUrl, sent: !!at.sent_ });
+        return all;
+    };
+    const sameShown = (a, b) => a.length === b.length && a.every((one, at) => one.url === b[at].url || !(one.sent || b[at].sent));
 
     const watch = {
         on: false,
@@ -887,12 +895,12 @@
             const saved = form.watchSaved_ || {};
             const names = watch.typedNames(form);
             if (names.length) {
-                const box = boxOf(form);
+                const [box, shown] = [boxOf(form), shownIn(form)];
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, box, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                    out.push({ form, box, shown, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
                         inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -951,7 +959,8 @@
             const place = watch.place();
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
-            watch.kept = kept.filter(keepable);
+            const here = moqui.stillHere();
+            watch.kept = kept.filter(keepable).map((item) => Object.assign(item, { here }));
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
@@ -991,16 +1000,24 @@
             watch.loads = { still, here: here || still, dialogs: dialogs || [] };
             watch.cursor = null;
         },
-        // What vm (a level of the page, a container) shows is another now. Of that load, what was typed in it by then is put in the forms
-        // made in place of those that go. What has no form to be put in is shown (settle).
-        draws(vm) {
+        // What vm (a level of the page, a container, a dialog) shows is another now. Of that load, or when it is the rows of a list read again
+        // in place (here: whether the page they were asked for is still shown), what was typed in it by then is put in the forms made in place
+        // of those that go. What has no form to be put in is shown (settle).
+        draws(vm, here) {
+            // another place is drawn: that load is over, also when the user comes back
+            if (watch.loads && !watch.loads.here()) watch.loads = watch.cursor = null;
             const { loads } = watch;
-            if (!loads || !loads.still()) return;
-            const drawn = watch.drawn = { vm, here: loads.here };
+            if (!here && !(loads && loads.still())) return;
+            const drawn = watch.drawn = { vm, here: here || loads.here };
             // until it is drawn, which is not asked for yet
-            Promise.resolve().then(() => vm.$nextTick(() => { if (watch.drawn === drawn) watch.drawn = null; }));
-            watch.reopen = new Set(loads.dialogs);
-            watch.errors = [];
+            Promise.resolve().then(() => vm.$nextTick(() => {
+                if (watch.drawn === drawn) watch.drawn = null;
+                if (here) watch.cursorBack();
+            }));
+            if (here) return;
+            // the first of its levels
+            if (loads.dialogs) { watch.reopen = new Set(loads.dialogs); watch.errors = []; }
+            loads.dialogs = null;
             watch.keep(Array.from(watch.loose).filter((el) => el.isConnected && looseText(el) && vm.$el && vm.$el.contains && vm.$el.contains(el))
                 .map((el) => ({ form: null, label: moqui.t("Text"), mineText: looseText(el) })));
         },
@@ -1012,7 +1029,8 @@
             const { here } = watch.drawn;
             watch.keep(watch.typedIn(form).map((item) => Object.assign(item, { here })));
             // what was wrong with a field stays by it while it has that value (m-form)
-            if (form.fieldErrors && Object.keys(form.fieldErrors).length) watch.errors.push({ form, here, errors: Object.assign({}, form.fieldErrors), values: Object.assign({}, form.fieldErrorValues) });
+            const row = /_\d+$/.test(nameOf(form)) ? watch.rowKey(form, "") : null;
+            if (form.fieldErrors && Object.keys(form.fieldErrors).length) watch.errors.push({ form, row, here, errors: Object.assign({}, form.fieldErrors), values: Object.assign({}, form.fieldErrorValues) });
         },
         // the cursor again in the form that is there now, once the load is drawn
         cursorBack() {
@@ -1021,11 +1039,12 @@
             if (cursor) watch.putBack(cursor);
         },
         // The data of a server-static screen is about to be read into it, in place: its forms take their new first values, and what
-        // was typed stays. A form with a text that could not be told from another's keeps what it has.
-        taking(vm) {
-            const typed = watch.forms().filter((form) => watch.within(form, vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
+        // was typed stays. A form with a text that could not be told from another's keeps what it has, and so does one in a container or a
+        // dialog with a screen of its own, which takes nothing.
+        taking(vm, here) {
+            const typed = watch.forms().filter((form) => watch.within(form, vm) && boxOf(form) === boxOf(vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
             watch.spared = new Set(typed.filter((item) => !keepable(item)).map((item) => item.form));
-            watch.keep(typed.filter((item) => !watch.spared.has(item.form)));
+            watch.keep(typed.filter((item) => !watch.spared.has(item.form)).map((item) => Object.assign(item, { here })));
             watch.merging(vm);
         },
         keep(typed) {
@@ -1049,7 +1068,8 @@
                 watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
             }
             if (watch.now() > watch.keptUntil) return;
-            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form));
+            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form) &&
+                Object.keys(one.row || {}).every((name) => String(form.fieldsOriginal[name]) === one.row[name]));
             if (wrong) {
                 watch.errors = watch.errors.filter((one) => one !== wrong);
                 Object.assign(form.fieldErrorValues, wrong.values);
@@ -1059,7 +1079,7 @@
             const name = nameOf(form);
             const values = form.fieldsOriginal;
             watch.kept = watch.kept.filter((item) => {
-                if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || (item.here && !item.here())) return true;
+                if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
                 const row = item.row && /_\d+$/.test(name);
                 if ((row ? name.replace(/_\d+$/, "") : name) !== item.formName) return true;
                 let at = item.name;
