@@ -83,6 +83,10 @@ fn an_outlines_items_go_among_those_of_their_kind() {
     assert_eq!(ids(&placed(OUTLINE, "e1", None, "e3").unwrap(), "s2"), "e2 e3 e1");
     assert_eq!(ids(&placed(OUTLINE, "e3", None, "s1").unwrap(), "s1"), "e3");
     assert_eq!(ids(&placed(OUTLINE, "s1", None, "f2").unwrap(), ""), "s2 s1");
+    // in a list whose headings are elements: after the one above, in its section, or first in its own
+    let headed = placed(&other, "e3", Some(""), "e1").unwrap();
+    assert_eq!((ids(&headed, "s1"), ids(&headed, "s2")), ("e1 e3".into(), "e2".into()));
+    assert_eq!(ids(&placed(OUTLINE, "e3", None, "").unwrap(), "s2"), "e3 e1 e2");
     let refused = |key: &str, parent: Option<&str>, previous: &str| placed(OUTLINE, key, parent, previous).unwrap_err();
     assert_eq!(refused("e1", Some("e3"), ""), "an element goes in a section");
     assert_eq!(refused("e1", Some(""), "s1"), "an element goes in a section");

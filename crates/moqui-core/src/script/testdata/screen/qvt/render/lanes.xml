@@ -15,7 +15,7 @@
         <form-list name="Story" list="stepList" views="lanes,list" skip-form="true" paginate="false">
             <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
             <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" lane-labels="Bank:The bank" parameter-name="toActor" card-title-field="name" card-fields="actor"
-                    badge-field="stepId" divider-field="period" next-field="next" previous-field="before" key-fields="stepId" transition="move" link-transition="link"
+                    badge-field="stepId" number-field="stepId" divider-field="period" next-field="next" previous-field="before" key-fields="stepId" transition="move" link-transition="link"
                     link-label-name="linkName" link-screen="add" create-transition="add" create-title="Add a status" move-condition="mayChange"/>
             <field name="stepId"><default-field title="No."><display/></default-field></field>
             <field name="name"><default-field title="Step"><display/></default-field></field>

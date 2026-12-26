@@ -106,9 +106,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="StoryLanesView" condition="lanesMode"><widgets>
                     <!-- hemp: dev-aide:outline/StoryView#el4nv -->
                     <form-list name="StoryLanes" list="laneRows" skip-form="true" paginate="false" views="lanes">
-                        <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" card-fields="withActors,stateLabel"
-                                badge-field="changedText" divider-field="lineText" next-field="next"/>
+                        <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" number-field="number"
+                                card-fields="withActors,stateLabel" badge-field="changedText" divider-field="lineText" next-field="next"/>
                         <field name="key"><default-field><hidden/></default-field></field>
+                        <field name="number"><default-field title="#"><display/></default-field></field>
                         <field name="laneActor"><default-field title="Actor"><display text="${laneName || ''}"/></default-field></field>
                         <field name="stepText">
                             <conditional-field condition="detailUrl" title="Step"><link url="${lanesUrl}" url-type="plain" text="${stepText}" link-type="anchor"
@@ -120,6 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="lineText"><default-field title="Line"><display/></default-field></field>
                         <!-- as a list, in the terminal: a line across the lanes in the steps' column -->
                         <columns>
+                            <column><field-ref name="number"/></column>
                             <column><field-ref name="stepText"/><field-ref name="lineText"/></column>
                             <column><field-ref name="laneActor"/></column>
                             <column><field-ref name="withActors"/></column>
@@ -127,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <column><field-ref name="changedText"/></column>
                         </columns>
                         <columns type="mobile">
+                            <column><field-ref name="number"/></column>
                             <column><field-ref name="stepText"/><field-ref name="lineText"/></column>
                             <column><field-ref name="laneActor"/><field-ref name="withActors"/><field-ref name="stateLabel"/></column>
                         </columns>

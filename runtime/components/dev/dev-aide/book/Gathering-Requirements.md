@@ -139,10 +139,11 @@ and tag that names the story, keeping the old name as an alias. Requirements ›
   deleted. A moved activity keeps its id, and every link and tag to it is rewritten; a copy has a new id and no links.
   The filters show the activities of one actor or with a text. The
   lanes view shows the same rows as steps in a lane for each actor, with the arrows that follow from their order; a step
-  dragged to another lane is then done by that actor. A time flow's rows are under their periods, daily,
+  dragged to another lane is then done by that actor, which changes what the activity says, so what was made from it is
+  marked Changed since. A time flow's rows are under their periods, daily,
   weekly, monthly, quarterly and yearly in that order and any period of the team's own where it is put. Each write
-  is given the story as the editor read it: when someone saved a change to it first, the write is refused and the
-  story is shown again as it is now.
+  is given the story as the editor read it: when someone saved a change to it first, the write is refused, and
+  the change is made again on the story as it is now.
 - **View** reads the story as prose, the condition in italics, the actors in bold and each high-level activity in bold
   linking its detailed story, with the detailed stories below it; or as a numbered outline, a detailed story's
   activities numbered under their high-level activity (2.1, 2.1.3); or as lanes, one for each actor. **Print** gives the

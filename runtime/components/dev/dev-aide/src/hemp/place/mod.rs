@@ -66,7 +66,7 @@ const LEVELS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// Where a drag puts an item, by keys: the item it goes under (`None` when it is not said, `Some("")` at the top) and
-/// the one before it (empty for the first).
+/// the one before it (empty for the first; with neither, the first of those it is among).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Place<'a> {
     pub parent: Option<&'a str>,
@@ -174,15 +174,18 @@ pub(crate) fn place_text(text: &str, key: &str, place: Place<'_>) -> Result<Stri
             .filter_map(|length| at_path(&outline, &before.path[..length]))
             .find(|node| node.name == moved.name)
     });
+    let holds = |node: &OutlineNode| at_path(&outline, split(&node.path).0).unwrap_or(&outline);
     let container = match (place.parent, sibling, before) {
+        // after one of its kind that a list shows at its top, without what it is in
+        (Some(""), Some(sibling), Some(before)) if sibling.path == before.path => holds(sibling),
         (Some(""), _, _) => &outline,
         (Some(parent), _, _) => {
             find_id(&outline, parent).ok_or_else(|| LibError::new(format!("there is no item {parent} in the file")))?
         }
-        (None, Some(sibling), _) => at_path(&outline, split(&sibling.path).0).unwrap_or(&outline),
+        (None, Some(sibling), _) => holds(sibling),
         // right below the head of what it goes in
         (None, None, Some(before)) => before,
-        (None, None, None) => &outline,
+        (None, None, None) => holds(moved),
     };
     if container.name != under {
         return Err(LibError::new(where_it_goes()));

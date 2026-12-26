@@ -111,8 +111,8 @@ along with this software (see the LICENSE.md file). If not, see
                 the mark Changed since, and the arrows that follow from the order of the story, dotted into and out of an
                 alternate flow; a paragraph break or a period as a line across the lanes</shows>
             <interaction>a step moved to another place or lane; Add an activity in a lane</interaction>
-            <response>the activity at its new place, the actor of the lane its first, in one change; or the dialog of a new
-                activity with that actor</response>
+            <response>the activity at its new place, the actor of the lane its first, in one change, with the links made from
+                it marked Changed since when that is another actor; or the dialog of a new activity with that actor</response>
             <link type="designs" ref="story/GatherRequirements#aslet"/>
             <link type="designs" ref="story/GatherRequirements#ae3dv"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#placeStep:post"/>

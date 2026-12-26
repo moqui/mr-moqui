@@ -42,7 +42,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
             else if (fromLanes == 'Y') lib.write('add#HempActivity', Object.assign(values, {previousSiblingId: previousSiblingId || ''}))
             else lib.write(alternate == 'Y' ? 'add#HempAlternate' : 'add#HempActivity', values)
+            // the lanes read the story again where they are, so that the page keeps its place and its view: no address
+            if (fromLanes == 'Y' && !ec.message.hasError())
+                ec.web.sendJsonResponse({messageInfos: ec.message.messageInfos.map(info => ({type: info.typeString, message: info.message}))})
             ]]></script></actions>
+        <conditional-response type="none"><condition><expression>fromLanes == 'Y' &amp;&amp; !ec.message.hasError()</expression></condition></conditional-response>
         <default-response url=".."/>
         <error-response url=".."/>
     </transition>

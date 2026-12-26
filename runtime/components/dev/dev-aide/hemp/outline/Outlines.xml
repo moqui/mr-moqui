@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epyir" kind="table" label="Elements">
             <shows>each element's section, kind, label, what it shows, the response, the activities it is based on, the
                 outline its response goes to and the form or transition made for it</shows>
-            <interaction>Edit, Activities, Goes to, Form, Move up, Move down, Delete or Trace on a row; a row
+            <interaction>Edit, Move to, Activities, Goes to, Form, Move up, Move down, Delete or Trace on a row; a row
                 dragged to another place, in another section too; Add
                 element</interaction>
             <response>the outline saved with the change; a link picked by its exact reference or index id; Trace opens
@@ -144,7 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="skpmd" title="Fields">
         <element id="e6pwc" kind="table" label="Fields">
             <shows>each field's element, label, description and the entity fields it maps to</shows>
-            <interaction>Edit, Data mapping, Move up, Move down or Delete on a row; a row dragged to another place, in another
+            <interaction>Edit, Move to, Data mapping, Move up, Move down or Delete on a row; a row dragged to another place, in another
                 element too; Add field</interaction>
             <response>the outline saved with the change; an entity field picked from the artifact index by its exact
                 id</response>

@@ -60,10 +60,10 @@ function problemText(problem) {
 function write(noun, parameters) {
     const out = call(noun, parameters)
     if (ec.message.hasError()) {
-        // a write given the hash a screen read: the page answers the file as it is now
+        // a write given the hash a screen read, which may show the file as it was still
         if (String(ec.message.getErrorsString() || "").includes("changed since it was read"))
             ec.message.addMessage(
-                "Someone saved a change to it first: it is shown again as it is now; make your change again",
+                "Someone saved a change to it first: load the page again if it does not show it, then make your change again",
                 "warning"
             )
         return out
@@ -302,7 +302,7 @@ function activityRows(rows, activity) {
     }
     return {
         rows: kept,
-        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added and pasted with no filter."
+        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added, pasted and dragged with no filter."
     }
 }
 
@@ -390,7 +390,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.laneName = actors.length ? nameOf(actors[0]) : ""
         out.withActors = joined(actors.slice(1).map(nameOf))
         const when = String(row.condition || "").replace(/[\s,]+$/, "")
-        out.stepText = row.kind === "activity" ? out.number + ". " + (when ? when + ", " : "") + (row.action || "") : ""
+        out.stepText = row.kind === "activity" ? (when ? when + ", " : "") + (row.action || "") : ""
         out.lineText = lineText(row)
         out.changedText = row.changed ? ec.resource.expand("Changed since (${changed})", null, {changed: row.changed}) : ""
         out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))
