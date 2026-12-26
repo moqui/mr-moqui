@@ -99,7 +99,7 @@ feature("Alt and a side key take a step over lanes and put it down once, when Al
         page.press("Alt+ArrowLeft")
         page.evaluate(() => window.dispatchEvent(new Event("blur")))
         letGo()
-        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Seller b:Seller c:Bank", "Buyer, 1 of 3", "Seller1"])
+        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Seller b:Seller c:Bank", "Moving Step a: it goes there when Alt is let go. Buyer, 1 of 3", "Seller1"])
         page.press("Enter")
         page.waitFor(() => sent.length === 2)
         assert.deepEqual(told().slice(1), ["a:Buyer b:Seller c:Bank", "Step a moved", "Seller1 Buyer2"])

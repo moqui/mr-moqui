@@ -91,11 +91,12 @@ app.use(Quasar, { plugins: qvt.quasarPlugins(Quasar) });
 app.config.globalProperties.moqui = moqui;
 ["m-form", "m-text-line", "m-dialog", "m-container-dialog", "m-dynamic-container", "m-dynamic-dialog"].concat(Object.keys(floats.components), Object.keys(watch.components)).forEach((name) => app.component(name, qvt.components[name]));
 const taken = [];
+let screen = null;
 app.component("m-test-data", {
     data: () => ({ rows: [] }),
-    created() { watch.follow(this, "/apps/Data", (info) => { taken.push(info.paths); this.load(); }); this.load(); },
-    methods: { load() { moqui.request("/apps/Data/rows").then((result) => { this.rows = result.json.rows; }); } },
-    template: "<p id=\"data\">{{rows.length}}</p>"
+    created() { screen = this; watch.follow(this, "/apps/Data", (info) => { taken.push(info.paths); this.load(); }); this.load(); },
+    methods: { load() { return moqui.request("/apps/Data/rows").then((result) => { watch.taking(this, () => true); this.rows = result.json.rows; }); } },
+    template: `<div><p id="data">{{rows.length}}</p><m-form name="Memo" action="/memo" :fields-initial="{memo:'',lines:String(rows.length)}" v-slot="formProps">` + line("memo", "Memo") + "</m-form></div>"
 });
 watch.begin({ userId: "u", notificationEndpoint: "/notws" });
 const vm = moqui.webrootVue = app.mount(host);
@@ -358,6 +359,14 @@ test("a screen that loads its own data takes the changes itself", async () => {
     await press("lists");
     assert.deepEqual(taken, [["/apps/Data/rows"]]);
     await until("the rows", () => $("#data").textContent === String(order.lines.length));
+    // what is typed stays, also when it is drawn once more with the same data
+    await type("memo", "ask Ada");
+    order.lines.push(["L10", "10"]);
+    await screen.load();
+    await settle();
+    screen.$forceUpdate();
+    await settle();
+    assert.deepEqual([$("#data").textContent, input("memo").value], [String(order.lines.length), "ask Ada"]);
     vm.data = false;
     await settle();
     assert.equal(watch.parts.has(data.id), false);

@@ -26,6 +26,7 @@ use std::collections::HashSet;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::story::breaks;
 use moqui_devkit::hemp::Reference;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -128,15 +129,19 @@ pub(crate) fn new_story_text(title: &str, time_flow: bool, description: &str) ->
     )
 }
 
-/// The element of a row's key: an activity's id, or `@` and its element path (`@3`, `@2.1`) for a break, a period or a
-/// supporting document. A path never names an activity: a row key by position read before an edit elsewhere could
-/// otherwise name another row than the one shown.
+/// The element of a row's key: an activity's id, `@b` and its number among the story's breaks (`@b2`), or `@` and its
+/// element path (`@3`) for a period or a supporting document. A path never names an activity or a break: a row key by
+/// position read before an edit elsewhere could otherwise name another row than the one shown.
 pub(crate) fn row_node<'a>(outline: &'a OutlineNode, key: &str) -> Result<&'a OutlineNode, LibError> {
     let found = match key.strip_prefix('@') {
+        Some(count) if count.starts_with('b') => count[1..]
+            .parse::<usize>()
+            .ok()
+            .and_then(|count| breaks(outline).get(count.checked_sub(1)?).copied()),
         Some(path) => {
             let path: Option<Vec<usize>> = path.split('.').map(|index| index.parse().ok()).collect();
             path.and_then(|path| at_path(outline, &path))
-                .filter(|node| matches!(node.name.as_str(), "break" | "period" | "supporting"))
+                .filter(|node| matches!(node.name.as_str(), "period" | "supporting"))
         }
         None => find_id(outline, key).filter(|node| node.name == "activity"),
     };

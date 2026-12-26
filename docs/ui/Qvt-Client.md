@@ -1433,8 +1433,17 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
 - A change shows at once and waits. The first is posted; once it is answered the list is read again in place (`moquiListRows`; for a
   server-static list its rows, `reload`, and its screen's data, `reload-screen`), and only then the next one goes, with the parameters of
   that read and with `previousSiblingId` worked out in its rows: the nearest row the step was put under that is still there. Every change
-  not yet in the list shows, in order. A tree is read with the levels that are open and those of the rows that wait to be moved; it shows
-  the rows of before until all of them are here.
+  not yet in the list shows, in order. A tree is read with the levels that are open, and those of the rows that wait to be moved and of
+  the rows they go under, closed or not; it shows the rows of before until all of them are here. When such a level does not load, a move
+  whose row before is not known is given up, as it would go first.
+- The moves of a tree are worked out one after another (`inTurn`), by keys and by drops alike, each from the rows as the one before it
+  left them, since one may wait for the rows of the level it goes in, or for the user to confirm it. Meanwhile the other keys of the
+  tree wait behind it too, so that each is for the row the user means. A move is given up, and counted in the message, when that level
+  does not load, when its row is gone and when a change before it was refused. The page does not load again and is not closed without
+  the question while one waits.
+- A row without a key of its own may have its place as its key, written with `@` first (`@b2`, the second paragraph break of a story).
+  When a move changes the order of such rows, those that wait and the tree take the new keys by comparing the rows with the move and as
+  they were read (`moqui.listTree.placeKeys`, `renamed`); when the two do not have as many, what waits is given up.
 - A tree has the queue from its first move until the page has loaded after the last, so a page with a tree where nothing is moved is as any
   other. A list with the tree or the lanes as its only view is not read by itself: the page loads after each change that is saved, once the
   user pauses, and then the next one goes.

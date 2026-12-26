@@ -1159,7 +1159,11 @@
                 if (!typed.has(name)) form.fields[name] = copy(now[name]);
                 form.fieldsOriginal[name] = copy(now[name]);
             });
-            typed.forEach((name) => { if (own(now || {}, name)) form.fields[name] = copy(now[name]); });
+            // One whose text waits to be put back shows what is stored until carry has looked at both. It is drawn more than once with the same
+            // data, and what carry put back stays then.
+            typed.forEach((name) => {
+                if (own(now || {}, name) && watch.kept.some((item) => item.form === form && item.field === name)) form.fields[name] = copy(now[name]);
+            });
             form.watchSaved_ = null;
             watch.carry(form, true);
             if (moqui.together) moqui.together.anew(form);
