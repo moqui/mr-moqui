@@ -24,6 +24,7 @@ test("the steps are the rows with a key in the list's order, a divider is a line
     assert.deepEqual(shown({ key: "c", lane: "Bank", above: ["a"] }), ["aSeller", "cBank", "p", "bCarrier"]);
     assert.deepEqual(ll.rows(list, cfg, [{ key: "c", lane: "Bank", above: ["a"] }]).filter((row) => !row.divider).map((row) => row.number), [1, 2, 3]);
     assert.deepEqual(shown({ key: "c", lane: "Bank", above: [] }, { key: "a", lane: "Buyer", above: ["b", "p", "c"] }), ["cBank", "p", "bCarrier", "aBuyer"]);
+    assert.deepEqual(shown({ view: "tree", key: "c", parent: "a", above: [] }), shown(), "what was moved in the tree is no step moved");
     // below the nearest row that is still there
     assert.deepEqual(shown({ key: "c", lane: "Bank", above: ["gone", "a"] }), ["aSeller", "cBank", "p", "bCarrier"]);
 });

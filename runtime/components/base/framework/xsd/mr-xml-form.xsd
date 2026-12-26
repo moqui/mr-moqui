@@ -389,7 +389,8 @@ along with this software (see the LICENSE.md file). If not, see
                 is dragged onto the upper or lower edge of another to go before or after it, or onto its middle to go under
                 it as the last child, and Tab and Shift+Tab indent it under the sibling above or outdent it to its
                 grandparent (Alt+Up and Alt+Down move it among its siblings); each posts the key fields, parent-field (the
-                new parent, empty at the top) and previousSiblingId (empty for the first), and the list loads again. A row
+                new parent, empty at the top) and previousSiblingId (empty for the first). A move shows at once; quick ones
+                are posted one after another, each with what the list gives after the one before. A row
                 of the page has the list's cells, its in-place edits and links; a row fetched later has the text of its
                 fields (an m-static-form-list gives it its row template). The keys are the treegrid's: Up and Down, Right to
                 open or to the first child, Left to close or to the parent, Home, End, Enter the row's first link. In html

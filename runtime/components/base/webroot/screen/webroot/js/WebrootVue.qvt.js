@@ -1963,7 +1963,7 @@
             }
         },
         methods: {
-            // inPlace: the same rows again after a change of the lanes, so what is typed in them stays
+            // inPlace: the same rows again after a change of the lanes or the tree, so what is typed in them stays
             fetchRows(inPlace) {
                 const screen = this.mqScreen || { path: this.$root.currentPath, parameters: {} };
                 const here = inPlace === true ? moqui.stillHere() : null;
@@ -1973,6 +1973,8 @@
                 return moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this), watch }).then((result) => {
                     this.loading = false;
                     if (here && moqui.watch) moqui.watch.draws(this, here);
+                    // the forms of a tree's rows are not made anew with those of the list
+                    if (here && this.tree && moqui.watch) moqui.watch.taking(this, here);
                     this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {};
                     // the rows of another page or order are new: an m-form copies its fields-initial once, so a row is not patched in place
                     this.generation++;
@@ -2280,7 +2282,7 @@
                 viewSlots.tree = (props) => slots.tree(qvt.makeScope(() => Object.assign({}, props.row, { rowIndex: "t" + (props.t ? props.t.key : ""), _formMap: props.row, mqTree: props }), formScope));
             }
             return h(V.resolveComponent("m-list-views"), { id: this.idVal + "_views", formName: this.name, formLocation: this.viewsLocation || this.formLocation,
-                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, lanes: this.lanes, peek: this.peek, reload: this.lanes ? this.readInPlace : this.fetchRows,
+                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, lanes: this.lanes, peek: this.peek, reload: this.lanes || (this.tree && this.tree.transition) ? this.readInPlace : this.fetchRows,
                 reloadScreen: this.mqScreen ? this.mqScreen.readAgain : null }, viewSlots);
         }
     });
@@ -2803,6 +2805,18 @@
                 this.$nextTick(() => { this.isShown = true; });
             },
             load(url) { this.curUrl = url; },
+            // the same with other parameters where its address has them, and what was typed in it; false when it has none that is another
+            loadWith(params) {
+                const [path, search] = this.loadedUrl.split("?");
+                const query = new URLSearchParams(search || "");
+                const other = Object.keys(params).filter((name) => query.has(name) && query.get(name) !== String(params[name]));
+                if (!other.length) return false;
+                other.forEach((name) => query.set(name, params[name]));
+                if (moqui.watch) moqui.watch.draws(this, moqui.stillHere());
+                this.curComponent = moqui.EmptyComponent;
+                this.curUrl = path + "?" + query;
+                return true;
+            },
             hide() { this.isShown = false; },
             // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
             watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
@@ -8329,6 +8343,8 @@
     let listViewReads = 0;
     // The lists with views on the page itself, none of them in a container or a dialog: they share its address
     const pageListViews = new Set();
+    // all that are shown, anywhere
+    const listViewsShown = new Set();
     // the parameters that say which view of a list is shown ({list}_view), of any list of the page: they are no part of a find
     // the page that is shown, with its parameters but for the views and pages of its lists: another record of a screen is another
     moqui.pageAt = () => {
@@ -8347,14 +8363,27 @@
         created() { if (this.mListViews) this.mListViews.takeRows(this); },
         render() { return null; }
     });
-    // A slot of such an answer drawn where the row is, else what is in it.
+    // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, for a view that is read again
+    // after its changes. The cells of another answer are made anew, since a form in them takes its first values once; but not while
+    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus.
     component("m-list-view-slot", {
         name: "mListViewSlot",
-        props: { from: Object, name: String, with: Object },
+        props: { from: Object, name: String, with: Object, read: Number },
         render() {
-            const slot = (this.from && this.from[this.name]) || this.$slots.default;
-            return slot ? slot(this.with || {}) : null;
-        }
+            const inUse = () => {
+                const [at, row] = [root.document.activeElement, this.$el.parentElement];
+                return (at !== row && row.contains(at) && !inField(at)) || Array.from(root.document.querySelectorAll(".q-dialog, .q-menu")).some((el) => !el.contains(row));
+            };
+            const drawn = this.drawn_;
+            clearTimeout(this.later_);
+            if (drawn && drawn.read !== this.read && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            else this.drawn_ = { from: this.from, name: this.name, read: this.read };
+            const { from, name, read } = this.drawn_;
+            const slot = (from && from[name]) || this.$slots.default;
+            if (!slot) return null;
+            return read === undefined ? slot(this.with || {}) : root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
+        },
+        beforeUnmount() { clearTimeout(this.later_); }
     });
     component("m-list-views", {
         name: "mListViews",
@@ -8370,7 +8399,7 @@
                 calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
                 create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, rows: null },
                 groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekKept: null, peekWidth: 0, treeKeys: [], treeLevel: "",
-                reads: {}, coming: null, asking: "", changes: 0, selected: 0, said: "" };
+                reads: {}, coming: null, asking: "", changes: 0, selected: 0, said: "", laneQueue: null };
         },
         template:
             '<div class="m-list-views" :id="id" :class="[\'m-list-views--\' + current, {\'m-list-views--peek\': peekShown}]" :data-view="current">' +
@@ -8400,18 +8429,18 @@
                 '<div class="m-list-views-content" :class="{\'col\': peekShown}" :aria-busy="asking ? \'true\' : null" @click="onPeekClick">' +
                 '<div class="m-list-views-list"><slot></slot></div>' +
                 // ---- the tree ----
-                '<m-list-tree v-if="current === \'tree\' && conf.tree" ref="tree" :tree="conf.tree" :items="items" :pref-key="prefKey" :find="findOf" :post="post"' +
+                '<m-list-tree v-if="current === \'tree\' && conf.tree" ref="tree" :tree="conf.tree" :items="items" :pref-key="prefKey" :find="findOf" :queue="laneQueue" :change="treeChange"' +
                         ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'" @select="(row) => peekSelect(peekKeyOf(row))"' +
-                        ' @moved="reloadRows" @level="(level) => { treeLevel = level; }" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
+                        ' @ready="laneQueue && laneQueue.run()" @level="(level) => { treeLevel = level; }" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
                     '<template v-for="name in slotNames(\'tree\')" :key="name" v-slot:[name]="props">' +
-                        '<m-list-view-slot v-if="reads.tree" :from="reads.tree.slots" :name="name" :with="props"></m-list-view-slot><slot v-else :name="name" v-bind="props"></slot></template>' +
+                        '<m-list-view-slot :from="reads.tree ? reads.tree.slots : $slots" :read="reads.tree ? reads.tree.key : 0" :name="name" :with="props"></m-list-view-slot></template>' +
                 '</m-list-tree>' +
                 // ---- the lanes ----
-                '<m-list-lanes v-if="lanesShown()" ref="lanes" :lanes="laneConf" :items="items" :queue="laneQueue" :open="openCard"' +
+                '<m-list-lanes v-if="current === \'lanes\' && conf.lanes" ref="lanes" :lanes="laneConf" :items="items" :queue="laneQueue" :open="openCard"' +
                         ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'"' +
                         ' @focusrow="(row) => treeFocus(peekKeyOf(row))">' +
                     '<template v-for="name in slotNames(\'lanes\')" :key="name" v-slot:[name]="props">' +
-                        '<m-list-view-slot v-if="reads.lanes" :from="reads.lanes.slots" :name="name" :with="props"></m-list-view-slot><slot v-else :name="name" v-bind="props"></slot></template>' +
+                        '<m-list-view-slot :from="reads.lanes ? reads.lanes.slots : $slots" :read="reads.lanes ? reads.lanes.key : 0" :name="name" :with="props"></m-list-view-slot></template>' +
                 '</m-list-lanes>' +
                 // ---- the board ----
                 '<div v-if="current === \'board\'" ref="board" class="m-board row no-wrap" :class="{\'m-board--dragging\': !!dragging}">' +
@@ -8783,12 +8812,16 @@
                 if (keptPane && keptPane.pref === this.peekPref && Date.now() - keptPane.at <= formFocus.MS) this.peekKept = keptPane;
                 keptPane = null;
             }
-            this.laneQueue = views.includes("lanes") ? laneQueueOf(this.lanesId(), this.shownAt()) : null;
+            // a tree has one from its first move until the page has loaded with it (treeChange), so that a page where nothing moves is as others are
+            this.laneQueue = views.includes("lanes") ? laneQueueOf(this.lanesId(), this.shownAt()) : laneQueues.get(this.lanesId()) || null;
+            this.savesThen = saves;
             this.loadInfo();
         },
         mounted() {
             if (!(this.mScreen && this.mScreen.containerId)) pageListViews.add(this);
+            listViewsShown.add(this);
             if (this.laneQueue) this.laneQueue.shownBy(this);
+            if (this.laneQueue && !this.viewList.includes("lanes") && this.laneQueue.idle()) { this.laneQueue.leftBy(this); this.laneQueue = null; }
             this.nowTimer = setInterval(() => { this.nowAbs = Date.now(); }, 60000);
             this.afterViewChange();
             if (this.picked !== this.current) this.askView(this.picked, false);
@@ -8805,6 +8838,7 @@
             if (this.laneQueue) this.laneQueue.leftBy(this);
             this.dropRowParts();
             pageListViews.delete(this);
+            listViewsShown.delete(this);
             clearInterval(this.nowTimer);
             this.stopAsking();
             this.unbindSortables();
@@ -8815,7 +8849,7 @@
         methods: {
             // a view the user picks: at once when its rows are here, else once they are read; until then the view before it stays
             setView(name) {
-                if (this.laneQueue && this.current === "lanes" && this.viewList.includes(name) && this.laneQueue.holds(name)) return;
+                if (this.laneQueue && this.changesShown() && this.viewList.includes(name) && this.laneQueue.holds(name)) return;
                 if (!name || name === this.asking || !this.viewList.includes(name)) return;
                 if (this.asking === this.current) this.old = true;
                 this.stopAsking();
@@ -8906,7 +8940,7 @@
             // done: told once whether its rows show
             askView(name, picked, done) {
                 const rootVm = this.$root;
-                const ask = { name, picked, done, controller: new root.AbortController(), counted: !!rootVm && typeof rootVm.loading === "number" };
+                const ask = { name, picked, done, here: moqui.stillHere(), controller: new root.AbortController(), counted: !!rootVm && typeof rootVm.loading === "number" };
                 this.ask = ask;
                 this.asking = name;
                 if (ask.counted) rootVm.loading++;
@@ -8960,6 +8994,8 @@
                 const { ask, coming } = this;
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
+                // the rows of the tree again, after a change of it: what is typed in their forms stays
+                if (kind === "tree" && ask.done && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
@@ -9049,8 +9085,8 @@
                 const from = this.current;
                 const saved = answered.then((ok) => {
                     if (ok && !this.gone) this.rowsChanged(from);
-                    // the lanes of any list of the page may post what this changed (a hash, a version)
-                    if (ok) laneQueues.forEach((queue) => queue.outdated());
+                    // the changes of any list of the page may post what this changed (a hash, a version)
+                    if (ok) { saves++; laneQueues.forEach((queue) => queue.outdated()); }
                     return ok;
                 });
                 this.posting = Promise.all([this.posting, saved]);
@@ -9082,24 +9118,52 @@
                 if (!whole && screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
             },
-            // ---- what the queue of the lanes' changes asks of the list (laneQueueOf) ----
+            // ---- the changes of the lanes and of the tree ----
+            // A move in the tree, for the list's queue, which a list without lanes has from here on. The tree may have been made anew while the
+            // user was asked or a level loaded: the one that is there now takes it.
+            treeChange(change) {
+                const list = this.gone ? Array.from(listViewsShown).find((other) => other.lanesId() === this.lanesId()) : this;
+                if (!list) { changesLost(1); return; }
+                if (!list.laneQueue) {
+                    list.laneQueue = laneQueueOf(list.lanesId(), list.shownAt());
+                    list.laneQueue.shownBy(list);
+                    if (list.savesThen !== saves) list.laneQueue.outdated();
+                }
+                list.laneQueue.add(change);
+            },
+            // ---- what that queue asks of the list (laneQueueOf) ----
             // where the list is, and which: a page that loads again has the same, another record of the same screen has not
             shownAt() {
                 const screen = this.mScreen || {};
                 return { containerId: screen.containerId || "", path: (screen.containerId ? screen.path : this.$root && this.$root.currentPath) || "" };
             },
-            lanesId() { return JSON.stringify([this.prefKey, this.shownAt(), this.findOf(viewNames(this.findOf()))]); },
-            lanesShown() { return this.current === "lanes" && !!this.conf.lanes; },
-            laneRows() { return moqui.listLanes.rows(this.items, this.conf.lanes); },
+            lanesId() { return JSON.stringify([this.prefKey, this.id, this.shownAt(), this.findOf(viewNames(this.findOf()))]); },
+            // whether the view shown is one with changes: the lanes or the tree
+            changesShown() { return ["lanes", "tree"].includes(this.current) && !!this.conf[this.current]; },
+            // the component of it
+            changesView() { return this.$refs[this.current === "tree" ? "tree" : "lanes"]; },
+            // a tree asks for the rows of its levels once the list is there
+            changesReady() { return this.current !== "tree" || (!!this.$refs.tree && this.$refs.tree.whole); },
+            // What a change posts ({action, params}), by the rows as they were read last. Null when it cannot be made here any more, or was
+            // made in the other view.
+            changePosts(change) {
+                const { tree, lanes } = this.conf;
+                if ((change.view || "lanes") !== this.current) return null;
+                return this.current === "tree" ? moqui.listTree.posts(change, this.$refs.tree.known, tree) : moqui.laneChanges.posts(change, moqui.listLanes.rows(this.items, lanes), lanes);
+            },
             canReadLanes() { return !!(this.reload || this.rowsUrl); },
-            // the rows and the settings of the lanes again, in place; true once they show
+            // the rows and the settings of the view again, in place; true once they show
             readLanes() {
+                if (this.current === "tree" && this.$refs.tree) this.$refs.tree.again = true;
                 let read;
                 if (this.reload) {
                     this.dirty = false;
                     read = Promise.all([this.reload(), this.reloadScreen ? this.reloadScreen() : true]).then((ended) => !ended.includes(false), () => false);
-                } else read = new Promise((done) => { this.stopAsking(); this.askView("lanes", false, done); });
-                return read.then((ok) => this.$nextTick().then(() => ok));
+                } else read = new Promise((done) => { this.stopAsking(); this.askView(this.current, false, done); });
+                return read.then((ok) => this.$nextTick().then(() => {
+                    const tree = this.current === "tree" && this.$refs.tree;
+                    return tree ? tree.readAgain(ok).then(() => ok) : ok;
+                }));
             },
             // lost: nothing answered, or the session has ended
             sendLanes(action, params) {
@@ -9771,6 +9835,36 @@
             const at = siblings.indexOf(key);
             return { parent: known[key] ? lvText(known[key].parent) : "", previous: at >= 1 ? siblings[at - 1] : "" };
         },
+        // The rows before the place of a move ({parent, previous}) under its parent, the nearest first: a change of the list's queue has the
+        // place by them, since the row next to it may be gone or elsewhere by its turn.
+        above(known, children, key, { parent, previous }) {
+            const siblings = (children[known[parent] ? parent : ""] || []).filter((other) => other !== key);
+            const at = siblings.indexOf(previous);
+            return at >= 0 ? siblings.slice(0, at + 1).reverse() : previous ? [previous] : [];
+        },
+        // The known rows with the changes made in them ({view: "tree", key, parent, above}), each where it was put. The same when there are none.
+        changed(known, changes) {
+            const moves = (changes || []).filter((change) => change.view === "tree" && known[change.key]);
+            if (!moves.length) return known;
+            const out = Object.assign({}, known);
+            moves.forEach(({ key, parent, above }) => {
+                if (moqui.listTree.within(out, parent, key)) return;
+                out[key] = Object.assign({}, out[key], { parent });
+                const siblings = (moqui.listTree.childrenOf(out)[moqui.listTree.placed(out, key)] || []).filter((other) => other !== key);
+                siblings.splice(siblings.indexOf(above.find((other) => siblings.includes(other))) + 1, 0, key);
+                siblings.forEach((other, order) => { out[other] = Object.assign({}, out[other], { order }); });
+            });
+            return out;
+        },
+        // What such a change posts ({action, params}), by the rows as they are now; null when its row or the parent is not among them any
+        // more, or rows do not move now.
+        posts({ key, parent, above }, known, cfg) {
+            const node = known[key];
+            if (!node || !cfg.transition || (parent && !known[parent] && lvText(node.parent) !== parent)) return null;
+            const siblings = moqui.listTree.childrenOf(known)[known[parent] ? parent : ""] || [];
+            return { action: cfg.transition, params: Object.assign({}, cfg.parameters, moqui.listViews.keyParams(node.row, cfg.keyFields),
+                { [cfg.parentField]: parent, previousSiblingId: above.find((other) => siblings.includes(other)) || "" }) };
+        },
         // the indent of a level: 20 px a level to the sixth (12 px to the fourth on a phone), then its number shown
         indent(level, phone) {
             const cap = phone ? 4 : 6;
@@ -9799,23 +9893,25 @@
     // level n opens the rows above
     // it (the level in the URL as treeLevel). The page's rows whose parents are not known are placed under their ancestors, asked of
     // ancestor-transition and shown muted. With a transition a row is dragged (from anywhere but a control of it) before, after or into
-    // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
-    // the list to load again; with max-level never deeper than that. The keys are the treegrid's.
-    // The row a key moved, until its tree has loaded again: {tree, key, at, by, items}, the tree's pref-key, the row's key, when, the
-    // instance it was moved in and the rows that had then
+    // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; with max-level never
+    // deeper than that. A move shows at once and is a change of the list's queue (laneQueueOf), which posts the key fields, the parent
+    // field and previousSiblingId and reads the list again. The keys are the treegrid's.
+    // The row that has the focus when a tree with a row moved by a key goes, for the one made in its place: {tree (its pref-key), key, at}
     let movedRow = null;
     component("m-list-tree", {
         name: "mListTree",
         inject: { mScreen: { default: null } },
-        props: { tree: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, find: Function, post: Function,
-            peekable: Boolean, selected: String, peekField: String },
-        emits: ["select", "moved", "focusrow", "keys", "level"],
+        props: { tree: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, find: Function,
+            queue: Object, change: Function, peekable: Boolean, selected: String, peekField: String },
+        emits: ["select", "ready", "focusrow", "keys", "level"],
+        // held is the rows known before the list was read again in place, shown until all of it is here; asks counts what is asked for
         data() {
             return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: null, level: "", focusKey: "", armed: "", dragKey: "",
-                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false };
+                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0 };
         },
         template:
             '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
+                '<div v-if="saving" class="m-lanes-saving" role="status"><div class="row items-center no-wrap"><q-spinner size="14px" class="q-mr-xs"></q-spinner>{{labels.saving}}</div></div>' +
                 '<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat"' +
                         ' :class="{\'q-table--dark\': $q.dark.isActive, \'q-table__card--dark\': $q.dark.isActive, \'q-dark\': $q.dark.isActive}">' +
                     '<div class="table q-table m-tree-table" role="treegrid" :aria-label="labels.tree">' +
@@ -9830,7 +9926,7 @@
                                         ' :aria-selected="entry.selected ? \'true\' : null" :class="entry.classes" :draggable="canMove && !entry.muted && armed === entry.key ? \'true\' : null"' +
                                         ' @click="onRowClick($event, entry)" @focus="focusKey = entry.key" @pointerdown="arm($event, entry)"' +
                                         ' @dragstart="onDragStart($event, entry)" @dragover="onDragOver($event, entry)" @drop="onDrop($event, entry)" @dragend="onDragEnd">' +
-                                    '<slot :name="\'tree_\' + entry.index" :t="entry.t" :row="entry.row"><slot name="tree" :t="entry.t" :row="entry.row">' +
+                                    '<slot :name="\'tree_\' + entry.index" key="cells" :t="entry.t" :row="entry.row"><slot name="tree" :t="entry.t" :row="entry.row">' +
                                         '<div v-for="(column, c) in tree.columns" :key="c" class="td" :class="column.align === \'right\' ? \'text-right\' : null">' +
                                             '<div v-if="c === 0" class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="entry.t"></m-tree-lead><div class="m-tree-label">{{cellText(entry.row, column)}}</div></div>' +
                                             '<template v-else>{{cellText(entry.row, column)}}</template>' +
@@ -9862,8 +9958,14 @@
             labels() {
                 const l = lvLocalize;
                 return { tree: l("Tree"), failed: l("Could not load these rows"), retry: l("Retry"), more: l("Show 200 more"),
-                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), total: l("Total") };
+                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), total: l("Total"), saving: l("Saving\u2026") };
             },
+            // changes have waited a while, or a view picked waits for them
+            saving() { return !!this.queue && (this.queue.slow || !!this.queue.then); },
+            // the page does not load again under a drag
+            busy() { return !!this.dragKey; },
+            // whether all that was asked for is here
+            whole() { return !this.asks; },
             lt() { return moqui.listTree; },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
             keyField() { return moqui.listViews.list(this.tree.keyFields)[0] || ""; },
@@ -9871,7 +9973,11 @@
             canMove() { return !!this.tree.transition; },
             rollups() { return this.tree.rollups || []; },
             fillers() { return Math.max(0, (this.tree.columns || []).length + this.rollups.length - 1); },
-            children() { return moqui.listTree.childrenOf(this.known); },
+            // the rows as they show, with the changes that are not in them yet, and the children of each
+            placed() { return moqui.listTree.changed(this.held || this.known, this.queue && this.queue.changes); },
+            children() { return moqui.listTree.childrenOf(this.placed); },
+            // the children as they were read, by which more is asked for
+            readChildren() { return moqui.listTree.childrenOf(this.known); },
             // the rows of the page by key, for a fetched row that is on the page (its slot)
             pageIndex() {
                 const out = {};
@@ -9884,16 +9990,19 @@
                 // a level shows 200 rows, and 200 more for each Show more (the top level is the list's page)
                 const shown = {};
                 Object.keys(this.children).forEach((key) => { shown[key] = key ? this.children[key].slice(0, this.shownOf(key)) : this.children[key]; });
-                const extra = (key) => (this.loading[key] ? ["loading"] : this.failed[key] ? ["error"] : (this.children[key] || []).length > this.shownOf(key) ? ["more"] : []);
-                return lt.visible(this.known, shown, (key) => this.isOpen(key), extra).map((entry, at) => {
+                const extra = (key) => (this.loading[key] && !(this.held && this.children[key]) ? ["loading"] : this.failed[key] ? ["error"] : (this.children[key] || []).length > this.shownOf(key) ? ["more"] : []);
+                return lt.visible(this.placed, shown, (key) => this.isOpen(key), extra).map((entry, at) => {
                     if (entry.kind !== "row") return Object.assign(entry, { id: entry.kind + ":" + entry.key + ":" + at });
-                    const node = this.known[entry.key];
+                    const node = this.placed[entry.key];
+                    // a row read again has its values and its place on the page now
+                    const row = (this.known[entry.key] || node).row;
+                    const index = this.pageIndex[entry.key] === undefined ? null : this.pageIndex[entry.key];
                     const parent = this.hasChildren(entry.key);
                     const open = parent && this.isOpen(entry.key);
-                    const selected = !!this.selected && !!this.peekField && lvText(node.row[this.peekField]) === this.selected;
+                    const selected = !!this.selected && !!this.peekField && lvText(row[this.peekField]) === this.selected;
                     const indent = lt.indent(entry.level, this.phone);
                     const drop = this.dropAt && this.dropAt.key === entry.key ? this.dropAt.zone : "";
-                    return Object.assign(entry, { id: "row:" + entry.key, row: node.row, index: node.index, muted: node.muted, parent, open, selected,
+                    return Object.assign(entry, { id: "row:" + entry.key, row, index, muted: node.muted, parent, open, selected,
                         classes: { "m-tree-row--parent": parent, "m-tree-row--muted": node.muted, selected, "m-tree-row--focus": entry.key === this.focusKey,
                             "m-tree-row--dragged": entry.key === this.dragKey, ["m-tree-drop-" + drop]: !!drop },
                         t: { key: entry.key, level: entry.level, parent, open, loading: !!this.loading[entry.key], indent: indent.px, deep: indent.deep,
@@ -9904,16 +10013,39 @@
                 const shown = this.rows.filter((entry) => entry.kind === "row");
                 return shown.some((entry) => entry.key === this.focusKey) ? this.focusKey : (shown[0] ? shown[0].key : "");
             },
+            rowOrder() { return this.rows.map((entry) => entry.id).join("\n"); },
             topKeys() { return this.children[""] || []; },
             totalLabel() { return this.labels.total + " (" + this.topKeys.length + ")"; }
         },
         watch: {
             itemsKey() { this.rebuild(); },
             level: { handler(level) { this.$emit("level", level); }, immediate: true },
-            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); this.focusMoved(); }, immediate: true }
+            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); this.focusMoved(); }, immediate: true },
+            // a row that is put elsewhere in the page loses the focus
+            rowOrder() {
+                const at = root.document.activeElement;
+                const { inTree } = this;
+                if (!at || !this.$refs.body || !this.$refs.body.contains(at)) return;
+                this.$nextTick(() => {
+                    if (!at.isConnected || root.document.activeElement !== root.document.body) return;
+                    at.focus({ preventScroll: true });
+                    this.inTree = inTree;
+                });
+            },
+            busy(now) { if (now && this.queue) this.queue.hold(); }
         },
         mounted() { this.$el.addEventListener("focusin", this.onFocusIn); this.focusMoved(); },
+        beforeUnmount() {
+            const at = root.document.activeElement;
+            if (this.byKey && at && at.hasAttribute("data-tree-key") && this.$el.contains(at)) movedRow = { tree: this.prefKey, key: at.getAttribute("data-tree-key"), at: Date.now() };
+            this.waits.splice(0).forEach((done) => done());
+        },
         created() {
+            // set by the list as it is read again in place; what waits for all of it; how often the rows were read; whether a key moved one
+            this.again = false;
+            this.waits = [];
+            this.reading = 0;
+            this.byKey = false;
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
             try { stored = JSON.parse(root.sessionStorage.getItem("moqui." + this.prefKey + "_tree") || "null"); } catch (err) { stored = null; }
@@ -9937,21 +10069,61 @@
                 return !had;
             },
             rebuild() {
+                const { again, known, loaded, more } = this;
+                const held = this.held || known;
+                this.reading++;
+                this.again = false;
+                this.asks = 0;
                 this.known = {};
                 this.loaded = {};
                 this.loading = {};
                 this.failed = {};
-                this.more = {};
+                this.more = again ? more : {};
                 this.items.forEach((item) => this.add(item.row, false, true));
                 this.loadAncestors(0);
                 this.fetchOpen();
                 if (this.level) this.applyLevel();
+                if (again) this.changedLevels(held).forEach((key) => { if (loaded[key] && !this.loaded[key]) this.fetchLevel(key); });
+                this.held = again && this.asks ? held : null;
+                if (!this.asks) this.ready();
+            },
+            // the rows over those that wait to be moved, which are read again though the user closed one of them
+            changedLevels(known) {
+                const out = new Set();
+                ((this.queue && this.queue.changes) || []).filter((change) => change.view === "tree" && !change.state).forEach((change) => [change.key, change.parent].forEach((key) => {
+                    for (let at = moqui.listTree.placed(known, key); at && !out.has(at); at = moqui.listTree.placed(known, at)) out.add(at);
+                }));
+                return out;
+            },
+            // The list was read again in place (ok), maybe with the same rows of the page: the tree is whole once its levels are here too.
+            readAgain(ok) {
+                if (ok && this.again) this.rebuild();
+                this.again = false;
+                return this.wholeNow();
+            },
+            wholeNow() { return this.whole ? Promise.resolve() : new Promise((done) => this.waits.push(done)); },
+            ready() {
+                this.held = null;
+                this.waits.splice(0).forEach((done) => done());
+                this.$emit("ready");
+            },
+            // Rows asked for: what comes after the list was read again is not of it.
+            asking(answer, done, failed) {
+                const { reading } = this;
+                this.asks++;
+                const end = (then) => (result) => {
+                    if (reading !== this.reading) return;
+                    then(result);
+                    this.asks--;
+                    if (!this.asks) this.ready();
+                };
+                return answer.then(end(done), end(failed));
             },
             // the parents of the known rows that are not known, from ancestor-transition (ids), again for the ones its answer names
             loadAncestors(round) {
                 const missing = moqui.listTree.missing(this.known);
                 if (!this.tree.ancestorUrl || !missing.length || round > 8) return;
-                this.ask(this.tree.ancestorUrl, Object.assign({}, this.tree.childrenParameters, { ids: missing.join(",") })).then((list) => {
+                this.asking(this.ask(this.tree.ancestorUrl, Object.assign({}, this.tree.childrenParameters, { ids: missing.join(",") })), (list) => {
                     let added = 0;
                     list.forEach((row) => { if (row && typeof row === "object" && this.add(row, true, true)) added++; });
                     if (added) this.loadAncestors(round + 1);
@@ -9970,7 +10142,7 @@
                     { [tree.parentField]: key, pageNoLimit: "true" });
                 this.loading[key] = true;
                 this.failed[key] = false;
-                return this.ask(tree.childrenUrl, params).then((list) => {
+                return this.asking(this.ask(tree.childrenUrl, params), (list) => {
                     list.forEach((row) => { if (row && typeof row === "object" && !row._moquiRowType) this.add(row, false, true); });
                     this.loaded[key] = true;
                     this.loading[key] = false;
@@ -9989,19 +10161,21 @@
                 Object.keys(this.openState).forEach((key) => {
                     const node = this.known[key];
                     if (!this.openState[key] || !node || this.loaded[key] || this.loading[key] || this.failed[key]) return;
-                    const knownKids = (this.children[key] || []).length;
+                    const knownKids = (this.readChildren[key] || []).length;
                     if (count ? moqui.listViews.number(node.row[count]) > knownKids : knownKids === 0) this.fetchLevel(key);
                 });
             },
             // ---- open and closed ----
-            hasChildren(key) {
-                const node = this.known[key];
+            // read: by the rows as they were read, not as they show
+            hasChildren(key, read) {
+                const known = read ? this.known : this.placed;
+                const node = known[key];
                 if (!node) return false;
-                if ((this.children[key] || []).length) return true;
+                if (((read ? this.readChildren : this.children)[key] || []).length) return true;
                 const count = this.tree.childCountField;
                 if (count) return moqui.listViews.number(node.row[count]) > 0;
                 // a row on the deepest level has none to ask for
-                if (this.tree.maxLevel && moqui.listTree.level(this.known, key) >= this.tree.maxLevel) return false;
+                if (this.tree.maxLevel && moqui.listTree.level(known, key) >= this.tree.maxLevel) return false;
                 return !this.loaded[key];
             },
             // open: as the user left it, else the branches that hold a known row
@@ -10015,7 +10189,7 @@
                 this.level = "";
                 if (!this.openState) {
                     const now = {};
-                    Object.keys(this.known).forEach((other) => { if (this.isOpen(other)) now[other] = true; });
+                    Object.keys(this.placed).forEach((other) => { if (this.isOpen(other)) now[other] = true; });
                     this.openState = now;
                 }
                 this.openState[key] = !!open;
@@ -10033,7 +10207,7 @@
             applyLevel() {
                 const level = this.level;
                 if (!level) return;
-                this.openState = moqui.listTree.openTo(this.children, level, (key) => this.hasChildren(key));
+                this.openState = moqui.listTree.openTo(this.readChildren, level, (key) => this.hasChildren(key, true));
                 this.saveOpen();
                 const big = Object.keys(this.known).length > 500;
                 if (big && level === "all" && !this.capped) {
@@ -10067,7 +10241,7 @@
             },
             // the totals row: the top-level rows' roll-ups, so nothing counts twice; none for a roll-up that is not a number (done of total)
             totalText(name) {
-                const values = this.topKeys.map((key) => this.known[key].row[name]).filter((value) => value !== null && value !== undefined && value !== "");
+                const values = this.topKeys.map((key) => (this.known[key] || this.placed[key]).row[name]).filter((value) => value !== null && value !== undefined && value !== "");
                 if (values.some((value) => typeof value !== "number" && !/^-?\d+(\.\d+)?$/.test(String(value)))) return "";
                 return this.number(values.reduce((sum, value) => sum + Number(value), 0));
             },
@@ -10090,15 +10264,16 @@
                 if (entry) this.$emit("focusrow", entry.row);
                 this.$nextTick(() => { const el = this.rowEl(key); if (el) { el.focus(); this.inTree = true; } });
             },
-            // the row that a key moved has the focus again once the rows loaded since then show it (a level may load after the page's
-            // rows), so that the next key is its too; not when the user has gone elsewhere meanwhile
+            // in a tree made anew after a move with a key, the row that had the focus has it again once it shows (a level may load after the
+            // page's rows), so that the next key is its too; not when the user has gone elsewhere meanwhile
             focusMoved() {
                 const moved = movedRow;
-                if (!moved || !this.$el || moved.tree !== this.prefKey || (moved.by === this && moved.items === this.itemsKey)) return;
+                if (!moved || !this.$el || moved.tree !== this.prefKey) return;
                 const at = root.document.activeElement;
                 if (Date.now() - moved.at > formFocus.MS || (at && at !== root.document.body && !this.$el.contains(at))) { movedRow = null; return; }
                 if (!this.rows.some((entry) => entry.kind === "row" && entry.key === moved.key)) return;
                 movedRow = null;
+                this.byKey = true;
                 this.focusRow(moved.key);
             },
             // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves.
@@ -10130,7 +10305,7 @@
                 } else if (event.key === "ArrowLeft") {
                     event.preventDefault();
                     if (entry.open) this.setOpen(key, false);
-                    else { const up = moqui.listTree.placed(this.known, key); if (up) this.focusRow(up); }
+                    else { const up = moqui.listTree.placed(this.placed, key); if (up) this.focusRow(up); }
                 } else if (event.key === "Enter") {
                     const link = rowEl.querySelector("a[href]");
                     event.preventDefault();
@@ -10145,36 +10320,37 @@
             },
             // ---- moves ----
             // a row's level known (its children fetched when it may have some), for a move that makes the row its last child
-            levelKnown(key) { return this.loaded[key] || !this.hasChildren(key) ? Promise.resolve() : this.fetchLevel(key); },
+            levelKnown(key) {
+                if (!this.whole) return this.wholeNow().then(() => this.levelKnown(key));
+                if (this.loaded[key] || !this.hasChildren(key)) return Promise.resolve();
+                // again when the list was read again meanwhile
+                return this.fetchLevel(key).then(() => (this.loaded[key] || this.failed[key] ? undefined : this.levelKnown(key)));
+            },
             moveBy(entry, how) {
                 if (!this.canMove || entry.muted) return;
                 const lt = moqui.listTree;
-                const siblings = this.children[lt.placed(this.known, entry.key)] || [];
+                const siblings = this.children[lt.placed(this.placed, entry.key)] || [];
                 const under = how === "indent" ? siblings[siblings.indexOf(entry.key) - 1] : null;
-                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how, this.tree.maxLevel), true));
+                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.place(entry.key, lt.move(this.placed, this.children, entry.key, how, this.tree.maxLevel), true));
             },
-            // byKey: moved with the keyboard, so the row keeps the focus
-            postMove(key, target, byKey) {
+            // A row put somewhere: it shows there at once. byKey: with the keyboard, so the row keeps the focus when the page loads again.
+            place(key, target, byKey) {
                 if (!target) return;
                 const lt = moqui.listTree;
-                const now = lt.place(this.known, this.children, key);
+                const now = lt.place(this.placed, this.children, key);
                 if (now.parent === target.parent && now.previous === target.previous) return;
-                const tree = this.tree;
+                const { tree, placed } = this;
+                const change = { view: "tree", key, parent: target.parent || "", above: lt.above(placed, this.children, key, target) };
                 const move = () => {
-                    const params = Object.assign({}, tree.parameters || {}, moqui.listViews.keyParams(this.known[key].row, tree.keyFields),
-                        { [tree.parentField]: target.parent || "", previousSiblingId: target.previous || "" });
-                    // the new parent open when the list loads again
-                    if (target.parent) this.setOpen(target.parent, true);
-                    return this.post(tree.transition, params).then((ok) => {
-                        if (!ok) return;
-                        movedRow = byKey ? { tree: this.prefKey, key, at: Date.now(), by: this, items: this.itemsKey } : null;
-                        this.$emit("moved");
-                    });
+                    // the new parent open, also when the list loads again
+                    if (change.parent) this.setOpen(change.parent, true);
+                    this.byKey = !!byKey;
+                    this.change(change);
                 };
                 if (!tree.confirmMove) return move();
                 const column = (tree.columns || [])[0];
-                const label = (at) => !at ? lvLocalize("Top level") : this.known[at] && column
-                    ? column.fields.map((field) => moqui.listViews.text(this.known[at].row, field)).filter(Boolean).join(" / ") || at : at;
+                const label = (at) => !at ? lvLocalize("Top level") : placed[at] && column
+                    ? column.fields.map((field) => moqui.listViews.text(placed[at].row, field)).filter(Boolean).join(" / ") || at : at;
                 const message = lvLocalize("Move") + ' "' + label(key) + '" ' + lvLocalize("from") + ' "' + label(now.parent)
                     + '" ' + lvLocalize("to") + ' "' + label(target.parent) + '"?';
                 // the in-app confirmation, in the dialog stack like the others; only Confirm moves the row
@@ -10192,13 +10368,13 @@
             zoneOf(event, entry) {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const y = event.clientY - rect.top;
-                if (!moqui.listTree.fits(this.known, this.children, this.dragKey, entry.key, this.tree.maxLevel)) return y < rect.height / 2 ? "before" : "after";
+                if (!moqui.listTree.fits(this.placed, this.children, this.dragKey, entry.key, this.tree.maxLevel)) return y < rect.height / 2 ? "before" : "after";
                 return y < rect.height * 0.25 ? "before" : y > rect.height * 0.75 ? "after" : "into";
             },
             onDragOver(event, entry) {
                 if (!this.dragKey) return;
                 const zone = this.zoneOf(event, entry);
-                if (!moqui.listTree.drop(this.known, this.children, this.dragKey, entry.key, zone, entry.open, this.tree.maxLevel)) { this.dropAt = null; return; }
+                if (!moqui.listTree.drop(this.placed, this.children, this.dragKey, entry.key, zone, entry.open, this.tree.maxLevel)) { this.dropAt = null; return; }
                 event.preventDefault();
                 if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
                 if (!this.dropAt || this.dropAt.key !== entry.key || this.dropAt.zone !== zone) this.dropAt = { key: entry.key, zone };
@@ -10216,7 +10392,7 @@
                 this.onDragEnd();
                 if (!key) return;
                 (zone === "into" ? this.levelKnown(entry.key) : Promise.resolve())
-                    .then(() => this.postMove(key, moqui.listTree.drop(this.known, this.children, key, entry.key, zone, open, this.tree.maxLevel)));
+                    .then(() => this.place(key, moqui.listTree.drop(this.placed, this.children, key, entry.key, zone, open, this.tree.maxLevel)));
             },
             onDragEnd() { this.dragKey = ""; this.dropAt = null; this.armed = ""; this.hover = { key: "", since: 0 }; }
         }
@@ -10280,7 +10456,7 @@
                 out.push({ key, index: item.index, row, divider, lane: cfg.laneField ? lvText(row[cfg.laneField]) : "", title: lv.text(row, cfg.titleField) || key });
             });
             (changes || []).forEach((change) => {
-                const moved = change.key && out.find((entry) => entry.key === change.key);
+                const moved = change.key && change.view !== "tree" && out.find((entry) => entry.key === change.key);
                 if (!moved) return;
                 out = out.filter((entry) => entry !== moved);
                 out.splice(moqui.listLanes.below(out, change.above), 0, Object.assign({}, moved, { lane: change.lane }));
@@ -10605,13 +10781,18 @@
     // list, null between two; changes, slow (they take long), then (the view to open after them) and refused are for the templates.
     const laneQueues = new Map();
     let laneCount = 0;
+    let saves = 0; // what was saved in the lists and the forms of the page, for a queue made later: what its list has may be older
+    const changesLost = (count) => moqui.notifyMessages([{ message: lvLocalize("Changes not saved: {count}").replace("{count}", String(count)), type: "warning" }]);
     let laneSent = null; // the queue whose change is on its way
     const inside = (vm, outer) => { for (let at = vm; at; at = at.$parent) if (at === outer) return true; return false; };
     // a form of the page, not one of the shell's around it
     const inPage = (form) => { const [page] = rootVm().activeSubscreens || []; return !page || inside(form, page); };
     const pageMade = () => (rootVm().activeSubscreens || []).map((level) => level.useKey).join();
     moqui.onFormSent((form, sending) => laneQueues.forEach((queue) => queue.formSent(form, sending)));
-    moqui.onFormAnswer((answer) => laneQueues.forEach((queue) => queue.formAnswered(answer)));
+    moqui.onFormAnswer((answer) => {
+        if (answer.ok) saves++;
+        laneQueues.forEach((queue) => queue.formAnswered(answer));
+    });
     const laneQueueOf = (id, where) => {
         if (laneQueues.has(id)) return laneQueues.get(id);
         const LOOK = 500, SLOW = 1000, PAUSE = 1000, SOON = 200;
@@ -10635,7 +10816,6 @@
         let late = false; // something was saved since that was asked for
         let twice = false; // it may be from before that, or have what a form posted, and is loaded once more
         const waiting = () => rules.waiting(queue.changes).length;
-        const say = (count) => moqui.notifyMessages([{ message: lvLocalize("Changes not saved: {count}").replace("{count}", String(count)), type: "warning" }]);
         const refuse = (change) => { queue.refused = { number: change.number, key: change.key || change.from, arrow: !change.key }; };
         // what waits is given up
         const drop = () => {
@@ -10643,7 +10823,7 @@
             queue.changes = queue.changes.filter((change) => change.state);
             if (!given.length) return;
             refuse(given[0]);
-            say(given.length);
+            changesLost(given.length);
         };
         const closing = (event) => { if (waiting()) event.preventDefault(); };
         // looks after the queue while something is on its way, and forgets it when nothing is and no page shows the list
@@ -10686,9 +10866,9 @@
         };
         const read = () => {
             const by = host;
-            const lanes = by.lanesShown() && by.canReadLanes();
+            const lanes = by.changesShown() && by.canReadLanes();
             // they load with the page, once what a form posted is taken
-            if (by.lanesShown() && !lanes && !reread) { if (free()) load(); else again(run); return; }
+            if (by.changesShown() && !lanes && !reread) { if (free()) load(); else again(run); return; }
             // the page does not load before this has ended well
             clearTimeout(pause);
             reading = true;
@@ -10698,7 +10878,7 @@
                 if (!ok || !lanes) stale = true;
                 if (!lanes) { if (ok) run(); return; }
                 if (ok) queue.changes = rules.loaded(queue.changes);
-                else if (by === host && by.lanesShown()) { drop(); if (queue.then) rest(); watch(); return; }
+                else if (by === host && by.changesShown()) { drop(); if (queue.then) rest(); watch(); return; }
                 run();
             });
         };
@@ -10706,7 +10886,7 @@
         const goOn = () => {
             if (!host || reading || page || queue.changes.some((change) => change.state === "sent")) return;
             // another view reads its own rows (m-list-views, saving), and so do these lanes when they are opened again
-            if (!host.lanesShown()) {
+            if (!host.changesShown()) {
                 drop();
                 queue.changes = [];
                 queue.then = "";
@@ -10717,7 +10897,7 @@
             // the page is on its way to another record or screen
             if (host.lanesId() !== id) { drop(); queue.then = ""; return; }
             // the rows of another view are on their way: it opens
-            if (host.asking && host.asking !== "lanes") return;
+            if (host.asking && host.asking !== host.current) return;
             const change = rules.next(queue.changes);
             if (change && ((laneSent && laneSent.here()) || formsOut())) return;
             if (queue.changes.length && (stale || !change)) { read(); return; }
@@ -10727,7 +10907,8 @@
                 host.$refs.lanes.showDialog(change);
                 return;
             }
-            const posts = rules.posts(change, host.laneRows(), host.conf.lanes);
+            if (!host.changesReady()) return;
+            const posts = host.changePosts(change);
             if (!posts) { drop(); goOn(); return; }
             change.state = "sent";
             laneSent = queue;
@@ -10739,20 +10920,20 @@
                 queue.changes = rules.answered(queue.changes, change.number, ok);
                 if (ok) {
                     savedNow();
-                    if (host && host !== by) host.rowsChanged("lanes");
+                    if (host && host !== by) host.rowsChanged(change.view || "lanes");
                     // another view was picked meanwhile, and the lanes do not read the screen's data with the list
-                    if (host && host.reload && !host.lanesShown()) reread = true;
+                    if (host && host.reload && !host.changesShown()) reread = true;
                     run();
                     return;
                 }
                 refuse(change);
-                if (waited) say(waited + 1);
+                if (waited) changesLost(waited + 1);
                 stale = true;
                 // the page may be as old as what was refused, though nothing was saved here: a form of it that is refused has it load
                 behind = true;
                 around = pageMade();
                 // without an answer or a session there is nothing to read now: that is done before the next change
-                if (lost || !host || reading || page || !host.lanesShown()) run(); else { read(); watch(); }
+                if (lost || !host || reading || page || !host.changesShown()) run(); else { read(); watch(); }
             });
         };
         // all is saved: the view picked meanwhile opens, or the page loads again once the user does nothing here
@@ -10762,13 +10943,13 @@
             // a server-static screen has it with the list
             if (host.reload && !whole()) { due = false; wanted = null; return; }
             due = due && (behind || whole());
-            if (due) again(() => { if (!queue.changes.length) { if (free()) load(); else rest(); } });
+            if (due) again(() => { if (!queue.changes.length) { if (!loadsAlone() && free()) load(); else rest(); } });
         };
         // a moment later, when the list is still there and at rest
         const again = (then) => {
             clearTimeout(pause);
             pause = setTimeout(() => {
-                if (host && !reading && !page && (host.lanesShown() || wanted || host.current === "list") && host.lanesId() === id) then();
+                if (host && !reading && !page && (host.changesShown() || wanted || host.current === "list") && host.lanesId() === id) then();
             }, wanted ? SOON : PAUSE);
         };
         const savedNow = () => { due = behind = true; around = pageMade(); };
@@ -10783,19 +10964,34 @@
         };
         const refused = () => (wanted && moqui.watch ? moqui.watch.formNow(wanted) : null);
         // Whether the user pauses in the form that was refused, and nothing is open but the dialog it is in
-        const pausedIn = (form) => {
+        const pausedIn = (form, menus) => {
             const doc = root.document;
-            if (!form || doc.visibilityState === "hidden" || doc.querySelector(".q-menu") || Date.now() - moqui.watch.typedAt < PAUSE) return false;
+            if (!form || doc.visibilityState === "hidden" || doc.querySelectorAll(".q-menu").length !== (menus || 0) || Date.now() - moqui.watch.typedAt < PAUSE) return false;
             const at = doc.activeElement;
             return doc.querySelectorAll(".q-dialog").length === dialogsOf(form).length && (!inField(at) || form.$el.contains(at));
+        };
+        // The form that was refused is in a dialog of a row's menu, which would not open again with the page: that dialog alone loads, with
+        // what the list's changes post now.
+        const loadsAlone = () => {
+            const form = refused();
+            let [dialog, menus] = [null, 0];
+            for (let at = form; at && at !== host; at = at.$parent) {
+                if (at.$options.name === "mDynamicDialog" && !dialog) dialog = at;
+                if (at.$options.name === "QMenu") menus++;
+            }
+            if (!dialog || !menus || !inside(dialog, host) || !pausedIn(form, menus) || !dialog.loadWith((host.conf[host.current] || {}).parameters || {})) return false;
+            wanted = null;
+            return true;
         };
         // Whether the page may be made anew: it is not on its way for another list, no form of it is being sent, nothing is open or picked
         // up, no field has the cursor, and what was typed can be put back.
         const free = () => {
-            const { lanes } = host.$refs;
-            if ((lanes && lanes.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
+            const view = host.changesView();
+            if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
-            return moqui.pageRefreshDue(root.document) || pausedIn(refused());
+            // a list that loads only with the dialog it is in has that load while it is open
+            const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);
+            return moqui.pageRefreshDue(root.document) || pausedIn(refused()) || (own && pausedIn(host));
         };
         const load = () => {
             page = true;
@@ -10823,8 +11019,8 @@
         };
         // The user goes into a field, types or opens something while the page is on its way: it is not drawn over that.
         const hold = (event) => {
-            const lanes = host && host.$refs.lanes;
-            if (!page || !host || (!(event && event.type === "input") && moqui.pageRefreshDue(root.document) && !(lanes && lanes.busy))) return;
+            const view = host && host.changesView();
+            if (!page || !host || (!(event && event.type === "input") && moqui.pageRefreshDue(root.document) && !(view && view.busy))) return;
             if (giveUp()) run();
         };
         Object.assign(queue, {
@@ -10832,7 +11028,7 @@
             add(change) {
                 const number = ++laneCount;
                 // a view picked before it opens after it
-                if (host && host.asking && host.asking !== "lanes") { queue.then = host.asking; host.stopAsking(); }
+                if (host && host.asking && host.asking !== host.current) { queue.then = host.asking; host.stopAsking(); }
                 queue.changes = rules.add(queue.changes, Object.assign({ number }, change));
                 run();
                 return number;
@@ -10888,7 +11084,7 @@
             },
             // whether a view picked waits for the changes
             holds(name) {
-                queue.then = name !== "lanes" && waiting() ? name : "";
+                queue.then = name !== host.current && waiting() ? name : "";
                 return !!queue.then;
             },
             shownBy(vm) {
@@ -10910,6 +11106,8 @@
                 if (moqui.watch) moqui.watch.cursorBack();
                 run();
             },
+            // whether nothing is left to do, for a list that has a queue only while something is
+            idle: () => !queue.changes.length && !due && !wanted && !reread && !reading && !page,
             leftBy(vm) { if (host === vm) { host = null; since = Date.now(); quiet = 0; watch(); } }
         });
         laneQueues.set(id, queue);
@@ -11219,7 +11417,7 @@
             // a text with {step} or {lane} in it: a title is put in as it is
             fill(text, values) { return text.replace(/\{(\w+)\}/g, (whole, name) => (values[name] === undefined ? whole : values[name])); },
             titleOf(key) { return this.byKey[key] ? this.byKey[key].title : ""; },
-            stepName(key) { const entry = this.byKey[key]; return entry ? entry.number + " " + entry.title : ""; },
+            stepName(key) { const entry = this.byKey[key]; return entry ? [entry.number, entry.title].filter((text) => text).join(" ") : ""; },
             isPeeked(entry) { return !!this.selected && !!this.peekField && lvText(entry.row[this.peekField]) === this.selected; },
             isOn(path) { const by = this.shownBy; return !!by && (path.id === by || path.from === by || path.to === by); },
             // what a screen reader says of a step: its place, its lane and where it leads
@@ -11229,7 +11427,7 @@
                     leads.length ? this.labels.leadsTo + " " + leads.join(", ") : ""].filter((text) => text).join(". ");
             },
             // on a phone: a plain arrow to the very next step is a mark between the two, the others are named
-            plain(arrow) { return !arrow.label && !arrow.dotted && this.byKey[arrow.to].number === this.byKey[arrow.from].number + 1; },
+            plain(arrow) { return !arrow.label && !arrow.dotted && this.byKey[arrow.to].place === this.byKey[arrow.from].place + 1; },
             goesOn(entry) { return this.arrows.some((arrow) => arrow.from === entry.key && this.plain(arrow)); },
             leads(entry) { return this.arrows.filter((arrow) => arrow.from === entry.key && !this.plain(arrow)); },
             placeOptions(key) { return [{ value: "", label: this.labels.first }].concat(this.rows.filter((entry) => entry.key !== key).map((entry) => ({ value: entry.key, label: entry.divider || this.stepName(entry.key) }))); },

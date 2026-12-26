@@ -46,7 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sj9xc" title="Order">
         <element id="ez5tf" kind="table" label="Rows">
             <interaction>row dragged before or after another, or moved with the keys</interaction>
-            <response>the row is there, or goes back with the reason</response>
+            <response>the row is there at once and then saved, each move after the one before; or it goes back with the reason, and those
+                after it</response>
             <link type="designs" ref="story/FindTheWay#ak3wd"/>
         </element>
     </section>
