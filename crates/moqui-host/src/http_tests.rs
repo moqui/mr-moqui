@@ -202,7 +202,8 @@ async fn a_request_root_keeps_no_client_address_where_none_is_kept() {
             .layer(axum::middleware::from_fn_with_state(state, super::log_http));
         let peer: std::net::IpAddr = "203.0.113.77".parse().unwrap();
         let request = Request::builder()
-            .uri("/screen")
+            .uri("/screen?from=203.0.113.77")
+            .header("referer", "https://example.com/of/203.0.113.77")
             .extension(super::ClientAddr(peer))
             .body(axum::body::Body::empty())
             .unwrap();

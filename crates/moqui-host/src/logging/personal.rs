@@ -50,6 +50,15 @@ pub(super) fn without_personal_data(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// A URL, or a part of one, without them: unescaped where that shows one, else as it is.
+pub(super) fn url_without_personal_data(url: &str) -> Cow<'_, str> {
+    let plain = moqui_core::web::percent_decode_path(url);
+    match without_personal_data(&plain) {
+        Cow::Owned(masked) => Cow::Owned(masked),
+        Cow::Borrowed(_) => Cow::Borrowed(url),
+    }
+}
+
 fn without_mail(text: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut kept = 0;

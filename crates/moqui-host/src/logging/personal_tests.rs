@@ -63,3 +63,24 @@ fn what_is_no_ones_address_or_number_is_written_as_it_is() {
         );
     }
 }
+
+#[test]
+fn an_address_in_a_url_is_masked_escaped_or_not() {
+    for (url, kept) in [
+        ("/apps/party/ann@example.com/edit", "ann"),
+        ("/apps/party/ann%40example.com/edit", "ann"),
+        ("mail=ann%40example.com&page=2", "ann"),
+        ("phone=%2B15555550178", "555555"),
+        ("phone=(555)%20555-0178", "555-01"),
+    ] {
+        let masked = super::url_without_personal_data(url);
+        assert!(
+            !masked.contains(kept) && masked.contains(super::MASK),
+            "{url}: {masked}"
+        );
+    }
+    // the control: what has none stays as it was sent
+    for url in ["/apps/a%20b/100123", "name=a%26b&page=2"] {
+        assert_eq!(super::url_without_personal_data(url), url);
+    }
+}

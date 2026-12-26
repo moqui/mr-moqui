@@ -850,6 +850,15 @@ pub(crate) fn kept_in_trace(text: &str, hide_addresses: bool) -> String {
     }
 }
 
+/// [`kept_in_trace`] of a URL or a part of one, which may have an `@` or a space of what it holds in its escaped form.
+pub(crate) fn kept_url_in_trace(text: &str, hide_addresses: bool) -> String {
+    let text = kept_in_trace(text, hide_addresses);
+    match MASK_PERSONAL.load(Ordering::Relaxed) {
+        true => personal::url_without_personal_data(&text).into_owned(),
+        false => text,
+    }
+}
+
 /// What stands in a line for an address that is not kept, as in a demo's refused uses.
 const HIDDEN: &str = "hidden";
 

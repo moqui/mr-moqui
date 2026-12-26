@@ -1736,21 +1736,26 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     let version = request.version();
     let referrer = request_header(request.headers(), "referer");
     let agent = request_header(request.headers(), "user-agent");
+    let kept = |text: &str| crate::logging::kept_in_trace(text, (state.hide_addresses)());
+    let kept_url = |text: &str| crate::logging::kept_url_in_trace(text, (state.hide_addresses)());
     span.set_attribute("http.request.method", Value::string(&method));
-    span.set_attribute("url.path", Value::string(&path));
+    span.set_attribute("url.path", Value::string(kept_url(&path)));
     span.set_attribute("url.scheme", Value::string(if https { "https" } else { "http" }));
     span.set_attribute("server.address", Value::string(&host));
-    let kept = |text: &str| crate::logging::kept_in_trace(text, (state.hide_addresses)());
     span.set_attribute("client.address", Value::string(kept(&client_ip)));
-    span.set_attribute("user_agent.original", Value::string(&agent));
+    // not by the shape of an address: 120.0.0.0 is a version of a browser
+    span.set_attribute(
+        "user_agent.original",
+        Value::string(crate::logging::kept_in_trace(&agent, false)),
+    );
     let all_values = (state.all_query_values)();
     span.set_attribute(
         "url.query",
-        Value::string(redacted_query(&query, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_query(&query, &token_routes, all_values))),
     );
     span.set_attribute(
         "http.request.header.referer",
-        Value::string(redacted_referer(&referrer, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_referer(&referrer, &token_routes, all_values))),
     );
     span.set_attribute("network.protocol.version", Value::string(format!("{version:?}")));
     // A browser page's later requests name the page's trace; it is recorded, never used as a parent.
