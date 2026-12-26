@@ -23,7 +23,7 @@ use moqui_core::entity::EntityValue;
 use moqui_core::resource::malware::stand_in::StandIn;
 use moqui_lib::object::{to_plain_string, Value};
 
-struct Mirror {
+pub(super) struct Mirror {
     fixture: Fixture,
     home: PathBuf,
     source: PathBuf,
@@ -34,7 +34,7 @@ struct Mirror {
 impl Mirror {
     /// A source whose default branch is `master`, with five commits, the tag `v1` on the third and the branch `other`
     /// from the second, and the row of a mirror of it that names no branch.
-    fn new(name: &str, extra: &str) -> Self {
+    pub(super) fn new(name: &str, extra: &str) -> Self {
         let fixture = fixture_with(
             name,
             PathBuf::from("."),
@@ -79,7 +79,7 @@ impl Mirror {
         row.create(&self.fixture.entity).unwrap();
     }
 
-    fn path(&self) -> PathBuf {
+    pub(super) fn path(&self) -> PathBuf {
         self.fixture.dir.join("mirror.git")
     }
 
@@ -87,14 +87,14 @@ impl Mirror {
         git_ok(&self.source, &self.home, args)
     }
 
-    fn commit(&self, number: usize) {
+    pub(super) fn commit(&self, number: usize) {
         write_file(&self.source, &format!("docs/{number}.txt"), &format!("page {number}\n"));
         self.git(&["add", "."]);
         self.git(&["commit", "-q", "-m", &format!("Commit {number}")]);
     }
 
     /// Set fields of the mirror's row, as a screen does.
-    fn set(&self, fields: &[(&str, Value)]) {
+    pub(super) fn set(&self, fields: &[(&str, Value)]) {
         let _entered = self.fixture.context.enter();
         let _authz = self.fixture.context.disable_authz();
         let mut row = self.row(crate::GIT_REPOSITORY);
@@ -124,7 +124,7 @@ impl Mirror {
             .unwrap_or_default()
     }
 
-    fn fetch(&self) -> Result<Option<String>, String> {
+    pub(super) fn fetch(&self) -> Result<Option<String>, String> {
         let _entered = self.fixture.context.enter();
         let _authz = self.fixture.context.disable_authz();
         let provider = crate::provider(self.fixture.context.factory()).unwrap();
@@ -132,7 +132,7 @@ impl Mirror {
     }
 
     /// The branches and tags of the mirror's own repository, which git finds whole.
-    fn refs(&self) -> Vec<String> {
+    pub(super) fn refs(&self) -> Vec<String> {
         let path = self.path();
         git_ok(&path, &self.home, &["fsck", "--full", "--strict"]);
         git_ok(&path, &self.home, &["for-each-ref", "--format=%(refname)"])
@@ -141,7 +141,7 @@ impl Mirror {
             .collect()
     }
 
-    fn packs(&self) -> Vec<PathBuf> {
+    pub(super) fn packs(&self) -> Vec<PathBuf> {
         let mut packs: Vec<PathBuf> = std::fs::read_dir(self.path().join("objects/pack"))
             .unwrap()
             .map(|entry| entry.unwrap().path())

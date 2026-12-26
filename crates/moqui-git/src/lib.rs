@@ -38,6 +38,7 @@ mod conditional;
 pub(crate) mod db;
 pub(crate) mod delta;
 pub(crate) mod diff;
+pub(crate) mod durable;
 pub(crate) mod events;
 pub(crate) mod fetch_due;
 mod fetch_refs;

@@ -273,6 +273,12 @@ fetches, edit pushes new refs and fast-forwards on a drive that is not read only
   killed process left is removed at start and by `gc#GitRepositories` once nothing in it changed for an hour and its
   process is not
   running here (with no `/proc` to see processes, the age alone decides).
+- **A power cut.** What a repository on the disk (`local`, `remote`) is given is forced onto the disk before the push, write or
+  fetch is answered, in git's order: the pack or the loose objects, then the refs. So a push that was answered is there after a
+  power cut, and a ref is where it was or where it was moved, never at an object that is not there. A push waits for the disk
+  about seven times: 2 ms in all on a fast SSD, about 25 ms on a busy, slower one. More than 32 files at once are forced with
+  everything else of their file system (`syncfs`, on Linux). A `db` repository has its database's own guarantee. On Windows
+  neither the names in a directory nor a pack, which is read only, can be forced.
 - Clones and pushes run on a pool of their own (`git-server` `max-concurrent`, 4, and `git-server` `max-queued` waiting), not on the
   request workers of the screens, and are exempt from `webapp-list/webapp[webroot]/web-protection/requests@request-timeout`; `git-server` `idle-timeout` (120 seconds) of
   silence in a request body ends it. Limits: `git-server` `max-request` (64 MB) for a fetch request, `git-server` `max-push-size` (2 GB),
@@ -984,7 +990,8 @@ The set's options are chosen when it is added and can be changed later. An entry
 - **The fetches** are the `fetch_AllGitRepositories_frequent` job's, every 5 minutes, and one starts when a set is added. Each
   pass fetches the mirrors people made first, then the sets', one at a time across all sets and taking turns between them, those
   never fetched first. It starts fetches for nine tenths of `git-server` `queue-pass-seconds` (300), to end before the job's
-  next run, and leaves the rest due, so a long list goes on after a restart. A failed fetch is tried again after 15 minutes,
+  next run, and leaves the rest due, so a long list goes on after a restart. What a fetch cut short left (a pack half written, or
+  not whole after a power cut) is removed by the repository's next. A failed fetch is tried again after 15 minutes,
   then after twice as long each time, up to the interval.
 - **What one repository is in.** A URL that two sets name is one repository, in both. One that a person mirrored before is
   in the set and stays as they made it.
@@ -1477,12 +1484,13 @@ The same job repacks each `local` repository on disk, where each push leaves a p
 objects, as `git repack -a -d` does. One with one pack and fewer than 100 loose objects is passed over. Under the
 repository's writer lock it reads the refs and the roots above and lists its packs and loose objects; then, without the
 lock, it writes what those roots reach into one new pack (packed deltas copied as they are) and moves it in, pack before
-index. An unreachable object written in the last `gc-prune-days` is kept loose with what it reaches; an object in a
-pack is as old as its pack (git's rule: git has no time for each packed object), so one that is kept is written loose
-with its pack's time and ages from there. Under the lock again it deletes only the packs and loose objects it listed
-(an index before its pack; one that cannot be deleted is logged and the rest go on): a push or write since then
-stays, and a ref that moved onto an object it would delete stops the deletes. A pack with a `.keep` file is left alone.
-The open repository is then forgotten, so the next use opens the packs as they are.
+index, both forced onto the disk before what they take the place of is deleted. An unreachable object written in the
+last `gc-prune-days` is kept loose with what it reaches; an object in a pack is as old as its pack (git's rule: git has
+no time for each packed object), so one that is kept is written loose with its pack's time and ages from there. Under
+the lock again it deletes only the packs and loose objects it listed (an index before its pack; one that cannot be
+deleted is logged and the rest go on): a push or write since then stays, and a ref that moved onto an object it would
+delete stops the deletes. A pack with a `.keep` file is left alone. The open repository is then forgotten, so the next
+use opens the packs as they are.
 
 The tools screen of a `db` repository shows its storage and runs a collection (a dry run by default) and the check.
 

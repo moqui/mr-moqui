@@ -512,11 +512,14 @@ impl Quarantine<'_> {
                     .ok_or_else(|| Error::new(format!("pushed pack file {} has no name", file.display())))?;
                 let target = pack_dir.join(name);
                 if target.exists() {
+                    // it may have come moments ago, with a push that ended before it was forced
+                    crate::durable::file(&target)?;
                     continue;
                 }
-                std::fs::rename(file, &target)
-                    .map_err(|err| pack_error(&format!("cannot move {} into the repository", file.display()), err))?;
+                crate::durable::take(file, &target)?;
             }
+            // before a ref names what is in it
+            crate::durable::names(&pack_dir)?;
             return Ok(ids.len());
         }
         let referenced = std::mem::take(&mut *moqui_lib::sync::lock(&self.referenced));
