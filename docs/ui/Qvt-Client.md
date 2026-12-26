@@ -1062,6 +1062,9 @@ locale: given `65,000` it shows an empty field. So for that:
   server-static screen (`package_json` in `statics.rs`), whose links and forms the browser makes: there it is text, which
   the page cannot tell from a code. A number the page has as a number is written so as it is sent (`moqui.sentNumber`).
 
+`input-mode` (HTML's `inputmode`) gives a `text-line` a phone's number keys and leaves it a text field: `decimal` for a quantity that
+a scanner may type a code into, which a number input would cut to its digits without a word.
+
 A form's number text is read by the user's locale wherever it goes: a service parameter, an entity-auto service with no
 parameters of its own (`form_number` in `service/call.rs`), and a find form. In a JSON body an entity-auto service reads a
 number written as text as a program writes it (`1.234` is 1.234 in every locale). The separators of a locale are one table in

@@ -606,7 +606,7 @@
                 type: at(n, "input-type") || (check.email ? "email" : check.url ? "url" : "text"), name, size: at(n, "size") || null,
                 style: at(n, "size") ? null : "width:100%;", maxlength: at(n, "maxlength") || null,
                 class: cls(check.v.classes || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null),
-                ...requiredAttrs(n, check), ":rules": ruleList(n, check), form: owner()
+                ...requiredAttrs(n, check), ":rules": ruleList(n, check), form: owner(), inputmode: at(n, "input-mode") || null
             });
             labelAttr(n, out);
             if (at(n, "prefix")) textAttr(out, "prefix", at(n, "prefix"), n, true);

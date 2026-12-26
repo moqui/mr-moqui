@@ -356,7 +356,7 @@
                 size: at(n, "size") || null, maxlength: at(n, "maxlength") || null,
                 disabled: disabled || null, required: check.required || null, "data-align": align && align !== "left" ? align : null,
                 "data-wide": at(n, "size") ? null : true, "data-mask": xn(at(n, "mask")) || null,
-                inputmode: check.number ? "decimal" : check.digits ? "numeric" : null, title: tip(n), form: owner()
+                inputmode: at(n, "input-mode") || (check.number ? "decimal" : check.digits ? "numeric" : null), title: tip(n), form: owner()
             }, pattern);
             if (at(n, "default-transition")) {
                 const remoteAttrs = remote(n, at(n, "default-transition"));
