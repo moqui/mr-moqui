@@ -541,6 +541,12 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
                     "data",
                     json!({"entity": "moqui.test.TestCustom", "order": "-customFields"}),
                 ),
+                // grep is for an earlier result: a table read without it would pass for the rows with the text
+                tool(
+                    "e13",
+                    "data",
+                    json!({"entity": "moqui.basic.Enumeration", "grep": "TestType"}),
+                ),
             ]),
             fake::Reply::text("Done."),
         ],
@@ -590,6 +596,11 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
     for refused in &results[8..12] {
         assert!(refused.starts_with("{\"error\":\"unknown_field\""), "{refused}");
     }
+    assert!(
+        results[12].starts_with("{\"error\":\"grep_without_artifact\"") && results[12].contains("%TestType%"),
+        "{}",
+        results[12]
+    );
 
     // an administrator of the custom fields sees each, though no filter takes them all
     {

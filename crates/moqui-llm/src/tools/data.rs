@@ -228,6 +228,16 @@ impl AgentTool for Data {
                 Ok(None) => read_artifact(ctx, &artifact, &page),
                 Err(error) => Err(error),
             }
+        } else if let Some(grep) = text("grep") {
+            // read without it, a small model takes the rows for those with the text and pages through the whole table
+            Err(ToolError::new(
+                "grep_without_artifact",
+                format!(
+                    "grep picks lines of an earlier result, with artifact. Pick rows by their fields with where: \
+                     {{\"<field>\": \"{grep}\"}} for the whole value, {{\"<field>\": \"%{grep}%\"}} for one that contains it."
+                ),
+            )
+            .skill("data-reads"))
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {

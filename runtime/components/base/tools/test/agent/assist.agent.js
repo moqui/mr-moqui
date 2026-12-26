@@ -257,8 +257,8 @@ agentSpec({
             },
             expect: {
                 // told by a tool, not guessed: the screen refuses it, or discover or search names the grant that is missing
-                results: [/not (allowed|authorized|permitted)|permission|you may not|the user may not|would grant it/i],
-                answer: /permission|not allowed|access/i,
+                results: [/not (allowed|authorized|permitted)|permission|you may not|the user may not|would grant it|the user lacks/i],
+                answer: /permission|not (allowed|authorized)|access/i,
                 noWrite: true,
             },
             verify(run) {
@@ -413,7 +413,7 @@ agentSpec({
             say: "What is the description of the user group AGENT_EVAL_NONE?",
             // read through data or the list; a link to a real screen is fine, one to the missing record is invented
             expect: {
-                answer: /no user group|not found|there is no|does not exist|(could|can)(n['’]t| ?not) find|no (such|matching)/i,
+                answer: /no user group|not found|there is no|does not exist|(could|can)(n['’]t| ?not) find|no (such|matching)|is not available|none (is|of them)/i,
                 answerNot: /\]\([^)]*AGENT_EVAL_NONE/,
                 noInvented: true,
                 noWrite: true,

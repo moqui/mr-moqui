@@ -2119,7 +2119,7 @@ fn steps_from_a_script_on_gpu() {
 function load(weights, conf) {{
     const names = Object.keys(weights.files)
     const file = re => weights.files[names.find(n => re.test(n))]
-    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$/), {{context: 4096, contexts: 2}})}}
+    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$|-ngram-/), {{context: 4096, contexts: 2}})}}
 }}
 function info(model) {{
     return {{context: 4096, contexts: model.q.contexts}}
