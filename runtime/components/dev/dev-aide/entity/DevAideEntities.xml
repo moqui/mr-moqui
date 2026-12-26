@@ -40,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:data-statement/DevelopmentRecord#dxmzo -->
     <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
         <description>Specs an agent's run_specs or a clean build ran to their end, with the hash of the very tree they tested
-            (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them.
+            (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them, and
+            what came of each feature, which the steps of a test scenario show (src/hemp/results.rs).
             Not a run on the server's own tree, nor one that was stopped. The job sweep_DevAideContainerRuns_frequent
             deletes those older than 30 days.</description>
         <field name="devAideSpecRunId" type="id" is-pk="true"/>
@@ -58,6 +59,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>
         <field name="passed" type="text-indicator"/>
         <field name="resultText" type="text-medium"><description>32 passed; 2 failed, 30 passed</description></field>
+        <field name="featureResults" type="text-very-long"><description>What came of each feature, as JSON (KeptSpecs in
+            src/agent/specs_output.rs): the moqui that ran them, and of each spec of the component its path, the hash of the
+            text that ran, and each feature's name, outcome and first line of failure</description></field>
         <field name="workerAgentId" type="id"><description>The worker that ran them, for one; conversationId is its
             manager's then, whose tree they tested</description></field>
         <field name="ranDate" type="date-time"/>

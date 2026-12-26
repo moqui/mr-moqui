@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="designs" ref="story/DelegateToAgents#abwem"/>
     </statement>
     <statement id="dxmzo">
-        <text>Spec Run tested exactly one state of the files and has its result.</text>
+        <text>Spec Run tested exactly one state of the files and has its result and each feature's.</text>
         <link type="designs" ref="story/DelegateToAgents#a34if"/>
         <link type="designs" ref="story/DelegateToAgents#af1q3"/>
         <link type="implements" artifact="entity:moqui.dev.DevAideSpecRun"/>

@@ -39,7 +39,7 @@ use super::specs::{self, progress_line, Again};
 use super::{builds, land};
 use crate::container_run::agent::{self as container, AgentRun, Ended, Limits, Refused, Whose};
 use crate::container_run::clean::CleanVolume;
-use crate::container_run::session::{moqui_hash, Session};
+use crate::container_run::session::{moqui_hash, Session, SpecText};
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
 
@@ -285,8 +285,7 @@ impl Runner {
         }
     }
 
-    /// Run `group` on the `moqui` built: the hash of the tree it was given, and its exit code (`None` when it was stopped) and
-    /// what it printed.
+    /// Run `group` on the `moqui` built.
     fn run(
         &self,
         context: &Context,
@@ -295,13 +294,18 @@ impl Runner {
         group: &Again,
         canceled: &dyn Fn() -> bool,
         show: &mut dyn FnMut(&str),
-    ) -> Result<(String, Option<i64>, String), String> {
+    ) -> Result<RanAgain, String> {
         let volume = match self {
             Runner::StandIn(stand_in) => {
                 let most = Limits::of(&context.settings).disk_bytes();
-                let (hash, _) = session.look_for(&context.git(), &group.component, most)?;
+                let (tree, _) = session.look(&context.git(), &group.component, most)?;
                 let (code, output) = stand_in.run(&group.argv());
-                return Ok((hash, Some(code), output));
+                return Ok(RanAgain {
+                    hash: session.spec_hash(&tree, &group.component),
+                    specs: session.specs_in(&tree, &group.component),
+                    code: Some(code),
+                    output,
+                });
             }
             Runner::Containers(volume) => volume,
         };
@@ -316,7 +320,10 @@ impl Runner {
             &mut progress,
         )
         .map_err(refused)?;
-        let hash = session.spec_hash(run.tree(), &group.component);
+        let (hash, specs) = (
+            session.spec_hash(run.tree(), &group.component),
+            session.specs_in(run.tree(), &group.component),
+        );
         let command = container::Command {
             argv: &group.argv(),
             browser: group.client,
@@ -327,8 +334,24 @@ impl Runner {
             Ended::Exited(code) => Some(code),
             _ => None,
         };
-        Ok((hash, code, outcome.output))
+        Ok(RanAgain {
+            hash,
+            specs,
+            code,
+            output: outcome.output,
+        })
     }
+}
+
+/// What came of a group of specs that ran on the `moqui` built.
+struct RanAgain {
+    /// The hash of the tree it was given, and the spec files of its component there.
+    hash: String,
+    specs: Vec<SpecText>,
+    /// Its exit code, `None` when it was stopped.
+    code: Option<i64>,
+    /// What it printed.
+    output: String,
 }
 
 // ---- the build ----
@@ -375,8 +398,9 @@ fn carried_out(user: &str, conversation: &str, groups: &[Again], stop: &AtomicBo
             break;
         }
         match ran {
-            Ok((hash, code, output)) => {
-                let (passed, result) = group.keep(&context, whose, (&hash, &built), code, &output);
+            Ok(ran) => {
+                let kept = (ran.hash.as_str(), built.as_str(), ran.specs.as_slice());
+                let (passed, result) = group.keep(&context, whose, kept, ran.code, &ran.output);
                 let line = format!("{}: {result}", group.told());
                 with_build(user, |build| build.ran.push(json!({"line": line, "passed": passed})));
             }

@@ -27,8 +27,8 @@
 //! is asked for first, bound to the very files.
 //!
 //! On this machine the child process is this server's own executable with its environment but the `moqui_conf__` settings,
-//! which are the server's and not a test's. A run that ended is kept with the hash of the tree it tested
-//! (`moqui.dev.DevAideSpecRun`).
+//! which are the server's and not a test's. A run that ended is kept with the hash of the tree it tested and what came of each
+//! feature (`moqui.dev.DevAideSpecRun`).
 
 // hemp: dev-aide:process/AgentContainer
 use std::io::{BufRead, BufReader, Read};
@@ -50,10 +50,11 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
+pub(crate) use super::specs_output::KeptSpecs;
 use super::specs_output::{attach, brief_of, merged, read_output, MAX_PICTURE_BYTES};
 use super::{arg, list_arg, session_context, unjudged};
 use crate::container_run::agent::{self as container, AgentRun, HostTree, Progress, Refused, Whose};
-use crate::container_run::session::{told, Changed, Session, Unbuilt};
+use crate::container_run::session::{told, Changed, Session, SpecText, Unbuilt};
 use crate::container_run::tree::{Made, TreeCopy};
 use crate::git::Git;
 use crate::tier::Tier;
@@ -171,6 +172,32 @@ struct Group<'a> {
     offline: bool,
     /// Why it runs on this machine and not in a container.
     on_host: Option<String>,
+}
+
+impl Group<'_> {
+    /// What came of its specs, which printed `output`, by the `moqui` of `of` ([`OF_SERVER`] ...), in a tree with the spec files
+    /// `specs`.
+    fn came(&self, of: &str, output: &str, specs: &[SpecText]) -> KeptSpecs {
+        let moqui = match of {
+            OF_SERVER => moqui_devkit::testkit::results::this_moqui(),
+            OF_CLEAN => "a clean build of the tree".to_string(),
+            _ => "one that the agent built".to_string(),
+        };
+        KeptSpecs::of(moqui, output, specs, &|path| is_of_suite(path, self.client))
+    }
+}
+
+/// Whether the spec at `path` in its component is a regression spec of the server, or with `client` of the client.
+fn is_of_suite(path: &str, client: bool) -> bool {
+    let (left_out, below): (&[&str], _) = if client {
+        (&NOT_CLIENT, path.strip_prefix("test/client/"))
+    } else {
+        (&NOT_REGRESSION, path.strip_prefix("test/"))
+    };
+    below.is_some_and(|below| {
+        let folder = below.split_once('/').map(|(folder, _)| folder);
+        folder.is_none_or(|folder| !left_out.contains(&folder))
+    })
 }
 
 /// Run what `args` ask for, or ask for its approval first; `approved` is the approval that let it run.
@@ -419,12 +446,31 @@ struct Ran {
     took: Duration,
     /// Where it ran.
     place: String,
-    /// The tree it ran on: its hash and what it was made of. `None` for the server's own.
-    tree: Option<(String, Made)>,
+    /// The tree it ran on. `None` for the server's own.
+    tree: Option<OnTree>,
     /// The `moqui` that ran it is one of the agent's, for that tree.
     own_moqui: bool,
     /// What of that tree the server's `moqui` does not have.
     unbuilt: Unbuilt,
+}
+
+/// The tree that a run was given.
+struct OnTree {
+    hash: String,
+    made: Made,
+    /// The spec files in it of the component whose specs ran.
+    specs: Vec<SpecText>,
+}
+
+impl OnTree {
+    /// The tree `copy` of `session`, for the specs of `component`.
+    fn of(session: &Session, copy: &TreeCopy, component: &str, made: Made) -> Self {
+        Self {
+            hash: session.spec_hash(copy, component),
+            made,
+            specs: session.specs_in(copy, component),
+        }
+    }
 }
 
 /// Run the groups one after the other, until one is stopped: the answer, and the pictures that go with it.
@@ -453,9 +499,10 @@ fn carry_out(
         if answers.last().is_some_and(|last| last["stopped"].is_string()) {
             break;
         }
-        let mut answer = Json::Null;
+        let (mut answer, mut printed) = (Json::Null, String::new());
         let mut take = |output: &str, out: &Path, read: &dyn Fn(&str) -> Option<Vec<u8>>| {
             answer = read_output(output);
+            printed = output.to_string();
             if group.client {
                 attach(&mut answer, out, read, &mut images);
             }
@@ -468,14 +515,15 @@ fn carry_out(
         ran.ended.tell(&mut answer);
         // a run in which nothing ran says nothing of its tree
         let ran_some = answer["nothing"].is_null();
-        if let (Some((hash, _)), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
+        if let (Some(tree), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
             let of = if ran.own_moqui { OF_AGENT } else { OF_SERVER };
-            record(job, group, whose, (hash, of, None), &answer);
+            let came = group.came(of, &printed, &tree.specs);
+            record(job, group, whose, (&tree.hash, of, None), &answer, &came);
         }
         places.push(ran.place);
         own_moqui &= ran.own_moqui;
         unbuilt = ran.unbuilt;
-        made = ran.tree.map(|(_, made)| made).or(made);
+        made = ran.tree.map(|tree| tree.made).or(made);
         answers.push(answer);
     }
     let mut answer = merged(answers);
@@ -644,7 +692,7 @@ fn in_container(
         },
         took: outcome.took,
         place: format!("in a container, on {}", run.image.engine.name()),
-        tree: Some((session.spec_hash(tree, job.component), run.made.clone())),
+        tree: Some(OnTree::of(session, tree, job.component, run.made.clone())),
         own_moqui: run.has_own_moqui(),
         unbuilt: run.unbuilt,
     })
@@ -708,8 +756,12 @@ fn on_host(
             _ => Unbuilt::default(),
         },
         tree: match (copy, job.session) {
-            (Some(copy), Some(session)) => Some((session.spec_hash(copy.tree(), job.component), copy.made.clone())),
-            (Some(copy), None) => Some((copy.tree().hash(), copy.made.clone())),
+            (Some(copy), Some(session)) => Some(OnTree::of(session, copy.tree(), job.component, copy.made.clone())),
+            (Some(copy), None) => Some(OnTree {
+                hash: copy.tree().hash(),
+                made: copy.made.clone(),
+                specs: Vec::new(),
+            }),
             (None, _) => None,
         },
         own_moqui: false,
@@ -717,13 +769,15 @@ fn on_host(
 }
 
 /// Keep that `group` ran to its end on the tree of `hash`, whose `moqui` ran it (`moqui_of`), and for a clean build's the hash of
-/// the files that one was built from (`built`): the specs that a landing of these very files can show. A failure is logged.
+/// the files that one was built from (`built`), with what came of each feature (`came`): the specs that a landing of these very
+/// files can show, and the steps of a test scenario ([`crate::hemp::results`]). A failure is logged.
 fn record(
     job: &Job<'_>,
     group: &Group<'_>,
     whose: Whose<'_>,
     (hash, moqui_of, built): (&str, &str, Option<&str>),
     answer: &Json,
+    came: &KeptSpecs,
 ) {
     // the tool is a read, and this is the server's own record of it
     let _lifted = moqui_core::entity::fence::lift();
@@ -745,6 +799,10 @@ fn record(
         let passed = answer["passed"] == true;
         row.set("passed", Value::string(if passed { "Y" } else { "N" }));
         row.set("resultText", Value::string(brief_of(answer)));
+        if !came.specs.is_empty() {
+            let came = serde_json::to_string(came).map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+            row.set("featureResults", Value::string(came));
+        }
         row.set("ranDate", moqui_core::user::now_value());
         if let Some(worker) = job.worker {
             row.set("workerAgentId", Value::string(worker));
@@ -759,6 +817,86 @@ fn record(
     if let Some(Err(err)) = stored {
         tracing::error!("Dev AIDE: a spec run of {} was not kept: {err}", job.component);
     }
+}
+
+/// A kept run, for the steps of a test scenario ([`crate::hemp::results`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptRun {
+    /// When it ran, in milliseconds of the epoch.
+    pub ran: i64,
+    /// The hash of the tree it tested ([`tree_now`]).
+    pub tree: String,
+    /// Only some of the features ran.
+    pub some: bool,
+    /// On a `moqui` that the server built from the tree.
+    pub clean: bool,
+    /// The user's own agent's.
+    pub own: bool,
+    pub specs: KeptSpecs,
+}
+
+/// The most runs of a component that are looked at, the newest first.
+const MOST_RUNS: i64 = 100;
+
+/// The runs kept of `component` that say what came of each feature, the newest first: of every user's agents, but for those by a
+/// `moqui` that the agent built, which are evidence of nothing. What an agent's run printed is shown with its hidden characters
+/// marked. None when they cannot be read, which is logged.
+pub(crate) fn kept_runs(ec: &ExecutionContext, component: &str) -> Vec<KeptRun> {
+    use moqui_lib::object::to_plain_string;
+    let plain = super::landing::plain;
+    let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    let find = || -> Result<Vec<KeptRun>, moqui_lib::error::Error> {
+        let facade = ec
+            .factory()
+            .entity()
+            .ok_or_else(|| moqui_lib::error::Error::new("no entity facade"))?;
+        let rows = facade
+            .find(SPEC_RUN)?
+            .eq("componentName", Value::string(component))
+            .order_by("ranDate", true)
+            .limit(MOST_RUNS)
+            .disable_authz()
+            .list()?;
+        let each = rows.iter().filter_map(|row| {
+            let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
+            let of = text("moquiOf");
+            if ![OF_SERVER, OF_CLEAN].contains(&of.as_str()) {
+                return None;
+            }
+            let mut specs: KeptSpecs = serde_json::from_str(&text("featureResults")).ok()?;
+            for feature in specs.specs.iter_mut().flat_map(|spec| &mut spec.features) {
+                feature.line = plain(&feature.line);
+            }
+            Some(KeptRun {
+                ran: match row.get("ranDate")? {
+                    Value::Timestamp(ran) => ran.as_millisecond(),
+                    _ => return None,
+                },
+                tree: text("treeHash"),
+                some: !text("featureText").is_empty(),
+                clean: of == OF_CLEAN,
+                own: !user.is_empty() && text("userId") == user,
+                specs,
+            })
+        });
+        Ok(each.collect())
+    };
+    let _authz = ec.disable_authz();
+    find().unwrap_or_else(|err| {
+        tracing::error!("Dev AIDE: the kept spec runs of {component} were not read: {err}");
+        Vec::new()
+    })
+}
+
+/// The hash of the tree that a run of `component`'s specs with no worktree is given now, as [`KeptRun::tree`] is one.
+///
+/// # Errors
+///
+/// When the tree cannot be made out.
+pub(crate) fn tree_now(context: &Context, component: &str) -> Result<String, String> {
+    let most = crate::container_run::agent::Limits::of(&context.settings).disk_bytes();
+    let (hash, _) = Session::of(context)?.look_for(&context.git(), component, most)?;
+    Ok(hash)
 }
 
 /// A group of specs of a kept run as a clean build runs it again ([`super::clean_build`]), on the `moqui` it built.
@@ -796,14 +934,14 @@ impl Again {
         format!("{} {}", self.component, self.names.join(", "))
     }
 
-    /// Keep that it ran on the tree of `hash`, on a `moqui` built from the files of the hash `built`, for `whose` conversation, to
-    /// its end with `code` or stopped (`None`), and printed `output`: whether it passed, and its result in a line. A run in which
+    /// Keep that it ran on the tree of `hash`, which has the spec files `specs`, on a `moqui` built from the files of the hash
+    /// `built`, for `whose` conversation, to its end with `code` or stopped (`None`), and printed `output`: whether it passed, and its result in a line. A run in which
     /// nothing ran is not kept.
     pub(super) fn keep(
         &self,
         context: &Context,
         whose: Whose<'_>,
-        (hash, built): (&str, &str),
+        (hash, built, specs): (&str, &str, &[SpecText]),
         code: Option<i64>,
         output: &str,
     ) -> (bool, String) {
@@ -823,7 +961,9 @@ impl Again {
             looked: None,
         };
         if code.is_some() && answer["nothing"].is_null() {
-            record(&job, &self.group(), whose, (hash, OF_CLEAN, Some(built)), &answer);
+            let group = self.group();
+            let came = group.came(OF_CLEAN, output, specs);
+            record(&job, &group, whose, (hash, OF_CLEAN, Some(built)), &answer, &came);
         }
         (answer["passed"] == true, brief_of(&answer))
     }

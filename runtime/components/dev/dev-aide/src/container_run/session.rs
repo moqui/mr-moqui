@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use super::base::{ChangedFile, InTree};
-use super::tree::{self, Checkout, Made, Swap, TreeCopy};
+use super::tree::{self, Checkout, Entry, Made, Swap, TreeCopy};
 use crate::git::Git;
 use crate::workspace::Context;
 
@@ -42,6 +42,15 @@ struct Worktree {
     /// `worktree of mr-mantle`.
     label: String,
     swap: Swap,
+}
+
+/// A spec file of a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpecText {
+    /// Its path in its component: `test/Order.spec.js`.
+    pub path: String,
+    /// The SHA-256 of its text, as the server put it there.
+    pub hash: String,
 }
 
 /// What a worktree changes: the files that differ from the commit where it left its main tree, committed on its branch or
@@ -135,9 +144,19 @@ impl Session {
     ///
     /// When the tree cannot be made out.
     pub(crate) fn look_for(&self, git: &Git, component: &str, max_bytes: u64) -> Result<(String, Made), String> {
+        let (tree, made) = self.look(git, component, max_bytes)?;
+        Ok((self.spec_hash(&tree, component), made))
+    }
+
+    /// The tree that a run for `component` is given, with nothing copied: what is where, and what it is made of.
+    ///
+    /// # Errors
+    ///
+    /// When the tree cannot be made out.
+    pub(crate) fn look(&self, git: &Git, component: &str, max_bytes: u64) -> Result<(TreeCopy, Made), String> {
         let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
         let made = self.fill(&mut tree, git, Some(component))?;
-        Ok((self.spec_hash(&tree, component), made))
+        Ok((tree, made))
     }
 
     /// [`moqui_hash`] of the whole tree as it is now, with nothing copied.
@@ -276,6 +295,25 @@ impl Session {
     /// The hash of the tree `tree` as a run of the specs of `component` was given it ([`super::tree::TreeCopy::spec_hash`]).
     pub(crate) fn spec_hash(&self, tree: &super::tree::TreeCopy, component: &str) -> String {
         tree.spec_hash(&self.checkout.place_of(component).unwrap_or_default())
+    }
+
+    /// The spec files of `component` in the tree `tree`.
+    pub(crate) fn specs_in(&self, tree: &TreeCopy, component: &str) -> Vec<SpecText> {
+        let Some(place) = self.checkout.place_of(component) else {
+            return Vec::new();
+        };
+        let in_component = |path: &str| {
+            let path = path.strip_prefix(&place)?.strip_prefix('/')?;
+            (path.starts_with("test/") && path.ends_with(".spec.js")).then(|| path.to_string())
+        };
+        let each = tree.entries().iter().filter_map(|(path, entry)| match entry {
+            Entry::File { sha256, .. } => Some(SpecText {
+                path: in_component(path)?,
+                hash: sha256.iter().map(|byte| format!("{byte:02x}")).collect(),
+            }),
+            Entry::Link(_) => None,
+        });
+        each.collect()
     }
 
     /// The directory of a loaded component as the session has it: in its worktree, or its main tree.

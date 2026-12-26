@@ -221,7 +221,6 @@ impl TreeCopy {
     }
 
     /// The files and links put in it, by path.
-    #[cfg(all(test, unix))]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }

@@ -160,3 +160,71 @@ fn a_run_in_which_nothing_ran_is_no_pass() {
         (json!(false), true)
     );
 }
+
+/// A kept run has what came of each feature: the first line of a failure, the reason of one that did not run, and what
+/// went wrong in a spec beside its features.
+#[test]
+fn a_run_says_what_came_of_each_feature() {
+    let output = "\
+WARN moqui: something > else  happened
+Orders > pack > ship  PASSED (0.05s)
+Orders > refuse  FAILED (0.01s)  my-site/test/Orders.spec.js:40
+Orders > later  IGNORED (0.00s)  not written yet (no PASSED (1.0s) here)
+Wiki > (every feature)  SKIPPED (0.00s)  requires git, not built into this binary (moqui version)
+
+Failures:
+
+FAILED my-site/Broken setup
+    [registration in setupSpec at my-site/test/Broken.spec.js:3]
+    line 3: Unexpected token
+
+FAILED Orders > refuse
+    [assertion in then at my-site/test/Orders.spec.js:40]
+    Condition not satisfied:
+
+    total == 1
+    |
+    2
+
+4 features: 1 passed, 1 failed, 1 ignored, 1 skipped; 3 specs, 1 spec setup or cleanup failures in 2.00s
+";
+    let all = printed(output);
+    let one = |spec: &str| all.iter().find(|one| one.spec == spec).unwrap();
+    let lines: Vec<(&str, Came, &str)> = one("Orders")
+        .features
+        .iter()
+        .map(|feature| (feature.name.as_str(), feature.outcome, feature.line.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("pack > ship", Came::Passed, ""),
+            ("refuse", Came::Failed, "Condition not satisfied: total == 1"),
+            ("later", Came::Ignored, "not written yet (no PASSED (1.0s) here)"),
+        ]
+    );
+    assert_eq!(one("Broken").problem, "setupSpec: line 3: Unexpected token");
+    assert_eq!(one("Wiki").features[0].outcome, Came::Skipped);
+    assert_eq!(all.len(), 3);
+}
+
+/// A kept run names each spec by its path in the component and the text that ran: one of the suite that ran, not the spec of
+/// the same name in another suite, and none of another component's.
+#[test]
+fn a_kept_run_names_the_very_spec_that_ran() {
+    let texts = ["test/client/Orders.spec.js", "test/sales/Orders.spec.js"].map(|path| SpecText {
+        path: path.to_string(),
+        hash: format!("hash of {path}"),
+    });
+    let output = "Orders > packs  PASSED (0.05s)\nOfAnother > ships  PASSED (0.05s)\n";
+    let kept = KeptSpecs::of("0.1.0".into(), output, &texts, &|path| !path.contains("/client/"));
+    let named: Vec<(&str, &str)> = kept
+        .specs
+        .iter()
+        .map(|spec| (spec.spec.as_str(), spec.hash.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [("test/sales/Orders.spec.js", "hash of test/sales/Orders.spec.js")]
+    );
+}
