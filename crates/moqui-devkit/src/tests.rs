@@ -345,10 +345,14 @@ fn the_services_register_at_the_locations_the_service_file_names() {
     crate::service::register(&mut map).unwrap();
     let registered: Vec<&str> = map.keys().copied().collect();
     let dir = moqui_core::context::framework_dir().join("service/org/moqui");
-    let text: String = ["dev/DevToolsServices.xml", "dev/ComponentServices.xml"]
-        .iter()
-        .map(|name| std::fs::read_to_string(dir.join(name)).unwrap())
-        .collect();
+    let text: String = [
+        "dev/DevToolsServices.xml",
+        "dev/ComponentServices.xml",
+        "hemp/StoryServices.xml",
+    ]
+    .iter()
+    .map(|name| std::fs::read_to_string(dir.join(name)).unwrap())
+    .collect();
     let mut named: Vec<String> = text
         .split("location=\"")
         .skip(1)
