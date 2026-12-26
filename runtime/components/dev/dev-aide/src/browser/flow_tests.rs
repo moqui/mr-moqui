@@ -133,6 +133,7 @@ fn ref_entry(from: &str, ref_type: &str, to: Option<&str>, named: &str, other: O
         operation: String::new(),
         origin: String::new(),
         origin_hash: String::new(),
+        pin: None,
     }
 }
 

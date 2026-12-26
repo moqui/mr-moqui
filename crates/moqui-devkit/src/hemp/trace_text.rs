@@ -14,8 +14,8 @@
 
 //! A trace as text, for `moqui refs <name> --hemp` (plans/Dev-HEMP.md §3.5): its artifacts grouped by the step of the
 //! process they are (the requirements; the stories and activities; the designs; the implementation; the tagged files),
-//! then what is wrong with it (removed items, links through an earlier reference, broken and not verifiable links, and
-//! linked files with no tag). Each line is `file:line: id`, as `moqui refs` prints a reference, in file order in its group.
+//! then what is wrong with it (removed items, links through an earlier reference, links whose activity changed since,
+//! broken and not verifiable links, and linked files with no tag). Each line is `file:line: id`, as `moqui refs` prints a reference, in file order in its group.
 
 use std::fmt::Write as _;
 
@@ -104,6 +104,23 @@ pub fn render(trace: &Trace, path: &dyn Fn(&str) -> String) -> String {
                 edge.from,
                 edge.ref_type,
                 edge.was.as_deref().unwrap_or_default(),
+                edge.to
+            );
+        }
+    }
+    let changed: Vec<_> = trace.edges.iter().filter(|edge| edge.changed).collect();
+    if !changed.is_empty() {
+        let _ = writeln!(
+            out,
+            "Changed since the link was made or last confirmed: read the activity, then --repin the item when it still fits"
+        );
+        for edge in changed {
+            let _ = writeln!(
+                out,
+                "  {}{} {} {}",
+                at(&edge.path, edge.line),
+                edge.from,
+                edge.ref_type,
                 edge.to
             );
         }

@@ -84,6 +84,13 @@ fn every_kind_a_link_names_is_known_and_ids_are_unique_in_a_file() {
             "{}",
             link.ref_type
         );
+        // so does whether it carries a pin, which is of what an activity says
+        assert_eq!(is_pinned(link.ref_type), link.pinned, "{}", link.ref_type);
+        assert!(
+            !link.pinned || link.to == Target::Hemp(&["activity"]),
+            "{}",
+            link.ref_type
+        );
     }
     for file in FILES {
         let letters: Vec<char> = ITEMS

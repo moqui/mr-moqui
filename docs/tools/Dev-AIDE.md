@@ -1242,8 +1242,14 @@ runtime of that tree with all that its conf names, so run one only where you wou
     component or package, with the count of the others. A link to a file of the framework's crates is one where there
     is no checkout.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
+  - `hemp.changed`: the activity of a `designs`, `analysed`, `tests` or `reviews` link says something else than when the
+    link was made or last confirmed. The link's `pin` (`pin="1a2b3c4d"`, `moqui_devkit::hemp::pin`) is the first 8 hex
+    digits of a hash of the activity's actors, condition and action; its spacing, a final period, an actor's component,
+    its phase and its place in the story are not in it. The warning is a mark, never a state: read the activity, and
+    confirm the link when it still fits. A link with no pin is not reported.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
-    not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
+    not allowed from its item, its target in the wrong attribute (`ref`, `artifact`, `file`), or a `pin` on a type that
+    takes none.
   - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
     in a writable component and has no tag naming the item. Writable are the site components, every component while
     the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
@@ -1261,6 +1267,13 @@ runtime of that tree with all that its conf names, so run one only where you wou
 
   In the framework's checkout, with no paths or a path at or in `crates/`, it checks the tags in `crates/*/src/**/*.rs`
   too (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`) by the same rules.
+- **`moqui check --hemp --pin [paths]`** checks nothing: it writes a pin on each link of those components that takes one
+  and has none. It never changes a pin that is there, so a second run writes nothing. **`moqui check --hemp --repin
+  <reference>`** confirms links that `hemp.changed` reports, once someone read the activities again: a design, an
+  analysis, a scenario or a review, or an item of one (`my-site:outline/Pack#e3m9`), confirms its own changed links, and
+  an activity (`my-site:story/FulfilOrder#a7k2`) every changed link to it in the components loaded. Give `--repin` again
+  for another. Both write the `pin` attribute alone, a file once, print what they wrote by file, and leave a component
+  that the upstream lock keeps read only as it is.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
 - **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
@@ -1271,8 +1284,8 @@ runtime of that tree with all that its conf names, so run one only where you wou
   exits 1. It goes toward implementation from a HEMP item or file and toward requirements from anything else
   (`--toward requirements|implementation` says which), holds at most `--limit` artifacts (500) and says when it was
   truncated. It prints the artifacts grouped by step (requirements; stories and activities; designs; implementation and
-  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
-  broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
+  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), the links
+  whose activity changed since, and the broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
   over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
   /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
   index of those loaded components' files, and names each file by its `component://` location.

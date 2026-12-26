@@ -70,6 +70,10 @@ fn a_trace_is_grouped_by_the_step_of_the_process() {
     );
     assert!(heading("Removed (a tombstone, not walked)") > implementation);
     assert!(text.contains("names my-site:story/Old#a6al, now activity:my-site:story/FulfilOrder#a6al"));
+    assert_eq!(
+        text.lines().nth(heading("Changed since the link was made or last confirmed: read the activity, then --repin the item when it still fits") + 1),
+        Some("  my-site/hemp/outline/Pack.xml:9: outline-element:my-site:outline/Pack#e3m9 hemp-designs activity:my-site:story/FulfilOrder#a6al")
+    );
     assert!(text.contains("hemp-designs my-site:story/FulfilOrder#a0zz"));
     assert!(text.contains("hemp-designs mantle-usl:story/PackShipment#a1b2"));
     assert!(!text.contains("Tagged files"));

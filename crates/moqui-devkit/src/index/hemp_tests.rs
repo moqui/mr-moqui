@@ -136,7 +136,10 @@ fn a_story_is_a_file_artifact_with_its_activities_and_their_actor_and_detail_lin
     );
     // an alias, qualified; a tombstone, marked removed
     let alias = row(&index, damaged);
-    assert_eq!(alias.marks, "was my-site:story/Old#a8wn");
+    let said = Said::new("Packer", "If an item is damaged", "records the damaged quantity");
+    assert_eq!(alias.marks, format!("was my-site:story/Old#a8wn; says {}", said.pin()));
+    assert_eq!(pin_of(alias), Some(said.pin().as_str()));
+    assert_eq!(pin_of(story), None);
     assert_eq!(aliases_of(alias), ["my-site:story/Old#a8wn"]);
     let tombstone = row(&index, "activity:my-site:story/FulfilOrder#a9m4");
     assert!(is_removed(tombstone));

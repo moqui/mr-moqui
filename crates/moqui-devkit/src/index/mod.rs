@@ -342,8 +342,8 @@ fn canonical(path: &Path) -> PathBuf {
 /// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
 /// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
 /// activity's summary cut to the column. 13 a screen's tools for agents and their includes. 14 a `code` link to a file of
-/// the framework's crates.
-pub const EXTRACT_VERSION: u32 = 14;
+/// the framework's crates. 15 the pins of HEMP links and of what each activity says ([`crate::hemp::pin`]).
+pub const EXTRACT_VERSION: u32 = 15;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]
@@ -503,6 +503,9 @@ pub struct RefEntry {
     /// Where it was read from ([`RefRow::origin`]).
     pub origin: String,
     pub origin_hash: String,
+    /// The pin of a HEMP link as written ([`RefRow::pin`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// One binding ([`BindingRow`]) with the file it is in.
@@ -1077,6 +1080,7 @@ fn entry(path: &str, row: &RefRow, other: Option<ArtifactRow>) -> RefEntry {
         operation: row.operation.clone(),
         origin: row.origin.clone(),
         origin_hash: row.origin_hash.clone(),
+        pin: row.pin.clone(),
     }
 }
 
@@ -2754,6 +2758,7 @@ fn fill_ref(row: &mut EntityValue, reference: &RefRow) {
     row.set("operation", Value::string(&reference.operation));
     row.set("origin", Value::string(&reference.origin));
     row.set("originHash", Value::string(&reference.origin_hash));
+    row.set("pin", reference.pin.as_deref().map_or(Value::Null, Value::string));
 }
 
 fn fill_binding(row: &mut EntityValue, binding: &BindingRow) {
@@ -3188,6 +3193,7 @@ fn ref_of(row: &EntityValue) -> RefRow {
         operation: text(row, "operation"),
         origin: text(row, "origin"),
         origin_hash: text(row, "originHash"),
+        pin: Some(text(row, "pin")).filter(|pin| !pin.is_empty()),
     }
 }
 
@@ -3640,6 +3646,7 @@ pub fn refs_of_ids_typed(
             operation: "call".into(),
             origin: "observed".into(),
             origin_hash: String::new(),
+            pin: None,
         });
     }
     if !kinds.is_empty() {
