@@ -917,6 +917,21 @@ impl Cell {
         }
     }
 
+    /// The cell's text whole, as a row is copied: every part of a stack that is not a row action, a space apart.
+    pub fn plain(&self) -> String {
+        let texts: Vec<&str> = self
+            .parts()
+            .into_iter()
+            .filter(|part| !part.is_action())
+            .map(|part| part.text().trim())
+            .filter(|text| !text.is_empty())
+            .collect();
+        if texts.is_empty() {
+            return self.text().trim().to_string();
+        }
+        texts.join(" ")
+    }
+
     /// The parts drawn one under the other: a stack's, else the cell itself.
     pub fn parts(&self) -> Vec<&Cell> {
         match self {
