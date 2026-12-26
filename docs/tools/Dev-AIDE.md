@@ -221,6 +221,26 @@ the screens make of the answers).
 - **Experience Story**: the actors' experience stories, New experience story, and an actor's paragraphs edited in rows,
   added in the last row or below one, each with its Activities (`experience`); Read.
 
+### A drag's place
+
+Every ordered list of a HEMP file is dragged into order: a story's rows, an outline's sections, elements and fields, the
+steps of a process outline, a test scenario and a deployment plan, a plan's environments and migration items, the fields of a
+system interface and the style rules of a graphic design. They are views of a form-list (`view-tree`, `max-level="1"` where
+the list is flat), and all post to `place#HempItem` (`src/hemp/place/`): the file with its hash as read, the item, what it
+goes under (`parentId`) and the row it goes after (`previousSiblingId`). The arrows (Move up, Move down) use the same code for one
+place.
+
+- Only the item changes its place. Its lines move as they are written, with the comment and the tag above it, and an activity
+  with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. An item put back gives the
+  file's bytes again. Only a row that goes to another level is indented anew.
+- A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
+  among periods, a cut-over step among steps. A list read before someone's save is refused as any write is. A deleted item is
+  restored before it moves. An item dropped where it is writes nothing.
+- The lanes show no levels, so they name only the row before, and what the step goes under follows from that: after an activity
+  it is after its alternate flow too; between two rows of an alternate flow it joins that flow, and after the last of them the
+  primary flow goes on; after a period's heading it is the first of the period. The rules are in the service's description.
+- With a filter on, a story's rows are not dragged: the row before on the page is not the one before in the file.
+
 ### Existing System
 
 Existing System › Overlaps and Gaps (`ExistingSystem/Analysis.xml`, [Dev-HEMP §7.1](../../plans/Dev-HEMP.md#71-existing-system);
@@ -298,7 +318,8 @@ the method is chapter 5 of the book, which About Screen Outlines opens) lists a 
 `hemp/outline/<Screen>.xml`, each with its counts and the state of its screen: no screen yet, prototype (the
 Functional Wireframe), finished, or missing (its link names a screen file that is not there). New outline makes one from
 a title. An outline picked is edited below the list: its sections, elements (label, link, button, form, table or field,
-with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, deleted (a
+with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, dragged to
+another place (an element to another section, a field to another element, [A drag's place](#a-drags-place)), deleted (a
 tombstone) and restored; an element's Activities (`designs` links, picked from the stories' sentences), Goes to (a
 `target` link to another outline) and Form (Link element, below); a field's Data mapping (`maps` links to entity
 fields, picked from the artifact index by their exact ids). The links are `add#HempLink` and `remove#HempLink`, which the

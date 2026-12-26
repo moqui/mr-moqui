@@ -78,6 +78,23 @@ function write(noun, parameters) {
     return out
 }
 
+// What a drag in an ordered list posts, written (place#HempItem): the item put in the file name of the directory dir. A
+// tree says what the item goes under (parentId); a story's lanes say its actor, and leave the rest to the row before.
+function place(dir, name, {component, rootId, hash, itemId, parentId, previousSiblingId, actor}) {
+    const file = String(name || "")
+    const values = {
+        component,
+        rootId,
+        path: file.startsWith(dir + "/") ? file : dir + "/" + file,
+        hash: hash || "",
+        itemId: itemId || "",
+        previousSiblingId: previousSiblingId || ""
+    }
+    if (parentId !== undefined) values.parentId = parentId || ""
+    if (actor !== undefined) values.actor = actor || ""
+    return write("place#HempItem", values)
+}
+
 // A text cut to its first words, for a confirmation that names its record.
 function brief(text) {
     const plain = String(text || "")
@@ -813,6 +830,7 @@ function after(value) {
     head,
     read,
     write,
+    place,
     writeDocument,
     ids,
     brief,

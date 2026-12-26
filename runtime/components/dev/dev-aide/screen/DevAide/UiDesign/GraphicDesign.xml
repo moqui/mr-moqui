@@ -80,6 +80,15 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- a row dragged to another place in its list: the item goes after previousSiblingId, first when that is empty -->
+    <transition name="placeItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('graphic-design', design, {component, rootId, hash, itemId: ruleId, parentId: '', previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -281,9 +290,11 @@ along with this software (see the LICENSE.md file). If not, see
             </container>
             <label type="p" text="No style rule yet." style="m-muted" condition="!ruleRows.length"/>
             <!-- hemp: dev-aide:outline/GraphicDesign#ekewr -->
-            <form-list name="RuleRows" list="ruleRows" transition="updateRule" paginate="false">
+            <form-list name="RuleRows" list="ruleRows" transition="updateRule" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                     <parameter name="design" from="fileName"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <!-- the rows in the look of a list, dragged to another place -->
+                <view-tree key-fields="ruleId" parent-field="parentKey" max-level="1" transition="placeItem" move-condition="mayWrite"/>
                 <field name="ruleId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="title">

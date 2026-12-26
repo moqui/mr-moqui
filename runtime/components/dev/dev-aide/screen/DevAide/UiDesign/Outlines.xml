@@ -145,6 +145,16 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- a section, element or field dragged to another place, an element to another section and a field to another element
+         too: it goes under parentKey after previousSiblingId, first when that is empty -->
+    <transition name="placeItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('outline', outline, {component, rootId, hash, itemId: id, parentId: parentKey, previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -268,7 +278,13 @@ along with this software (see the LICENSE.md file). If not, see
             const brief = (items, key) => lib.joinSentences((items || []).map(item => item[key] || item.reference || item))
             sectionRows = (found.sections || []).map(row => Object.assign({}, row, {
                 domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'), titleText: row.title + (row.removed ? ' (deleted)' : '')}))
-            elementRows = (found.elements || []).map(row => Object.assign({}, row, {
+            // the rows of a list under a heading row for each item they are in, so that a row can be dragged to another
+            const under = (headings, rows, key) => headings.flatMap(heading => {
+                const own = rows.filter(row => row[key] === heading.id)
+                return [{id: heading.id, heading: true, labelText: heading.text, childCount: own.length}].concat(
+                    own.map(row => Object.assign(row, {parentKey: heading.id, childCount: 0})))
+            })
+            const elements = (found.elements || []).map(row => Object.assign({}, row, {
                 domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'),
                 labelText: row.label + (row.removed ? ' (deleted)' : ''),
                 designsText: brief(row.designs, 'summary') || 'none yet',
@@ -277,12 +293,16 @@ along with this software (see the LICENSE.md file). If not, see
                 designOptions: (row.designs || []).map(link => ({key: link.written, text: link.summary || link.reference})),
                 targetOptions: (row.targets || []).map(link => ({key: link.written, text: link.title || link.reference})),
                 implementsOptions: (row.implements || []).map(id => ({key: id, text: id.replace(/^[a-z-]+:component:\/\/[^#]*#/, '')}))}))
-            anyElementChanged = elementRows.some(row => row.changed)
-            fieldRows = (found.fields || []).map(row => Object.assign({}, row, {
+            anyElementChanged = elements.some(row => row.changed)
+            elementRows = elements.length ? under(sectionRows.map(row => ({id: row.id, text: row.titleText})), elements, 'sectionId') : []
+            const fields = (found.fields || []).map(row => Object.assign({}, row, {
                 domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'),
                 labelText: row.label + (row.removed ? ' (deleted)' : ''),
                 mapsText: (row.maps || []).map(id => id.replace(/^field:/, '')).join(', ') || 'not mapped',
                 mapsOptions: (row.maps || []).map(id => ({key: id, text: id.replace(/^field:/, '')}))}))
+            // the elements that have fields, and the forms and tables, which may get one
+            fieldRows = fields.length ? under(elements.filter(row => ['form', 'table'].includes(row.kind) || fields.some(field => field.elementId === row.id))
+                .map(row => ({id: row.id, text: row.sectionTitle + ' › ' + row.labelText})), fields, 'elementId') : []
             sectionOptions = (found.sections || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.title}))
             elementOptions = (found.elements || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.sectionTitle + ' › ' + row.label}))
             kindOptions = ['label', 'link', 'button', 'form', 'table', 'field'].map(kind => ({key: kind, text: kind}))
@@ -408,7 +428,10 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="No sections yet: the outline's first level is the screen's areas." style="m-muted" condition="!sectionRows.length"/>
             <section name="SectionList" condition="sectionRows.length"><widgets>
                 <!-- hemp: dev-aide:outline/Outlines#e32ok -->
-                <form-list name="SectionRows" list="sectionRows" skip-form="true" paginate="false">
+                <form-list name="SectionRows" list="sectionRows" skip-form="true" paginate="false" views="tree">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                        <parameter name="outline" from="pageParams.outline"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
+                    <view-tree key-fields="id" parent-field="parentKey" max-level="1" transition="placeItem" move-condition="mayWrite"/>
                     <field name="titleText"><default-field title="Section"><display/></default-field></field>
                     <field name="description"><default-field title="Description"><display/></default-field></field>
                     <field name="elementCount"><default-field title="Elements"><display/></default-field></field>
@@ -469,10 +492,14 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="No elements yet: each label, link, button, form, table and field of a section, with the activities it is based on." style="m-muted" condition="!elementRows.length"/>
             <section name="ElementList" condition="elementRows.length"><widgets>
                 <!-- hemp: dev-aide:outline/Outlines#epyir -->
-                <form-list name="ElementRows" list="elementRows" skip-form="true" paginate="false">
-                    <field name="sectionTitle"><default-field title="Section"><display/></default-field></field>
+                <form-list name="ElementRows" list="elementRows" skip-form="true" paginate="false" views="tree">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                        <parameter name="outline" from="pageParams.outline"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
+                    <view-tree key-fields="id" parent-field="parentKey" child-count-field="childCount" max-level="2" transition="placeItem" move-condition="mayWrite"/>
+                    <field name="labelText">
+                        <conditional-field condition="heading" title="Element"><display style="text-weight-bold"/></conditional-field>
+                        <default-field title="Element"><display/></default-field></field>
                     <field name="kind"><default-field title="Kind"><display/></default-field></field>
-                    <field name="labelText"><default-field title="Element"><display/></default-field></field>
                     <field name="shows"><default-field title="Shows"><display/></default-field></field>
                     <field name="response"><default-field title="Response"><display/></default-field></field>
                     <field name="designsText"><default-field title="Activities"><display/></default-field></field>
@@ -483,7 +510,9 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="targetText"><default-field title="Goes to"><display/></default-field></field>
                     <field name="implementsText"><default-field title="Form or transition"><display/></default-field></field>
-                    <field name="actions" align="right"><default-field title="">
+                    <field name="actions" align="right">
+                        <conditional-field condition="heading" title=""><display text=""/></conditional-field>
+                        <default-field title="">
                         <container style="row no-wrap justify-end items-center">
                             <container-dialog id="EditElement_${domId}" button-text="Edit" title="Edit the element" condition="!removed &amp;&amp; mayWrite">
                                 <form-single name="EditElement" transition="updateElement">
@@ -621,12 +650,18 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="No fields yet: a form's or table's fields, each mapped to the entity field it shows or records (the Data Mapping)." style="m-muted" condition="!fieldRows.length"/>
             <section name="FieldList" condition="fieldRows.length"><widgets>
                 <!-- hemp: dev-aide:outline/Outlines#e6pwc -->
-                <form-list name="FieldRows" list="fieldRows" skip-form="true" paginate="false">
-                    <field name="elementLabel"><default-field title="Element"><display/></default-field></field>
-                    <field name="labelText"><default-field title="Field"><display/></default-field></field>
+                <form-list name="FieldRows" list="fieldRows" skip-form="true" paginate="false" views="tree">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                        <parameter name="outline" from="pageParams.outline"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
+                    <view-tree key-fields="id" parent-field="parentKey" child-count-field="childCount" max-level="2" transition="placeItem" move-condition="mayWrite"/>
+                    <field name="labelText">
+                        <conditional-field condition="heading" title="Field"><display style="text-weight-bold"/></conditional-field>
+                        <default-field title="Field"><display/></default-field></field>
                     <field name="description"><default-field title="Description"><display/></default-field></field>
                     <field name="mapsText"><default-field title="Entity fields"><display/></default-field></field>
-                    <field name="actions" align="right"><default-field title="">
+                    <field name="actions" align="right">
+                        <conditional-field condition="heading" title=""><display text=""/></conditional-field>
+                        <default-field title="">
                         <container style="row no-wrap justify-end items-center">
                             <container-dialog id="EditField_${domId}" button-text="Edit" title="Edit the field" condition="!removed &amp;&amp; mayWrite">
                                 <form-single name="EditField" transition="updateField">
@@ -676,7 +711,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="labelText"/><field-ref name="elementLabel"/></column>
+                        <column><field-ref name="labelText"/><field-ref name="description"/></column>
                         <column><field-ref name="mapsText"/><field-ref name="actions"/></column>
                     </columns>
                 </form-list>

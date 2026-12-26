@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sq4mx" title="A scenario">
         <element id="e6hz4" kind="table" label="Steps">
             <shows>the steps in order, each with the activities it tests and whether the spec has its feature</shows>
-            <interaction>a step changed and Save clicked; Activities; Move up, Move down, Delete; a new step added below,
+            <interaction>a step changed and Save clicked; Activities; a row dragged; Move up, Move down, Delete; a new step added below,
                 with the activity it tests or none</interaction>
             <response>the scenario saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>

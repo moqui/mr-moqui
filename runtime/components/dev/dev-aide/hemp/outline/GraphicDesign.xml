@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sgxz7" title="A graphic design">
         <element id="ekewr" kind="table" label="Style rules">
             <shows>each rule in order: what it is of, the rule and why</shows>
-            <interaction>a rule changed and Save clicked; Move up, Move down, Delete; a new rule added</interaction>
+            <interaction>a rule changed and Save clicked; a row dragged; Move up, Move down, Delete; a new rule added</interaction>
             <response>the design's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#RuleRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#updateRule:post"/>
