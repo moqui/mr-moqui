@@ -425,7 +425,7 @@ pub(crate) fn run_for(host: &dyn ClientHost, client: &Client, id: &str, scope: S
         };
     };
     // a server that takes no app this old: nothing is read until the update
-    if client.outdated(id).is_some() {
+    if client.waits_for_update(&account, &key) {
         return Synced {
             ended: Some(Ended::Offline),
             ..Synced::default()

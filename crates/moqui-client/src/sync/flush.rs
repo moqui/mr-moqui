@@ -1705,9 +1705,12 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             continue;
         }
         // a server that takes no app this old, by its kept client config: the outbox waits for the update
-        let server = client.server_sync_of(&account.id);
+        let mut server = client.server_sync_of(&account.id);
         if server.outdated.is_some() {
-            continue;
+            if client.waits_for_update(&account, &key) {
+                continue;
+            }
+            server = client.server_sync_of(&account.id);
         }
         let transport = ProxyTransport {
             host,

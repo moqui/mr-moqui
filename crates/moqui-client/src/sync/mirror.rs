@@ -463,7 +463,7 @@ pub(crate) fn run_for(host: &dyn ClientHost, client: &Client, id: &str, generati
         return Ended::Cancelled;
     };
     // a server that takes no app this old: nothing is read until the update
-    if client.outdated(id).is_some() {
+    if client.waits_for_update(&account, &key) {
         return Ended::Offline;
     }
     let comms_root = client.comms_root_of(id);

@@ -90,6 +90,8 @@ pub struct Client {
     conf: Arc<Settings>,
     /// Each account's comms app (`calls.appRoot` of its client config), once known.
     comms: Mutex<HashMap<String, String>>,
+    /// When each account's server that takes no app this old was last asked again, ms since the epoch ([`Self::waits_for_update`]).
+    asked_again: Mutex<HashMap<String, i64>>,
     pub(crate) mirror: Mirror,
     /// The changes feeds' runs (MD5).
     pub(crate) feeds: Feeds,
@@ -129,6 +131,7 @@ impl Client {
             packages: Packages::new(dir),
             conf,
             comms: Mutex::new(HashMap::new()),
+            asked_again: Mutex::default(),
             mirror: Mirror::default(),
             feeds: Feeds::default(),
             flusher: Flusher::default(),
@@ -320,6 +323,58 @@ impl Client {
         self.proxy
             .refused_as_older(&server)
             .or_else(|| self.server_sync_of(id).outdated)
+    }
+
+    /// [`Self::outdated`] for what the app does by itself, which then sends and reads nothing. A server may take this version
+    /// again, and only the open app asks for its client config: one kept for an hour is asked for here first, once an hour.
+    pub(crate) fn waits_for_update(&self, account: &Account, key: &str) -> bool {
+        self.waits_for_update_at(account, key, crate::store::now_ms())
+    }
+
+    pub(crate) fn waits_for_update_at(&self, account: &Account, key: &str, now: i64) -> bool {
+        const AGAIN_MS: i64 = 60 * 60 * 1000;
+        const PATH: &str = "/qapps/clientConfig";
+        let id = &account.id;
+        if self.outdated(id).is_none() {
+            return false;
+        }
+        let is_old = |at: i64| now.saturating_sub(at) >= AGAIN_MS;
+        let kept_ms = self
+            .with_store(id, |store| store.answer(PATH, ""))
+            .flatten()
+            .map_or(0, |kept| kept.stored_ms);
+        {
+            let mut asked = moqui_lib::sync::lock(&self.asked_again);
+            if !is_old(kept_ms) || !asked.get(id).is_none_or(|at| is_old(*at)) {
+                return true;
+            }
+            asked.insert(id.clone(), now);
+        }
+        let request = crate::proxy::Request {
+            method: "GET".to_string(),
+            path: PATH.to_string(),
+            headers: vec![("Accept".to_string(), "application/json".to_string())],
+            body: Vec::new(),
+        };
+        // a refusal is noted by the proxy; a 401 is for the next request that needs the key
+        let answer = self.proxy.send_within(
+            &account.server,
+            Some(key),
+            crate::SHELL_ORIGIN,
+            request,
+            Some(Duration::from_secs(20)),
+        );
+        let config = answer
+            .ok()
+            .filter(|upstream| upstream.status == 200)
+            .and_then(|upstream| upstream.body().ok())
+            .filter(|body| serde_json::from_slice::<Value>(body).is_ok_and(|config| config["server"].is_object()));
+        if let Some(config) = config {
+            self.with_store(id, |store| {
+                offline::keep(store, offline::Kind::Shell, PATH, "", &config)
+            });
+        }
+        self.outdated(id).is_some()
     }
 
     /// Whether the account's server was refused at its last request because its key is not one this app was built for

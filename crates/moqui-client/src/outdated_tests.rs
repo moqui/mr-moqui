@@ -268,6 +268,35 @@ fn an_app_too_old_by_the_kept_client_config_sends_and_reads_nothing() {
     }
 }
 
+/// A server that takes this version again is asked for its client config by the app itself, once the kept one is an hour old, and
+/// once an hour while it still refuses: nobody need open the app for its unsent work to go.
+#[test]
+fn an_app_that_waits_for_an_update_asks_again_once_an_hour() {
+    let too_old = json!({"server": {"clientApi": 3, "oldestClient": "99.0.0"}}).to_string();
+    let taken = json!({"server": {"clientApi": 3, "oldestClient": ""}}).to_string();
+    for (answer, waits) in [(&too_old, true), (&taken, false)] {
+        let (base, served) = answering(vec![ok(answer)]);
+        let (client, dir) = client(&format!("again-{waits}"), &base);
+        client
+            .with_store("acct", |store| {
+                store.put_answer("/qapps/clientConfig", "", "application/json", too_old.as_bytes())
+            })
+            .unwrap()
+            .unwrap();
+        let (account, key) = client.account("acct").unwrap();
+        let key = key.unwrap();
+        let after = |minutes: i64| crate::store::now_ms() + minutes * 60 * 1000;
+        // the control: one kept just now is taken at its word (the server gives one answer, below)
+        assert!(client.waits_for_update(&account, &key));
+        assert_eq!(client.waits_for_update_at(&account, &key, after(61)), waits);
+        let requests = served.join().unwrap();
+        assert!(requests[0].starts_with("get /qapps/clientconfig"), "{}", requests[0]);
+        // asked already: not again within the hour
+        assert_eq!(client.waits_for_update_at(&account, &key, after(110)), waits);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A sign-in to a server that takes no app this old ends with the message to update: refused by the server at the
 /// password, or by the app at the client config, when it has the server revoke the key just made.
 #[test]
