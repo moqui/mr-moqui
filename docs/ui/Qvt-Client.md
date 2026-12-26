@@ -1417,11 +1417,20 @@ revision, in `hidden-parameters`) and since a place depends on the change before
   lists of a page may check one hash.
 - The page loads again when nothing was changed for a second, since other parts of it may show or post what changed. It waits while a
   dialog is open or a field has the cursor, and while something is typed that could not be put back (outside a form, or in a row with no
-  key); a load on its way is given up when the user goes into a field. What was typed in its forms is put in those made anew, with Entity
-  Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`), and a value that was changed elsewhere meanwhile is asked about. A form
-  submitted before that posts what it was drawn with: a check of a version may refuse it, and its text stays. The view is made anew
-  then, scrolled where it was with the focus on its step. The queue is kept apart from it, so a change made meanwhile waits for the new
-  one and goes on there.
+  key); a load on its way is given up when the user goes into a field, types or sends a form. The view is made anew then, scrolled where
+  it was with the focus on its step. The queue is kept apart from it, so a change made meanwhile waits for the new one and goes on there.
+- What was typed in the page's forms is put in those made anew, with Entity Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`),
+  chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the container
+  or dialog it is in. The same goes when a form of the page is saved and its answer shows the page again.
+- A form of the page posts what it was drawn with, so one sent soon after a change, or after a refused one, may be refused by a check of
+  a version. The list is read then, and the page loads again though the cursor is in that form or in its dialog, once the user pauses
+  for a second: the form has the present version, what was typed and the cursor, its dialog is open again, and it can be sent again. The
+  list is read first since the server gives what a refused form posted to the next request of the session, with the old version
+  (`readKept`). The whole page loads for a form that does not load with the list (`apart`): one around the list's container, or on a
+  server-static page one in a container or a dialog with a screen of its own. This holds with another view of the list shown too.
+- While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
+  next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
+  has the present one.
 - A refused change is taken back with all that waited behind it, which were made on what did not happen. The answer's message shows, then
   how many changes were not saved when any waited, and the list is read again, so it shows what is stored. When nothing answered or the
   session has ended, the list is read before the next change instead.
@@ -1429,11 +1438,12 @@ revision, in `hidden-parameters`) and since a place depends on the change before
   many; what was posted is saved. The browser asks before it closes the page on changes that wait.
 - A list that does not load gives up what waits, and says so. A page that does not load again leaves the lanes as they were, and the queue
   goes on.
-- After a second a sign says Saving at the top right of the lanes.
+- After a second a sign says Saving at the top right of the lanes. A change with no answer yet holds up the other changes of its page, not
+  those of a page opened after it.
 
-A server-static page is not loaded again. The list and the screen's data are read after each change, and its forms take their new first
-values with what was typed kept; its other lists keep their rows until Entity Watch says they have changed, or they are read for a change
-of their own.
+A server-static page is not loaded again, but for such a form. The list and the screen's data are read after each change, and its forms
+take their new first values with what was typed kept; its other lists keep their rows until Entity Watch says they have changed, or they
+are read for a change of their own.
 
 The dialogs of a new step and of an arrow's screen post by themselves. One opens once all changes are saved, and the list is read again
 after it unless its answer names a screen. When it is refused the list is read too, and the form gets what the list gives now (a new
