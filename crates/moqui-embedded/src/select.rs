@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 /// (`embed-production` and `embed-all` of the binary, `./moq build --embed <level>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
-    /// The framework and tools components less their `test/`, the webroot stub `webroot-files.txt` names, the skeleton
-    /// files and the runtime's confs: what the binary's own code needs.
+    /// The framework and tools components less their `test/` and `hemp/`, the webroot stub `webroot-files.txt` names,
+    /// the skeleton files and the runtime's confs: what the binary's own code needs.
     Framework,
     /// What `./moq archive` puts in by default: the framework level with the whole webroot, and every other component of
     /// the base and add-on sets, each less its top-level `test/`, `plan/` and `plans/`.
@@ -71,12 +71,14 @@ impl Level {
     }
 
     /// The top-level directories of a component that are neither packed nor compared at this level: what only the
-    /// tests (the regression and acceptance suites) need, the plans, and the HEMP sets (`hemp/`, which Dev AIDE reads).
+    /// tests (the regression and acceptance suites) need, and at the production level the plans. A component's HEMP set
+    /// (`hemp/`) says what is built and what it is for, and applications may read it, so a production package has it; the
+    /// framework level, what the binary's own code needs, does not.
     #[must_use]
     pub fn component_skip(self) -> &'static [&'static str] {
         match self {
             Self::Framework => &["test", "hemp"],
-            Self::Production => &["test", "plan", "plans", "hemp"],
+            Self::Production => &["test", "plan", "plans"],
             Self::All => &[],
         }
     }

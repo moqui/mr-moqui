@@ -662,7 +662,7 @@ own ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). How much i
   (`MOQUI_EMBED_RUNTIME`, set to `MOQUI_RUNTIME` or `runtime/`), so the components in `runtime/components` when it is built are the ones built in.
   Neither the binary nor `./moq archive` takes the names `crates/moqui-embedded/archive-excludes.txt` lists. Each file
   is deflated on its own; at the production level with mr-mantle, mr-boss and the other add-ons that is about 25 MB of
-  the binary for about 4,500 files. Cargo watches each component's top-level entries, not its `test/` or `.git`, and
+  the binary for about 4,500 files, and their `hemp/` sets about 1.5 MB more for 1,260 files. Cargo watches each component's top-level entries, not its `test/` or `.git`, and
   `./moq` passes the list of component directories (`MOQUI_EMBED_COMPONENTS`), so a new component packs again. The
   production and all levels pack the whole webroot, so they need the vault's browser module, which is built on demand
   ([Build](#build)): `./moq build` makes it before cargo, and a plain cargo build without it fails naming it.
@@ -782,8 +782,9 @@ A production archive carries no tests, plans or dev tools by default: it leaves 
 regression and acceptance suites, agent replays and load scripts), `plan/` and `plans/`, and the test set,
 `components/test/`, unless `--with-tests`, and the dev set, `components/dev/`, unless `--with-dev`. `--with-tests` is for a staging server that runs
 `moqui test` or client specs against itself; a demo server, whose conf loads the `demo` component from the dev set, needs
-`--with-dev`. `./moq component-zip` leaves out `test/` too, unless `--with-tests`, and the desktop app's runtime keeps
-the dev set (the tray's Developer tools) and leaves the tests out.
+`--with-dev`. Each component's `hemp/`, its requirements and designs, goes in: it documents what the component does, and
+applications may read it. `./moq component-zip` leaves out `test/` too, unless `--with-tests`, and the desktop app's runtime keeps
+the dev set (the tray's Developer tools) and each `hemp/`, and leaves the tests and plans out.
 
 `./moq archive --binary [file]` writes the binary alone instead, gzipped (`moqui-YYYYMMDD.gz`), built with the same
 file set in it (`--embed production`, or `--embed all` with `--with-tests` or `--with-dev`; `--embed-opensearch` and
