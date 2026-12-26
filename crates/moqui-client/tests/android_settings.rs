@@ -108,7 +108,8 @@ fn every_set() -> Vec<(String, PathBuf)> {
     sets
 }
 
-/// The files under `dir` (recursively) whose name `wanted` takes, but in a `build` directory.
+/// The files under `dir` (recursively) whose name `wanted` takes, but in what a build leaves there: `build`, and `.tauri`,
+/// where Tauri puts its own library beside a plugin.
 fn files_under(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -118,7 +119,7 @@ fn files_under(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
-            if name != "build" {
+            if name != "build" && name != ".tauri" {
                 found.extend(files_under(&path, wanted));
             }
         } else if wanted(&name) {

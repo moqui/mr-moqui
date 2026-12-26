@@ -726,7 +726,12 @@ function readiness(p) {
             state: presented.reduce((worst, row) => (stateOrder[row.state] < stateOrder[worst] ? row.state : worst), "ready")
         })
     }
-    const shown = p.state ? checks.filter(row => row.state === p.state) : checks
+    const shown =
+        p.state === "notReady"
+            ? checks.filter(row => row.state !== "ready")
+            : p.state
+              ? checks.filter(row => row.state === p.state)
+              : checks
     // the owners and groups offered are those of the providers the caller may read, whatever the find narrowed to, less
     // those whose service refused the caller here (a provider the find left out is not asked, so it stays offered)
     const offered = readable.filter(row => !refused.has(row.providerKey))
@@ -850,13 +855,12 @@ function cardsOf(backupCoverage) {
 function overview(p) {
     requireOverview()
     const found = readiness({scopeParameters: p.scopeParameters})
-    const attention = found.checks
-        .filter(row => row.state !== "ready")
-        .sort((a, b) => stateOrder[a.state] - stateOrder[b.state])
-        .slice(0, 10)
+    const notReady = found.checks.filter(row => row.state !== "ready")
+    const attention = notReady.sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).slice(0, 10)
     const backup = found.checks.find(row => row.checkKey === "admin.backup.job")
     return {
         attention,
+        notReadyCount: notReady.length,
         hasExpensive: found.hasExpensive,
         cards: cardsOf(backup?.coverage),
         failedProviders: found.failedProviders,
