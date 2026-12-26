@@ -351,7 +351,7 @@ fn get_changed_links(
             &format!("{}.xml", story.path),
         )
     };
-    let history = earlier::Git(&context);
+    let history = earlier::Git::new(&context);
     let earlier: HashMap<String, BTreeMap<String, Earlier>> = wanted
         .into_iter()
         .map(|(key, (activity, pins))| {

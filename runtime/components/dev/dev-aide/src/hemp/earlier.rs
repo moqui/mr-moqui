@@ -13,12 +13,13 @@
  */
 //! What an activity said when a link to it was made or last confirmed (plans/Dev-HEMP.md §3.3): the sentence of its
 //! link's pin, looked for in the git history of the story's file. The versions of the file are read the newest first until
-//! each pin wanted is found, at most [`MOST_VERSIONS`] of them, the merges and what a merge left out too; where the
+//! each pin wanted is found, at most [`MOST_VERSIONS`] of them, what a merge wrote and what one left out too; where the
 //! activity or its file was moved or renamed, as the file on disk or a version says (`was`), the search goes on in the
 //! file it came from. It is read when the changed links' dialog opens ([`super::changed`]), never for a list. A root with
 //! no git, or a sentence never committed, has none, and the dialog says so.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use moqui_devkit::hemp::pin::Said;
 use moqui_devkit::hemp::Reference;
@@ -49,33 +50,57 @@ pub(crate) trait History {
 }
 
 /// The history of the roots that are git repositories; a worktree has its own branch's.
-pub(crate) struct Git<'a>(pub &'a Context);
+pub(crate) struct Git<'a> {
+    context: &'a Context,
+    /// What was read, by root and command: the activities of one dialog are mostly of one story.
+    known: RefCell<HashMap<(String, String), Result<String, String>>>,
+}
+
+impl<'a> Git<'a> {
+    pub(crate) fn new(context: &'a Context) -> Self {
+        Self {
+            context,
+            known: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// What git answers to `args` in the root of `file`, asked once.
+    fn read(&self, file: &Place, args: &[&str]) -> Result<String, String> {
+        let key = (file.root_id.clone(), args.join(" "));
+        if let Some(known) = self.known.borrow().get(&key) {
+            return known.clone();
+        }
+        let root = self.context.root(&file.root_id).map_err(|err| err.to_string());
+        let found = root.and_then(|root| {
+            let read = self.context.git().read(&root.path, args);
+            read.map_err(|err| err.to_string())
+        });
+        self.known.borrow_mut().insert(key, found.clone());
+        found
+    }
+}
 
 impl History for Git<'_> {
     fn versions(&self, file: &Place, most: usize) -> Vec<Version> {
-        let Some(root) = self
-            .0
-            .root(&file.root_id)
-            .ok()
-            .filter(|root| root.kind == RootKind::Git)
-        else {
+        if !matches!(self.context.root(&file.root_id), Ok(root) if root.kind == RootKind::Git) {
             return Vec::new();
-        };
+        }
         let most = most.to_string();
         let args = [
             "log",
             "-n",
             &most,
             // a sentence that a merge wrote, or one of a branch whose merge took the other side's, is history too: git
-            // leaves both out of the log of a path by default
+            // leaves both out of the log of a path by default. A merge that only took one side says nothing new, and
+            // with many branches such merges would use up the versions that are read
             "--full-history",
+            "--simplify-merges",
+            "--date-order",
             "--format=%H%x09%cI",
             "--",
             &file.relative,
         ];
-        self.0
-            .git()
-            .read(&root.path, &args)
+        self.read(file, &args)
             .map_err(|err| tracing::warn!("HEMP: the history of {} was not read: {err}", file.relative))
             .unwrap_or_default()
             .lines()
@@ -88,11 +113,8 @@ impl History for Git<'_> {
     }
 
     fn text(&self, file: &Place, commit: &str) -> Option<String> {
-        let root = self.0.root(&file.root_id).ok()?;
         // it fails for a commit that removed the file, which is no fault
-        self.0
-            .git()
-            .read(&root.path, &["show", &format!("{commit}:{}", file.relative)])
+        self.read(file, &["show", &format!("{commit}:{}", file.relative)])
             .map_err(|err| tracing::debug!("HEMP: {} at {commit} was not read: {err}", file.relative))
             .ok()
     }

@@ -184,3 +184,69 @@ fn versions_from_before_an_activity_came_to_the_file_are_read_last() {
         [("sends it".to_string(), "c6".to_string())]
     );
 }
+
+/// On a real repository: the versions are what each commit and each merge said, also on a branch whose merge took the
+/// other side's; a merge that only took one side is not one.
+#[test]
+fn the_versions_of_a_file_are_those_that_say_something_of_their_own() {
+    let dir = std::env::temp_dir().join(format!("dev-aide-versions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let commit = |action: &str| {
+        Context::committed(&dir, &[("hemp/story/New.xml", &story("", "a1aaa", "", action))]);
+    };
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    };
+    commit("packs it");
+    git(&["branch", "old"]);
+    git(&["checkout", "-q", "-b", "side"]);
+    commit("sends it");
+    git(&["checkout", "-q", "main"]);
+    commit("ships it");
+    git(&["merge", "-q", "-s", "ours", "-m", "Main's side", "side"]);
+    // work of another file, from before the activity was reworded
+    git(&["checkout", "-q", "old"]);
+    Context::committed(&dir, &[("other.txt", "x")]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "-m", "Old work", "old"]);
+
+    let (_ec, context) = Context::of_roots(vec![Context::root_at("site", &dir)]);
+    let history = Git::new(&context);
+    let file = Place {
+        root_id: "site".into(),
+        relative: "hemp/story/New.xml".into(),
+        component: "my-site".into(),
+        path: "story/New.xml".into(),
+    };
+    let versions = history.versions(&file, 60);
+    let said: Vec<String> = versions
+        .iter()
+        .filter_map(|version| history.text(&file, &version.commit))
+        .collect();
+    let of = |action: &str| said.iter().filter(|text| text.contains(action)).count();
+    std::fs::remove_dir_all(&dir).unwrap();
+    // main's own and the merge that kept it
+    assert_eq!(
+        (of("ships it"), of("sends it"), of("packs it"), versions.len()),
+        (2, 1, 1, 4)
+    );
+}
