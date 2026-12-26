@@ -983,8 +983,9 @@ The set's options are chosen when it is added and can be changed later. An entry
 
 - **The fetches** are the `fetch_AllGitRepositories_frequent` job's, every 5 minutes, and one starts when a set is added. Each
   pass fetches the mirrors people made first, then the sets', one at a time across all sets and taking turns between them, those
-  never fetched first. It starts fetches for `git-server` `queue-pass-seconds` (300) and leaves the rest due, so a long list goes
-  on after a restart. A failed fetch is tried again after 15 minutes, then after twice as long each time, up to the interval.
+  never fetched first. It starts fetches for nine tenths of `git-server` `queue-pass-seconds` (300), to end before the job's
+  next run, and leaves the rest due, so a long list goes on after a restart. A failed fetch is tried again after 15 minutes,
+  then after twice as long each time, up to the interval.
 - **What one repository is in.** A URL that two sets name is one repository, in both. One that a person mirrored before is
   in the set and stays as they made it.
 - **Their ids and paths.** `MIRROR_<number>`, and `mirror/<host>/<owner>/<name>`, so a machine takes its clones from here with

@@ -171,7 +171,10 @@ impl GitProvider {
     /// its state and logged, and the others are still fetched. (fetched, failed) ids.
     pub fn fetch_due(&self) -> Result<(Vec<String>, Vec<String>), Error> {
         self.fetch_due_at(&mut Pace {
-            until: crate::queue_pass_seconds().map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+            // a tenth less: the job runs as often as a pass may take, and a run that comes due in a pass is left out, so
+            // one that ends right after it would leave the queue idle for as long again
+            until: crate::queue_pass_seconds()
+                .map(|seconds| Instant::now() + Duration::from_secs(seconds - seconds / 10)),
             wait: &mut wait_or_stop,
         })
     }
