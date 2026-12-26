@@ -711,23 +711,27 @@ function oneLine(text) {
         .replace(/\s+/g, " ")
 }
 
-// A note's words as an activity: the condition it begins with, up to the first comma ("When all items are picked,"); the
-// actors it names next, among actors ({id, name}); and the rest, what they do. A part the note does not have is empty.
+// A note's words as an activity: the condition it begins with, up to the first comma that an actor's name follows
+// ("When A, B and C are ready, Packer ..."), else up to the first comma; the actors it names next, among actors ({id,
+// name}); and the rest, what they do. A part the note does not have is empty. A name is a whole word: "Packer's list" and
+// "Customer-facing" name nobody.
 function wordsOf(text, actors) {
     let rest = oneLine(text).replace(/\.$/, "")
     let condition = ""
-    const comma = rest.indexOf(", ")
-    if (comma > 0 && WHEN.test(rest)) {
+    const next = from => {
+        const begins = actors.filter(
+            ({name}) =>
+                name && from.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}'’-]/u.test(from.slice(name.length))
+        )
+        return begins.sort((a, b) => b.name.length - a.name.length)[0]
+    }
+    const commas = WHEN.test(rest) ? [...rest.matchAll(/, /g)].map(found => found.index) : []
+    if (commas.length) {
+        const comma = commas.find(at => next(rest.slice(at + 2))) ?? commas[0]
         condition = rest.slice(0, comma)
         rest = rest.slice(comma + 2)
     }
     const named = []
-    const next = from => {
-        const begins = actors.filter(
-            ({name}) => name && from.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(from.slice(name.length))
-        )
-        return begins.sort((a, b) => b.name.length - a.name.length)[0]
-    }
     for (let actor = next(rest); actor; ) {
         if (!named.includes(actor.id)) named.push(actor.id)
         rest = rest.slice(actor.name.length)
@@ -735,7 +739,7 @@ function wordsOf(text, actors) {
         actor = and ? next(rest.slice(and[0].length)) : null
         if (actor) rest = rest.slice(and[0].length)
     }
-    return {condition, actors: named, action: named.length ? rest.replace(/^\s*[:,-]?\s*/, "") : rest}
+    return {condition, actors: named, action: named.length ? rest.replace(/^\s*(?:[:,]|-(?!>))?\s*/, "") : rest}
 }
 
 // What Make activity asks about the selected elements ids of a scene: the notes with their words, those that are linked

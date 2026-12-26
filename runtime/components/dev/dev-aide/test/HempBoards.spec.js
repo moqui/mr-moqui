@@ -352,6 +352,15 @@ feature("a note's words are its condition, the actors it names and what they do"
         words("Packers meet, then pack") == {condition: "", actors: [], action: "Packers meet, then pack"}
         words("Packer and the driver talk") == {condition: "", actors: ["Packer"], action: "and the driver talk"}
         words("Who packs?") == {condition: "", actors: [], action: "Who packs?"}
+        // a name is a whole word, and an arrow after one is no dash
+        words("Packer's list is checked") == {condition: "", actors: [], action: "Packer's list is checked"}
+        words("Shipper-facing team calls back") == {condition: "", actors: [], action: "Shipper-facing team calls back"}
+        words("Packer - weighs it") == {condition: "", actors: ["Packer"], action: "weighs it"}
+        words("Packer -> Shipper") == {condition: "", actors: ["Packer"], action: "-> Shipper"}
+        // the condition ends where an actor's name follows, else at the first comma
+        words("When A, B and C are ready, Packer packs") ==
+            {condition: "When A, B and C are ready", actors: ["Packer"], action: "packs"}
+        words("If it is late, call, then wait") == {condition: "If it is late", actors: [], action: "call, then wait"}
     }
 })
 
