@@ -51,6 +51,7 @@ use super::items::{add_item, new_file_text, opt, set_attribute, Edit};
 use super::links::has_link;
 use super::process::{move_item_text, set_head_text, update_item_text, Kind};
 use super::read::{header, tagged_references, Catalog};
+use super::results::{self, Results};
 use super::statements::file_path;
 use super::{attr, child_text, esc, outline_of, qualified, set_of, story_path, written, Set};
 use crate::tier::Tier;
@@ -288,7 +289,7 @@ pub(crate) fn plan_spec(
 // Reading.
 
 /// The `tests` links of a step, each with its component.
-fn tests_of(node: &OutlineNode, component: &str) -> Vec<String> {
+pub(crate) fn tests_of(node: &OutlineNode, component: &str) -> Vec<String> {
     node.children
         .iter()
         .filter(|link| link.name == "link" && link.attr("type") == Some("tests"))
@@ -298,7 +299,7 @@ fn tests_of(node: &OutlineNode, component: &str) -> Vec<String> {
 }
 
 /// The `spec` links of a scenario: index ids.
-fn specs_of(outline: &OutlineNode) -> Vec<String> {
+pub(crate) fn specs_of(outline: &OutlineNode) -> Vec<String> {
     outline
         .children
         .iter()
@@ -309,7 +310,7 @@ fn specs_of(outline: &OutlineNode) -> Vec<String> {
 
 /// A spec's index id as a path in its component (`script:component://my-site/test/X.spec.js` is `test/X.spec.js`),
 /// `None` for one of another component.
-fn spec_path(artifact: &str, component: &str) -> Option<String> {
+pub(crate) fn spec_path(artifact: &str, component: &str) -> Option<String> {
     artifact
         .strip_prefix(&format!("script:component://{component}/"))
         // a spec of the component's test/ only: a link is text in a file, never a way out of the component
@@ -376,9 +377,16 @@ pub(crate) fn spec_files(dir: &Path) -> Vec<SpecFile> {
 }
 
 /// A scenario as a row of the list: its name, title, story (with its component and title), live step count, how many of
-/// its steps' links are changed since, its specs
-/// (each index id with its path in the component and whether it is there), and its hash.
-fn scenario_row(catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineNode, hash: &str) -> Json {
+/// its steps' links are changed since, what the last runs say of its steps, its specs (each index id with its path in the
+/// component, whether it is there and how it is run), and its hash.
+fn scenario_row(
+    catalog: &Catalog<'_>,
+    ran: &Results<'_>,
+    set: &Set,
+    name: &str,
+    outline: &OutlineNode,
+    hash: &str,
+) -> Json {
     let story = outline
         .attr("story")
         .and_then(|value| qualified(value, &set.component))
@@ -399,7 +407,14 @@ fn scenario_row(catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineN
             let exists = path
                 .as_ref()
                 .is_some_and(|path| set.component_dir().join(path).is_file());
-            json!({"artifact": artifact, "path": path.unwrap_or_default(), "exists": exists})
+            let command = path.as_ref().filter(|_| exists).map(|path| {
+                let offline = path.contains("/client/")
+                    && std::fs::read_to_string(set.component_dir().join(path))
+                        .is_ok_and(|text| moqui_devkit::testkit::spec_offline(&text));
+                results::command(&set.component, path, offline)
+            });
+            json!({"artifact": artifact, "path": path.unwrap_or_default(), "exists": exists,
+                "command": command.unwrap_or_default()})
         })
         .collect();
     let spec_text = specs
@@ -427,14 +442,16 @@ fn scenario_row(catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineN
             .filter(|node| node.name == "step" && node.attr("removed") != Some("true")).count(),
         "specs": specs, "specText": spec_text,
         "changed": Changed::of(&Now::default(), catalog, outline, &set.component).all(),
+        "resultsText": results::steps_text(&ran.of_set(set, name, outline)),
     })
 }
 
 // hemp: dev-aide:outline/TestScenarios
 /// `get#HempScenarios`: a component's High Level Test Scenarios, each with its story, step count and spec; the stories
 /// with no scenario yet (Create scenario's choices); with `scenario`, its steps in order (each with the activities it
-/// tests and whether the spec has its tag) and its removed ones; and the component's specs, its Low Level (Task) Test
-/// Scenarios, from its `test/` directory, each with the scenarios that name it.
+/// tests, whether the spec has its tag, and its result by the last runs, [`super::results`]) and its removed ones; and
+/// the component's specs, its Low Level (Task) Test Scenarios, from its `test/` directory, each with the scenarios that
+/// name it.
 fn get_scenarios(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -449,6 +466,7 @@ fn get_scenarios(
             .trim_start_matches("scenario/")
             .to_string(),
     };
+    let ran = Results::new(ec);
     let mut rows = Vec::new();
     let mut shown = None;
     for name in super::names_in(&set, "scenario") {
@@ -458,7 +476,7 @@ fn get_scenarios(
         };
         match outline_of(&loaded.text) {
             Ok(outline) => {
-                let row = scenario_row(&catalog, &set, &name, &outline, &loaded.hash);
+                let row = scenario_row(&catalog, &ran, &set, &name, &outline, &loaded.hash);
                 if name == asked {
                     shown = Some((row.clone(), outline));
                 }
@@ -512,6 +530,7 @@ fn get_scenarios(
     out.insert("stories".into(), json_value(&stories));
     out.insert("specs".into(), json_value(&specs));
     out.insert("scenario".into(), Value::string(&asked));
+    out.insert("resultsShown".into(), Value::Bool(results::shown_for(&set)));
     if let Some((file, outline)) = shown {
         // the tags of the scenario's spec, which say which steps have their feature
         let tags: HashSet<String> = file["specs"]
@@ -524,6 +543,7 @@ fn get_scenarios(
             .collect();
         let has_spec = !tags.is_empty();
         let changed = Changed::of(&Now::default(), &catalog, &outline, &set.component);
+        let mut of_steps = ran.of_set(&set, &asked, &outline).into_iter();
         let mut live = Vec::new();
         let mut removed = Vec::new();
         for node in outline.children.iter().filter(|node| node.name == "step") {
@@ -539,7 +559,7 @@ fn get_scenarios(
                 })
                 .collect();
             let is_removed = node.attr("removed") == Some("true");
-            let row = json!({
+            let mut row = json!({
                 "number": live.len() + 1, "id": id, "reference": reference, "text": child_text(node, "text"),
                 "tests": tests, "testsText": if sentences.is_empty() { "none yet".to_string() } else { super::join_sentences(&sentences) },
                 "inSpec": tags.contains(&reference),
@@ -549,6 +569,10 @@ fn get_scenarios(
             if is_removed {
                 removed.push(row);
             } else {
+                if let Some(step) = of_steps.next() {
+                    row["result"] = json!(step.result);
+                    row["specPath"] = json!(step.spec_path);
+                }
                 live.push(row);
             }
         }

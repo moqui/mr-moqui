@@ -148,6 +148,18 @@ impl Session {
         Ok((self.spec_hash(&tree, component), made))
     }
 
+    /// The hash of [`Self::look_for`], for a page that shows whether the tree is another now: a file that is as it was when a
+    /// page last read it is not read again.
+    ///
+    /// # Errors
+    ///
+    /// When the tree cannot be made out.
+    pub(crate) fn hash_shown(&self, git: &Git, component: &str, max_bytes: u64) -> Result<String, String> {
+        let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb").recalling();
+        self.fill(&mut tree, git, Some(component))?;
+        Ok(self.spec_hash(&tree, component))
+    }
+
     /// The tree that a run for `component` is given, with nothing copied: what is where, and what it is made of.
     ///
     /// # Errors

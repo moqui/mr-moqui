@@ -132,6 +132,7 @@ spec({
     }
 })
 
+// hemp: dev-aide:scenario/ModelData#cc6ud
 feature("the first load writes every record and keeps the file's text as the baseline", {
     when() {
         const plan = call("plan#DataLoad").out
@@ -152,6 +153,7 @@ feature("the first load writes every record and keeps the file's text as the bas
     }
 })
 
+// hemp: dev-aide:scenario/ModelData#co3un
 feature("a changed file is planned three ways, a conflict needs a choice, and the choices settle it", {
     when() {
         fixture().write(ROOT, PATH, V2)
@@ -214,6 +216,7 @@ feature("a load whose baseline was lost finds what it wrote already applied", {
     }
 })
 
+// hemp: dev-aide:scenario/ModelData#cswgx
 feature("a load needs the plan's hashes, and refuses a plan made on another text of the file", {
     when() {
         const plan = call("plan#DataLoad").out

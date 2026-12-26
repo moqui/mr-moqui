@@ -895,8 +895,7 @@ pub(crate) fn kept_runs(ec: &ExecutionContext, component: &str) -> Vec<KeptRun> 
 /// When the tree cannot be made out.
 pub(crate) fn tree_now(context: &Context, component: &str) -> Result<String, String> {
     let most = crate::container_run::agent::Limits::of(&context.settings).disk_bytes();
-    let (hash, _) = Session::of(context)?.look_for(&context.git(), component, most)?;
-    Ok(hash)
+    Session::of(context)?.hash_shown(&context.git(), component, most)
 }
 
 /// A group of specs of a kept run as a clean build runs it again ([`super::clean_build`]), on the `moqui` it built.

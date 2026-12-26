@@ -209,7 +209,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <description>the artifact's name, a link to its screen with what it holds as its tooltip</description>
             </field>
             <field id="f1u33" label="Count">
-                <description>the count and the coverage line, as on the map's card</description>
+                <description>the count and the coverage line, as on the map's card; the High Level Test Scenario's line says too
+                    what the last runs of the scenarios' steps came to</description>
             </field>
             <field id="fxtpl" label="By component">
                 <description>for a site component, the count of each component the site's stories

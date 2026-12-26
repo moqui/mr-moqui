@@ -27,6 +27,7 @@ spec({
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#cr7vv
 feature("a service's view has its parameters, its file and how it is implemented", {
     expect() {
         const view = svc("get#ServiceView", { serviceName: "example.ExampleServices.greet#WithTool" }).view
@@ -40,6 +41,7 @@ feature("a service's view has its parameters, its file and how it is implemented
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#cwqib
 feature("a Try in sim answers the rows it would write and keeps none", {
     when() {
         const count = () => {
@@ -79,6 +81,7 @@ feature("a Try in sim at the view tier has only the user's own grants", {
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#c8mgi
 feature("a snippet runs in sim and answers its result", {
     expect() {
         const result = svc("try#Snippet", { language: "javascript", body: "result = { sum: 1 + 2 }" }).result
@@ -96,6 +99,7 @@ feature("the generated JavaScript of an actions block names each element", {
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#coun8
 feature("the ECA rules list the active SECA rules with their files", {
     expect() {
         const rules = svc("list#EcaRules", { kind: "seca", target: "fetch#GitRepository" }).rules
@@ -107,6 +111,7 @@ feature("the ECA rules list the active SECA rules with their files", {
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#coun8
 feature("a rule's condition is tried against a context in the sim", {
     expect() {
         const holds = svc("eval#Condition", { condition: "amount > 3 && status == 'OPEN'", against: JSON.stringify({ amount: 5, status: "OPEN" }) })
@@ -176,6 +181,7 @@ const bufferedRows = () => {
 const tryBuffered = (files, trace) => svc("try#Service", { serviceName: "example.ExampleServices.make#BufferedExample",
     parameters: JSON.stringify({ name: "Ann" }), files, trace }).result
 
+// hemp: dev-aide:scenario/WriteLogic#cszfp
 feature("a Try runs a service as its unsaved buffer defines it, and nothing else sees the buffer", {
     when() {
         const { text, files } = bufferedExample()
@@ -258,6 +264,7 @@ feature("a Try over unsaved text, or traced, needs the extend tier", {
     },
 })
 
+// hemp: dev-aide:scenario/WriteLogic#c3bk9
 feature("a real run over unsaved text is refused", {
     when() {
         const { files } = bufferedExample()

@@ -1515,6 +1515,7 @@ along with this software (see the LICENSE.md file). If not, see
         by delete#HempItem (its marks kept) and restored by restore#HempItem; a step's activities change by add#HempLink and
         remove#HempLink (type tests). ===== -->
 
+    <!-- hemp: dev-aide:process/StepResults -->
     <service verb="get" noun="HempReview" type="rust" location="dev_aide::hemp::review::get_review" allow-remote="false" read-only="true">
         <description>A component's stories, each with how many review rounds it has; and of story (else the first) its
             Implementation Review: the file's path and hash, its rounds, the current round's items filtered by support,
@@ -1539,7 +1540,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="items" type="List"><description>The current round's: round, number, id, reference, activity,
                 activityComponent, activityText, state, stateText, support, supportText, supportBy, supportDate, accepted
                 (true, false or empty), acceptedText, acceptedBy, acceptedDate, note, removed, changed (1 when its
-                activity is changed since; an earlier round's item is a record, and is never).</description></parameter>
+                activity is changed since; an earlier round's item is a record, and is never), steps (the steps of test
+                scenarios that test its activity: maps of reference, number, text, scenario, component, scenarioTitle,
+                rootId, specPath and result, as get#HempScenarios' steps have it; they change no
+                state).</description></parameter>
             <parameter name="removedItems" type="List"/>
             <parameter name="earlierItems" type="List"/>
         </out-parameters>
@@ -1584,25 +1588,35 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
 
+    <!-- hemp: dev-aide:process/StepResults -->
     <service verb="get" noun="HempScenarios" type="rust" location="dev_aide::hemp::scenario::get_scenarios" allow-remote="false" read-only="true">
         <description>A component's High Level Test Scenarios, each with its story, step count and spec; the stories with no
             scenario yet; with scenario, its steps in order with the activities each tests and whether the spec has its
-            tag, and its removed ones; and the component's specs, its Low Level (Task) Test Scenarios, from its test/
-            directory, each with its suite and the scenarios that name it.</description>
+            tag, the result of its features by the last runs, and its removed ones; and the component's specs, its Low
+            Level (Task) Test Scenarios, from its test/ directory, each with its suite and the scenarios that name it. A
+            result is a mark beside the design: no state is made of it.</description>
         <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="scenario"/></in-parameters>
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
             <parameter name="scenarios" type="List"><description>Maps: name, title, description, reference, path, hash, story,
                 storyTitle, stepCount, changed (how many of its steps' links to activities are changed since), specs
-                (maps: artifact, path, exists), specText; error for one that does not read.</description></parameter>
+                (maps: artifact, path, exists, command, how it is run from the command line), specText, resultsText (how many
+                steps, and what the last runs say of them: "7 steps: 1 failed, 6 passed"); error for one that does not
+                read.</description></parameter>
             <parameter name="stories" type="List"><description>The stories with no scenario: maps of name, title.</description></parameter>
             <parameter name="specs" type="List"><description>Maps: path (in the component), rootPath, name, suite (regression,
                 acceptance, proofs), client, artifact, scenarios, scenariosText.</description></parameter>
             <parameter name="scenario"/><parameter name="file" type="Map"/>
             <parameter name="steps" type="List"><description>Maps: number, id, reference, text, tests, testsText, changed,
-                inSpec, inSpecText, removed.</description></parameter>
+                inSpec, inSpecText, removed, result (map: outcome, one of none, passed, failed, ignored and notRun, and
+                outcomeText; line, the first line of the failure or why it did not run; date, in milliseconds; about, one of
+                these, olderSpec and agentCopy, and note, whose run it is and what differs in words; moqui; spec, specLine
+                and feature, where the feature is; none in a set that has no results), specPath (the spec's path in the
+                root).</description></parameter>
             <parameter name="removedSteps" type="List"/>
+            <parameter name="resultsShown" type="Boolean"><description>Whether the set has results: the last runs are of the
+                server's own files, not of a worktree's.</description></parameter>
         </out-parameters>
     </service>
     <service verb="create" noun="HempScenario" type="rust" location="dev_aide::hemp::scenario::create_scenario" allow-remote="false">

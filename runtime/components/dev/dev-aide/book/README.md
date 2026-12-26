@@ -56,6 +56,7 @@ the reference the dev agent's skills cite (`skill/hemp-*.md` of Dev AIDE, which 
   screens of the technical designs, each activity's state on its story row, References and Designed by showing the
   HEMP links both ways, the trace on the command line, the tags and their check, and the prototype as the functional
   wireframe.
+- Chapter 7 says how a test scenario's steps show the last results of their specs, which change no activity's state.
 - Chapter 7's quality assurance has three sections the diagram named and the 2013 text did not write out: the
   implementation review, the high level test scenario and the low level (task) test scenario, each with how it is done
   in Dev AIDE's Review screens: the review file's rounds, marks and acceptance and the state they give each activity,

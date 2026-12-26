@@ -22,7 +22,8 @@ What is here:
   gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical
   Design's data statements with Add to data model, data mapping, process outlines and system interfaces, and the
   built-for link written with its tag in one change set, `hemp/built.rs`; the pins of the links to activities,
-  `hemp/pins.rs`, and the links that are changed since, `hemp/changed.rs`; and over `HempArtifactServices.xml` the graphic
+  `hemp/pins.rs`, the links that are changed since, `hemp/changed.rs`, and the last results of a test scenario's
+  steps, `hemp/results.rs`; and over `HempArtifactServices.xml` the graphic
   designs, the deployment and migration plans and the pages of the end user documentation, `hemp/graphic.rs`,
   `hemp/deployment.rs`, `hemp/documentation.rs`; plans/Dev-HEMP.md §3.3, §3.4, §3.6, §5,
   §7.1, §7.3, §7.4).
@@ -65,7 +66,7 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
 - `./moq test dev-aide`: the screens, the Workspace's terminal form on a scratch root, the docs, the terminal's guided
   editors against a throw-away root, the HEMP operations on a throw-away root and one render of the story editor (`HempOps`), the Boards' Draw sketch and
   story flow as data, a board's save and its conflict, and one render of the list and of the board editor's terminal
-  form (`HempBoards`), the three-way data load, a hosted root on a scratch repository, Replace, the
+  form (`HempBoards`), the last results of a scenario's steps (`SpecResults`), the three-way data load, a hosted root on a scratch repository, Replace, the
   editor settings, the task apps added in Settings, the rule fixtures, the push contexts, the book's links (the
   sections the skills name among them) and the Book screen, and that each transition names its HTTP method and a GET writes
   nothing (`TransitionMethods`).

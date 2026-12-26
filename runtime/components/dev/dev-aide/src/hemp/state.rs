@@ -388,6 +388,7 @@ pub(crate) fn load(
     super::present::resolve(&mut sets);
     let joins = IndexJoins {
         factory: &context.factory,
+        ran: None,
     };
     let existing = joins.existing(&States::ids(&sets));
     (sets, existing)

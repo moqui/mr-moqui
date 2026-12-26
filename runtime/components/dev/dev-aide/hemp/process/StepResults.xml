@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Show the last results of a scenario's steps" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What the last run of a step's features came to, beside the step and beside the activity it tests. It
+        changes no activity's state and writes nothing.</description>
+    <link type="designs" ref="story/ReviewImplementation#alc4u"/>
+    <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempScenarios"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempReview"/>
+    <link type="code" file="src/hemp/results.rs"/>
+    <trigger>A page that shows a scenario's steps or the activities that they test is opened.</trigger>
+    <step id="t4spc"><text>Read each spec that the scenario names, and find the features that have a step's tag above
+        them.</text></step>
+    <step id="t7lcl"><text>Take each feature's last local result, and note when the spec file is another one now.</text></step>
+    <step id="t2agn"><text>Take the results of agents' runs and clean builds, and note when the files that ran are not these. Leave
+        out a run by a server that the agent built, and another user's run on other files.</text></step>
+    <step id="t9new"><text>Show the newest result about these files; with none, the newest of the others and what
+        differs.</text></step>
+    <step id="t5wrs"><text>Give a step with several features the worst result of them, and count the steps by
+        result.</text></step>
+</process-outline>

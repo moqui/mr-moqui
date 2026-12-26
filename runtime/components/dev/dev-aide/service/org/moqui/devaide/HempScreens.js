@@ -128,6 +128,41 @@ function workspaceUrl(rootId, path) {
     return rootId && path ? DEV + "Workspace?rootId=" + encodeURIComponent(rootId) + "&path=" + encodeURIComponent(path) : ""
 }
 
+// A step's result by the last runs of the specs (src/hemp/results.rs) for a row: the outcome in words with its color and
+// icon (never the color alone), when it ran with whose run it was and what differs ("older than the spec", "an agent's
+// copy"), the first line of a failure or why it did not run, and the link to the feature in its spec.
+const OUTCOMES = {
+    passed: {color: "positive", icon: "sym_o_check_circle"},
+    failed: {color: "negative", icon: "sym_o_cancel"},
+    ignored: {color: "grey-7", icon: "sym_o_block"},
+    notRun: {color: "grey-7", icon: "sym_o_schedule"}
+}
+function stepResult(result, rootId, specPath) {
+    const found = result || {}
+    const shown = OUTCOMES[found.outcome] || {}
+    const url = specPath ? workspaceUrl(rootId, specPath) : ""
+    return {
+        resultText: shown.color ? found.outcomeText : "",
+        resultColor: shown.color || "grey-7",
+        resultIcon: shown.icon || "",
+        resultWhen: [found.date ? ec.l10n.format(new Date(found.date), "yyyy-MM-dd HH:mm") : "", found.note || ""].filter(Boolean).join(", "),
+        resultLine: found.line || "",
+        resultBy: found.moqui ? "Ran by moqui " + found.moqui : "",
+        featureName: found.feature || "",
+        featureUrl: url && found.specLine ? url + "&line=" + found.specLine : url
+    }
+}
+
+// The commands that run the specs of a scenario, one for those that the same command runs.
+function specCommands(specs) {
+    const names = {}
+    for (const spec of specs || []) {
+        const [how, name] = String(spec.command || "").split(" --spec ")
+        if (name) (names[how] = names[how] || []).push(name)
+    }
+    return Object.keys(names).map(how => how + " --spec " + names[how].join(","))
+}
+
 // The component picker (§4, D18): a choice for each set, the components with a hemp/ set and the site components, a
 // set in a root that is not indexed (a worktree) as its own choice; and the set shown, the one asked for, else the site
 // component, else the first. The rule for the root everywhere: the choice of a worktree's set is its component and root
@@ -881,6 +916,8 @@ function after(value) {
     activityIds,
     actorsText,
     workspaceUrl,
+    stepResult,
+    specCommands,
     storyOf,
     setOf,
     storyUrl,

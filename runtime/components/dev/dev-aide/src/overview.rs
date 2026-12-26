@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use crate::hemp::changed::Pins;
 use crate::hemp::present;
+use crate::hemp::results::{Results, StepCounts};
 use crate::hemp::state::{State, States};
 use crate::settings::Settings;
 use crate::tier::{self, Tier};
@@ -172,6 +173,8 @@ pub(crate) struct Scenario {
     /// The story it tests, with its component.
     pub story: String,
     pub specs: Vec<String>,
+    /// The references of its steps.
+    pub steps: Vec<String>,
     /// The pins of its steps' links that have one.
     pub pins: LinkPins,
 }
@@ -600,6 +603,10 @@ pub(crate) fn read_set_with(component: &str, component_dir: &Path, given: Option
                         .and_then(|text| qualified(&text, component))
                         .unwrap_or_default(),
                     specs: links(&root, component).specs,
+                    steps: items(&root, "step")
+                        .iter()
+                        .filter_map(|step| Some(format!("{reference}#{}", step.attribute("id")?)))
+                        .collect(),
                     pins: merged(&root, "step", component).pins,
                 }),
                 "review" => {
@@ -660,6 +667,10 @@ pub(crate) trait Joins {
     fn existing(&self, ids: &BTreeSet<String>) -> Option<BTreeSet<String>>;
     /// The component's entities and extensions, services, data files and specs; `None` when not built.
     fn built(&self, component: &str) -> Option<Built>;
+    /// What the last runs of the specs say of a scenario's steps of `component` ([`crate::hemp::results`]).
+    fn results(&self, _component: &str, _scenario: &Scenario) -> StepCounts {
+        StepCounts::default()
+    }
 }
 
 /// The implementation artifacts of a component, by the index.
@@ -675,6 +686,8 @@ pub(crate) struct Built {
 /// The joins of a running server: its index's rows, when they were built (the Overview never waits on a build).
 pub(crate) struct IndexJoins<'a> {
     pub factory: &'a ExecutionContextFactory,
+    /// The results of the specs, for a caller that shows them.
+    pub ran: Option<Results<'a>>,
 }
 
 impl IndexJoins<'_> {
@@ -711,6 +724,15 @@ impl Joins for IndexJoins<'_> {
             }
         }
         Some(found)
+    }
+
+    fn results(&self, component: &str, scenario: &Scenario) -> StepCounts {
+        let components = self.factory.components();
+        let found = components.iter().find(|loaded| loaded.name == component);
+        let (Some(ran), Some(found)) = (&self.ran, found) else {
+            return StepCounts::default();
+        };
+        StepCounts::of(&ran.of_steps(component, &found.location, &scenario.specs, &scenario.steps))
     }
 
     fn built(&self, component: &str) -> Option<Built> {
@@ -829,7 +851,7 @@ pub(crate) struct StateCount {
     pub count: usize,
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
@@ -1489,6 +1511,7 @@ pub(crate) fn count(
         "services",
     ));
     let mut scenarios = Tally::default();
+    let mut steps_ran = StepCounts::default();
     let mut tested: BTreeSet<&str> = BTreeSet::new();
     for set in &counted.sets {
         for scenario in &set.scenarios {
@@ -1497,6 +1520,7 @@ pub(crate) fn count(
                 continue;
             }
             scenarios.add(&set.component, 1);
+            steps_ran.join(&joins.results(&set.component, scenario));
             if reached {
                 tested.insert(scenario.story.as_str());
             }
@@ -1510,7 +1534,11 @@ pub(crate) fn count(
         line(
             tested.len(),
             Some(story_total),
-            format!("{} of {story_total} stories with one", tested.len()),
+            match steps_ran.text() {
+                ran if ran.is_empty() => format!("{} of {story_total} stories with one", tested.len()),
+                // what the last runs say, beside the counts: no state is made of it (H39)
+                ran => format!("{} of {story_total} stories with one; steps: {ran}", tested.len()),
+            },
         ),
     ));
     // the component's regression specs, with no coverage line: a scenario's spec is in the acceptance suite (§7.5,
@@ -1725,7 +1753,11 @@ fn get_hemp_overview(
     };
     let follow = own.contains(&name);
     let load = |component: &str| location(component).map(|dir| read_set(component, &dir));
-    let overview = count(main, follow, &own, &with_hemp, &load, &IndexJoins { factory });
+    let joins = IndexJoins {
+        factory,
+        ran: Some(Results::new(ec)),
+    };
+    let overview = count(main, follow, &own, &with_hemp, &load, &joins);
     // the picker: the components with a hemp/ set, and the one shown when it has none
     let mut offered = with_hemp;
     if !name.is_empty() && !offered.contains(&name) {

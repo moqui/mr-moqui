@@ -40,6 +40,7 @@ pub(crate) mod base;
 mod build;
 pub(crate) mod clean;
 mod folder;
+mod seen;
 pub(crate) mod session;
 pub(crate) mod slots;
 pub(crate) mod tree;

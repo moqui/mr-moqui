@@ -103,6 +103,12 @@ story from the spec, and `moqui check --hemp` reports a spec link without its ta
 for each step it has none of yet, and what was written stays. The Overview's High Level Test Scenario card counts the
 scenarios and the stories with one.
 
+Each step then shows what the last run of its feature came to: passed, failed with the first line of the failure,
+ignored or not run, and when. A result is about the files that ran, so one of an earlier text of the spec says "older than
+the spec", and one of an agent's own files "an agent's copy"; the guide of Dev AIDE has the rule for which of several
+results shows. The implementation review shows the same steps beside the activity they test. A passed test is not a
+review: it never changes the state of an activity, which stays with the marks that people make.
+
 ### Low level (task) test scenario
 
 Lower level tests, unit and more granular integration tests, test the smaller parts of the system that the user

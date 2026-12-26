@@ -37,6 +37,7 @@ use super::changed::{Changed, Now};
 use super::ids::new_id;
 use super::items::{new_file_text, set_attribute, set_child_text, Edit};
 use super::read::{header, Catalog, Row};
+use super::results::Results;
 use super::{apply, attr, child_text, outline_of, qualified, set_of, story_path, written};
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, text, Context};
@@ -447,7 +448,8 @@ fn passes(row: &Json, support: &str, accepted: &str, changed_only: bool, filter:
 /// `get#HempReview`: a component's stories, each with whether it has a review and how many rounds; and of `story` (else
 /// the first) its review: the file's path and hash, its rounds with their counts, the current round's items (filtered by
 /// `support`, `accepted`, `changedOnly` and `filter`) each with its activity's sentence and derived state, whether it is
-/// changed since, its mark and acceptance with who and when, and the earlier rounds' items below.
+/// changed since, the steps of test scenarios that test it with their results ([`super::results`]), its mark and acceptance
+/// with who and when, and the earlier rounds' items below.
 fn get_review(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -517,6 +519,8 @@ fn get_review(
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
     // the current round's only: an earlier round's items are records
     let changed = Changed::of(&Now::default(), &catalog, &outline, &set.component);
+    // beside the state, which they never change (H39)
+    let tested = Results::new(ec).by_activity(&catalog);
     let rows_of = |number: usize, round: &OutlineNode| -> Vec<Json> {
         round
             .children
@@ -529,8 +533,10 @@ fn get_review(
                 row["changed"] = json!(changed.item(node.attr("id").unwrap_or_default()));
                 if let Some(activity) = row["activity"].as_str().filter(|activity| !activity.is_empty()) {
                     let state = states.of(activity);
+                    let steps = json!(tested.get(activity).map_or(&[][..], Vec::as_slice));
                     row["state"] = json!(state.key());
                     row["stateText"] = json!(state.text());
+                    row["steps"] = steps;
                 }
                 row
             })

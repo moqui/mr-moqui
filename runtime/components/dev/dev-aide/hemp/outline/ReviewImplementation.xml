@@ -52,6 +52,14 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/ReviewImplementation#ap2ac"/>
             <link type="designs" ref="story/ReviewImplementation#a7ywr"/>
         </element>
+        <element id="etsts" kind="table" label="Tests">
+            <shows>beside each activity the steps of test scenarios that test it, each with what its last run came to and when
+                (process/StepResults); left out when no step tests an activity of the round</shows>
+            <interaction>a step clicked</interaction>
+            <response>its test scenario opened</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#ReviewItems"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+        </element>
     </section>
     <section id="s0e2r" title="Earlier rounds">
         <element id="e0rnd" kind="table" label="Earlier rounds">

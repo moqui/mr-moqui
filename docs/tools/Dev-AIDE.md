@@ -174,7 +174,7 @@ list the total with the reviews'.
 | Service & API | the component's services (index) | |
 | End User Documentation | pages a story or an outline links (`documents`), each page once | stories and outlines with a page |
 | Deployment and Migration Plan | plans and cut-over steps | migration items with a service or a data file the index has |
-| High Level Test Scenario | scenarios | stories with one |
+| High Level Test Scenario | scenarios | stories with one, and what the last runs of the steps came to ([The results of the specs](#the-results-of-the-specs)) |
 | Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | |
 
 ### Requirements
@@ -492,6 +492,43 @@ the note and a step's text shown read only.
   rest; a spec of that name that is not the scenario's is refused. Below the scenarios, the component's specs from its
   `test/` directory, each with its suite (regression, acceptance, proofs) and the scenarios that name it: the regression
   specs are its Low Level (Task) Test Scenarios, and the scenarios' own specs are among the acceptance ones; `?at=specs`, where the Overview's Low Level card opens it, puts them first.
+
+#### The results of the specs
+
+A scenario's step shows what the last run of its features came to: **passed**, **failed** with the first line of the
+failure, **ignored** or **not run** with the reason, in words beside an icon and a color. The scenario counts its steps by
+result. An item of the Implementation Review lists the steps that test its activity, and the Overview's High Level Test
+Scenario card has the count of all. The same is in the terminal.
+
+**A result never changes a state.** An activity's derived state comes from its analysis, its designs, what is built and the
+marks of its review. A result is shown beside them and is written in no HEMP file. It is another mark than
+[Changed since](#changed-since) too, which is about the words of the activity.
+
+- **The join.** A step has the features with its tag above them (`// hemp: my-site:scenario/FulfilOrder#c5jx`) in the specs
+  that its scenario names. Save as spec writes the tags. A feature of another spec has its tag by hand, and one that tests
+  several steps names them all in it. **Feature** opens the spec at the feature.
+- **Where results come from.** The runs of `./moq test`, `./moq test-client` and `./moq accept` in this runtime
+  ([Build-Test, The last results](../Build-Test.md#the-last-results)), the `run_specs` of agents and the clean builds of a landing
+  (`moqui.dev.DevAideSpecRun`, kept for 30 days). A run by a `moqui` that the agent built is evidence of nothing and is not
+  shown.
+- **Which one shows.** The newest result that is about these files. A local one is when the spec file has the text that ran;
+  an agent's when the tree it was given (the framework and the components that its specs need) is as the server has it now, by
+  the hash that a landing compares too. When there is
+  none, the newest of the others shows with what differs: "older than the spec" for a local run of another text, "an agent's
+  copy" for an agent's run on other files. A local result does not know the other files it ran on: its date says how old it
+  is.
+- **Several features.** A step is what the worst of them is: failed, then not run, then ignored, then passed. A feature with
+  `where` rows is what its worst row is. An agent's run of some features only (`feature`) is not counted for one with rows.
+- **Whose.** Everyone sees the results about these files. An agent's result on another copy shows only to its own user.
+- **A worktree** picked as the component's root shows no results: they are of the server's own files.
+- **Running them.** The page shows the command that runs the scenario's specs. It has no button: the service writer's Run spec
+  runs a spec in the sim on this server's own data and refuses what acts outside the database (a file written, a mail, a
+  call to another server), so a spec that walks a whole story on the test data can fail there for that alone. What it runs
+  is kept nowhere.
+
+(`src/hemp/results.rs`)
+
+#### Their services
 
 The services are in `HempServices.xml` (`src/hemp/review.rs`, `src/hemp/scenario.rs`); each write takes the file's
 `hash` as read and is refused when it changed since. A review item or a step is deleted to its tombstone, marks and
@@ -945,7 +982,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
     this server does; the server's `moqui_conf__` settings never reach it.
-  - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
+  - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested and what came of each feature
+    (`moqui.dev.DevAideSpecRun`), which the steps of a test scenario show ([The results of the specs](#the-results-of-the-specs)), but not one on
     the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other
     components, which the run never runs; their libraries and fixtures stay in it, as a spec may load them. A run before a commit of
     exactly what it tested, or before an edit of another component's spec, counts on the landing's card.
