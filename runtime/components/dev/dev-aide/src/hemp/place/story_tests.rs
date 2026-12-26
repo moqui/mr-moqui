@@ -95,8 +95,8 @@ fn a_row_goes_first_last_and_between_and_takes_its_alternate_flow_along() {
     // where it is, a deleted row between not counted: nothing changes
     assert_eq!(under(STORY, "a3", "", "a1").unwrap(), STORY);
     assert_eq!(under(STORY, "a1", "", "").unwrap(), STORY);
-    // a break by its place
-    assert_eq!(shown(&under(STORY, "@5", "", "a1").unwrap()), "a1 | a3 a3>a4 a3>a5 a6");
+    // a break by its number
+    assert_eq!(shown(&under(STORY, "@b1", "", "a1").unwrap()), "a1 | a3 a3>a4 a3>a5 a6");
     assert!(under(STORY, "a2", "", "a6").unwrap_err().contains("restore it first"));
 }
 
@@ -104,7 +104,7 @@ fn a_row_goes_first_last_and_between_and_takes_its_alternate_flow_along() {
 fn a_row_goes_into_an_alternate_flow_and_out_of_it() {
     let joined = under(STORY, "a6", "a3", "a4").unwrap();
     assert_eq!(shown(&joined), "a1 a3 a3>a4 a3>a6 a3>a5 |");
-    assert_eq!(under(&joined, "a6", "", "@5").unwrap(), STORY);
+    assert_eq!(under(&joined, "a6", "", "@b1").unwrap(), STORY);
     // out, with the comment before it, and back
     let out = under(STORY, "a4", "", "a1").unwrap();
     assert_eq!(shown(&out), "a1 a4 a3 a3>a5 | a6");
@@ -121,15 +121,15 @@ fn a_row_goes_into_an_alternate_flow_and_out_of_it() {
             && made.contains("</activity>\n    </alternate>\n    <activity id=\"a2\""),
         "{made}"
     );
-    assert_eq!(under(&made, "a6", "", "@6").unwrap(), STORY);
+    assert_eq!(under(&made, "a6", "", "@b1").unwrap(), STORY);
     let refused = |key: &str, parent: &str| under(STORY, key, parent, "").unwrap_err();
     assert!(refused("a3", "a1").contains("has none of its own"));
     assert!(refused("a3", "a3").contains("under itself"));
     assert!(refused("a3", "a4").contains("not of another alternate flow"));
     assert!(refused("a1", "a4").contains("not of another alternate flow"));
     assert!(refused("a1", "a2").contains("restore it first"));
-    assert!(refused("@5", "a1").contains("starts with an activity"));
-    assert!(refused("a1", "@5").contains("nothing goes under a break"));
+    assert!(refused("@b1", "a1").contains("starts with an activity"));
+    assert!(refused("a1", "@b1").contains("nothing goes under a break"));
     assert!(under(STORY, "a1", "a3", "a6")
         .unwrap_err()
         .contains("not in the alternate flow"));
@@ -176,7 +176,7 @@ fn below_a_row_is_worked_out_from_it() {
     assert_eq!(after(STORY, "a3", "a4").unwrap(), STORY);
     assert_eq!(after(STORY, "a3", "a5").unwrap(), STORY);
     // a break, no row, a heading, the last row of a period
-    assert_eq!(shows(STORY, "a1", "@5"), "a3 a3>a4 a3>a5 | a1 a6");
+    assert_eq!(shows(STORY, "a1", "@b1"), "a3 a3>a4 a3>a5 | a1 a6");
     assert_eq!(shows(STORY, "a6", ""), "a6 a1 a3 a3>a4 a3>a5 |");
     assert_eq!(shows(FLOW, "b4", ""), "[daily] b4 b1 b2 b2>b3 [monthly] [yearly]");
     assert_eq!(shows(FLOW, "b1", "@2"), "[daily] b2 b2>b3 [monthly] b4 [yearly] b1");
@@ -235,7 +235,7 @@ fn a_hidden_flow_of_its_own_is_named_in_the_refusal() {
 #[test]
 fn an_arrow_is_a_drag_by_one_place() {
     let down = move_row_text(STORY, "a3", false).unwrap();
-    assert_eq!(under(STORY, "a3", "", "@5").unwrap(), down);
+    assert_eq!(under(STORY, "a3", "", "@b1").unwrap(), down);
     assert_eq!(under(&down, "a3", "", "a2").unwrap(), STORY);
     assert_eq!(
         move_row_text(STORY, "a5", true).unwrap(),
@@ -337,7 +337,7 @@ fn a_new_activity_leaves_the_comments_where_they_are() {
         added("@1"),
         flow.replace("yearly\">\n", &format!("yearly\">\n        {new}"))
     );
-    // no period with a row: only the one it goes in is touched, and a break is named by its place
+    // no period with a row: only the one it goes in is touched
     let empty = "<process-story title=\"A\" kind=\"time-flow\">\n    <period name=\"daily\"><!-- c --></period>\n    <period name=\"yearly\"/>\n</process-story>\n";
     let last = add_row_text(empty, "zz", "@1", &fields).unwrap();
     assert!(
@@ -346,7 +346,7 @@ fn a_new_activity_leaves_the_comments_where_they_are() {
         "{last}"
     );
     assert_eq!(
-        shown(&add_row_text(STORY, "zz", "@5", &fields).unwrap()),
+        shown(&add_row_text(STORY, "zz", "@b1", &fields).unwrap()),
         "a1 a3 a3>a4 a3>a5 | zz a6"
     );
     assert!(add_row_text(STORY, "a1", "", &fields)

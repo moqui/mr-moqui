@@ -44,7 +44,7 @@ fn a_story_reads_as_rows_with_coarchys_sentence() {
     assert_eq!(packs.detail_reference, "my-site:story/PackShipment");
     let damaged = rows.iter().find(|row| row.id == "a8wn").unwrap();
     assert_eq!((damaged.after.as_str(), damaged.depth), ("a7k2", 1));
-    assert_eq!(rows.iter().find(|row| row.kind == "break").unwrap().key, "@5");
+    assert_eq!(rows.iter().find(|row| row.kind == "break").unwrap().key, "@b1");
     assert_eq!(
         sentence("", &["A".into(), "B".into(), "C".into()], "meet.").1,
         "A, B and C meet."
