@@ -15,4 +15,7 @@ server = 13
 # (ShellSync's phone layout, labels, menu, Info, tabs, notification check and dialer checks; CryptoFlow).
 # Dec 9, 2026: client raised with the user's agreement to 20 s: 19.0–19.2 s measured alone since Dec 5 (ShellSync's
 # 11 s of it), first seen before the Media build (plans/archive/Media.md) and unchanged by it.
-client = 20
+# Dec 25, 2026: client raised with the user's agreement to 24 s: 23.9 s measured alone, most of it older checks (ShellSync
+# 11.7 s, ShellRetry 4.5 s, CryptoFlow 4.4 s); the two that came with the security proofs take well under a second. A review of the
+# older ones is due.
+client = 24
