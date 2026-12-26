@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Tools › Status Flows: a status flow shown, and one of the instance's own made as a copy and changed (StatusFlows.js). None is
+    remote. Who may call them is who may change the same rows in Tools' data grid: the services, and the rows they read and write, take
+    the authorization of the caller's stack, which on the screen is the user's grant of the Tools app (TOOLS_APP: ADMIN), to view,
+    create, update or delete. They add no right of their own.
+    Each that changes a flow refuses one that a component keeps (StatusFlow.managedBy), and one that is not there. An error says what
+    was refused and nothing is written; message says what was done. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="StatusFlow" read-only="true">
+        <description>A status flow with its statuses, in their sequence, and its transitions. A flow whose statuses are of several types
+            (Default) is shown for one: needsType, and nothing else, when none is given.</description>
+        <in-parameters>
+            <parameter name="statusFlowId"/>
+            <parameter name="statusTypeId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="flow" type="Map"><description>statusFlowId, description, statusTypeId, managedBy, isOwn (no component keeps
+                it), keptText (who keeps it); nothing for a flow that is not there</description></parameter>
+            <parameter name="needsType" type="Boolean"/>
+            <parameter name="copyTypeId"><description>The type of status that a copy of what is shown has</description></parameter>
+            <parameter name="statusList" type="List"><parameter name="status" type="Map"><description>statusId, description, sequenceNum,
+                statusCode, isFirst, next ({id, label} for each transition from it), transitionCount (from it and to it)</description></parameter></parameter>
+            <parameter name="transitionList" type="List"><parameter name="transition" type="Map"/></parameter>
+            <parameter name="usedText"><description>The kinds of record that name the flow, one of the instance's own; empty for
+                none</description></parameter>
+        </out-parameters>
+        <actions><script>Object.assign(context, ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .flowInfo({statusFlowId, statusTypeId}))</script></actions>
+    </service>
+    <service verb="find" noun="StatusFlows" read-only="true">
+        <description>The status flows to choose from, Default first: with a status type those that have a status of it.</description>
+        <in-parameters><parameter name="statusTypeId"/></in-parameters>
+        <out-parameters><parameter name="flowList" type="List"><parameter name="flow" type="Map"><description>statusFlowId,
+            text</description></parameter></parameter></out-parameters>
+        <actions><script>flowList = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .flowOptions({statusTypeId}).flowList</script></actions>
+    </service>
+    <service verb="get" noun="StatusFlowOptions" read-only="true">
+        <description>What the forms of a transition and of a new status choose from: every status of the flow's type (of the types its
+            statuses have, for a flow with no type of its own), and those of them that the flow has not.</description>
+        <in-parameters><parameter name="statusFlowId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="flowName"/>
+            <parameter name="statusOptions" type="List"><parameter name="option" type="Map"><description>key, text</description></parameter></parameter>
+            <parameter name="otherOptions" type="List"><parameter name="option" type="Map"><description>key, text</description></parameter></parameter>
+        </out-parameters>
+        <actions><script>Object.assign(context, ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .statusOptions({statusFlowId}))</script></actions>
+    </service>
+
+    <service verb="copy" noun="StatusFlow" authz-action="create">
+        <description>Makes a status flow of the instance's own (no managedBy) with the statuses, transitions and type of any other, under
+            a new ID (a number when none is given) and name. A flow whose statuses are of several types is copied for one, statusTypeId.
+            A transition for everyone that another flow keeps for a permission is left out, since a transition of any flow counts for
+            most records; message names it. What an application keeps beside a flow of its own is not copied.</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="newStatusFlowId"/>
+            <parameter name="description"/>
+            <parameter name="statusTypeId"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusFlowId"/><parameter name="message"/></out-parameters>
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .copyFlow({statusFlowId, newStatusFlowId, description, statusTypeId})
+            statusFlowId = made.statusFlowId || null
+            message = made.message || null
+        ]]></script></actions>
+    </service>
+    <service verb="update" noun="StatusFlow">
+        <description>Gives a flow of the instance's own another name.</description>
+        <in-parameters><parameter name="statusFlowId" required="true"/><parameter name="description"/></in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .renameFlow({statusFlowId, description}).message</script></actions>
+    </service>
+    <service verb="delete" noun="StatusFlow">
+        <description>Deletes a flow of the instance's own with its statuses and transitions. One that a record names, of whatever entity
+            has a relationship to it, stays: the error says which kinds of record do.</description>
+        <in-parameters><parameter name="statusFlowId" required="true"/></in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .deleteFlow({statusFlowId}).message</script></actions>
+    </service>
+
+    <service verb="define" noun="FlowTransition" type="interface">
+        <description>A transition of a status flow, and its fields. One not given stays as it is, one given empty is cleared.</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="statusId" required="true"/>
+            <parameter name="toStatusId" required="true"/>
+            <parameter name="transitionName"/>
+            <parameter name="transitionSequence"><description>Its place among the transitions from the same status: a whole number of at
+                most four digits, or empty</description></parameter>
+            <parameter name="userPermissionId"><description>The permission that whoever makes it needs; empty: everyone who may change the
+                record</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+    </service>
+    <service verb="create" noun="StatusFlowTransition">
+        <description>Adds a transition to a flow of the instance's own, between two statuses of the flow's type when it has one. One that
+            another flow keeps for a permission, and that the Default flow has not for everyone, needs that permission here too: most
+            records may take a transition of any flow.</description>
+        <implements service="moqui.tools.StatusFlowServices.define#FlowTransition"/>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .createMove({statusFlowId, statusId, toStatusId, transitionName, transitionSequence, userPermissionId}).message</script></actions>
+    </service>
+    <service verb="update" noun="StatusFlowTransition">
+        <description>Changes the name, sequence or permission of a transition of a flow of the instance's own. Another permission, or
+            none, is refused where create#StatusFlowTransition refuses it.</description>
+        <implements service="moqui.tools.StatusFlowServices.define#FlowTransition"/>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .updateMove({statusFlowId, statusId, toStatusId, transitionName, transitionSequence, userPermissionId}).message</script></actions>
+    </service>
+    <service verb="delete" noun="StatusFlowTransition">
+        <description>Takes a transition out of a flow of the instance's own. Its statuses stay in the flow, and a record that is in a
+            status which the flow no longer leaves stays in it.</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="statusId" required="true"/>
+            <parameter name="toStatusId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .deleteMove({statusFlowId, statusId, toStatusId}).message</script></actions>
+    </service>
+
+    <service verb="create" noun="StatusFlowItem">
+        <description>Adds a status to a flow of the instance's own, of the flow's type when it has one, and says whether a record may
+            start in it. A flow whose statuses only its transitions named gets them all as its own with the first one
+            added.</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="statusId" required="true"/>
+            <parameter name="isInitial" default-value="N"><description>Y or N</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .addStatus({statusFlowId, statusId, isInitial}).message</script></actions>
+    </service>
+    <service verb="update" noun="StatusFlowItem">
+        <description>Says whether a record may start in a status of a flow of the instance's own (isInitial Y or N).</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="statusId" required="true"/>
+            <parameter name="isInitial" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .setFirst({statusFlowId, statusId, isInitial}).message</script></actions>
+    </service>
+    <service verb="delete" noun="StatusFlowItem">
+        <description>Takes a status out of a flow of the instance's own, with the transitions from it and to it. A record in the status
+            stays in it.</description>
+        <in-parameters>
+            <parameter name="statusFlowId" required="true"/>
+            <parameter name="statusId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="message"/></out-parameters>
+        <actions><script>message = ec.resource.script('component://tools/service/moqui/tools/StatusFlows.js')
+                .removeStatus({statusFlowId, statusId}).message</script></actions>
+    </service>
+</services>

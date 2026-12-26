@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a 
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A status added to a status flow, the dialog of Add a status on Status Flows: one of the flow's type that it has not. Saved by the page's changeStatus. -->
+<!-- hemp: tools:outline/ServicesAndApis -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Status" default-menu-include="false">
+
+    <parameter name="statusFlowId" required="true"/>
+    <parameter name="statusTypeId"/>
+
+    <actions>
+        <service-call name="moqui.tools.StatusFlowServices.get#StatusFlowOptions" in-map="{statusFlowId:statusFlowId}" out-map="options"/>
+        <set field="otherOptions" from="Array.from(options.otherOptions || [])"/>
+    </actions>
+    <widgets>
+        <label type="p" text="The flow has every status of its type." condition="!otherOptions.length"/>
+        <section name="StatusSection" condition="otherOptions.length"><widgets>
+            <!-- hemp: tools:outline/ServicesAndApis#ew7hd -->
+            <form-single name="FlowStatus" transition="../changeStatus" map="{itemAction:'add', statusFlowId:statusFlowId, statusTypeId:statusTypeId, isInitial:'N'}">
+                <field name="itemAction"><default-field><hidden/></default-field></field>
+                <field name="statusFlowId"><default-field><hidden/></default-field></field>
+                <field name="statusTypeId"><default-field><hidden/></default-field></field>
+                <field name="statusId"><default-field title="Status">
+                    <drop-down required-manual-select="true"><list-options list="otherOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                <field name="isInitial"><default-field title="A record may start here"><radio><option key="Y" text="Yes"/><option key="N" text="No"/></radio></default-field></field>
+                <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

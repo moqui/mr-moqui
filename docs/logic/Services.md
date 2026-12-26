@@ -247,6 +247,31 @@ a separate text field. Entity-auto update and store check the transition in the 
 neither the same edit nor an earlier one can move the row into a flow that allows the transition.
 Without this attribute the existing check accepts a permitted transition from any flow.
 
+### A component's status flows and the instance's own
+
+`StatusFlow.managedBy` names the component that keeps a flow, in its seed data or by its own services (a case workflow is
+mr-mantle's, a flow for projects mr-boss's). A seed load writes it, so give each `StatusFlow` row of a component its name. A flow
+without it is the instance's own.
+
+Tools › Status Flows shows any flow as its statuses in order with an arrow for each transition, and both as lists. The Default flow has
+statuses of every type, so it is shown for one type at a time. Who may change records in Tools' data grid can also:
+
+- **Copy** a flow, a component's or the instance's own, under a name and an ID of its own. The copy has the statuses, the transitions
+  and the type. What a component keeps beside its flow (the roles of a project's moves, what a case's move needs) is not copied.
+- Change the instance's own flow: rename it, add a status, say whether a record may start in it, and take one out; draw an arrow from a
+  status to another, choose an arrow to name or remove it, and set a transition's order and permission in the list.
+- Delete the instance's own flow, once no record names it.
+
+A component's flow does not change there: the refusal names the component, and that a copy can be made.
+
+- A change counts at once, for the next change of a record's status. A record in a status that the flow no longer leaves stays in it.
+- A transition of any flow counts for an entity with no `status-flow-field`, so a transition added to a flow of the instance's own is
+  open to those records too. One that another flow keeps for a permission, and that Default does not have for everyone, is refused
+  without that permission, and a copy leaves it out and says so.
+- A flow has a status bar's stages (`StatusFlowItem`) for all of its statuses or for none.
+
+The services are in `moqui.tools.StatusFlowServices`. None is remote.
+
 An edit of an `optimistic-lock="true"` entity must include the original `lastUpdatedStamp`. The update
 compares that value in SQL and advances the stamp by at least one tick. A service body can issue an
 internal, non-generic command on the current row, for example to advance an invoice after posting.
