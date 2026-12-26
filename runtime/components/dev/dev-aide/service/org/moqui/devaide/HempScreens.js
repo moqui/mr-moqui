@@ -354,7 +354,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.laneName = actors.length ? nameOf(actors[0]) : ""
         out.withActors = joined(actors.slice(1).map(nameOf))
         const when = String(row.condition || "").replace(/[\s,]+$/, "")
-        out.stepText = row.kind === "activity" ? out.number + ". " + (when ? when + ", " : "") + (row.action || "") : ""
+        out.stepText = row.kind === "activity" ? (when ? when + ", " : "") + (row.action || "") : ""
         out.lineText = lineText(row)
         out.changedText = row.changed ? ec.resource.expand("Changed since (${changed})", null, {changed: row.changed}) : ""
         out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))

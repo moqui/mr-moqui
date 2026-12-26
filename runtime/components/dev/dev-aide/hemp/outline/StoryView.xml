@@ -48,9 +48,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#abhb7"/>
         </element>
         <element id="el4nv" kind="table" label="Lanes">
-            <shows>a lane for each actor, each activity a step in the lane of its first actor, in the order of the story, with
-                an arrow to the next one, dotted into and out of an alternate flow; a paragraph break or a period as a line
-                across the lanes; nothing to change</shows>
+            <shows>a lane for each actor, each activity a step with its number in the lane of its first actor, in the order of
+                the story, with an arrow to the next one, dotted into and out of an alternate flow; a paragraph break or a
+                period as a line across the lanes; nothing to change</shows>
             <interaction>a step with a detailed story clicked</interaction>
             <response>the detailed story, as lanes</response>
             <link type="designs" ref="story/GatherRequirements#abpg4"/>

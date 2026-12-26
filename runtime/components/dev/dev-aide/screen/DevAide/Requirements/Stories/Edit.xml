@@ -506,8 +506,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </row-selection>
                 <view-tree key-fields="key" parent-field="parentKey" child-count-field="childCount" max-level="3"
                         transition="placeRow" move-condition="mayWrite &amp;&amp; !filtered"/>
-                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" card-fields="withActors,stepState"
-                        badge-field="stepChanged" divider-field="lineText" next-field="next" transition="placeStep"
+                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" number-field="number"
+                        card-fields="withActors,stepState" badge-field="stepChanged" divider-field="lineText" next-field="next" transition="placeStep"
                         create-screen="AddActivity?fromLanes=Y" create-title="Add an activity" move-condition="mayWrite &amp;&amp; !filtered"/>
 
                 <field name="key"><default-field><hidden/></default-field></field>
