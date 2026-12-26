@@ -215,9 +215,10 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-avatar` | a `q-avatar`: `image` (a face image URL; initials when it does not load), else when `user-id` is set and `qvt.config.avatarUrl` (theme `STRT_AVATAR_URL`) contains `${userId}`, that URL with the id filled in (`moqui.avatar.imageUrl`; a 404 still leaves the initials), else the initials of `name` on a color of the name (`moqui.avatar`), else a person icon; `size` (32px), `color`, `text-color`, `square`, `rounded`, `tooltip` (the name); `presence` (`online`, `away`, `dnd`, `offline`) draws a dot, and `user-id` the dot of that user's presence from the chat store (asked for once mounted), nothing without either |
 | `m-record-card` | a compact card of a record: `record-entity`, `record-id`, and `card-url` (asked once per page for each record, GET with `recordEntity` and `recordId` and `card-parameters`) or `card` (the JSON itself); `dense`. See Record cards below |
 | `m-html-view` | an email or other untrusted HTML body in a frame sandboxed without scripts: `html` (or `text`, a text/plain body), `allow-remote` (a trusted sender: remote images at once), `cid-map` (`{contentId: url}` of the inline images), `collapse-quotes` (true), `images-bar` (true: the "Show images" bar), `dark` (`auto`, `on`, `off`), `title`; emits `remote-images` (how many were hidden), `show-images` (the bar's button was pressed), `loaded` (`{height, blocked}`), `compose` (a `mailto:` link was clicked: `{href, to, cc, bcc, subject, body}`, the fields it has; with no listener it opens as other links do). In XML the `html-view` element. See Email bodies below |
-| `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar or tree over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`. A server-merged list has `shown` (the view whose rows the server wrote), `chosen` (the view the `view` parameter names), `rows-url` and `rows-form` (where the rows of another view are read). See List views below |
-| `m-list-view-rows`, `m-list-view-slot` | the answer to a request for [the rows of a view](#the-rows-of-a-view): `view`, `rows`, `board`, `calendar` and `tree` as `m-list-views` takes them, and the same slots; it draws nothing itself. `m-list-view-slot` draws one of those slots |
+| `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`, `view-lanes`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar, tree or lanes over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree`, `lanes` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`; a step of the lanes the `lane_{index}` slot, else the `lane` slot, with `{index, row}`. A server-merged list has `shown` (the view whose rows the server wrote), `chosen` (the view the `view` parameter names), `rows-url` and `rows-form` (where the rows of another view are read). See List views below |
+| `m-list-view-rows`, `m-list-view-slot` | the answer to a request for [the rows of a view](#the-rows-of-a-view): `view`, `rows`, `board`, `calendar`, `tree` and `lanes` as `m-list-views` takes them, and the same slots; it draws nothing itself. `m-list-view-slot` draws one of those slots |
 | `m-list-tree` | the tree of `m-list-views` (`view-tree`): `tree` (the settings below), `items` (the page's rows as `{index, row}`), `pref-key`, `find` (the list's find without the names given), `post` (a transition's POST), `peekable`, `selected` and `peek-field`; emits `select` and `focusrow` (a row), `keys` (the rows shown, in order), `level` (the level it is expanded to) and `moved`. See List views below |
+| `m-list-lanes` | the lanes of `m-list-views` (`view-lanes`): `lanes` (the settings below), `items`, `pref-key`, `post`, `open` (a click on a step), `peekable`, `selected` and `peek-field`; emits `focusrow` (a row) and `moved` (a change was saved). See Lanes below |
 | `m-tree-lead` | the start of a tree row's first cell: `t` (`level`, `parent`, `open`, `loading`, `indent` px, `deep`, `toggle`) as the indent with the guide lines of the open branches, the level's number past the deepest indent, and the chevron (or the empty gutter of a row with no children) |
 | `m-elapsed` | the time since `from` (epoch millis, as a number or text, a date and time text, or a `Date`) as `h:mm`, ticking as each minute passes; 0:00 before it, nothing without it (`moqui.elapsedText`). In XML through `render-mode` |
 | `m-show-all` | in a box of class `m-show-all-box`, the button that shows what in the box has no value (class `m-empty`), or hides it again: `all` (whether it starts with all shown), `preference-key` (the user preference that keeps the choice, `all` or `some`), and the labels `more` and `fewer`. An `m-editable` that gets a value there is no longer empty. In XML through `render-mode` |
@@ -1255,7 +1256,7 @@ The terminal does not read `priority`: it lays out a list's columns in order and
 column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
 priority would make Shift+Right's order differ from the screen's. Plain html shows every column, its table scrolling.
 
-## List views: board, calendar and tree
+## List views: board, calendar, tree and lanes
 
 style-guide §3.6, §3.7 and §8.2: `<form-list views="board,list,calendar">` with a `view-board` and a `view-calendar` (mr-xml-form.xsd)
 is an `m-list-views` around the list. The views show the rows of the list's page (a calendar with `range-find` asks for the rows of its dates, below), so a filter of Find Options or the
@@ -1302,7 +1303,7 @@ numbers and minutes, so the browser's own zone never counts. The pure part is `m
 ### The rows of a view
 
 The server-merged macros write the list and the rows of the view the page opens with (the `view` parameter, else the preference,
-else the first): the `card_{index}` slots of a board or a calendar, or the `tree_{index}` slots of a tree. When the user picks
+else the first): the `card_{index}` slots of a board or a calendar, the `tree_{index}` slots of a tree, or the `lane_{index}` slots of the lanes. When the user picks
 another view for the first time, `m-list-views` asks the screen's address again with the parameters it has now and
 `moquiListRows={form id}.{view}` (posted when they are longer than an address may be), and the answer (`merged-fragment`, `private,
 no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and server-static renders have no such request.
@@ -1348,6 +1349,7 @@ request would be kept as the user's page size (`screen.user.page.size`).
 | `columns`, `rollups` | the list's columns (`{fields, label, align}`) less the roll-up fields, and the roll-ups (`{name, label}`): columns at the right, a leaf's muted, numbers as `#,##0.##` and other text as it is, the totals row the sum of the top-level rows |
 | `childrenUrl`, `childrenParameters`, `listName` | a level: a GET with the list's find (`find`, without the parent field and its operators), the parent's key as `parentField` and `pageNoLimit=true`; 200 rows of a level show, then a Show 200 more row, and a level that fails in an error row with Retry, one coming in a skeleton row |
 | `ancestorUrl` | the parents of the known rows that are not known, asked with `ids` (a comma list) and again for those the answer names; shown muted, with no slot |
+| `maxLevel` | `view-tree max-level`: the deepest level a row may be moved to, with the rows known under it. A move past it is none: Tab does nothing, a drop into a row that would put it there goes before or after that row by its halves, and one after an open parent goes after it. With 1 the list is flat, its rows only change places, and Tab goes on through the page |
 | `confirmMove` | with XML `view-tree confirm-move="true"`, qvt confirms each drag/keyboard move with the row and old/new parent labels before posting; omitted/false preserves existing behavior. HTML stays read only; terminal apps use an explicit Move form. |
 | `transition`, `parameters` | a move posts the key fields, `parameters`, `parentField` (the new parent, empty at the top) and `previousSiblingId` (empty for the first) and asks the list to load again (the new parent kept open). A drag starts from a row's own area (not a control): its upper quarter over a row is before it, the lower after it (an open parent's first child), the middle into it as the last child, a closed row held 600 ms opens; Alt+Up and Alt+Down move among the siblings, and once a row is clicked or reached with the arrow keys Tab indents under the sibling above and Shift+Tab outdents after the parent, until Escape. For one who came to the row with Tab, Tab goes on through the page. A row moved with a key has the focus again when its list has loaded |
 
@@ -1361,6 +1363,41 @@ all (`openTo`) opens the rows above it, asking for their levels as they come (al
 the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys are the treegrid's on the focused row (not in
 a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to the parent), Enter (the row's first link). The
 rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within`, `move`, `drop`, `place`).
+
+**Lanes** (`view-lanes`; `m-list-lanes`): the rows as steps, a line each in the list's order, in a column for each lane, with an arrow
+from a step to each one it leads to. The lanes' settings:
+
+| `lanes` | |
+|---|---|
+| `laneField`, `laneOrder`, `laneLabels`, `columns` | a step's lane, and the lanes as a board's columns (`boardColumns`): the ones named in order, an empty one too, then those the rows have; without `laneField` one lane with no title |
+| `titleField`, `keyFields`, `dividerField` | the step's name in menus, dialogs and what is announced, its key (the first key field's value; a row without one is no step), and the field that makes a row a line across the lanes with its text |
+| `nextField`, `previousField` | the steps a row leads to, or comes after: a comma list, a list of keys, or a list of `{id, label, style}` (`style` `dotted`, else solid). One arrow for a pair, only between steps shown |
+| `transition`, `parameters`, `parameterName` | a move posts `parameters`, the key fields, the lane as `parameterName` (else `laneField`; not without a `laneField`) and `previousSiblingId`, the key of the row it comes after (empty for the first) |
+| `linkTransition`, `linkParameters`, `linkParameterName`, `linkLabelName` | an arrow added, removed or renamed posts `linkParameters`, the key fields of the step it starts from, the key of the other as `linkParameterName` (`nextId`), `linkAction` (`add`, `remove`, `update`) and its label as `linkLabelName`, when that is given |
+| `createTransition`, `createScreen`, `createParameters` | the Add a step dialog: a form that posts the title as `titleField`, the lane, `previousSiblingId` and `createParameters`, or that screen loaded with the lane, `previousSiblingId` and `createParameters` |
+
+The steps scroll both ways in a box of their own under the lanes' titles, which stay in view; a lane is 176 to 320 px wide. The arrows
+are one SVG layer under the cards (`aria-hidden`, since a step's label says where it leads). A line has one step, so an arrow leaves
+the side of its step on a line that is free of cards, turns over the lane it goes to and enters the step there from above; one that goes
+back up enters from below and is in the primary color. When a step of that lane is in between it goes down (or up) in the gutter beside
+the lane instead. The arrows into one step on one way share the last part, each such part has a track of its own in its gutter, and a
+gutter is as wide as its tracks need. Pointing at a step or an arrow shows its arrows strongly. The layout is pure, in
+`moqui.listLanes`: `links`, `rows`, `lanes`, `arrows`, `plan` (the ways, tracks and places on each card's sides), `columns` (the widths),
+`paths` (once the cards have their heights), `placeAt`, `previous`, `step` and `beside`.
+
+What changes a step or an arrow, each with a key and in the step's menu (its Actions button):
+
+| | |
+|---|---|
+| Move | a drag, from anywhere on the card but a control of it (a touch held a quarter of a second); `M`, then the arrow keys to choose the lane and the place, Enter, or Escape; Alt and an arrow key for one lane or place at once; Move to, Move up and Move down in the menu |
+| Arrows | a drag from the handle at a step's corner to another step; `A` or Arrows in the menu, which lists them with a Remove for each and adds one; a click on an arrow removes or renames it. With `linkLabelName` a new arrow asks for its name |
+| Add | Add a step above the lanes, the plus of a lane (after its last step), `N` or Add a step after in the menu |
+
+The arrow keys, Home and End go between the steps (one is in the tab order), Enter opens one, and a change is said in a `role="status"`
+element. A change shows at once and is taken back, with the answer's message, when it is refused; else the list loads again, scrolled
+where it was, and the step has the focus. Narrower than 600 px the steps are below each other, each with its number and lane, a mark
+between two when the first leads to the next and a line for each other arrow; `M` and the menu's Move to open the dialog there. A place is
+among the rows shown, so give such a list `paginate="false"`.
 
 **Peek** (style-guide §3.8, form-list `peek-url`). `peek` is `{url, parameters, keyField}`. From 1280 px a Peek toggle by the view switch
 (kept as the `LIST_PEEK_` preference) puts a pane at the right of the views, 55% of the width until its separator is dragged (320 px to
@@ -2175,7 +2212,7 @@ user-specific permission decisions.
 - **An editable select's lookups.** The options of an `editable` select's `list-options` and `entity-options` are in the package by its id
   (`mqOpt_editable_{id}`; a form-single's in its `mqExtra_{form}`), and the template adds them to its `option` elements. It needs a plain id, and
   not in a form-list row (the report notes `editable-options` there).
-- **`m-static-form-list`** takes `views`, `board`, `calendar` and `views-location` as m-list-views does, and a `card` slot over the row's scope, and puts
+- **`m-static-form-list`** takes `views`, `board`, `calendar`, `tree`, `lanes` and `views-location` as m-list-views does, and `card`, `tree` and `lane` slots over the row's scope, and puts
   its table in an m-list-views over the rows it fetched (its fetch is the views' reload).
 - **`m-static-form-list`** fetches `<path>/actions/<name>` with the request's parameters and the page and sort it has changed (`setPageIndex`, `sortBy`,
   `orderBy`), draws `m-form-paginate` and `m-form-go-page`, the `header` slot (`sortBy`, `orderBy`, `action`, `orderByField`) and the `row` slot once for each row with
@@ -2223,9 +2260,10 @@ level at the path itself (no walk down the default subscreens), which is how the
   each row is its own form with its row's `hidden`, or with `multi` one form of every row, its fields named `name_N` and its submit buttons in
   `buttons`. Its tools: `savedFinds` `{saveUrl, formLocation, parameters, clearUrl, finds: [{id, name, url, active, default, mine}]}`,
   `selectColumns` `{url, formLocation, parameters, shown: [[{name, title}]], hidden}` (saved as `columnsTree`), `exports` `[{kind, label,
-  url}]`. A list with `views` has `views` `{kinds, chosen, key, board, calendar}`: the kinds in the form's order, the one to show (a `view`
-  parameter, else the `LIST_VIEW_` preference `key`, else the first), and the props of the `board` and `calendar` components with the page's
-  rows inline (`groups` from `get#ListViewColumns`, a row's card fields as their cell text and its first link as `_open`).
+  url}]`. A list with `views` has `views` `{kinds, chosen, key, board, calendar, tree, lanes}`: the kinds in the form's order, the one to show (a `view`
+  parameter, else the `LIST_VIEW_` preference `key`, else the first), and the props of the `board`, `calendar`, `tree` and `lanes`
+  components with the page's rows inline (`groups` from `get#ListViewColumns`, a row's card fields as their cell text and its first link as `_open`; a
+  step's `next` as `[{id, label, style}]`).
 - **Fields.** `field`: `name`, `title`, `required`, `maxlength`, `rules` (`{kind: number | integer | pattern | range, pattern, min, minEq, max,
   maxEq, message}`, from `sri.getFieldValidationRules`; a JavaScript pattern a client cannot read is the server's to check), `tooltip`,
   `visibleWhen` and `requireWhen` `{field, value, operator}`, and one widget `w` by `kind`: `textLine` (`inputType`, `mask`, `size`, `prefix`, `disabled`, and a

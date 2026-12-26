@@ -455,13 +455,16 @@ envelope's `pathTitles` beside `pathList`; a level whose title is empty or does 
 wiki page), keeps its name, which the screen URL decoded (`Getting started`). A level named as the one after it (a screen whose
 default subscreen is its own list) is one crumb, as in the browser.
 
-A list with `views` (`view-board`, `view-calendar`, `view-tree`; style guide §8.2) opens in the view the user chose last
+A list with `views` (`view-board`, `view-calendar`, `view-tree`, `view-lanes`; style guide §8.2) opens in the view the user chose last
 (the `LIST_VIEW_` preference the browser keeps), else the first the form names. The board shows the page's rows as cards in
 their status columns (titled by the board's `column-labels` where it names them, else by their descriptions), and `m`
 moves a card through the board's transition as a drag does in the browser; the calendar is the agenda of the rows'
 dates; the tree is the page's rows as an indented outline under their parents, `-` before an open row with children and
 `+` before a closed one, its roll-ups right-aligned (Left and Right close and open a row; the browser's levels fetched
-on open and its moves are not in the terminal yet). `v` goes to the next view.
+on open and its moves are not in the terminal yet). The lanes are the steps in order, each with its number, its lane, its
+fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to); `m` picks a step up,
+Left and Right choose its lane, Up and Down its place, Enter posts the move and Escape leaves it. Its arrows and new steps are
+changed in the browser. `v` goes to the next view.
 
 A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an

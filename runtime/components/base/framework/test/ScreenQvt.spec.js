@@ -8,10 +8,10 @@ function readModule(file) {
     return runInContext(ec.resource.getLocationText(location), {});
 }
 
-// The ScreenSupport helpers a runtime takes as source (parseOrder, formDefaultsSource); the macro tables are not compiled here.
+// The ScreenSupport helpers a runtime takes as source (parseOrder, stepLinks, formDefaultsSource); the macro tables are not compiled here.
 function support() {
     const S = readModule('ScreenSupport.js')({});
-    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: S.parseOrder, formDefaultsSource: S.formDefaultsSource };
+    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: S.parseOrder, stepLinks: S.stepLinks, formDefaultsSource: S.formDefaultsSource };
 }
 
 function renderList({ saved = true, header = true, denied = false, hideNav = false, noSearch = false, finds = [], active = null, scheduled = null, fields = [], hidden = {}, headerColumns = null, headerFields = [] } = {}) {

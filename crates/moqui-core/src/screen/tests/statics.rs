@@ -302,6 +302,34 @@ fn the_template_holds_no_request_data_and_compiles_without_with() {
     assert!(html.contains("<template v-if=\"(item != null)\">"), "{html}");
 }
 
+/// The lanes of a server-static list: the settings and one `lane` slot in the template, a tree's deepest level, and the names of
+/// the view's fields in the rows of its form request, as text the client reads.
+#[test]
+fn a_static_list_has_its_lanes_and_the_fields_they_read() {
+    let context = ExecutionContextFactory::test_context();
+    let output = render(context.factory(), "/Steps.qvt", &[]);
+    assert_eq!(output.status, 200, "{}", output.body_text());
+    let html = html_of(context.factory(), "Steps", "/Steps");
+    for expected in [
+        ":lanes=\"{",
+        "'laneField':'actor'",
+        "'nextField':'next'",
+        "'parameters':{'storyId':",
+        "'maxLevel':1",
+        "<template v-slot:lane=",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    let rows = json_of(&render(context.factory(), "/Steps/actions/StepForm", &[]));
+    let row = &rows["stepList"][0];
+    assert_eq!(
+        [&row["stepId"], &row["actor"], &row["next"]],
+        ["S1", "Buyer", "S2"],
+        "{rows}"
+    );
+    assert!(row.get("unshown").is_none(), "{rows}");
+}
+
 /// A server-static anchor uses the alias screen path. The transition path stays available for a submit. The parameters
 /// the target gives a link are in the template as scope reads under the link's own, as the server render reads them.
 #[test]

@@ -1517,16 +1517,17 @@ try {
         const selectOn = selectCondition ? `const $selOn = ${S.heldCode(selectCondition, `row-selection of form-list ${formName}`)};
         ` : "";
         const ifSelOn = (code) => (selectCondition && code ? `if ($selOn) {\n${code}}\n` : code);
-        // The list views (views, view-board, view-calendar, view-tree; style-guide §8.2), as qvt's m-list-views reads them: the
-        // client draws the chosen one with its board, calendar or tree component, from the page's rows as props.
+        // The list views (views, view-board, view-calendar, view-tree, view-lanes; style-guide §8.2), as qvt's m-list-views reads them:
+        // the client draws the chosen one with its board, calendar, tree or lanes component, from the page's rows as props.
         const viewBoard = child(node, "view-board");
         const viewCalendar = child(node, "view-calendar");
         const viewTree = child(node, "view-tree");
+        const viewLanes = child(node, "view-lanes");
         const namesOf = (text) => String(text || "").split(",").map((part) => part.trim()).filter((part) => part);
         const viewKinds = (() => {
-            const known = { list: true, board: !!viewBoard, calendar: !!viewCalendar, tree: !!viewTree };
+            const known = { list: true, board: !!viewBoard, calendar: !!viewCalendar, tree: !!viewTree, lanes: !!viewLanes };
             const named = namesOf(attr(node, "views")).filter((kind, index, all) => known[kind] && all.indexOf(kind) === index);
-            return named.length ? named : ["list"].concat(viewBoard ? ["board"] : [], viewCalendar ? ["calendar"] : [], viewTree ? ["tree"] : []);
+            return named.length ? named : ["list"].concat(viewBoard ? ["board"] : [], viewCalendar ? ["calendar"] : [], viewTree ? ["tree"] : [], viewLanes ? ["lanes"] : []);
         })();
         const hasViews = viewKinds.length > 1;
         const vb = (name) => (viewBoard ? attr(viewBoard, name) : "");
@@ -1560,10 +1561,18 @@ try {
             const sub = fieldByName[name] ? S.headerSub(fieldByName[name]) : null;
             return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(name);
         };
+        // the lanes (view-lanes): the steps with their lane, their own title, badge and fields (the board's when it names none), the keys a move
+        // posts and the steps each leads to; a row with no key is no step
+        const vl = (name) => (viewLanes ? attr(viewLanes, name) : "");
+        const stepFields = namesOf(vl("card-fields")).length ? namesOf(vl("card-fields")) : boardFields.length ? boardFields : calendarFields;
+        const stepBadge = vl("badge-field") || vb("badge-field");
+        const stepKeys = namesOf(vl("key-fields")).length ? namesOf(vl("key-fields")) : hiddenKeys.length ? hiddenKeys : [selectIdField || viewTitle];
+        const laneField = vl("lane-field");
+        const laneStatus = /^statusId$|StatusId$/.test(laneField);
         const viewRowCode = hasViews ? `{
                     const $value = ($name) => { const $v = ec.context.get($name); return $v == null ? "" : String($v); };
                     const $stamp = ($name) => { const $v = ec.context.get($name); return $v == null || $v === "" ? "" : String(ec.l10n.format($v, "yyyy-MM-dd HH:mm") || ""); };
-                    const $v = {id:$value(${jsString(viewKey(viewBoard || viewCalendar || viewTree))}) || $rowKey,title:${viewText(viewTitle)},_open:$firstLink($cells)};
+                    const $v = {id:$value(${jsString(viewKey(viewBoard || viewCalendar || viewTree || viewLanes))}) || $rowKey,title:${viewText(viewTitle)},_open:$firstLink($cells)};
                     ${viewTree ? `$v.key = $value(${jsString(viewKey(viewTree))});
                     $v.parent = $value(${jsString(vt("parent-field"))});
                     $v.label = ${viewText(treeColumns[0] || viewTitle)};
@@ -1577,6 +1586,23 @@ try {
                     $v.end = $stamp(${jsString(vc("end-field"))});
                     ${calendarFields.map((name, index) => `$v.c${index} = ${viewText(name)};
                     `).join("")}` : ""}$viewRows.push($v);
+                    ${viewLanes ? `if ($value(${jsString(stepKeys[0])})) {
+                        const $s = {id:$value(${jsString(stepKeys[0])}),keys:{},_open:$v._open};
+                        ${vl("divider-field") ? `$s.divider = $value(${jsString(vl("divider-field"))}) && ${viewText(vl("divider-field"))};
+                        ` : ""}if (!$s.divider) {
+                            $s.title = ${viewText(vl("card-title-field") || viewTitle)};
+                            ${laneField ? `$s.lane = $value(${jsString(laneField)});
+                            $s.laneText = ${viewText(laneField)};
+                            ` : ""}${stepBadge ? `$s.badge = ${viewText(stepBadge)};
+                            ` : ""}${stepFields.map((name, index) => `$s.f${index} = ${viewText(name)};
+                            `).join("")}for (const $name of ${JSON.stringify(stepKeys)}) $s.keys[$name] = $value($name);
+                            $s.next = $stepLinks(${vl("next-field") ? `ec.context.get(${jsString(vl("next-field"))})` : "null"});
+                            ${vl("previous-field") ? `$s.previous = $stepLinks(ec.context.get(${jsString(vl("previous-field"))}));
+                            ` : ""}
+                        }
+                        $laneRows.push($s);
+                    }
+                    ` : ""}
                 }
             ` : "";
         const boardFieldNames = JSON.stringify(boardFields.map((name, index) => "f" + index).concat(vb("badge-field") ? ["badge"] : []));
@@ -1618,6 +1644,39 @@ try {
                     moveId:${jsString(viewKey(viewBoard))},moveGroup:${jsString((boardGroup === vb("group-field") && vb("parameter-name")) || boardGroup)}};
             }
             ` : ""}${viewCalendar ? `$list.views.calendar = {events:$viewRows.filter(($row) => $row.start),start:"start",end:"end",title:"title"};
+            ` : ""}${viewLanes ? `{
+                const $order = ${vl("lane-order").includes("${") ? `$idList(${jsString(vl("lane-order"))}) || []` : JSON.stringify(namesOf(vl("lane-order")))};
+                const $steps = $laneRows.filter(($s) => !$s.divider);
+                const $lanes = [];
+                ${laneField ? `const $values = $order.concat($steps.map(($s) => $s.lane)).filter(($g, $i, $all) => $g && $all.indexOf($g) === $i);
+                // the descriptions of the lanes in order, a status's or an enumeration's, else a row's text
+                const $known = ${laneStatus} || $order.length ? ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#ListViewColumns").parameters({
+                    values:$values,statusTypeId:null,status:${laneStatus},statusFlowId:null
+                })).call() || {} : {};
+                const $lane = ($value, $label) => {
+                    if ($lanes.some(($l) => $l.value === $value)) return;
+                    const $of = $steps.find(($s) => $s.lane === $value);
+                    $lanes.push({value:$value,label:$label && $label !== $value ? $label : ($of && $of.laneText) || $value || String(ec.l10n.localize("None"))});
+                };
+                const $columns = Array.from($known.columns || []);
+                for (const $value of $order.length ? $order : $columns.map(($c) => String($c.value))) {
+                    const $c = $columns.find(($c) => String($c.value) === $value);
+                    $lane($value, $c && $c.label ? String($c.label) : "");
+                }
+                for (const $s of $steps) $lane($s.lane, "");
+                ${vl("lane-labels") ? `const $labels = ${S.columnLabelsCode(vl("lane-labels"), `view-lanes of form-list ${formName}`, "lane-labels", "lanes")};
+                for (const $l of $lanes) if (Object.prototype.hasOwnProperty.call($labels, $l.value)) $l.label = $labels[$l.value];
+                ` : ""}` : ""}// a step that comes after others (previous-field): each of those leads to it
+                for (const $s of $steps) for (const $link of $s.previous || []) {
+                    const $from = $steps.find(($f) => $f.id === $link.id);
+                    if ($from && !$from.next.some(($n) => $n.id === $s.id)) $from.next.push(Object.assign({}, $link, {id:$s.id}));
+                }
+                for (const $s of $steps) delete $s.previous;
+                const $move = ${vl("transition") ? `${vl("move-condition") ? `!${S.heldCode(vl("move-condition"), `moves of the view-lanes of form-list ${formName}`)} ? null : ` : ""}sri.makeUrlByType(${jsString(vl("transition"))}, "transition", null, "false")` : "null"};
+                $list.views.lanes = {rows:$laneRows,lanes:$lanes,fields:${JSON.stringify(stepFields.map((name, index) => "f" + index))},open:"{_open}",
+                    move:$move && !$move.getDisableLink() ? ($move.getUrlWithParams() || "") : "",moveFields:Object.assign({}, sri.getFormHiddenParameters(${listLit(node)}) || {}),
+                    moveLane:${jsString(laneField ? vl("parameter-name") || laneField : "")},moveAfter:"previousSiblingId"};
+            }
             ` : ""}${viewTree ? `$list.views.tree = {rows:$viewRows,columns:[${treeColumns.map(treeTitle).join(", ")}],rollups:[${treeRollups.map(treeTitle).join(", ")}]};
             ` : ""}
         } catch ($err) {
@@ -1632,7 +1691,9 @@ try {
         ${bySet(titles)}const $headerFields = [];
         ${headerFields(node)}const $rows = [];
         ${selectOn}${hasViews ? `const $viewRows = [];
-        // a card opens the link the list names (row-open-field), else its first navigation link to another screen, else its
+        ${viewLanes ? `const $laneRows = [];
+        const $stepLinks = ${S.stepLinks.toString()};
+        ` : ""}        // a card opens the link the list names (row-open-field), else its first navigation link to another screen, else its
         // first back to this one, as the client's row_link_target: a link to the screen shown is often a filter or a toggle
         const $here = String(sri.getScreenUrlInstance().path || "").replace(/\\/+$/, "");
         const $links = ($cells, $out, $opens) => {
@@ -2099,7 +2160,7 @@ ${items}$closeChildren();
         "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
-        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"
+        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree", "view-lanes"
     ];
     // chatter and record-files (IronStone R5), as the qvt client loads them: the subscreen the theme names
     // (STRT_CHATTER_SCREEN, STRT_RECORD_FILES_SCREEN) under the current app root, with the record, in a dynamic container,

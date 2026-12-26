@@ -1920,7 +1920,7 @@
         props: { disable: Boolean, disableKey: String, name: { type: String, required: true }, id: String, action: String, listName: String, multi: Boolean, skipForm: Boolean, skipHeader: Boolean,
             rowInitial: Function, hiddenInitial: Function, formLocation: String, findAction: String, defaultColumns: Array, columnFields: Array, columnsAction: String,
             headerInitial: Function, subFields: Array, specialRows: Object, selectionIdField: String, selectionParameter: String, selectionListMode: Boolean,
-            views: [Array, String], board: Object, calendar: Object, tree: Object, peek: Object, viewsLocation: String,
+            views: [Array, String], board: Object, calendar: Object, tree: Object, lanes: Object, peek: Object, viewsLocation: String,
             // the list's focus-field, and the rows that draw it in order (first, second, r for the first data row, last): the first
             // that is there takes the cursor as the page is drawn; an add row takes it back after its own save (refocus-field)
             focusField: String, focusRows: Array,
@@ -2256,16 +2256,17 @@
                     h(V.resolveComponent("m-form-paginate"), { paginate: this.paginate, formList: this })])
                 : null;
             const list = h("div", { class: "q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat" }, [nav, table, bottomNav]);
-            if (!this.board && !this.calendar && !this.tree && !this.peek) return list;
-            // the board, calendar and tree views over the rows fetched, a card the card slot over the row's scope, a tree row the tree slot
+            if (!this.board && !this.calendar && !this.tree && !this.lanes && !this.peek) return list;
+            // the views over the rows fetched, a card the card slot over the row's scope (a step of the lanes the lane slot), a tree row the tree slot
             // over the scope of its row, which may be one the tree fetched (m-list-views)
             const viewSlots = { default: () => [list] };
             if (slots.card) viewSlots.card = (props) => slots.card(this.rowScope(props.index, formScope, null));
+            if (slots.lane) viewSlots.lane = (props) => slots.lane(this.rowScope(props.index, formScope, null));
             if (slots.tree) {
                 viewSlots.tree = (props) => slots.tree(qvt.makeScope(() => Object.assign({}, props.row, { rowIndex: "t" + (props.t ? props.t.key : ""), _formMap: props.row, mqTree: props }), formScope));
             }
             return h(V.resolveComponent("m-list-views"), { id: this.idVal + "_views", formName: this.name, formLocation: this.viewsLocation || this.formLocation,
-                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, peek: this.peek, reload: this.fetchRows }, viewSlots);
+                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, lanes: this.lanes, peek: this.peek, reload: this.fetchRows }, viewSlots);
         }
     });
 
@@ -7852,7 +7853,7 @@
         mounted() { this.load(); }
     });
 
-    /* ========== list views: a form-list as a board or a calendar ========== */
+    /* ========== list views: a form-list as a board or a calendar (a tree and lanes below) ========== */
 
     // The views of a form-list (style-guide §3.6, §3.7, §8.2; form-list views, view-board, view-calendar): the same rows, filters,
     // saved finds and page as the list, shown as cards in columns by a field or on a calendar. The rows are the list's page (the
@@ -7877,17 +7878,17 @@
         return made;
     };
     moqui.listViews = {
-        icons: { list: "sym_o_view_list", board: "sym_o_view_kanban", calendar: "sym_o_calendar_month", tree: "sym_o_account_tree" },
+        icons: { list: "sym_o_view_list", board: "sym_o_view_kanban", calendar: "sym_o_calendar_month", tree: "sym_o_account_tree", lanes: "sym_o_view_column" },
         modeIcons: { month: "sym_o_calendar_view_month", week: "sym_o_calendar_view_week", day: "sym_o_calendar_view_day", list: "sym_o_view_agenda" },
         palette: LV_PALETTE,
         // The views offered: the views attribute (a comma list or a list) without the ones that have no element, else list and each
         // element there is; list stays in the list wherever it is named.
-        views(views, board, calendar, tree) {
-            const has = { list: true, board: !!board, calendar: !!calendar, tree: !!tree };
+        views(views, board, calendar, tree, lanes) {
+            const has = { list: true, board: !!board, calendar: !!calendar, tree: !!tree, lanes: !!lanes };
             const named = (Array.isArray(views) ? views : lvText(views).split(",")).map((name) => lvText(name).trim()).filter((name) => has[name]);
             const out = named.filter((name, index) => named.indexOf(name) === index);
             if (out.length) return out;
-            return ["list"].concat(board ? ["board"] : [], calendar ? ["calendar"] : [], tree ? ["tree"] : []);
+            return ["list"].concat(board ? ["board"] : [], calendar ? ["calendar"] : [], tree ? ["tree"] : [], lanes ? ["lanes"] : []);
         },
         // The board as grouped by field (view-board group-fields): the board itself for its own group-field, else the board with that
         // field, the group's columns and flow (a status field's), and none of the default field's column-order, column-labels, status
@@ -8275,7 +8276,7 @@
     component("m-list-view-rows", {
         name: "mListViewRows",
         inject: { mListViews: { default: null } },
-        props: { view: String, rows: { type: Array, default: () => [] }, board: Object, calendar: Object, tree: Object },
+        props: { view: String, rows: { type: Array, default: () => [] }, board: Object, calendar: Object, tree: Object, lanes: Object },
         created() { if (this.mListViews) this.mListViews.takeRows(this); },
         render() { return null; }
     });
@@ -8295,7 +8296,7 @@
         // shown, chosen, rows-url and rows-form: the server's, which writes the rows of one view (see askView); none for a server-static
         // list, whose slots draw every view
         props: { id: String, formName: String, formLocation: String, views: [Array, String], view: String, rows: { type: Array, default: () => [] },
-            board: Object, calendar: Object, tree: Object, peek: Object, infoUrl: { type: String, default: "/listViewColumns" }, reload: Function,
+            board: Object, calendar: Object, tree: Object, lanes: Object, peek: Object, infoUrl: { type: String, default: "/listViewColumns" }, reload: Function,
             shown: String, chosen: String, rowsUrl: String, rowsForm: String },
         data() {
             return { current: "list", uid: "mlv" + (++listViewsCount), moved: {}, dirty: false, info: null, infoKey: "", dragging: null, dragEnded: 0,
@@ -8325,6 +8326,7 @@
                         '<template v-slot:board><q-tooltip>{{labels.board}}</q-tooltip></template>' +
                         '<template v-slot:calendar><q-tooltip>{{labels.calendar}}</q-tooltip></template>' +
                         '<template v-slot:tree><q-tooltip>{{labels.tree}}</q-tooltip></template>' +
+                        '<template v-slot:lanes><q-tooltip>{{labels.lanes}}</q-tooltip></template>' +
                     '</q-btn-toggle>' +
                 '</div>' +
                 '<div ref="body" class="m-list-views-body" :class="{\'row no-wrap\': peekShown}">' +
@@ -8334,9 +8336,16 @@
                 '<m-list-tree v-if="current === \'tree\' && conf.tree" ref="tree" :tree="conf.tree" :items="items" :pref-key="prefKey" :find="findOf" :post="post"' +
                         ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'" @select="(row) => peekSelect(peekKeyOf(row))"' +
                         ' @moved="reloadRows" @level="(level) => { treeLevel = level; }" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
-                    '<template v-for="name in treeSlotNames()" :key="name" v-slot:[name]="props">' +
+                    '<template v-for="name in slotNames(\'tree\')" :key="name" v-slot:[name]="props">' +
                         '<m-list-view-slot v-if="reads.tree" :from="reads.tree.slots" :name="name" :with="props"></m-list-view-slot><slot v-else :name="name" v-bind="props"></slot></template>' +
                 '</m-list-tree>' +
+                // ---- the lanes ----
+                '<m-list-lanes v-if="current === \'lanes\' && conf.lanes" :lanes="conf.lanes" :items="items" :pref-key="prefKey" :post="post" :open="openCard"' +
+                        ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'"' +
+                        ' @moved="reloadRows" @focusrow="(row) => treeFocus(peekKeyOf(row))">' +
+                    '<template v-for="name in slotNames(\'lanes\')" :key="name" v-slot:[name]="props">' +
+                        '<m-list-view-slot v-if="reads.lanes" :from="reads.lanes.slots" :name="name" :with="props"></m-list-view-slot><slot v-else :name="name" v-bind="props"></slot></template>' +
+                '</m-list-lanes>' +
                 // ---- the board ----
                 '<div v-if="current === \'board\'" ref="board" class="m-board row no-wrap" :class="{\'m-board--dragging\': !!dragging}">' +
                     '<div v-for="column in columns" :key="column.value" class="m-board-col column no-wrap" :data-value="column.value"' +
@@ -8484,7 +8493,7 @@
                 const l = lvLocalize;
                 return { list: l("List"), board: l("Board"), calendar: l("Calendar"), today: l("Today"), previous: l("Previous"), next: l("Next"), allDay: l("All day"),
                     more: l("more"), noCards: l("No cards"), noEvents: l("Nothing to show"), newEvent: l("New"), title: l("Title"), starts: l("Starts"), ends: l("Ends"),
-                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), groupBy: l("Group by"), peek: l("Peek"), expand: l("Expand"),
+                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), lanes: l("Lanes"), groupBy: l("Group by"), peek: l("Peek"), expand: l("Expand"),
                     peekTip: l("Open a row beside the list"), openFull: l("Open full"), close: l("Close"), peekEmpty: l("Select a row to see it here"),
                     view: l("{view} view"), selected: l("{count} selected in the list"), clear: l("Clear the selection"), cleared: l("The list was read again, and its selection is cleared"),
                     noRows: l("The rows of this view did not load") };
@@ -8492,17 +8501,17 @@
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
             // ---- the rows of the view shown: those the page came with, or those read for the view ----
             conf() {
-                const { card, tree } = this.reads;
-                return { board: card ? card.board : this.board, calendar: card ? card.calendar : this.calendar, tree: tree ? tree.tree : this.tree };
+                const { card, tree, lanes } = this.reads;
+                return { board: card ? card.board : this.board, calendar: card ? card.calendar : this.calendar, tree: tree ? tree.tree : this.tree, lanes: lanes ? lanes.lanes : this.lanes };
             },
             viewRows() { const read = this.reads[this.kindOf(this.current)]; return (read ? read.rows : this.rows) || []; },
             readList() { return Object.values(this.reads).concat(this.coming ? [this.coming] : []); },
             selectedText() { return this.labels.selected.replace("{count}", this.selected); },
-            viewList() { return moqui.listViews.views(this.views, this.conf.board, this.conf.calendar, this.conf.tree); },
+            viewList() { return moqui.listViews.views(this.views, this.conf.board, this.conf.calendar, this.conf.tree, this.conf.lanes); },
             // ---- group by (view-board group-fields) and all-rows ----
             boardView() { return moqui.listViews.boardFor(this.conf.board, this.groupBy); },
             groupOptions() { return (this.conf.board && this.conf.board.groups) || []; },
-            expandOptions() { return this.current === "tree" && this.conf.tree ? lvTreeLevels() : []; },
+            expandOptions() { return this.current === "tree" && this.conf.tree && this.conf.tree.maxLevel !== 1 ? lvTreeLevels() : []; },
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
             allOn() { return !!(this.conf.board && this.conf.board.allRows && this.conf.board.rowsUrl); },
             boardItems() { return this.allOn && this.all.rows ? this.all.rows : this.items; },
@@ -8792,12 +8801,12 @@
             },
             buttonId(name) { return (this.id || this.uid) + "_" + name; },
             // ---- the rows of a view ----
-            // The server writes the list and the rows of the view it shows: the cards of the board and the calendar, or the tree's.
+            // The server writes the list and the rows of the view it shows: the cards of the board and the calendar, the tree's or the lanes'.
             // Another view asks the screen's own address for its rows (moquiListRows) when it is first picked, and they are kept until
             // something is moved or edited in a view: then each other view reads them again, so none shows what was before, and one that
             // shows by the time the change is saved reads them then. A view draws from the rows of its own answer, their values and their
             // cells, since the list may have changed since the page.
-            kindOf(name) { return name === "tree" ? "tree" : name === "list" ? "" : "card"; },
+            kindOf(name) { return name === "tree" || name === "lanes" ? name : name === "list" ? "" : "card"; },
             hasRows(name) {
                 const kind = this.kindOf(name);
                 if (!this.rowsUrl || !kind) return true;
@@ -8817,7 +8826,7 @@
                     if (this.kindOf(this.current) !== kind) moqui.watch.clear(parts[kind]);
                     else { this.old = true; this.freshen(); }
                 };
-                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchRows: kind === "tree" ? ".m-list-tree" : ".m-board, .m-calendar", watchUnseen: () => this.kindOf(this.current) !== kind });
+                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchRows: { tree: ".m-list-tree", lanes: ".m-list-lanes" }[kind] || ".m-board, .m-calendar", watchUnseen: () => this.kindOf(this.current) !== kind });
                 return moqui.watch.part(part, "list", this) || undefined;
             },
             dropRowParts() { Object.values(this.rowParts_ || {}).forEach((part) => moqui.watch.clear(part)); },
@@ -8877,7 +8886,7 @@
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
-                    board: rows.board, calendar: rows.calendar, tree: rows.tree }) });
+                    board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 this.stopAsking();
                 // what was moved is in them, and what a board or a calendar asked for is matched to them
                 if (kind === "card") {
@@ -9111,8 +9120,11 @@
                     this.moved = moved;
                 });
             },
-            // ---- tree: the slots m-list-tree draws a row with, passed on ----
-            treeSlotNames() { return Object.keys((this.reads.tree ? this.reads.tree.slots : this.$slots) || {}).filter((name) => name === "tree" || name.indexOf("tree_") === 0); },
+            // ---- tree and lanes: the slots m-list-tree and m-list-lanes draw a row with, passed on ----
+            slotNames(kind) {
+                const slot = kind === "tree" ? "tree" : "lane";
+                return Object.keys((this.reads[kind] ? this.reads[kind].slots : this.$slots) || {}).filter((name) => name === slot || name.indexOf(slot + "_") === 0);
+            },
             // ---- peek ----
             peekKeyOf(row) { return row && this.peek ? lvText(row[this.peek.keyField]) : ""; },
             setPeek(on) {
@@ -9200,7 +9212,7 @@
             onPeekKey(event) {
                 if (!this.peekShown || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 const target = event.target;
-                if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .q-menu, .q-dialog, .m-list-tree")) return;
+                if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .q-menu, .q-dialog, .m-list-tree, .m-list-lanes")) return;
                 if (event.key === "Escape" && this.peekKey) { event.preventDefault(); this.peekSelect(""); return; }
                 if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                 if (moqui.listKeys && moqui.listKeys.rowOf(target)) return;
@@ -9529,9 +9541,24 @@
             }
             return false;
         },
+        // Whether a row may go under parent (the top when empty) with max-level: its level there and the levels of the known rows under it
+        // are within max. It always may stay under its own.
+        fits(known, children, key, parent, max) {
+            if (!max || moqui.listTree.placed(known, key) === parent) return true;
+            const seen = new Set();
+            const deep = (at) => (seen.has(at) ? 0 : (seen.add(at), 1 + Math.max(0, ...(children[at] || []).map(deep))));
+            return moqui.listTree.level(known, parent) + deep(key) <= max;
+        },
+        // the level of a known row, 1 at the top (0 for no row)
+        level(known, key) {
+            const above = new Set();
+            for (let at = key; at && !above.has(at); at = moqui.listTree.placed(known, at)) above.add(at);
+            return above.size;
+        },
         // Where a row goes for a key (indent under the sibling above as its last child, outdent to after its parent, up and down among its
-        // siblings), as the parent and the previous sibling a move posts (empty for the top and the first); null when it cannot move so.
-        move(known, children, key, how) {
+        // siblings), as the parent and the previous sibling a move posts (empty for the top and the first); null when it cannot move so, or
+        // not that deep (max, a view-tree's max-level).
+        move(known, children, key, how, max) {
             const node = known[key];
             if (!node) return null;
             const parent = moqui.listTree.placed(known, key);
@@ -9541,6 +9568,7 @@
             if (how === "indent") {
                 if (at < 1) return null;
                 const under = siblings[at - 1];
+                if (!moqui.listTree.fits(known, children, key, under, max)) return null;
                 const kids = (children[under] || []).filter((other) => other !== key);
                 return { parent: under, previous: kids.length ? kids[kids.length - 1] : "" };
             }
@@ -9550,12 +9578,14 @@
             return null;
         },
         // A drop of key on the row target: before or after it (zone), or into it as its last child; after an open row with children is its
-        // first child. null onto itself or into its own branch.
-        drop(known, children, key, target, zone, targetOpen) {
+        // first child, unless it would be too deep there (max). null onto itself, into its own branch or where it would be too deep.
+        drop(known, children, key, target, zone, targetOpen, max) {
             if (!known[key] || !known[target] || moqui.listTree.within(known, target, key)) return null;
             const kidsOf = (parent) => (children[parent] || []).filter((other) => other !== key);
-            if (zone === "into") { const kids = kidsOf(target); return { parent: target, previous: kids.length ? kids[kids.length - 1] : "" }; }
-            if (zone === "after" && targetOpen && kidsOf(target).length) return { parent: target, previous: "" };
+            const fits = (parent) => moqui.listTree.fits(known, children, key, parent, max);
+            if (zone === "into") { const kids = kidsOf(target); return fits(target) ? { parent: target, previous: kids.length ? kids[kids.length - 1] : "" } : null; }
+            if (zone === "after" && targetOpen && kidsOf(target).length && fits(target)) return { parent: target, previous: "" };
+            if (!fits(moqui.listTree.placed(known, target))) return null;
             const parent = lvText(known[target].parent);
             if (zone === "after") return { parent, previous: target };
             const siblings = kidsOf(moqui.listTree.placed(known, target));
@@ -9597,7 +9627,7 @@
     // it (the level in the URL as treeLevel). The page's rows whose parents are not known are placed under their ancestors, asked of
     // ancestor-transition and shown muted. With a transition a row is dragged (from anywhere but a control of it) before, after or into
     // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
-    // the list to load again. The keys are the treegrid's.
+    // the list to load again; with max-level never deeper than that. The keys are the treegrid's.
     // The row a key moved, until its tree has loaded again: {tree, key, at, by, items}, the tree's pref-key, the row's key, when, the
     // instance it was moved in and the rows that had then
     let movedRow = null;
@@ -9664,6 +9694,7 @@
             lt() { return moqui.listTree; },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
             keyField() { return moqui.listViews.list(this.tree.keyFields)[0] || ""; },
+            flat() { return this.tree.maxLevel === 1; },
             canMove() { return !!this.tree.transition; },
             rollups() { return this.tree.rollups || []; },
             fillers() { return Math.max(0, (this.tree.columns || []).length + this.rollups.length - 1); },
@@ -9796,6 +9827,8 @@
                 if ((this.children[key] || []).length) return true;
                 const count = this.tree.childCountField;
                 if (count) return moqui.listViews.number(node.row[count]) > 0;
+                // a row on the deepest level has none to ask for
+                if (this.tree.maxLevel && moqui.listTree.level(this.known, key) >= this.tree.maxLevel) return false;
                 return !this.loaded[key];
             },
             // open: as the user left it, else the branches that hold a known row
@@ -9897,7 +9930,7 @@
             },
             // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves.
             // Tab moves a row only for one who works in the tree (inTree: a row clicked, or reached with these keys, until Escape or
-            // the focus is elsewhere); for one who came to the row with Tab it goes on through the page
+            // the focus is elsewhere); for one who came to the row with Tab, and in a flat list (max-level 1), it goes on through the page
             onFocusIn(event) {
                 const at = event.target;
                 if (!at.hasAttribute("data-tree-key") || !event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) this.inTree = false;
@@ -9932,7 +9965,7 @@
                     else if (this.peekable) this.$emit("select", entry.row);
                 } else if (event.key === "Escape") {
                     this.inTree = false;
-                } else if (event.key === "Tab" && this.inTree && this.canMove && !entry.muted) {
+                } else if (event.key === "Tab" && this.inTree && this.canMove && !entry.muted && !this.flat) {
                     event.preventDefault();
                     this.moveBy(entry, event.shiftKey ? "outdent" : "indent");
                 }
@@ -9945,7 +9978,7 @@
                 const lt = moqui.listTree;
                 const siblings = this.children[lt.placed(this.known, entry.key)] || [];
                 const under = how === "indent" ? siblings[siblings.indexOf(entry.key) - 1] : null;
-                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how), true));
+                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how, this.tree.maxLevel), true));
             },
             // byKey: moved with the keyboard, so the row keeps the focus
             postMove(key, target, byKey) {
@@ -9981,16 +10014,18 @@
                 this.dragKey = entry.key;
                 if (event.dataTransfer) { event.dataTransfer.effectAllowed = "move"; try { event.dataTransfer.setData("text/plain", entry.key); } catch (err) { /* IE */ } }
             },
-            // the zone of a row under the pointer: its upper quarter before it, its lower quarter after it, the middle into it
-            zoneOf(event) {
+            // the zone of a row under the pointer: its upper quarter before it, its lower quarter after it, the middle into it; its halves when
+            // the row dragged would be too deep in it (max-level)
+            zoneOf(event, entry) {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const y = event.clientY - rect.top;
+                if (!moqui.listTree.fits(this.known, this.children, this.dragKey, entry.key, this.tree.maxLevel)) return y < rect.height / 2 ? "before" : "after";
                 return y < rect.height * 0.25 ? "before" : y > rect.height * 0.75 ? "after" : "into";
             },
             onDragOver(event, entry) {
                 if (!this.dragKey) return;
-                const zone = this.zoneOf(event);
-                if (!moqui.listTree.drop(this.known, this.children, this.dragKey, entry.key, zone, entry.open)) { this.dropAt = null; return; }
+                const zone = this.zoneOf(event, entry);
+                if (!moqui.listTree.drop(this.known, this.children, this.dragKey, entry.key, zone, entry.open, this.tree.maxLevel)) { this.dropAt = null; return; }
                 event.preventDefault();
                 if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
                 if (!this.dropAt || this.dropAt.key !== entry.key || this.dropAt.zone !== zone) this.dropAt = { key: entry.key, zone };
@@ -10002,13 +10037,13 @@
             },
             onDrop(event, entry) {
                 const key = this.dragKey;
-                const zone = this.zoneOf(event);
+                const zone = this.zoneOf(event, entry);
                 const open = entry.open;
                 event.preventDefault();
                 this.onDragEnd();
                 if (!key) return;
                 (zone === "into" ? this.levelKnown(entry.key) : Promise.resolve())
-                    .then(() => this.postMove(key, moqui.listTree.drop(this.known, this.children, key, entry.key, zone, open)));
+                    .then(() => this.postMove(key, moqui.listTree.drop(this.known, this.children, key, entry.key, zone, open, this.tree.maxLevel)));
             },
             onDragEnd() { this.dragKey = ""; this.dropAt = null; this.armed = ""; this.hover = { key: "", since: 0 }; }
         }
@@ -10028,6 +10063,842 @@
                     ' :loading="t.loading" :aria-label="t.open ? t.closeLabel : t.openLabel" @click.stop="t.toggle()"></q-btn>' +
                 '<span v-else class="m-tree-gutter"></span>' +
             '</span>'
+    });
+
+    /* ========== list views: a form-list as lanes ========== */
+    // hemp: webroot:outline/ListSteps
+
+    // The lanes of a form-list (view-lanes; docs/ui/Qvt-Client.md, Lanes): the rows as steps, a line each in the list's order, in a column
+    // for each lane, with an arrow from a step to each one it leads to. The helpers are pure, for the node tests
+    // (WebrootVue.qvt.lanes.page.js); m-list-lanes draws them.
+    // How an arrow goes: a line has one step, so beside a step its line is free of cards. An arrow leaves the side of its step on that
+    // line, turns at the middle of the lane it goes to and enters the step there from above (or, one that goes back, from below). When
+    // another step of that lane is in between, and for one that goes past a step of its own lane, it turns in the gutter beside the lane
+    // instead and enters the step's side. The arrows into one step on one way share the last part (a trunk); each trunk has a track of its
+    // own in its gutter, and each arrow a place of its own on the side it leaves, so no two lie on each other and none crosses a card.
+    moqui.listLanes = {
+        // the sizes in px: a track of a gutter, a place on a card's side and one with a label over it, the room beside the tracks, a gutter
+        // between lanes and one at the edge, the room of a label at the edge, a lane's least and most, the corner of an arrow
+        SIZE: { track: 10, port: 10, labelPort: 17, pad: 16, gutter: 40, edge: 14, label: 132, laneMin: 176, laneMax: 320, radius: 7, char: 6.3 },
+        // The steps a row leads to (or comes after), from the value of its next-field: a comma list of keys, a list of keys, or a list of
+        // {id, label, style}. A server-merged list has them read already (ScreenSupport.js, stepLinks, says the same).
+        links(value) {
+            const entries = value === null || value === undefined ? [] : typeof value === "string" ? value.split(",") : Array.isArray(value) ? value : [value];
+            const out = [];
+            entries.forEach((entry) => {
+                const map = entry !== null && typeof entry === "object";
+                const id = lvText(map ? entry.id : entry).trim();
+                if (!id || out.some((link) => link.id === id)) return;
+                out.push({ id, label: map ? lvText(entry.label).trim() : "", dotted: map && lvText(entry.style).trim() === "dotted" });
+            });
+            return out;
+        },
+        // The rows in order: a step ({key, index, row, lane, title, number}) or a line across the lanes (divider, its text); a row without a
+        // key is neither. placed ({key, lane, previous}) is a step moved here, until the list loads again.
+        rows(items, cfg, placed) {
+            const lv = moqui.listViews;
+            let out = [];
+            (items || []).forEach((item) => {
+                const row = item.row || {};
+                const key = moqui.listTree.keyOf(row, cfg.keyFields);
+                if (!key) return;
+                const divider = cfg.dividerField ? lv.text(row, cfg.dividerField) : "";
+                out.push({ key, index: item.index, row, divider, lane: cfg.laneField ? lvText(row[cfg.laneField]) : "", title: lv.text(row, cfg.titleField) || key });
+            });
+            const moved = placed && out.find((entry) => entry.key === placed.key);
+            if (moved) {
+                out = out.filter((entry) => entry !== moved);
+                out.splice(placed.previous ? out.findIndex((entry) => entry.key === placed.previous) + 1 : 0, 0, Object.assign({}, moved, { lane: placed.lane }));
+            }
+            let number = 0;
+            out.forEach((entry) => { if (!entry.divider) entry.number = ++number; });
+            return out;
+        },
+        // The lanes, as a board's columns: the known ones in order, then those the rows have; one with no title without a lane-field.
+        lanes(rows, cfg) {
+            const steps = rows.filter((entry) => !entry.divider);
+            if (!cfg.laneField) return [{ value: "", label: "", color: "", count: steps.length }];
+            const moved = {};
+            steps.forEach((entry) => { moved[entry.index] = { group: entry.lane }; });
+            // a value the server has no description of takes its text in a row
+            const known = (cfg.columns || []).map((column) => (lvText(column.label) === lvText(column.value) ? Object.assign({}, column, { label: "" }) : column));
+            return moqui.listViews.boardColumns(steps, { groupField: cfg.laneField, columnOrder: cfg.laneOrder, columnLabels: cfg.laneLabels }, known, moved);
+        },
+        // The arrows between the steps shown: {id, from, to, label, dotted, up}. edits ({from, to, action, label}) are those added, removed or
+        // renamed here, until the list loads again.
+        arrows(rows, cfg, edits) {
+            const at = {};
+            rows.forEach((entry, index) => { if (!entry.divider) at[entry.key] = index; });
+            const out = [];
+            const add = (from, to, link) => {
+                if (at[from] === undefined || at[to] === undefined || out.some((arrow) => arrow.from === from && arrow.to === to)) return;
+                out.push({ id: from + "\n" + to, from, to, label: link.label || "", dotted: !!link.dotted, up: at[to] <= at[from] });
+            };
+            const links = moqui.listLanes.links;
+            rows.forEach((entry) => {
+                if (entry.divider) return;
+                if (cfg.nextField) links(entry.row[cfg.nextField]).forEach((link) => add(entry.key, link.id, link));
+                if (cfg.previousField) links(entry.row[cfg.previousField]).forEach((link) => add(link.id, entry.key, link));
+            });
+            (edits || []).forEach((edit) => {
+                const found = out.findIndex((arrow) => arrow.from === edit.from && arrow.to === edit.to);
+                if (edit.action === "remove") { if (found >= 0) out.splice(found, 1); }
+                else if (found >= 0) out[found] = Object.assign({}, out[found], { label: edit.label || "" });
+                else add(edit.from, edit.to, { label: edit.label });
+            });
+            return out;
+        },
+        // The way of each arrow, the tracks of each gutter (0 is left of the first lane; left and right are the tracks that hug the lane on
+        // that side of it), the places on each step's sides in order from the top, and the least height those need.
+        plan(rows, lanes, arrows) {
+            const size = moqui.listLanes.SIZE;
+            const laneAt = {};
+            lanes.forEach((lane, index) => { laneAt[lane.value] = index; });
+            const steps = {};
+            const cells = lanes.map(() => []);
+            rows.forEach((entry, at) => {
+                if (entry.divider) return;
+                const lane = laneAt[entry.lane] || 0;
+                steps[entry.key] = { at, lane, left: [], right: [] };
+                cells[lane].push(at);
+            });
+            const free = (lane, a, b) => !cells[lane].some((at) => at > Math.min(a, b) && at < Math.max(a, b));
+            const trunks = {};
+            const routes = arrows.map((arrow) => {
+                const from = steps[arrow.from];
+                const to = steps[arrow.to];
+                const self = arrow.from === arrow.to;
+                const toRight = to.lane > from.lane;
+                let out;
+                let into;
+                if (from.lane === to.lane) {
+                    if (!arrow.up && free(to.lane, from.at, to.at)) { out = "bottom"; into = "top"; }
+                    else out = into = arrow.up && !self ? "left" : "right";
+                } else {
+                    out = toRight ? "right" : "left";
+                    into = free(to.lane, from.at, to.at) ? (arrow.up ? "bottom" : "top") : toRight ? "left" : "right";
+                }
+                const id = [into, arrow.up ? "up" : "down", arrow.dotted ? "dotted" : "solid", arrow.to].join("|");
+                const trunk = trunks[id] || (trunks[id] = { id, to: arrow.to, into, up: arrow.up, dotted: arrow.dotted, low: to.at, high: to.at, track: 0,
+                    gutter: into === "left" ? to.lane : into === "right" ? to.lane + 1 : null, first: null });
+                trunk.low = Math.min(trunk.low, from.at);
+                trunk.high = Math.max(trunk.high, from.at);
+                // the arrow from farthest away draws the trunk whole, the others end where they join it
+                if (!trunk.first || Math.abs(from.at - to.at) > Math.abs(steps[trunk.first.from].at - to.at)) trunk.first = arrow;
+                return { arrow, out, into, trunk };
+            });
+            // the tracks: the shortest trunks nearest the lane they enter, two in one track only when they are apart
+            const gutters = [];
+            for (let g = 0; g <= lanes.length; g++) gutters.push({ left: [], right: [] });
+            Object.values(trunks).filter((trunk) => trunk.gutter !== null).sort((a, b) => (a.high - a.low) - (b.high - b.low) || a.low - b.low).forEach((trunk) => {
+                const tracks = gutters[trunk.gutter][trunk.into === "right" ? "left" : "right"];
+                let track = tracks.findIndex((taken) => taken.every((other) => trunk.high < other.low || trunk.low > other.high));
+                if (track < 0) { track = tracks.length; tracks.push([]); }
+                tracks[track].push(trunk);
+                trunk.track = track;
+            });
+            // the places on a side: what comes from above, what goes up, what goes down, what comes from below; of those going one way the
+            // order that keeps them from crossing each other. far says how far from the step an arrow turns.
+            const turnsAt = (trunk) => (trunk.gutter === null ? steps[trunk.to].lane * 1000 + 750
+                : trunk.gutter * 1000 + (trunk.into === "right" ? trunk.track : 500 - trunk.track));
+            const place = (key, side, port) => {
+                const far = Math.abs(turnsAt(port.trunk) - (steps[key].lane * 1000 + 750));
+                const turn = port.kind === "in" ? (port.trunk.up ? 3 : 0) : port.trunk.up ? 1 : 2;
+                steps[key][side].push(Object.assign(port, { turn, far, height: port.label ? size.labelPort : size.port }));
+            };
+            routes.forEach((route) => { if (route.out !== "bottom") place(route.arrow.from, route.out, { kind: "out", id: route.arrow.id, trunk: route.trunk, label: !!route.arrow.label }); });
+            Object.values(trunks).forEach((trunk) => { if (trunk.gutter !== null) place(trunk.to, trunk.into, { kind: "in", id: trunk.id, trunk }); });
+            const need = {};
+            Object.keys(steps).forEach((key) => {
+                const step = steps[key];
+                const tall = (side) => step[side].reduce((sum, port) => sum + port.height, 0);
+                [step.left, step.right].forEach((side) => side.sort((a, b) => a.turn - b.turn || (a.turn < 2 ? a.far - b.far : b.far - a.far)));
+                need[key] = Math.max(tall("left"), tall("right")) + 12;
+            });
+            return { steps, routes, gutters: gutters.map((gutter) => ({ left: gutter.left.length, right: gutter.right.length })), need };
+        },
+        // The columns in px for the width there is: the gutters as wide as their tracks need (and a label at an edge), the lanes sharing the
+        // rest between their least and most width.
+        columns(plan, count, width) {
+            const size = moqui.listLanes.SIZE;
+            const labelled = (side, lane) => Object.values(plan.steps).some((step) => step.lane === lane && step[side].some((port) => port.label));
+            const gutters = plan.gutters.map((gutter, g) => {
+                const tracks = gutter.left + gutter.right;
+                const edge = g === 0 || g === count;
+                const zone = edge && labelled(g === 0 ? "left" : "right", g === 0 ? 0 : count - 1) ? size.label : 0;
+                return { zone, w: Math.max(edge ? size.edge : size.gutter, tracks ? size.pad * 2 + (tracks - 1) * size.track + zone : 0) };
+            });
+            const taken = gutters.reduce((sum, gutter) => sum + gutter.w, 0);
+            const laneWidth = Math.max(size.laneMin, Math.min(size.laneMax, Math.floor((width - taken) / count)));
+            const lanes = [];
+            let x = 0;
+            gutters.forEach((gutter, g) => {
+                gutter.x = x;
+                x += gutter.w;
+                if (g < count) { lanes.push({ x, w: laneWidth }); x += laneWidth; }
+            });
+            return { gutters, lanes, width: x };
+        },
+        // A line through points with round corners, as an SVG path.
+        line(points, radius) {
+            const n = (value) => String(Math.round(value * 10) / 10);
+            let out = "M" + n(points[0].x) + " " + n(points[0].y);
+            for (let i = 1; i < points.length; i++) {
+                const at = points[i];
+                const next = points[i + 1];
+                if (!next) { out += "L" + n(at.x) + " " + n(at.y); break; }
+                const before = points[i - 1];
+                const reach = (other) => Math.hypot(other.x - at.x, other.y - at.y);
+                const r = Math.min(radius, reach(before) / 2, reach(next) / 2);
+                const toward = (other) => { const far = reach(other) || 1; return n(at.x + (other.x - at.x) / far * r) + " " + n(at.y + (other.y - at.y) / far * r); };
+                out += "L" + toward(before) + "Q" + n(at.x) + " " + n(at.y) + " " + toward(next);
+            }
+            return out;
+        },
+        // The arrows drawn over the cards where they are (boxes: {key: {y, h}}): d is an arrow's own part, full its whole way, head its point
+        // (on the arrow that draws the trunk whole), and the place of its label.
+        paths(plan, columns, boxes) {
+            const size = moqui.listLanes.SIZE;
+            const n = (value) => String(Math.round(value * 10) / 10);
+            const left = (step) => columns.lanes[step.lane].x;
+            const sideOf = (step, side) => left(step) + (side === "right" ? columns.lanes[step.lane].w : 0);
+            const middle = (step) => left(step) + columns.lanes[step.lane].w / 2;
+            const trackX = (trunk) => {
+                const gutter = columns.gutters[trunk.gutter];
+                return trunk.into === "right" ? gutter.x + size.pad + (trunk.gutter === columns.lanes.length ? gutter.zone : 0) + trunk.track * size.track
+                    : gutter.x + gutter.w - size.pad - (trunk.gutter === 0 ? gutter.zone : 0) - trunk.track * size.track;
+            };
+            const portY = (key, side, id) => {
+                const box = boxes[key];
+                const ports = plan.steps[key][side];
+                if (ports.length === 1) return box.y + box.h / 2;
+                let y = box.y + (box.h - ports.reduce((sum, port) => sum + port.height, 0)) / 2;
+                for (const port of ports) {
+                    if (port.id === id) return port.label ? y + port.height - 4 : y + port.height / 2;
+                    y += port.height;
+                }
+                return box.y + box.h / 2;
+            };
+            const out = [];
+            plan.routes.forEach(({ arrow, out: leaves, into, trunk }) => {
+                const from = plan.steps[arrow.from];
+                const to = plan.steps[arrow.to];
+                const fromBox = boxes[arrow.from];
+                const toBox = boxes[arrow.to];
+                if (!fromBox || !toBox) return;
+                const points = [];
+                let label;
+                const shift = into === "bottom" ? (arrow.dotted ? -28 : -14) : arrow.dotted ? 14 : 0;
+                const x = trunk.gutter === null ? middle(to) + shift : trackX(trunk);
+                if (leaves === "bottom") {
+                    points.push({ x, y: fromBox.y + fromBox.h });
+                    label = { x: x + 8, y: (fromBox.y + fromBox.h + toBox.y) / 2 + 3, anchor: "start", room: columns.lanes[to.lane].w / 2 };
+                } else {
+                    const y = portY(arrow.from, leaves, arrow.id);
+                    const start = sideOf(from, leaves);
+                    const right = leaves === "right";
+                    const gutter = columns.gutters[right ? from.lane + 1 : from.lane];
+                    points.push({ x: start, y }, { x, y });
+                    label = { x: start + (right ? 6 : -6), y: y - 4, anchor: right ? "start" : "end",
+                        room: gutter.zone || gutter.w + (columns.lanes[right ? from.lane + 1 : from.lane - 1] || { w: 0 }).w - 12 };
+                }
+                let end;
+                if (into === "top" || into === "bottom") {
+                    end = { x, y: into === "top" ? toBox.y : toBox.y + toBox.h, dx: 0, dy: into === "top" ? 1 : -1 };
+                } else {
+                    const y = portY(arrow.to, into, trunk.id);
+                    points.push({ x, y });
+                    end = { x: sideOf(to, into), y, dx: into === "left" ? 1 : -1, dy: 0 };
+                }
+                const first = trunk.first === arrow;
+                points.push({ x: end.x - end.dx * 5, y: end.y - end.dy * 5 });
+                const full = moqui.listLanes.line(points, size.radius);
+                let own = full;
+                // an arrow that joins a trunk: to its turn and a little on, in the way the trunk goes
+                if (!first && leaves !== "bottom") {
+                    const turn = points[1];
+                    const next = points[2];
+                    const on = Math.min(size.radius * 2, Math.abs(next.y - turn.y));
+                    own = moqui.listLanes.line([points[0], turn, { x: turn.x, y: turn.y + Math.sign(next.y - turn.y) * on }], size.radius);
+                }
+                const head = "M" + n(end.x) + " " + n(end.y) + "L" + n(end.x - end.dx * 8 + end.dy * 4) + " " + n(end.y - end.dy * 8 + end.dx * 4) +
+                    "L" + n(end.x - end.dx * 8 - end.dy * 4) + " " + n(end.y - end.dy * 8 - end.dx * 4) + "Z";
+                const most = Math.max(4, Math.floor(label.room / size.char));
+                const text = arrow.label.length > most ? arrow.label.slice(0, most - 1).trimEnd() + "\u2026" : arrow.label;
+                out.push(Object.assign({}, arrow, { d: own, full, head, first, text, labelX: label.x, labelY: label.y, anchor: label.anchor }));
+            });
+            return out;
+        },
+        // Where a point of the canvas is: the lane nearest it and the row a step dropped there goes before (the number of rows: at the end).
+        placeAt(rows, columns, boxes, x, y) {
+            let lane = 0;
+            columns.lanes.forEach((column, index) => { if (index && x >= column.x - columns.gutters[index].w / 2) lane = index; });
+            const at = rows.findIndex((entry) => boxes[entry.key] && y < boxes[entry.key].y + boxes[entry.key].h / 2);
+            return { lane, at: at < 0 ? rows.length : at };
+        },
+        // the key of the row before a step put at a place, empty for the first
+        previous(rows, key, at) {
+            for (let i = Math.min(at, rows.length) - 1; i >= 0; i--) if (rows[i].key !== key) return rows[i].key;
+            return "";
+        },
+        // Where a step picked up goes for a key: the lane beside it, or the place before or after (its own place counts once); the same
+        // place when there is no more.
+        step(rows, count, key, lift, how) {
+            const own = rows.findIndex((entry) => entry.key === key);
+            let { lane, at } = lift;
+            if (how === "left") lane = Math.max(0, lane - 1);
+            else if (how === "right") lane = Math.min(count - 1, lane + 1);
+            else if (how === "up") at = Math.max(0, at - 1);
+            else if (how === "down") at = Math.min(rows.length, at + (at === own ? 2 : 1));
+            else if (how === "first") at = 0;
+            else if (how === "last") at = rows.length;
+            // before and after the step itself are one place
+            return { lane, at: at === own + 1 ? own : at };
+        },
+        // The step the arrow keys go to: the one before or after in order, or the nearest one in the next lane to that side that has any.
+        beside(rows, lanes, key, how) {
+            const steps = rows.map((entry, at) => ({ entry, at, lane: lanes.findIndex((lane) => lane.value === entry.lane) })).filter((step) => !step.entry.divider);
+            const here = steps.findIndex((step) => step.entry.key === key);
+            if (here < 0) return steps[0] ? steps[0].entry.key : "";
+            if (how === "up" || how === "down") { const next = steps[here + (how === "up" ? -1 : 1)]; return next ? next.entry.key : ""; }
+            const mine = steps[here];
+            const there = steps.filter((step) => (how === "left" ? step.lane < mine.lane : step.lane > mine.lane));
+            const near = (a, b) => Math.abs(a.lane - mine.lane) - Math.abs(b.lane - mine.lane) || Math.abs(a.at - mine.at) - Math.abs(b.at - mine.at) || a.at - b.at;
+            return there.length ? there.sort(near)[0].entry.key : "";
+        }
+    };
+
+    // The lanes view of m-list-views (view-lanes). A step's card is the lane_{index} slot the server-merged macros write, else the lane slot
+    // (an m-static-form-list's), else its title. The titles of the lanes stay in view while the steps scroll in a box of their own; the
+    // arrows are one SVG layer under the cards, laid out once the cards have their heights. A step is moved by a drag (a mouse, a pen, or a
+    // touch held a moment), by M and the arrow keys, by Alt and an arrow key, or in the Move dialog of its menu; an arrow is added by a drag
+    // from a step's handle, or with the others in its Arrows dialog (A), and removed or renamed there or by a click on it; a step is added
+    // with a lane's plus, its menu or N. Each posts one transition and the list loads again; a refused one goes back. On a phone the steps
+    // are in order below each other, each with its lane and where it leads, moved by the menu.
+    // What was changed here, until its list has loaded again: {lanes, key, at, left, top, focus}, the view's pref-key, the step, when, where
+    // the box was scrolled to and whether the step had the focus
+    let keptLanes = null;
+    let laneViews = 0;
+    let laneChanges = 0;
+    component("m-list-lanes", {
+        name: "mListLanes",
+        props: { lanes: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, post: Function, open: Function,
+            peekable: Boolean, selected: String, peekField: String },
+        emits: ["moved", "focusrow"],
+        data() {
+            return { uid: "mll" + (++laneViews), width: 0, boxes: {}, placed: null, edits: [], lift: null, drag: null, line: null, over: "", focusKey: "", hover: "", said: "",
+                arrow: { open: false, id: "", label: "", left: 0, top: 0 }, moving: { open: false, key: "", lane: "", after: "" },
+                linking: { open: false, key: "", to: "", label: "" }, create: { open: false, initial: {}, url: "" } };
+        },
+        template:
+            '<div class="m-list-lanes" :class="{\'m-list-lanes--phone\': phone, \'m-list-lanes--moving\': !!lift, \'m-list-lanes--linking\': !!line}">' +
+                '<span :id="uid + \'_keys\'" hidden>{{labels.keys}}</span>' +
+                '<div v-if="canCreate || (lift && !lift.drag)" class="m-lanes-bar row items-center no-wrap">' +
+                    '<q-btn v-if="canCreate" flat dense no-caps color="primary" icon="add" class="m-lanes-add q-pr-sm" :label="labels.add" @click="openCreate(null, null)"></q-btn>' +
+                    '<div v-if="lift && !lift.drag" class="m-lanes-lifted text-primary ellipsis q-ml-sm">{{liftText}}</div>' +
+                '</div>' +
+                '<div ref="scroll" class="m-lanes-scroll">' +
+                    '<div class="m-lanes-sheet" :style="phone ? null : {width: columns.width + \'px\'}">' +
+                        '<div v-if="lanes.laneField && !phone" class="m-lanes-heads" :style="{gridTemplateColumns: template}">' +
+                            '<div v-for="(lane, l) in laneList" :key="lane.value" class="m-lanes-head row items-center no-wrap" :style="{gridColumn: l * 2 + 2}"' +
+                                    ' :class="{\'m-lanes-head--target\': !!lift && lift.lane === l}">' +
+                                '<span v-if="lane.color" class="m-board-col-dot" :class="\'bg-\' + lane.color"></span>' +
+                                '<span class="m-lanes-title" :title="lane.label">{{lane.label}}</span><span class="m-muted q-ml-xs">{{lane.count}}</span>' +
+                                '<q-space></q-space>' +
+                                '<q-btn v-if="canCreate" flat dense round size="sm" icon="add" class="m-lanes-plus" :aria-label="labels.addIn.replace(\'{lane}\', lane.label)" @click="openCreate(l, null)">' +
+                                    '<q-tooltip>{{labels.addIn.replace(\'{lane}\', lane.label)}}</q-tooltip></q-btn>' +
+                            '</div>' +
+                        '</div>' +
+                        '<div ref="canvas" class="m-lanes-canvas" role="list" :aria-label="labels.steps" :style="phone ? null : {gridTemplateColumns: template}"' +
+                                ' @pointerdown="onDown" @keydown="onKey" @click.capture="afterDrag" @dragstart.prevent @contextmenu="onContext">' +
+                            '<template v-if="!phone">' +
+                                '<div v-for="(lane, l) in laneList" :key="\'b\' + lane.value" class="m-lanes-band" aria-hidden="true" :class="{\'m-lanes-band--target\': !!lift && lift.lane === l}"' +
+                                    ' :style="{left: columns.lanes[l].x + \'px\', width: columns.lanes[l].w + \'px\'}"></div>' +
+                                '<svg class="m-lanes-arrows" aria-hidden="true" width="100%" height="100%">' +
+                                    '<g v-for="path in paths" :key="path.id" :class="{\'m-lanes-arrow\': true, \'m-lanes-arrow--dotted\': path.dotted, \'m-lanes-arrow--up\': path.up,' +
+                                            ' \'m-lanes-arrow--on\': isOn(path), \'m-lanes-arrow--off\': !!shownBy && !isOn(path)}">' +
+                                        '<path class="m-lanes-line" :d="isOn(path) ? path.full : path.d"></path><path v-if="path.first || isOn(path)" class="m-lanes-point" :d="path.head"></path>' +
+                                        '<path class="m-lanes-hit" :d="path.first ? path.full : path.d" @pointerenter="hover = path.id" @pointerleave="hover = \'\'" @click="openArrow($event, path)"></path>' +
+                                        '<text v-if="path.text" class="m-lanes-label" :x="path.labelX" :y="path.labelY" :text-anchor="path.anchor" @click="openArrow($event, path)"' +
+                                            ' @pointerenter="hover = path.id" @pointerleave="hover = \'\'">{{path.text}}<title>{{path.label}}</title></text>' +
+                                    '</g>' +
+                                '</svg>' +
+                                // an arrow being drawn, over the cards
+                                '<svg v-if="line" class="m-lanes-arrows m-lanes-drawn" aria-hidden="true" width="100%" height="100%"><path class="m-lanes-draw" :d="line.d"></path></svg>' +
+                            '</template>' +
+                            '<template v-for="(entry, at) in rows" :key="entry.key">' +
+                                '<div v-if="entry.divider" class="m-lanes-divider" role="listitem" :data-lane-row="entry.key" :style="phone ? null : {gridRow: at + 1}"><span>{{entry.divider}}</span></div>' +
+                                '<div v-else class="m-board-card m-lane-card" role="listitem" :data-lane-row="entry.key" :data-lane-step="entry.key" :data-lane="entry.lane"' +
+                                        ' :tabindex="entry.key === focusShown ? 0 : -1" :aria-label="describe(entry)" :aria-describedby="uid + \'_keys\'" :style="phone ? null : placeOf(entry, at)"' +
+                                        ' :class="{\'m-board-card--selected\': isPeeked(entry), \'m-lane-card--lifted\': !!lift && lift.key === entry.key, \'m-lane-card--over\': over === entry.key,' +
+                                            ' \'m-lane-card--moves\': canMove && !phone, \'m-lane-card--menu\': canChange}"' +
+                                        ' @click="onClick($event, entry)" @focus="onFocus(entry)" @pointerenter="hover = entry.key" @pointerleave="hover = \'\'">' +
+                                    '<div v-if="phone" class="m-lane-name text-caption text-primary">{{entry.number}}<template v-if="lanes.laneField"> · {{laneLabel(entry.lane)}}</template></div>' +
+                                    '<slot :name="\'lane_\' + entry.index" :index="entry.index" :row="entry.row"><slot name="lane" :index="entry.index" :row="entry.row">' +
+                                        '<div class="m-card-title">{{entry.title}}</div></slot></slot>' +
+                                    '<div v-if="phone && leads(entry).length" class="m-lane-leads">' +
+                                        '<div v-for="arrow in leads(entry)" :key="arrow.id" class="m-lane-lead row items-center no-wrap" :class="{\'m-lane-lead--dotted\': arrow.dotted}">' +
+                                            '<q-icon :name="arrow.up ? \'arrow_upward\' : \'arrow_downward\'" size="14px"></q-icon>' +
+                                            '<span class="ellipsis"><template v-if="arrow.label">{{arrow.label}}: </template>{{stepName(arrow.to)}}</span></div>' +
+                                    '</div>' +
+                                    '<q-btn v-if="canChange" flat dense round size="sm" icon="more_vert" class="m-lane-menu" data-card-control :tabindex="entry.key === focusShown ? 0 : -1"' +
+                                            ' :aria-label="labels.menu.replace(\'{step}\', entry.title)">' +
+                                        '<q-menu auto-close><q-list dense class="m-lane-actions">' +
+                                            '<template v-if="canMove">' +
+                                                '<q-item clickable data-action="move" @click="openMove(entry)"><q-item-section>{{labels.move}}</q-item-section></q-item>' +
+                                                '<q-item clickable data-action="up" :disable="at === 0" @click="moveBy(entry, \'up\')"><q-item-section>{{labels.moveUp}}</q-item-section></q-item>' +
+                                                '<q-item clickable data-action="down" :disable="at === rows.length - 1" @click="moveBy(entry, \'down\')"><q-item-section>{{labels.moveDown}}</q-item-section></q-item>' +
+                                            '</template>' +
+                                            '<q-item v-if="canLink" clickable data-action="arrows" @click="openLinks(entry)"><q-item-section>{{labels.arrows}}</q-item-section></q-item>' +
+                                            '<q-item v-if="canCreate" clickable data-action="add" @click="openCreate(laneIndex(entry.lane), entry.key)"><q-item-section>{{labels.addAfter}}</q-item-section></q-item>' +
+                                        '</q-list></q-menu>' +
+                                    '</q-btn>' +
+                                    '<span v-if="canLink && !phone" class="m-lane-port" data-card-control aria-hidden="true" :title="labels.drawArrow"><q-icon name="arrow_forward" size="12px"></q-icon></span>' +
+                                    '<q-icon v-if="phone && goesOn(entry)" name="arrow_downward" size="16px" class="m-lane-on m-muted"></q-icon>' +
+                                '</div>' +
+                            '</template>' +
+                            '<div v-if="mark" class="m-lanes-mark" aria-hidden="true" :style="mark"></div>' +
+                            '<div v-if="!rows.length" class="m-muted q-pa-md m-lanes-empty">{{labels.empty}}</div>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="m-visually-hidden" role="status">{{said}}</div>' +
+                // ---- an arrow clicked ----
+                '<div :id="uid + \'_arrow\'" class="m-cal-anchor" :style="{left: arrow.left + \'px\', top: arrow.top + \'px\'}"></div>' +
+                '<q-menu v-model="arrow.open" :target="\'#\' + uid + \'_arrow\'" no-parent-event anchor="bottom left" self="top left" class="m-lanes-arrow-menu">' +
+                    '<div v-if="arrowShown" class="q-pa-sm">' +
+                        '<div class="text-weight-medium">{{stepName(arrowShown.from)}} → {{stepName(arrowShown.to)}}</div>' +
+                        '<div v-if="arrowShown.label && !(canLink && lanes.linkLabelName)" class="q-mt-xs">{{arrowShown.label}}</div>' +
+                        '<form v-if="canLink && lanes.linkLabelName" class="row no-wrap items-center q-mt-sm" @submit.prevent="rename(arrowShown, arrow.label)">' +
+                            '<m-text-line v-model="arrow.label" name="arrowLabel" :id="uid + \'_label\'" :label="labels.name"></m-text-line>' +
+                            '<q-btn flat dense no-caps color="primary" type="submit" class="q-ml-sm" :label="labels.save" :disable="arrow.label === arrowShown.label"></q-btn></form>' +
+                        '<q-btn v-if="canLink" flat dense no-caps color="negative" icon="sym_o_delete" class="m-lanes-remove q-mt-sm q-pr-sm" :label="labels.removeArrow" @click="unlink(arrowShown)"></q-btn>' +
+                    '</div>' +
+                '</q-menu>' +
+                // ---- a step moved to a lane and a place chosen ----
+                '<m-dialog v-model="moving.open" :title="labels.moveStep.replace(\'{step}\', titleOf(moving.key))" width="440">' +
+                    '<form v-if="moving.open" class="q-gutter-y-md" @submit.prevent="moveTo">' +
+                        '<m-drop-down v-if="lanes.laneField" v-model="moving.lane" name="moveLane" :id="uid + \'_mlane\'" :label="labels.lane" :options="laneOptions"></m-drop-down>' +
+                        '<m-drop-down v-model="moving.after" name="moveAfter" :id="uid + \'_mafter\'" :label="labels.place" :options="placeOptions(moving.key)"></m-drop-down>' +
+                        '<div class="row justify-end"><q-btn unelevated dense no-caps color="primary" type="submit" class="q-px-md m-lanes-move-submit" :label="labels.moveIt"></q-btn></div>' +
+                    '</form>' +
+                '</m-dialog>' +
+                // ---- the arrows of a step ----
+                '<m-dialog v-model="linking.open" :title="labels.arrowsOf.replace(\'{step}\', titleOf(linking.key))" width="480">' +
+                    '<div v-if="linking.open">' +
+                        '<div v-if="!linked.length" class="m-muted">{{labels.noArrows}}</div>' +
+                        '<q-list v-else dense separator class="m-lanes-linked"><q-item v-for="arrow in linked" :key="arrow.id" class="q-px-none">' +
+                            '<q-item-section>{{stepName(arrow.to)}}<q-item-label v-if="arrow.label" caption>{{arrow.label}}</q-item-label></q-item-section>' +
+                            '<q-item-section side><q-btn flat dense round icon="sym_o_delete" color="negative" :aria-label="labels.removeTo.replace(\'{step}\', titleOf(arrow.to))" @click="unlink(arrow)"></q-btn></q-item-section>' +
+                        '</q-item></q-list>' +
+                        '<form class="q-gutter-y-md q-mt-sm" @submit.prevent="linkTo">' +
+                            '<m-drop-down v-model="linking.to" name="linkTo" :id="uid + \'_lto\'" :label="labels.leadsTo" :options="linkOptions" allow-empty></m-drop-down>' +
+                            '<m-text-line v-if="lanes.linkLabelName" v-model="linking.label" name="linkLabel" :id="uid + \'_llabel\'" :label="labels.name"></m-text-line>' +
+                            '<div class="row justify-end"><q-btn unelevated dense no-caps color="primary" type="submit" class="q-px-md m-lanes-link-submit" :disable="!linking.to" :label="labels.addArrow"></q-btn></div>' +
+                        '</form>' +
+                    '</div>' +
+                '</m-dialog>' +
+                // ---- a new step ----
+                '<m-dialog v-model="create.open" :title="labels.add" width="520">' +
+                    '<template v-if="create.open">' +
+                        '<m-dynamic-container v-if="create.url" :id="uid + \'_create\'" :url="create.url"></m-dynamic-container>' +
+                        '<m-form v-else :action="lanes.createTransition" :fields-initial="create.initial" @submitted="create.open = false" v-slot="formProps">' +
+                            '<div class="q-gutter-y-md">' +
+                                '<m-text-line v-model="formProps.fields[lanes.titleField]" :name="lanes.titleField" :id="uid + \'_ctitle\'" :label="labels.title" required></m-text-line>' +
+                                '<m-drop-down v-if="lanes.laneField" v-model="formProps.fields[laneName]" :name="laneName" :id="uid + \'_clane\'" :label="labels.lane" :options="laneOptions"></m-drop-down>' +
+                                '<m-drop-down v-model="formProps.fields.previousSiblingId" name="previousSiblingId" :id="uid + \'_cafter\'" :label="labels.place" :options="placeOptions(\'\')"></m-drop-down>' +
+                                '<div class="row justify-end"><q-btn unelevated dense no-caps color="primary" type="submit" class="q-px-md m-lanes-create-submit" :label="labels.create"></q-btn></div>' +
+                            '</div>' +
+                        '</m-form>' +
+                    '</template>' +
+                '</m-dialog>' +
+            '</div>',
+        computed: {
+            labels() {
+                const l = lvLocalize;
+                return { steps: l("Steps"), add: l("Add a step"), addIn: l("Add a step in {lane}"), addAfter: l("Add a step after"), menu: l("Actions of {step}"), move: l("Move to\u2026"), moveUp: l("Move up"),
+                    moveDown: l("Move down"), arrows: l("Arrows\u2026"), drawArrow: l("Drag to a step to add an arrow"), empty: l("Nothing to show"), name: l("Name"), save: l("Save"),
+                    removeArrow: l("Remove the arrow"), removeTo: l("Remove the arrow to {step}"), moveStep: l("Move {step}"), lane: l("Lane"), place: l("After"), first: l("At the start"), moveIt: l("Move"),
+                    arrowsOf: l("Arrows from {step}"), noArrows: l("No arrows yet"), leadsTo: l("Leads to"), addArrow: l("Add the arrow"), title: l("Title"), create: l("Create"),
+                    keys: l("The arrow keys go to a step, M moves it, A shows its arrows, N adds a step after it, Enter opens it"),
+                    lifted: l("Moving {step}: the arrow keys choose the lane and the place, Enter puts it there, Escape cancels"),
+                    at: l("{place} of {count}"), dropped: l("{step} moved"), cancelled: l("Not moved"), step: l("Step {number} of {count}") };
+            },
+            phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
+            canMove() { return !!this.lanes.transition; },
+            canLink() { return !!this.lanes.linkTransition; },
+            canCreate() { return !!(this.lanes.createTransition || this.lanes.createScreen); },
+            canChange() { return this.canMove || this.canLink || this.canCreate; },
+            laneName() { return this.lanes.parameterName || this.lanes.laneField || ""; },
+            rows() { return moqui.listLanes.rows(this.items, this.lanes, this.placed); },
+            steps() { return this.rows.filter((entry) => !entry.divider); },
+            byKey() { const out = {}; this.rows.forEach((entry) => { out[entry.key] = entry; }); return out; },
+            laneList() { return moqui.listLanes.lanes(this.rows, this.lanes); },
+            arrows() { return moqui.listLanes.arrows(this.rows, this.lanes, this.edits); },
+            plan() { return moqui.listLanes.plan(this.rows, this.laneList, this.arrows); },
+            columns() { return moqui.listLanes.columns(this.plan, this.laneList.length, this.width); },
+            template() { return this.columns.gutters.map((gutter, g) => gutter.w + "px" + (this.columns.lanes[g] ? " " + this.columns.lanes[g].w + "px" : "")).join(" "); },
+            paths() { return this.phone ? [] : moqui.listLanes.paths(this.plan, this.columns, this.boxes); },
+            // what the arrows shown strongly belong to: an arrow or a step under the pointer, or the step with the focus while it is moved
+            shownBy() { return this.lift ? this.lift.key : this.hover; },
+            arrowShown() { return this.arrows.find((arrow) => arrow.id === this.arrow.id) || null; },
+            linked() { return this.arrows.filter((arrow) => arrow.from === this.linking.key); },
+            focusShown() { return this.steps.some((entry) => entry.key === this.focusKey) ? this.focusKey : (this.steps[0] ? this.steps[0].key : ""); },
+            laneOptions() { return this.laneList.map((lane) => ({ value: lane.value, label: lane.label })); },
+            linkOptions() { return this.steps.filter((entry) => entry.key !== this.linking.key && !this.linked.some((arrow) => arrow.to === entry.key)).map((entry) => ({ value: entry.key, label: this.stepName(entry.key) })); },
+            liftText() { return this.lift ? this.labels.lifted.replace("{step}", this.titleOf(this.lift.key)) : ""; },
+            // where the step picked up would go: a line between two rows, in its lane
+            mark() {
+                const lift = this.lift;
+                if (!lift || this.phone) return null;
+                const before = this.rows[lift.at - 1];
+                const after = this.rows[lift.at];
+                const above = before && this.boxes[before.key];
+                const below = after && this.boxes[after.key];
+                const y = above && below ? (above.y + above.h + below.y) / 2 : above ? above.y + above.h + 10 : below ? below.y - 8 : 0;
+                const column = this.columns.lanes[lift.lane];
+                return { left: column.x + "px", width: column.w + "px", top: y - 2 + "px" };
+            },
+            itemsKey() { try { return JSON.stringify(this.items.map((item) => item.row)); } catch (err) { return String(Math.random()); } }
+        },
+        watch: {
+            // the list loaded again: what was changed here is in its rows
+            itemsKey() { this.placed = null; this.edits = []; this.$nextTick(this.comeBack); }
+        },
+        created() { if (keptLanes && keptLanes.lanes === this.prefKey && keptLanes.key) this.focusKey = keptLanes.key; },
+        mounted() {
+            // the cards' heights and the width change with the window, a font, a picture or a cell drawn later
+            if (root.ResizeObserver) {
+                this.resized = new root.ResizeObserver(() => root.requestAnimationFrame(() => this.measure()));
+                this.resized.observe(this.$refs.scroll);
+                this.resized.observe(this.$refs.canvas);
+            }
+            // a touch that drags a step does not scroll too: the listener is there before the touch, and not passive
+            this.onTouch = (event) => { if (this.drag && this.drag.on && event.cancelable) event.preventDefault(); };
+            this.$refs.scroll.addEventListener("touchmove", this.onTouch, { passive: false });
+            this.measure();
+            this.$nextTick(this.comeBack);
+        },
+        updated() { this.measure(); },
+        beforeUnmount() {
+            if (this.resized) this.resized.disconnect();
+            if (this.$refs.scroll) this.$refs.scroll.removeEventListener("touchmove", this.onTouch);
+            this.endDrag();
+        },
+        methods: {
+            measure() {
+                const canvas = this.$refs.canvas;
+                const scroll = this.$refs.scroll;
+                if (!canvas || !scroll) return;
+                if (scroll.clientWidth !== this.width) this.width = scroll.clientWidth;
+                const boxes = {};
+                canvas.querySelectorAll("[data-lane-row]").forEach((el) => { boxes[el.getAttribute("data-lane-row")] = { y: el.offsetTop, h: el.offsetHeight }; });
+                if (JSON.stringify(boxes) !== JSON.stringify(this.boxes)) this.boxes = boxes;
+            },
+            placeOf(entry, at) { return { gridRow: at + 1, gridColumn: this.laneIndex(entry.lane) * 2 + 2, minHeight: this.plan.need[entry.key] + "px" }; },
+            laneIndex(value) { return Math.max(0, this.laneList.findIndex((lane) => lane.value === value)); },
+            laneLabel(value) { const lane = this.laneList.find((other) => other.value === value); return lane ? lane.label : value; },
+            titleOf(key) { return this.byKey[key] ? this.byKey[key].title : ""; },
+            stepName(key) { const entry = this.byKey[key]; return entry ? entry.number + " " + entry.title : ""; },
+            isPeeked(entry) { return !!this.selected && !!this.peekField && lvText(entry.row[this.peekField]) === this.selected; },
+            isOn(path) { const by = this.shownBy; return !!by && (path.id === by || path.from === by || path.to === by); },
+            // what a screen reader says of a step: its place, its lane and where it leads
+            describe(entry) {
+                const leads = this.arrows.filter((arrow) => arrow.from === entry.key).map((arrow) => (arrow.label ? arrow.label + ": " : "") + this.titleOf(arrow.to));
+                return [entry.title, this.laneLabel(entry.lane), this.labels.step.replace("{number}", entry.number).replace("{count}", this.steps.length),
+                    leads.length ? this.labels.leadsTo + " " + leads.join(", ") : ""].filter((text) => text).join(". ");
+            },
+            // on a phone: a plain arrow to the very next step is a mark between the two, the others are named
+            plain(arrow) { return !arrow.label && !arrow.dotted && this.byKey[arrow.to].number === this.byKey[arrow.from].number + 1; },
+            goesOn(entry) { return this.arrows.some((arrow) => arrow.from === entry.key && this.plain(arrow)); },
+            leads(entry) { return this.arrows.filter((arrow) => arrow.from === entry.key && !this.plain(arrow)); },
+            placeOptions(key) { return [{ value: "", label: this.labels.first }].concat(this.rows.filter((entry) => entry.key !== key).map((entry) => ({ value: entry.key, label: entry.divider || this.stepName(entry.key) }))); },
+            stepEl(key) { return Array.from(this.$refs.canvas.querySelectorAll("[data-lane-step]")).find((el) => el.getAttribute("data-lane-step") === key) || null; },
+            focusStep(key) {
+                if (!key) return;
+                this.focusKey = key;
+                this.$nextTick(() => {
+                    const el = this.$refs.canvas && this.stepEl(key);
+                    if (!el) return;
+                    el.focus({ preventScroll: true });
+                    this.reveal(el);
+                });
+            },
+            // an element of the box in view, its lane's title not over it
+            reveal(el) { if (el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" }); },
+            onFocus(entry) { this.focusKey = entry.key; this.$emit("focusrow", entry.row); },
+            onClick(event, entry) { this.focusKey = entry.key; if (this.open) this.open(event, { index: entry.index, row: entry.row }); },
+            // ---- what a change posts ----
+            // The list loads again after it, in this view or one made anew: the box is scrolled back to where it was and the step has the focus
+            // again when it had it.
+            keep(key) {
+                const scroll = this.$refs.scroll;
+                const at = root.document.activeElement;
+                keptLanes = { lanes: this.prefKey, key: key || "", at: Date.now(), left: scroll.scrollLeft, top: scroll.scrollTop, focus: !!at && (at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu")) };
+            },
+            comeBack() {
+                const kept = keptLanes;
+                if (!kept || kept.lanes !== this.prefKey || !this.$refs.scroll) return;
+                if (Date.now() - kept.at > formFocus.MS) { keptLanes = null; return; }
+                this.$refs.scroll.scrollLeft = kept.left;
+                this.$refs.scroll.scrollTop = kept.top;
+                keptLanes = null;
+                if (!kept.focus || !kept.key) return;
+                const focus = (again) => {
+                    const at = root.document.activeElement;
+                    if (!at || at === root.document.body || this.$el.contains(at)) this.focusStep(kept.key);
+                    // a dialog that is still closing
+                    else if (again && at.closest(".q-dialog")) setTimeout(() => { if (this.$refs.canvas) focus(false); }, 400);
+                };
+                focus(true);
+            },
+            change(action, params, key, back) {
+                return this.post(action, params).then((ok) => {
+                    if (!ok) { back(); return false; }
+                    this.keep(key);
+                    this.$emit("moved");
+                    // a list that answers what it did before (its rows are the same) shows them again
+                    setTimeout(() => { if (this.$refs.scroll && !this.lift) back(); }, 3000);
+                    return true;
+                });
+            },
+            keysOf(key) { return moqui.listViews.keyParams(this.byKey[key].row, this.lanes.keyFields); },
+            // a step put in a lane after a row: at once here, and back when it is refused
+            place(key, lane, at) {
+                const entry = this.byKey[key];
+                const own = this.rows.indexOf(entry);
+                if (!entry || !this.canMove || (lane === entry.lane && (at === own || at === own + 1))) return Promise.resolve(false);
+                const previous = moqui.listLanes.previous(this.rows, key, at);
+                const before = this.placed;
+                const params = Object.assign({}, this.lanes.parameters || {}, this.keysOf(key), this.lanes.laneField ? { [this.laneName]: lane } : {}, { previousSiblingId: previous });
+                // numbered, since what is kept in the data is not the object put there
+                const number = ++laneChanges;
+                this.placed = { key, lane, previous, number };
+                this.said = this.labels.dropped.replace("{step}", entry.title);
+                // a card put elsewhere in the page loses the focus
+                const active = root.document.activeElement;
+                const focused = !!active && this.$refs.canvas.contains(active);
+                const focus = () => { if (focused) this.focusStep(key); };
+                focus();
+                return this.change(this.lanes.transition, params, key, () => { if (this.placed && this.placed.number === number) { this.placed = before; focus(); } });
+            },
+            link(from, to, action, label) {
+                const params = Object.assign({}, this.lanes.linkParameters || {}, this.keysOf(from), { [this.lanes.linkParameterName || "nextId"]: to, linkAction: action });
+                if (this.lanes.linkLabelName && action !== "remove") params[this.lanes.linkLabelName] = label || "";
+                const number = ++laneChanges;
+                this.edits = this.edits.concat([{ from, to, action, label, number }]);
+                return this.change(this.lanes.linkTransition, params, from, () => { this.edits = this.edits.filter((edit) => edit.number !== number); });
+            },
+            unlink(arrow) { this.arrow.open = false; this.linking.open = false; this.link(arrow.from, arrow.to, "remove"); },
+            rename(arrow, label) { this.arrow.open = false; this.link(arrow.from, arrow.to, "update", label); },
+            // ---- dialogs ----
+            openArrow(event, path) {
+                this.arrow = { open: false, id: path.id, label: path.label, left: event.clientX, top: event.clientY };
+                this.$nextTick(() => { this.arrow.open = true; });
+            },
+            openMove(entry) { this.moving = { open: true, key: entry.key, lane: entry.lane, after: moqui.listLanes.previous(this.rows, entry.key, this.rows.indexOf(entry)) }; },
+            moveTo() {
+                const { key, lane, after } = this.moving;
+                this.moving.open = false;
+                this.place(key, lane, after ? this.rows.findIndex((entry) => entry.key === after) + 1 : 0);
+            },
+            openLinks(entry, to) { this.linking = { open: true, key: entry.key, to: to || "", label: "" }; },
+            linkTo() {
+                const { key, to, label } = this.linking;
+                if (!to) return;
+                this.linking.open = false;
+                this.link(key, to, "add", label);
+            },
+            // a new step in a lane (the first, or the one given) after a step: the last of the lane, else the last of all, when none is given
+            openCreate(lane, after) {
+                const value = this.laneList[lane === null ? 0 : lane] ? this.laneList[lane === null ? 0 : lane].value : "";
+                const last = (list) => (list.length ? list[list.length - 1].key : "");
+                const previous = after || (lane === null ? "" : last(this.steps.filter((entry) => entry.lane === value))) || last(this.rows);
+                const values = Object.assign({}, this.lanes.createParameters || {}, this.lanes.laneField ? { [this.laneName]: value } : {}, { previousSiblingId: previous });
+                this.keep(after || "");
+                if (this.lanes.createScreen) {
+                    this.create = { open: true, initial: {}, url: this.lanes.createScreen + (this.lanes.createScreen.indexOf("?") >= 0 ? "&" : "?") + moqui.objToSearch(values) };
+                    return;
+                }
+                this.create = { open: true, initial: Object.assign(values, { [this.lanes.titleField]: "" }), url: "" };
+            },
+            // ---- keys, on the focused step itself (not a control of it) ----
+            onKey(event) {
+                const el = event.target;
+                const key = el && el.getAttribute ? el.getAttribute("data-lane-step") : null;
+                const entry = key && this.byKey[key];
+                if (!entry || event.ctrlKey || event.metaKey) return;
+                const how = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "first", End: "last" }[event.key];
+                const letter = String(event.key || "").toLowerCase();
+                const use = () => { event.preventDefault(); event.stopPropagation(); };
+                if (this.lift && !this.lift.drag) { this.liftKey(event, how, letter, use); return; }
+                if (event.altKey) { if (how && this.canMove) { use(); this.moveBy(entry, how); } return; }
+                if (how === "first" || how === "last") { use(); this.focusStep(this.steps[how === "first" ? 0 : this.steps.length - 1].key); }
+                else if (how) { use(); this.focusStep(moqui.listLanes.beside(this.rows, this.laneList, key, how)); }
+                else if (event.key === "Enter") {
+                    const link = el.querySelector(".m-card-title a[href], a[href]");
+                    use();
+                    if (this.peekable || !link) el.click(); else link.click();
+                } else if (letter === "m" && this.canMove && !this.phone) { use(); this.pickUp(entry); }
+                else if (letter === "m" && this.canMove) { use(); this.openMove(entry); }
+                else if (letter === "a" && this.canLink) { use(); this.openLinks(entry); }
+                else if (letter === "n" && this.canCreate) { use(); this.openCreate(this.laneIndex(entry.lane), key); }
+            },
+            pickUp(entry) {
+                this.lift = { key: entry.key, lane: this.laneIndex(entry.lane), at: this.rows.indexOf(entry), drag: false };
+                this.said = this.liftText;
+            },
+            liftKey(event, how, letter, use) {
+                const lift = this.lift;
+                if (event.key === "Tab") { this.lift = null; this.said = this.labels.cancelled; return; }
+                use();
+                if (event.key === "Escape") { this.lift = null; this.said = this.labels.cancelled; return; }
+                if (event.key === "Enter" || event.key === " " || letter === "m") {
+                    this.lift = null;
+                    this.place(lift.key, this.laneList[lift.lane].value, lift.at);
+                    return;
+                }
+                if (!how) return;
+                this.lift = Object.assign({}, lift, moqui.listLanes.step(this.rows, this.laneList.length, lift.key, lift, how));
+                // the lane and the place among the steps it would have
+                const before = this.rows.slice(0, this.lift.at).filter((entry) => !entry.divider && entry.key !== lift.key).length;
+                this.said = [this.lanes.laneField ? this.laneList[this.lift.lane].label : "", this.labels.at.replace("{place}", before + 1).replace("{count}", this.steps.length)].filter((text) => text).join(", ");
+                this.$nextTick(() => { const mark = this.$refs.canvas && this.$refs.canvas.querySelector(".m-lanes-mark"); if (mark) this.reveal(mark); });
+            },
+            // one lane or place on, at once
+            moveBy(entry, how) {
+                const own = this.rows.indexOf(entry);
+                const to = moqui.listLanes.step(this.rows, this.laneList.length, entry.key, { lane: this.laneIndex(entry.lane), at: own }, how);
+                this.focusKey = entry.key;
+                this.place(entry.key, this.laneList[to.lane].value, to.at);
+            },
+            // ---- a drag of a step, or of a new arrow from a step's handle ----
+            onDown(event) {
+                this.dragEnded = 0;
+                const card = event.target.closest ? event.target.closest("[data-lane-step]") : null;
+                if (!card || event.button || this.phone) return;
+                const key = card.getAttribute("data-lane-step");
+                if (event.target.closest(".m-lane-port")) {
+                    event.preventDefault();
+                    this.startDrag(event, { kind: "link", key, on: true });
+                    return;
+                }
+                if (!this.canMove) return;
+                // from anywhere but a control; a link starts one too, and is followed when it was no drag
+                const control = event.target.closest(moqui.listViews.controlSelector);
+                if (control && control !== card && card.contains(control) && control.tagName !== "A") return;
+                this.startDrag(event, { kind: "move", key, on: false, card, touch: event.pointerType === "touch" });
+            },
+            startDrag(event, drag) {
+                this.endDrag();
+                Object.assign(drag, { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY });
+                this.drag = drag;
+                this.onDragMove = (moved) => this.dragMove(moved);
+                this.onDragUp = () => this.dragUp();
+                this.onDragKey = (pressed) => { if (pressed.key === "Escape") { pressed.preventDefault(); pressed.stopPropagation(); this.endDrag(); } };
+                this.onDragCancel = () => this.endDrag();
+                root.addEventListener("pointermove", this.onDragMove);
+                root.addEventListener("pointerup", this.onDragUp);
+                root.addEventListener("pointercancel", this.onDragCancel);
+                root.addEventListener("keydown", this.onDragKey, true);
+                if (drag.touch) drag.timer = setTimeout(() => this.beginMove(), 250);
+            },
+            // a touch held on a step opens no menu of the browser's
+            onContext(event) { if (this.drag && this.drag.touch) event.preventDefault(); },
+            beginMove() {
+                const drag = this.drag;
+                if (!drag || drag.on) return;
+                drag.on = true;
+                const rect = drag.card.getBoundingClientRect();
+                const ghost = drag.card.cloneNode(true);
+                ghost.removeAttribute("id");
+                ghost.className += " m-lane-ghost";
+                ghost.style.cssText = "width:" + rect.width + "px;height:" + rect.height + "px;left:" + rect.left + "px;top:" + rect.top + "px";
+                root.document.body.appendChild(ghost);
+                drag.ghost = ghost;
+                this.scrollOn();
+                this.dragTo();
+            },
+            dragMove(event) {
+                const drag = this.drag;
+                if (!drag) return;
+                drag.x = event.clientX;
+                drag.y = event.clientY;
+                if (!drag.on) {
+                    const far = Math.hypot(drag.x - drag.startX, drag.y - drag.startY);
+                    // a touch that moves before it was held is a scroll
+                    if (drag.touch) { if (far > 10) this.endDrag(); return; }
+                    if (far < 5) return;
+                    this.beginMove();
+                }
+                if (event.cancelable) event.preventDefault();
+                this.dragTo();
+            },
+            dragTo() {
+                const drag = this.drag;
+                const canvas = this.$refs.canvas;
+                if (!drag || !drag.on || !canvas) return;
+                const rect = canvas.getBoundingClientRect();
+                const x = drag.x - rect.left;
+                const y = drag.y - rect.top;
+                if (drag.kind === "link") {
+                    const el = root.document.elementFromPoint(drag.x, drag.y);
+                    const card = el && el.closest ? el.closest("[data-lane-step]") : null;
+                    const over = card && canvas.contains(card) ? card.getAttribute("data-lane-step") : "";
+                    this.over = over && over !== drag.key && !this.arrows.some((arrow) => arrow.from === drag.key && arrow.to === over) ? over : "";
+                    const box = this.boxes[drag.key];
+                    const column = this.columns.lanes[this.laneIndex(this.byKey[drag.key].lane)];
+                    this.line = { d: "M" + (column.x + column.w) + " " + (box.y + box.h - 8) + "L" + x + " " + y };
+                    return;
+                }
+                drag.ghost.style.transform = "translate(" + (drag.x - drag.startX) + "px," + (drag.y - drag.startY) + "px)";
+                const to = moqui.listLanes.placeAt(this.rows, this.columns, this.boxes, x, y);
+                this.lift = { key: drag.key, lane: to.lane, at: to.at, drag: true };
+            },
+            // near an edge of the box, or of the window, it scrolls on
+            scrollOn() {
+                const drag = this.drag;
+                if (!drag || !drag.on || !this.$refs.scroll) return;
+                const box = this.$refs.scroll.getBoundingClientRect();
+                const by = (at, low, high) => (at < low + 48 ? -Math.min(16, (low + 48 - at) / 3) : at > high - 48 ? Math.min(16, (at - high + 48) / 3) : 0);
+                const left = this.$refs.scroll.scrollLeft;
+                const top = this.$refs.scroll.scrollTop;
+                this.$refs.scroll.scrollBy(by(drag.x, box.left, box.right), by(drag.y, Math.max(box.top, 0), Math.min(box.bottom, root.innerHeight)));
+                if (left !== this.$refs.scroll.scrollLeft || top !== this.$refs.scroll.scrollTop) this.dragTo();
+                else if (root.scrollBy) root.scrollBy(0, by(drag.y, 0, root.innerHeight));
+                drag.frame = root.requestAnimationFrame(() => this.scrollOn());
+            },
+            dragUp() {
+                const drag = this.drag;
+                const lift = this.lift;
+                const over = this.over;
+                this.endDrag();
+                if (!drag || !drag.on) return;
+                this.dragEnded = Date.now();
+                if (drag.kind === "move") { if (lift) this.place(drag.key, this.laneList[lift.lane].value, lift.at); return; }
+                if (!over) return;
+                // an arrow whose name is asked for
+                if (this.lanes.linkLabelName) this.openLinks(this.byKey[drag.key], over);
+                else this.link(drag.key, over, "add");
+            },
+            endDrag() {
+                const drag = this.drag;
+                this.drag = null;
+                this.line = null;
+                this.over = "";
+                if (this.lift && this.lift.drag) this.lift = null;
+                if (!drag) return;
+                clearTimeout(drag.timer);
+                if (drag.frame) root.cancelAnimationFrame(drag.frame);
+                if (drag.ghost) drag.ghost.remove();
+                root.removeEventListener("pointermove", this.onDragMove);
+                root.removeEventListener("pointerup", this.onDragUp);
+                root.removeEventListener("pointercancel", this.onDragCancel);
+                root.removeEventListener("keydown", this.onDragKey, true);
+            },
+            // the click that ends a drag opens nothing
+            afterDrag(event) { if (Date.now() - (this.dragEnded || 0) < 350) { event.preventDefault(); event.stopPropagation(); } }
+        }
     });
 
     /* ========== elapsed time ========== */

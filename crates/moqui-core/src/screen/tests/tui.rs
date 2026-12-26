@@ -2685,6 +2685,80 @@ fn a_tree_view_is_the_rows_with_their_parents_and_a_board_groups_by_the_first_gr
     );
 }
 
+/// A list with a `view-lanes` has its steps in order among its views, each with its lane, its cells' text and where it leads (an
+/// arrow of `previous-field` too), and what a move posts; the `lanes` component draws them.
+#[test]
+fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
+    let xml = r#"<screen require-authentication="false">
+        <transition name="move"><default-response type="none"/></transition>
+        <actions>
+            <set field="stepList" from="[{stepId: 'S1', actor: 'Buyer', name: 'Asks', next: [{id: 'S2', label: 'Or', style: 'dotted'}]},
+                {stepId: 'S2', actor: 'Seller', name: 'Offers', owner: 'Bo'}, {stepId: 'S3', actor: 'Buyer', name: 'Orders', before: 'S2'}]"/>
+        </actions>
+        <widgets>
+            <form-list name="Steps" list="stepList" views="lanes,list" paginate="false" skip-form="true">
+                <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
+                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" card-fields="owner" next-field="next"
+                    previous-field="before" key-fields="stepId" transition="move"/>
+                <field name="name"><default-field title="Step"><display/></default-field></field>
+                <field name="owner"><default-field title="Owner"><display/></default-field></field>
+            </form-list>
+        </widgets>
+    </screen>"#;
+    let output = render("lanes-view", xml, BTreeMap::new());
+    let body = output.body_text();
+    let doc = document(&output);
+    let lanes = &list_named(&doc, "Steps")["views"]["lanes"];
+    let values: Vec<_> = lanes["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lane| &lane["value"])
+        .collect();
+    assert_eq!(values, ["Buyer", "Seller", "Bank"], "{body}");
+    assert_eq!(
+        lanes["rows"][0]["next"],
+        json!([{"id": "S2", "label": "Or", "style": "dotted"}]),
+        "{body}"
+    );
+    assert_eq!(lanes["rows"][1]["next"][0]["id"], json!("S3"), "{body}");
+    assert_eq!(
+        [
+            &lanes["moveLane"],
+            &lanes["moveAfter"],
+            &lanes["moveFields"]["storyId"],
+            &lanes["rows"][0]["keys"]["stepId"]
+        ],
+        [
+            &json!("toActor"),
+            &json!("previousSiblingId"),
+            &json!("ST"),
+            &json!("S1")
+        ],
+        "{body}"
+    );
+    let model = client_model(&body);
+    let found = client_nodes(&model).into_iter().find_map(|node| match node {
+        moqui_tui::Node::FormList { list } if list.id.ends_with("Steps") => list.views.map(|views| views.lanes),
+        _ => None,
+    });
+    let text: Vec<String> = moqui_tui::find_component("lanes")
+        .expect("the lanes component")
+        .lines(
+            &found.expect("the list's lanes"),
+            &moqui_tui::ComponentState::default(),
+            70,
+            false,
+        )
+        .iter()
+        .map(moqui_tui::line_text)
+        .collect();
+    let text = text.join("\n");
+    for expected in ["Asks", "Buyer", "Offers", "Bo", "Orders"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+}
+
 fn render_in(label: &str, mode: &str, xml: &str) -> RenderOutput {
     let path = std::env::temp_dir().join(format!("moqui-tui-{}-{label}-{mode}.xml", std::process::id()));
     std::fs::write(&path, xml).unwrap();

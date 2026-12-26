@@ -529,7 +529,7 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **Element order** follows the XSD: `parameter`, `always-actions`, `transition`/`transition-include` (and
   `agent-skill`, `agent-tool`, `agent-tool-include`), `subscreens`,
   `pre-actions`, `condition`, `actions`, `widgets`, `fail-widgets`. In a form-list: the fields, then `columns`
-  (including `columns type="mobile"`), then `view-board`.
+  (including `columns type="mobile"`), then `view-board` and the other views.
 - **`always-actions` stay small:** the shared-context check and what every subscreen needs. A subscreen rendered on
   its own (a standalone tab render, a TUI tab) runs its parents' `always-actions` but not their `actions`, so data a
   tab needs from its parent goes in `always-actions`; everything else goes in the tab's own `actions`. A screen path
@@ -818,7 +818,7 @@ loads reads alone: put what writes in a transition, not in the actions of a scre
 ## 6. Vue single-file screens (`.qvue`)
 
 - Use one only when the XML widgets cannot express the screen (the variant builder's matrix, a board or calendar
-  beyond `view-board`/`view-calendar`). Prefer extending a widget (style-guide §8.1) when several screens need it.
+  beyond `view-board`/`view-calendar`, a flow beyond `view-lanes`). Prefer extending a widget (style-guide §8.1) when several screens need it.
 - A `.qvue` sits beside an XML screen that declares `render-modes` and `server-static`, and keeps its transitions,
   parameters and authorization in that XML. It has a `tui` twin: a `<Name>.tui.json` beside it (usually one `component` node
   registered by name, as the gallery's `Board.tui.json`), or a separate XML screen (`VariantBuilderTui.xml`).
