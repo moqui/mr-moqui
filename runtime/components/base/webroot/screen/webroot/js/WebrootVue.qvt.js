@@ -3711,6 +3711,7 @@
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
                         if (shared) shared(!moqui.responseHasErrors(answer));
+                        if (button && moqui.responseHasErrors(answer)) enableButton(button);
                         this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
@@ -3733,6 +3734,21 @@
                 // it has taken back what it counted itself, and the page may be loading
                 moqui.handleAjaxError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
                 if (this.mWizard) this.mWizard.stepRefused(this);
+                this.focusRefused();
+            },
+            // After a refusal the cursor of a form with a focus-field goes to the field to be corrected, its text selected: the one
+            // with an error, else the focus-field. A submit by Enter leaves the focus on the button (Quasar's own does), where what
+            // is typed or scanned next is lost. A user who has gone elsewhere meanwhile stays there.
+            focusRefused() {
+                const el = this.$refs.qForm && this.$refs.qForm.$el;
+                const at = root.document.activeElement;
+                if (!this.focusField || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
+                const failed = Object.keys(this.fieldErrors);
+                const wanted = failed.length && !failed.includes(this.focusField) ? failed : [this.focusField];
+                const field = wanted.map((name) => formFocus.target(el, name)).find(Boolean) || formFocus.target(el, this.focusField);
+                if (!field || !field.focus) return;
+                field.focus();
+                if (field.select) field.select();
             },
             // sent: the values the form was submitted with
             handleResponse(resp, sent) {
@@ -3776,6 +3792,7 @@
                 if (wizard) wizard.stepAnswered(this, resp);
                 if (!moqui.responseHasErrors(resp)) this.$emit("submitted", resp);
                 moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 });
+                if (moqui.responseHasErrors(resp)) this.focusRefused();
             }
         },
         mounted() {
