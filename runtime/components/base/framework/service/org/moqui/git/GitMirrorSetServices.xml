@@ -40,8 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mirrorSet" type="Map"><description>As one of find#MirrorSets</description></parameter>
             <parameter name="repositoryList" type="List"><description>Of a set in use, the fields of
                 moqui.resource.GitMirrorSetRepositoryAndState with state (fetched, waiting, failed or archived) and madeBySet
-                (false: it was mirrored before, or another set made it); of another, url, description and
-                ownFetchDepth (the depth the file gives it alone)</description></parameter>
+                (false: it was mirrored before, or another set made it); of another, url, description,
+                ownFetchDepth and ownFetchRefPattern (what the file gives it alone)</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('get', {mirrorSetId, componentName, setName}))</script></actions>
     </service>
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="setName"/>
             <parameter name="fetchIntervalMinutes" type="Integer"><description>How often each repository is fetched; 0: once</description></parameter>
             <parameter name="fetchDepth" type="Integer"><description>The last commits kept of each branch and tag; 0: all. A
-                repository its file gives a depth of its own has that one</description></parameter>
+                repository its file gives a depth or patterns of its own has those</description></parameter>
             <parameter name="fetchRefPattern"><description>GitRepository.fetchRefPattern; *: every branch and tag</description></parameter>
             <parameter name="waitSeconds" type="Integer"><description>Between the fetches; 10 for a new set</description></parameter>
             <parameter name="minFreeGb" type="Integer"><description>No fetch starts with less free on the disk; 20 for a new set, 0: no limit</description></parameter>

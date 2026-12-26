@@ -33,10 +33,11 @@ const find = (entity, conditions) => sys(() => {
 const mirror = (name) => find("moqui.resource.GitMirrorSetRepositoryAndState", {url: urls[name]})[0]
 const repository = (name) => find("moqui.resource.GitRepository", {repositoryId: mirror(name).repositoryId})[0]
 const setNamed = (list, setName) => Array.from(list).find(one => one.setName === setName)
-// the file with the sets of `lists`, each a list of source names, one with a depth of its own as [name, depth]
+// the file with the sets of `lists`, each a list of source names, one with a depth and patterns of its own as [name, depth, refs]
 const writeFile = (lists) => sys(() => ec.resource.getLocationReference(FILE).putText("<git-mirrors>" + Object.entries(lists).map(([name, names]) =>
     `<mirror-set name="${name}" title="Spec ${name}" wait-seconds="0" depth="1" fetch-interval-minutes="60">` +
-    names.map(one => [one].flat()).map(([one, own]) => `<repository url="${urls[one]}" for="crate-${one}"${own ? ` depth="${own}"` : ""}/>`).join("") + "</mirror-set>").join("") + "</git-mirrors>"))
+    names.map(one => [one].flat()).map(([one, own, refs]) =>
+        `<repository url="${urls[one]}" for="crate-${one}"${own ? ` depth="${own}"` : ""}${refs ? ` refs="${refs}"` : ""}/>`).join("") + "</mirror-set>").join("") + "</git-mirrors>"))
 // a pass of the fetch job on this thread; a file:// source is a local address (SEC-BOS-90)
 const pass = () => withConf("git-server@webhook-private-network", "true", () => service(GIT + "fetch#AllGitRepositories"))
 
@@ -177,12 +178,12 @@ feature("a set's options are changed for the repositories it made, and it is pau
     },
 })
 
-feature("a repository its file gives a depth of its own has that one, whatever the set's", {
+feature("a repository its file gives a depth and patterns of its own has those, whatever the set's", {
     when() {
         const second = setNamed(run("find").mirrorSetList, "second"), {mirrorSetId} = second, repositoryId = mirror("SPEC_GMS_TWO").repositoryId
         const depths = {}, note = (name) => { depths[name] = [repository("SPEC_GMS_TWO").fetchDepth, repository("SPEC_GMS_ONE").fetchDepth].map(depth => depth ?? 0).join() }
-        const synced = (own) => {
-            writeFile({first: ["SPEC_GMS_ONE", "SPEC_GMS_HAND"], second: [["SPEC_GMS_ONE", 4], own ? ["SPEC_GMS_TWO", own] : "SPEC_GMS_TWO"]})
+        const synced = (own, refs) => {
+            writeFile({first: ["SPEC_GMS_ONE", "SPEC_GMS_HAND"], second: [["SPEC_GMS_ONE", 4], ["SPEC_GMS_TWO", own, refs]]})
             return run("sync")
         }
         const first = synced(2)
@@ -193,13 +194,22 @@ feature("a repository its file gives a depth of its own has that one, whatever t
         synced(2)
         note("byHand")
         synced("two")
-        const problems = run("find").problemList
+        const problems = Array.from(run("find").problemList)
         note("wrong")
         run("store", {mirrorSetId, fetchDepth: 0})
+        const patterns = [], pattern = () => patterns.push(repository("SPEC_GMS_TWO").fetchRefPattern)
+        synced(null, "HEAD")
+        pattern()
+        run("store", {mirrorSetId, fetchRefPattern: "refs/tags/v*"})
+        pattern()
+        synced(null, "main:other")
+        problems.push(...run("find").problemList)
+        pattern()
+        run("store", {mirrorSetId, fetchRefPattern: "main"})
         synced(null)
-        return {first, depths, problems, shown: run("get", {mirrorSetId}).repositoryList.find(row => row.url === urls.SPEC_GMS_ONE).ownFetchDepth}
+        return {first, depths, problems, patterns, last: repository("SPEC_GMS_TWO"), shown: run("get", {mirrorSetId}).repositoryList.find(row => row.url === urls.SPEC_GMS_ONE).ownFetchDepth}
     },
-    then({first, depths, problems, shown}) {
+    then({first, depths, problems, patterns, last, shown}) {
         first.error == ""
         first.addedCount + first.droppedCount == 0
         // the other is the first set's, which gives it none, so the second's depth for it is only noted
@@ -208,9 +218,14 @@ feature("a repository its file gives a depth of its own has that one, whatever t
         depths.options == "2,0"
         // what a person set since stays until the file changes
         depths.byHand == "3,0"
-        problems.length == 1
+        problems.length == 2
         problems[0].includes("SPEC_GMS_TWO")
         depths.wrong == "5,0"
+        // the file's, not what the set is given; with one that is refused, the set's
+        patterns.join() == "HEAD,HEAD,refs/tags/v*"
+        problems[1].includes("SPEC_GMS_TWO") && problems[1].includes("another name")
+        last.fetchRefPattern == "main"
+        last.fetchDepth == null
     },
 })
 
@@ -333,6 +348,7 @@ feature("the services give the components' own sets, to a holder of GIT_REPOSITO
         candle.repositoryPath == "mirror/github.com/moqui/candle"
         candle.localPath == "git/github.com/moqui/candle.git"
         fonts.ownFetchDepth == 1
+        fonts.ownFetchRefPattern == "HEAD"
         left == 0
         admin.error == ""
         admin.mirrorSetList.length >= 13
