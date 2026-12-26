@@ -188,7 +188,7 @@ pub fn run(opts: &Options) -> Result<(), String> {
         }
     }
     let apps: Vec<String> = opts.apps.iter().map(|(dir, _)| dir.clone()).collect();
-    let (found, not_asked) = programs::check(&opts.root, &apps, &opts.pins);
+    let (found, not_asked) = programs::check(&opts.root, &apps, &opts.pins, today);
     for (place, found) in &found {
         let goal = goal(place, found, today, opts.release);
         println!("{}", goal.line);

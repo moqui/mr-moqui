@@ -75,6 +75,57 @@ fn a_program_behind_its_line_has_the_goal_of_a_high_advisory() {
     assert!(outdated(&program("chrome", "159"), &json!({})).is_err());
 }
 
+/// CEF is behind from the first newer stable build of its line, and its line has ended when Chromium makes no release of it
+/// on either channel, whatever the milestones after it.
+#[test]
+fn a_cef_build_is_judged_by_its_own_line() {
+    let build = |version: &str, channel: &str, day: &str| {
+        json!({"cef_version": format!("{version}+gabc+chromium-1.0"), "channel": channel,
+            "files": [{"last_modified": format!("{day}T05:00:00.000Z"), "type": "minimal"}]})
+    };
+    let index = json!({
+        "macosarm64": {"versions": [
+            build("160.1.0", "beta", "2026-12-17"),
+            build("158.0.7", "stable", "2026-12-03"),
+            build("156.0.35", "stable", "2026-12-14"),
+            build("156.0.9", "stable", "2026-10-20"),
+            build("156.0.34", "stable", "2026-12-05"),
+        ]},
+        "linux64": {"versions": [build("156.0.35", "stable", "2026-12-14")]},
+    });
+    let release = |milestone: u64, day: &str| {
+        let at: Timestamp = format!("{day}T00:00:00Z").parse().unwrap();
+        json!({"milestone": milestone, "version": "x", "time": at.as_millisecond()})
+    };
+    let releases = [
+        release(160, "2026-12-16"),
+        release(156, "2026-12-17"),
+        release(158, "2026-11-24"),
+        release(156, "2026-11-20"),
+    ];
+    let judged = |version: &str, today: &str| {
+        cef_outdated(&program("cef", version), &index, &releases, today.parse().unwrap()).unwrap()
+    };
+    assert_eq!(judged("156.0.35", "2026-12-25"), None);
+    assert_eq!(judged("156.0.35", "2027-01-14"), None);
+    let ended = judged("156.0.35", "2027-01-15").unwrap();
+    assert_eq!(ended.message, "line 156 gets no fixes any more");
+    assert_eq!(ended.date.as_deref(), Some("2026-12-17"));
+    // the newest build of a line that is not kept
+    assert!(judged("158.0.7", "2026-12-25").is_some());
+    // 34 is newer than 9, and the goal counts from it, not from 35
+    let old = judged("156.0.9", "2026-12-25").unwrap();
+    assert_eq!(
+        (old.message.as_str(), old.date.as_deref()),
+        ("156.0.35 is out", Some("2026-12-05"))
+    );
+    // what the lists do not know is not passed
+    let today = "2026-12-25".parse().unwrap();
+    assert!(cef_outdated(&program("cef", "156.0.36"), &index, &releases, today).is_err());
+    assert!(cef_outdated(&program("cef", "160.1.0"), &index, &releases, today).is_err());
+    assert!(cef_outdated(&program("cef", "156.0.35"), &index, &[], today).is_err());
+}
+
 /// Every program of this repository is found where it is pinned, and a crate from git in its lock.
 #[test]
 fn the_pinned_programs_and_the_git_crates_are_found() {
@@ -83,7 +134,7 @@ fn the_pinned_programs_and_the_git_crates_are_found() {
     for (product, from) in [
         ("postgresql", ".cargo/config.toml"),
         ("opensearch", ".cargo/config.toml"),
-        ("chrome", CEF_PINS),
+        ("cef", CEF_PINS),
         ("chrome", CHROMIUM_PINS),
     ] {
         let program = found.iter().find(|p| p.product == product && p.from == from);
