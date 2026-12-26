@@ -57,15 +57,9 @@ pub fn sandbox_enabled() -> bool {
   SANDBOX_ENABLED.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// MR Moqui patch: the version of the Chromium this CEF build is, as `156.0.8078.96`.
+/// MR Moqui patch: the version of the Chromium this CEF build is, as `156.0.8078.149`.
 pub fn chromium_version() -> String {
-  format!(
-    "{}.{}.{}.{}",
-    cef::sys::CHROME_VERSION_MAJOR,
-    cef::sys::CHROME_VERSION_MINOR,
-    cef::sys::CHROME_VERSION_BUILD,
-    cef::sys::CHROME_VERSION_PATCH
-  )
+  downgrade::ChromiumVersion::embedded().to_string()
 }
 #[cfg(target_os = "macos")]
 pub use platform::macos::setup_application as prepare_macos_application;

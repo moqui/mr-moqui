@@ -3,7 +3,24 @@
 `[patch.crates-io]` in `../Cargo.toml` replaces these crates for the desktop app only (its own workspace). Each is the
 crate's published source, less its tests, with the changes below marked `MR Moqui patch` in the code.
 
+## download-cef 3.0.1
+
+The build script of `cef-dll-sys` gets the CEF distribution with it. The published crate takes the one CEF build the `cef`
+crate names, and only as `.tar.bz2`; Chromium's security fixes come as newer builds of the same line, which no release of
+the crate may name, and which are `.tar.xz` since 156.0.34.
+
+- `src/lib.rs`: `NEWER_BUILDS`, the build to take for the one the crate names (156.0.35, Chromium 156.0.8078.149, for
+  156.0.30), and `.tar.xz` archives. `Cargo.toml`: `liblzma` for them. The tests are left out.
+
+For a newer build of the line: check in the CEF index (<https://cef-builds.spotifycdn.com/index.html>) that it is of the
+stable channel, compare `CEF_API_HASH_*` of the two builds' `include/cef_api_versions.h`, change `NEWER_BUILDS`, put the
+archives' SHA-256 in `../cef-archives.sha256`, and run `./moq desktop build`. A new milestone needs a release of the
+`cef` crate and of tauri-runtime-cef.
+
 ## tauri-runtime-cef 3.0.0-alpha.8
+
+The version the app and the profile's `Last Version` file give is that of the distribution built against, not the `cef`
+crate's constant (`build.rs`, `src/downgrade.rs`, `src/lib.rs` `chromium_version`).
 
 `sandbox_enabled` reports the sandbox setting and command line after CEF starts. The app uses it to decide whether
 to offer web tabs. On Linux the runtime checks whether this AppImage can use a user namespace, including when it

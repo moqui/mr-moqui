@@ -147,6 +147,8 @@ exclude = ["patches"]
 [patch.crates-io]
 # tauri-runtime-cef with a grant of the one desktop capture the app's own picker chose, for macOS (patches/README.md)
 tauri-runtime-cef = { path = "patches/tauri-runtime-cef" }
+# download-cef, which cef-dll-sys's build script gets CEF with, taking the newest CEF build of the line (patches/README.md)
+download-cef = { path = "patches/download-cef" }
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
 candle-core = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }
 candle-nn = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }

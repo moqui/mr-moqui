@@ -22,8 +22,8 @@ JavaScript test APIs are in [JS-Testkit](dev/JS-Testkit.md) (the server specs of
 
 Prerequisites: Rust 1.99 or newer (`rustc --version`; quickjs-oxide declares 1.99, and `rust-toolchain.toml` pins
 1.100.0) and bash, on Linux, macOS, or Windows ([Windows](#windows) has what a Windows build needs). A build with
-embedded Postgres embeds the 18.6.0 archive that `scripts/pg-payload.sh strip` downloads once and strips of psql (it
-links GPL readline); `./moq build` runs that when the archive is missing. A fresh checkout needs Node 22.13 or later (22 or 24 LTS) and its bundled npm for `./moq build-js`; the CI image uses Node
+embedded Postgres embeds the 18.7.0 archive that `scripts/pg-payload.sh strip` downloads once and strips of psql (it
+links GPL readline), Python, LLVM and Berkeley DB (the server uses none of them); `./moq build` runs that when the archive is missing. A fresh checkout needs Node 22.13 or later (22 or 24 LTS) and its bundled npm for `./moq build-js`; the CI image uses Node
 24.22.3 and npm 11.19.1.
 The two npm projects install from exact locks with lifecycle scripts disabled. Each build checks the installed assets against
 the reviewed manifest. `./moq verify-js` rebuilds independently. `audit-js` checks the lockfiles and the dependency
@@ -675,7 +675,7 @@ own ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). How much i
   or the task stops (SEC-OUT-14); a branch's archive moves, so it is not checked. `--cache-only` fills the cache without touching `runtime/`, and
   `./moq build` gets a missing one; `MOQUI_OPENSEARCH_ARCHIVE` and `MOQUI_CHROMIUM_ARCHIVE` name others for a plain
   cargo build. The OpenSearch version is `.cargo/config.toml`'s `MOQUI_OPENSEARCH_VERSION`. They are large (OpenSearch
-  3.4.0 with its JDK about 270 MB, a Linux Chromium about 225 MB), each separate from the other and from the runtime
+  3.10.1 with its JDK about 250 MB, a Linux Chromium about 225 MB), each separate from the other and from the runtime
   level. OpenSearch is Apache-2.0; Chromium is BSD-3-Clause with the third-party licences of its credits page
   (`chrome://credits`), which a distribution of the binary carries as it would the downloaded build.
 - **Why only for delivery.** The runtime files are read from the binary in place, sealed in it; the programs are
@@ -869,7 +869,8 @@ Prerequisites, beyond those of the server build:
   quick-sharun uses while bundling.
 - **Network on the first build and for each AppImage:** the first build downloads the CEF binary distribution, about
   1 GB, into the `tauri-cef` cache (`~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS,
-  `%LOCALAPPDATA%\tauri-cef` on Windows; `CEF_PATH` for another). The AppImage step downloads quick-sharun.sh, sharun
+  `%LOCALAPPDATA%\tauri-cef` on Windows; `CEF_PATH` for another), and checks it by its pinned SHA-256 before the app is
+  built. Which build of CEF, and how to take a newer one: [the patches](../crates/moqui-desktop/patches/README.md). The AppImage step downloads quick-sharun.sh, sharun
   and appimagetool each time. On Linux and Windows cef-dll-sys places the runtime files
   beside the executable. On Linux the app's build script removes an unusable copy of `chrome-sandbox` so a development
   run can use an installed setuid helper.
@@ -1015,7 +1016,7 @@ its own commit, and a release notes the ones the build machine chose (the NDK, t
 | Android SDK platform | compile and target 37, min 26 | `gen/android/app/build.gradle.kts` |
 | NDK | the newest under the SDK's `ndk/` (or `ANDROID_NDK_HOME`): record it | not pinned |
 | JDK | `JAVA_HOME`, else the `javac` on the PATH: record it | not pinned |
-| CEF (desktop) | the archive `tauri-runtime-cef` names, checked by SHA-256 | `crates/moqui-desktop/cef-archives.sha256` |
+| CEF (desktop) | the build `patches/download-cef` takes for the `cef` crate's, checked by SHA-256 | `crates/moqui-desktop/cef-archives.sha256` |
 
 Firebase (native push) is in a build only with `gen/android/app/google-services.json` ([moqui-mobile
 README](../crates/moqui-mobile/README.md)); a release for users wants it.

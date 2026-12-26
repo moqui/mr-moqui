@@ -70,6 +70,10 @@ impl ChromiumVersion {
   /// `cef::initialize` refuses a `libcef` whose API hash differs from the compiled-in
   /// one, so the library a running application loaded never disagrees with these.
   pub(crate) fn embedded() -> Self {
+    // MR Moqui patch: the distribution's own version (build.rs), which may be a newer build of the line than the crate's
+    if let Some(version) = option_env!("CEF_CHROMIUM_VERSION").and_then(Self::parse) {
+      return version;
+    }
     Self {
       major: cef::sys::CHROME_VERSION_MAJOR as u32,
       minor: cef::sys::CHROME_VERSION_MINOR as u32,
@@ -388,17 +392,12 @@ mod tests {
   }
 
   #[test]
-  fn the_embedded_version_is_the_cef_crates() {
-    assert_eq!(
-      ChromiumVersion::embedded().to_string(),
-      format!(
-        "{}.{}.{}.{}",
-        cef::sys::CHROME_VERSION_MAJOR,
-        cef::sys::CHROME_VERSION_MINOR,
-        cef::sys::CHROME_VERSION_BUILD,
-        cef::sys::CHROME_VERSION_PATCH
-      )
-    );
+  fn the_embedded_version_is_of_the_cef_crates_line() {
+    // MR Moqui patch: the build may be newer than the crate's (patches/download-cef), of the same line
+    let embedded = ChromiumVersion::embedded();
+    assert_eq!(embedded.major, cef::sys::CHROME_VERSION_MAJOR as u32);
+    assert_eq!(embedded.build, cef::sys::CHROME_VERSION_BUILD as u32);
+    assert!(embedded.patch >= cef::sys::CHROME_VERSION_PATCH as u32);
   }
 
   #[test]

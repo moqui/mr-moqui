@@ -163,6 +163,7 @@ task_desktop() {
         (cd "$app" && run_cmd cargo metadata --format-version 1 >/dev/null) || die "could not resolve $(rel "$app")/Cargo.lock"
     fi
     check_crate_sources "$app/Cargo.toml" "$app/Cargo.lock"
+    use_cef_distribution "$app/Cargo.lock" ${cargo_args[@]+"${cargo_args[@]}"}
     local -a tauri_args bundle_args
     tauri_args=()
     # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)
@@ -198,8 +199,6 @@ task_desktop() {
         signing=$(desktop_adhoc_config)
         [ -z "$signing" ] || tauri_args+=(--config "$signing")
     fi
-    # the CEF archive a build takes, by its pinned SHA-256: one there now, and one the build downloads (after it)
-    check_cef_archives "$app/Cargo.lock"
     # The repository's target directory, so the framework crates are built once for the server and the app.
     export_var CARGO_TARGET_DIR "$ROOT/target"
     if [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
@@ -233,7 +232,6 @@ task_desktop() {
                 ;;
         esac
     fi
-    check_cef_archives "$app/Cargo.lock"
 }
 
 # Chromium's sandbox for a Linux dev run. Where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and
@@ -274,7 +272,7 @@ desktop_dev_sandbox() {
     fi
     [ -n "$helper" ] || die "unprivileged user namespaces are restricted, and there is no setuid chrome-sandbox for" \
         "Chromium's sandbox, so it would not start. Install Chrome or Chromium (the dev run takes its helper), or make" \
-        "one: sudo install -o root -g root -m 4755 $(cef_distribution_dir)/<version>/cef_linux_<arch>/chrome-sandbox" \
+        "one: sudo install -o root -g root -m 4755 $(cef_distribution_dir)/chrome-sandbox" \
         "/usr/local/lib/moqui-chrome-sandbox, then CHROME_DEVEL_SANDBOX=/usr/local/lib/moqui-chrome-sandbox"
     export_var CHROME_DEVEL_SANDBOX "$helper"
     info "Chromium's sandbox: unprivileged user namespaces are restricted, so the dev run uses the setuid helper $helper"
@@ -316,15 +314,70 @@ cef_distribution_dir() {
     fi
 }
 
-# Each CEF archive of the cef crate the app's Cargo.lock ($1) names, in the distributions' directory, against
+# The CEF version a build takes: the one of the cef crate the app's Cargo.lock ($1) names, or the newer build of its line
+# that patches/download-cef takes for it (NEWER_BUILDS).
+cef_version() {
+    local version newer
+    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$1")
+    newer=$(sed -n "s/^    (\"$version\", \"\(.*\)\"),\$/\1/p" "$ROOT/crates/moqui-desktop/patches/download-cef/src/lib.rs")
+    printf '%s\n' "${newer:-$version}"
+}
+
+# The name download-cef gives the CEF directory of the Rust target $1 (its OsAndArch).
+cef_target_dir() {
+    local arch=${1%%-*}
+    case $1 in
+        *-apple-darwin) printf 'cef_macos_%s\n' "$arch" ;;
+        *-windows-*) printf 'cef_windows_%s\n' "${arch/i686/x86}" ;;
+        *) printf 'cef_linux_%s\n' "$arch" ;;
+    esac
+}
+
+# Set CEF_PATH to the one distribution of the app's version and target (the cargo arguments $2... may name one), downloaded
+# when it is not there, with its archive checked before anything is built from it. The Tauri CLI looks for the version the
+# cef crate names, and would bundle a distribution of that version left in the cache; given one distribution it takes that,
+# as cef-dll-sys does. A CEF_PATH that is a distribution already is left as it is.
+use_cef_distribution() {
+    local lock=$1 version dir host target=
+    shift
+    version=$(cef_version "$lock" 2>/dev/null)
+    if [ -z "$version" ]; then
+        # a dry run in a fresh tree has not resolved the lock
+        ! dry_run || return 0
+        die "no cef crate in $(rel "$lock")"
+    fi
+    dir=$(cef_distribution_dir)
+    [ ! -f "$dir/include/cef_version.h" ] || return 0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --target) target=${2:-} && shift ;;
+            --target=*) target=${1#--target=} ;;
+        esac
+        shift
+    done
+    host=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$target" ] || target=$host
+    if [ ! -d "$dir/$version/$(cef_target_dir "$target")" ]; then
+        info "Downloading CEF $version into $(rel "$dir")"
+        # cef-dll-sys's own build script does it, with CEF_PATH, so it is not left in target/
+        local -a build=(cargo build --release -p cef-dll-sys)
+        [ "$target" = "$host" ] || build+=(--target "$target")
+        (cd "$ROOT/crates/moqui-desktop" && export CEF_PATH=$dir CARGO_TARGET_DIR=$ROOT/target && run_cmd "${build[@]}") \
+            || die "could not download CEF into $dir"
+    fi
+    check_cef_archives "$lock"
+    export_var CEF_PATH "$dir/$version/$(cef_target_dir "$target")"
+}
+
+# Each CEF archive of the version the app takes (its Cargo.lock $1), in the distributions' directory, against
 # CEF_ARCHIVE_SUMS.
 check_cef_archives() {
     local lock=$1 version dir archive name sum pinned
     [ -f "$lock" ] || return 0
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
+    version=$(cef_version "$lock")
     [ -n "$version" ] || return 0
     dir=$(cef_distribution_dir)/$version
-    for archive in "$dir"/cef_binary_*.tar.bz2; do
+    for archive in "$dir"/cef_binary_*.tar.*; do
         [ -f "$archive" ] || continue
         name=$(basename "$archive")
         sum=$(sha256_line "$archive" | awk '{print $1}')
@@ -771,33 +824,18 @@ resign_desktop_update() {
     fi || die "could not sign $(rel "$file") again"
 }
 
-# Download the CEF of the app's cef crate into $1, where the Tauri CLI would on its build: the first bundle after a new CEF
-# stages the notices from it before that. cef-dll-sys's own build script does it (with CEF_PATH, so it is not left in
-# target/), and check_cef_archives checks the archive before the app is built.
-fetch_cef_distribution() {
-    info "Downloading CEF into $1"
-    (cd "$ROOT/crates/moqui-desktop" && export CEF_PATH=$1 CARGO_TARGET_DIR=$ROOT/target \
-        && run_cmd cargo build --release -p cef-dll-sys) || die "could not download CEF into $1"
-}
-
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
 # Chromium, OpenSearch"): Chromium's, as CEF's distribution has them (CREDITS.html), since the app's window and its PDF
-# engine are Chromium. The distribution is the cef crate's of the app's Cargo.lock ($1) in tauri-cef's cache, or
-# CEF_PATH.
+# engine are Chromium. The distribution is the one of the app's Cargo.lock ($1), at CEF_PATH (use_cef_distribution).
 stage_desktop_notices() {
     local lock=$1 stage=$2 version source credits
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
-    [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
+    version=$(cef_version "$lock")
+    # one distribution, use_cef_distribution's: the app's version, or its notices are another's
     source=$(cef_distribution_dir)
-    [ -f "$source/CREDITS.html" ] || [ -d "$source/$version" ] || fetch_cef_distribution "$source"
-    credits=$(find "$source" -maxdepth 3 -name CREDITS.html -path "*$version*" 2>/dev/null | sort | head -n 1)
-    if [ -z "$credits" ] && [ -f "$source/CREDITS.html" ]; then
-        # CEF_PATH is one distribution: the app's version, or its notices are another's
-        grep -qsF -- "$version" "$source/include/cef_version.h" "$source/archive.json" ||
-            die "the CEF in $source is not $version, the version of $(rel "$lock")"
-        credits=$source/CREDITS.html
-    fi
-    [ -n "$credits" ] || die "no CREDITS.html of CEF $version under $source"
+    credits=$source/CREDITS.html
+    [ -f "$credits" ] || dry_run || die "no CREDITS.html of CEF $version in $source"
+    grep -qsF -- "$version" "$source/include/cef_version.h" "$source/archive.json" || dry_run ||
+        die "the CEF in $source is not $version, the version the app takes ($(rel "$lock"))"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$credits" "$stage/chromium-credits.html" || die "could not stage $credits"
 }

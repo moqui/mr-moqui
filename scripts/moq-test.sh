@@ -64,6 +64,7 @@ bad() {
 }
 
 # check <name> <expected exit> <grep -E pattern for the output, or ""> -- command...
+# The output is no pipe: grep -q ends at its match, and pipefail would take the broken pipe for no match.
 check() {
     local name=$1 want=$2 pattern=$3 out status
     shift 4
@@ -71,7 +72,7 @@ check() {
     status=$?
     if [ "$status" != "$want" ]; then
         bad "$name: exit $status, wanted $want" "$out"
-    elif [ -n "$pattern" ] && ! printf '%s\n' "$out" | grep -Eq -- "$pattern"; then
+    elif [ -n "$pattern" ] && ! grep -Eq -- "$pattern" <<<"$out"; then
         bad "$name: no match for /$pattern/" "$out"
     else
         ok
@@ -83,7 +84,7 @@ lacks() {
     local name=$1 pattern=$2 out
     shift 3
     out=$("$@" 2>&1)
-    if printf '%s\n' "$out" | grep -Eq -- "$pattern"; then
+    if grep -Eq -- "$pattern" <<<"$out"; then
         bad "$name: unwanted match for /$pattern/" "$out"
     else
         ok
@@ -119,7 +120,7 @@ run_on_tty() {
 R=$FIX/root
 mkdir -p "$R/target/release" "$R/runtime/components/base/framework/data" "$R/runtime/components/base/framework/conf" \
     "$R/runtime/conf" "$R/runtime/components/addon" \
-    "$R/runtime/install/postgres/18.6.0" "$R/runtime/db/install/18.6.0" "$R/runtime/log" "$R/runtime/tmp" "$R/runtime/opensearch/data/nodes" "$R/runtime/opensearch/logs"
+    "$R/runtime/install/postgres/18.7.0" "$R/runtime/db/install/18.7.0" "$R/runtime/log" "$R/runtime/tmp" "$R/runtime/opensearch/data/nodes" "$R/runtime/opensearch/logs"
 cp "$SRC/moq" "$R/moq"
 chmod +x "$R/moq"
 mkdir -p "$R/scripts/moq"
@@ -567,6 +568,33 @@ check "the desktop bundle refuses a missing ML helper" 1 'no ML helper beside ta
     env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
 mv "$FIX/mlh.keep" "$R/target/release/moqui-ml-helper"
 rm -rf "$FIX/desktop-bin"
+# the desktop app's CEF: the newer build of the line patches/download-cef names, one distribution for every tool, and the
+# archive's pinned hash whatever its compression
+cef_app=$R/crates/moqui-desktop
+cef_file=cef_binary_1.0.9+gabc_linux64_minimal.tar.xz
+mkdir -p "$cef_app/patches/download-cef/src" "$FIX/cef/1.0.9/cef_linux_x86_64" "$FIX/cef/1.0.3/cef_linux_x86_64"
+printf 'const NEWER_BUILDS: &[(&str, &str)] = &[\n    ("1.0.3", "1.0.9"),\n];\n' >"$cef_app/patches/download-cef/src/lib.rs"
+printf '[[package]]\nname = "cef"\nversion = "1.5.0+1.0.3"\n' >"$FIX/cef.lock"
+printf '[[package]]\nname = "cef"\nversion = "1.6.0+1.1.0"\n' >"$FIX/cef-new.lock"
+printf archive >"$FIX/cef/1.0.9/$cef_file"
+cat >"$FIX/cef-use.sh" <<'EOF'
+ROOT=$1
+RUNTIME_DIR=$1/runtime
+for part in core build archive desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+use_cef_distribution "$2" --target x86_64-unknown-linux-gnu
+echo "CEF_PATH=$CEF_PATH"
+EOF
+use_cef() { env CEF_PATH="$FIX/cef" bash "$FIX/cef-use.sh" "$R" "$FIX/cef.lock"; }
+check "CEF is the newer build of its line" 0 '^1\.0\.9$' -- bash "$FIX/moq-fn.sh" "$R" cef_version "$FIX/cef.lock"
+check "a cef crate that names another build decides" 0 '^1\.1\.0$' -- bash "$FIX/moq-fn.sh" "$R" cef_version "$FIX/cef-new.lock"
+check "CEF's directory for an Intel Mac" 0 '^cef_macos_x86_64$' -- bash "$FIX/moq-fn.sh" "$R" cef_target_dir x86_64-apple-darwin
+check "CEF's directory for 32-bit Windows" 0 '^cef_windows_x86$' -- bash "$FIX/moq-fn.sh" "$R" cef_target_dir i686-pc-windows-msvc
+printf '%s  %s\n' "$( (sha256sum 2>/dev/null || shasum -a 256) <"$FIX/cef/1.0.9/$cef_file" | awk '{print $1}')" "$cef_file" \
+    >"$cef_app/cef-archives.sha256"
+check "the build's tools get that one distribution" 0 '^CEF_PATH=.*/cef/1\.0\.9/cef_linux_x86_64$' -- use_cef
+printf '%064d  %s\n' 0 "$cef_file" >"$cef_app/cef-archives.sha256"
+check "a .tar.xz of another hash stops the build" 1 'is not the CEF archive' -- use_cef
+rm -rf "$FIX/cef" "$cef_app/patches/download-cef" "$cef_app/cef-archives.sha256"
 # the macOS bundle, with a uname and tools of its own: the .app kept beside a dmg, ad hoc signing, Finder asked first
 mkdir -p "$FIX/mac-bin" "$FIX/mac-bundle/MR-Moqui.app"
 printf '#!/bin/sh\necho Darwin\n' >"$FIX/mac-bin/uname"
@@ -870,8 +898,8 @@ check "clean-db" 0 'Deleting runtime/db/embedded' -- "$M" clean-db
 check "clean-db removed cluster" 1 '' -- test -e "$R/runtime/db/embedded"
 check "clean-db removed opensearch data" 1 '' -- test -e "$R/runtime/opensearch/data"
 check "clean-db removed opensearch logs" 1 '' -- test -e "$R/runtime/opensearch/logs/gc.log"
-check "clean-db kept install" 0 '' -- test -d "$R/runtime/db/install/18.6.0"
-check "clean-db kept runtime/install" 0 '' -- test -d "$R/runtime/install/postgres/18.6.0"
+check "clean-db kept install" 0 '' -- test -d "$R/runtime/db/install/18.7.0"
+check "clean-db kept runtime/install" 0 '' -- test -d "$R/runtime/install/postgres/18.7.0"
 check "clean-db kept instance_id" 0 '' -- test -f "$R/runtime/db/instance_id"
 check "reload-save" 0 'Restored t1' -- "$M" reload-save t1
 check "reload-save restored db" 0 'dump of' -- cat "$R/runtime/db/embedded/data/restored"
