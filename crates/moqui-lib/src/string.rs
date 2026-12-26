@@ -335,6 +335,35 @@ pub fn csv_formula_guarded(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Whether `word` (letters, digits and `-_.`) has the shape of a known kind of key or token: an API key of a model's or a
+/// payment provider, a GitHub, GitLab or Slack token, an AWS access key id, a JWT, or with `after_bearer` any word of
+/// sixteen characters or more. By its shape alone: what the log of model calls leaves out, and what the HEMP check warns
+/// of in a deployment plan.
+#[must_use]
+pub fn token_shaped(word: &str, after_bearer: bool) -> bool {
+    let long = |min: usize| word.len() >= min;
+    (after_bearer && long(16))
+        || (word.starts_with("sk-") && long(20))
+        || (word.starts_with("sk_live_") && long(20))
+        || [
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "ghu_",
+            "github_pat_",
+            "xoxb-",
+            "xoxp-",
+            "xoxa-",
+            "glpat-",
+        ]
+        .iter()
+        .any(|prefix| word.starts_with(prefix) && long(prefix.len() + 12))
+        || (word.len() == 20
+            && word.starts_with("AKIA")
+            && word.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()))
+        || (word.starts_with("eyJ") && word.matches('.').count() == 2 && long(30))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

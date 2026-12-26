@@ -1352,9 +1352,10 @@ runtime of that tree with all that its conf names, so run one only where you wou
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
   - `hemp.secret`: a deployment plan has what looks like a password, a key or a token (`moqui_devkit::hemp::secret`): an
-    address with a password in it, a named secret with its value (`password: ...`), a private key, or a long run of
-    letters and digits. The warning names the item and what it looks like, never the text. A plan says where a secret is
-    kept, not what it is.
+    address with a password in it, a named secret with its value (`password: ...`, `pwd = ...`), a private key, a word with
+    the shape of a known token (an AWS key id, a GitHub or GitLab token), or a long run of letters and digits. A dated file
+    or database name, a commit's id, an image's digest, and the address or the path where a secret is kept are none. The
+    warning names the item and what it looks like, never the text. A plan says where a secret is kept, not what it is.
   - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
     stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
 
