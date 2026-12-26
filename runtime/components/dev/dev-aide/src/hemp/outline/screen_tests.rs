@@ -284,7 +284,7 @@ fn an_element_is_linked_to_a_form_or_transition_with_its_tag_and_unlinked() {
         ..outline_reference()
     };
     let removal = built::plan_removal(
-        &hemp,
+        Some(&hemp),
         "site",
         Some("e1aaa"),
         "implements",

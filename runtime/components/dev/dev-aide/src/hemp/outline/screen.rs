@@ -801,7 +801,7 @@ fn element_part(ec: &ExecutionContext, parameters: &Parameters, add: bool) -> Re
         )?
     } else {
         built::plan_removal(
-            &hemp,
+            Some(&hemp),
             &set.component,
             Some(&id),
             "implements",

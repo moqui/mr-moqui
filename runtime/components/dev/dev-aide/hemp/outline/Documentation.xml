@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="evpr2" kind="form" label="Documents">
             <shows>the stories, activities and outlines a page documents</shows>
             <interaction>one picked; Remove</interaction>
-            <response>the documents link and the tag in the page written together, or taken out together</response>
+            <response>the documents link and the tag in the page written together, or taken out together; a tag left behind alone</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation/Documents.xml#LinkDocument"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Documentation/Documents.xml#linkDocument:post"/>
             <link type="designs" ref="story/Implement#a2c74"/>
