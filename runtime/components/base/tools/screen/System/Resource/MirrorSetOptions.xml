@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
                 fetchRefPattern:fetchRefPattern || '*', waitSeconds:waitSeconds || 0, minFreeGb:minFreeGb || 0, directory:directory}"/>
             <if condition="!ec.message.hasError()">
                 <if condition="mirrorSetId"><message type="success">Options saved</message>
-                    <else><message type="success">${stored.addedCount} repositories added. They are fetched one at a time in the background.</message></else></if>
+                    <else><message type="success">Repositories added: ${stored.addedCount}. They are fetched one at a time in the background.</message></else></if>
                 <iterate list="stored.problemList ?? []" entry="problem"><message type="warning">${problem}</message></iterate>
                 <set field="mirrorSetId" from="stored.mirrorSetId"/>
             </if>

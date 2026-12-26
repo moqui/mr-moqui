@@ -63,8 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
             optionsText = [
                 mirrorSet.fetchIntervalMinutes == null ? ec.l10n.localize('fetched once') : every ? ec.l10n.localize(every)
                     : say('every ${minutes} minutes', {minutes: mirrorSet.fetchIntervalMinutes}),
-                say('${seconds} seconds between fetches', {seconds: mirrorSet.waitSeconds}),
-                mirrorSet.fetchDepth == null ? ec.l10n.localize('full history') : say('the last ${depth} commits', {depth: mirrorSet.fetchDepth}),
+                say('${seconds} s between fetches', {seconds: mirrorSet.waitSeconds}),
+                mirrorSet.fetchDepth == null ? ec.l10n.localize('full history') : say('depth ${depth}', {depth: mirrorSet.fetchDepth}),
                 mirrorSet.fetchRefPattern == null ? ec.l10n.localize('every branch and tag') : mirrorSet.fetchRefPattern,
                 say('clones in ${directory}', {directory: mirrorSet.directory ?? 'runtime/git'}),
                 mirrorSet.minFreeGb ? say('${gigabytes} GB kept free', {gigabytes: mirrorSet.minFreeGb}) : null,
