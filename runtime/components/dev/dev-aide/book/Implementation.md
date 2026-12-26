@@ -154,6 +154,22 @@ the migrated data will be ready for testing and deployment with the software.
 A large system requires significant effort to get all the pieces in place, but an experienced team will find the process
 much easier with the details available in the business requirement and system design artifacts used in HEMP.
 
+**In Dev AIDE, the end user documentation.** [End User Documentation](/qapps/dev/Implementation/Documentation) lists the
+Markdown pages in the component's `docs/` with the stories, outlines and activities each one documents, and below them
+the stories and outlines with no page. Add page on one of those makes its page with the headings only: a story's
+activities in their order, or an outline's sections, so the page has the structure of the business process before a
+word of it is written. A page that is there already can be linked instead. The story or outline names its page
+(`documents`), and the page names it in a tag below its title, so whoever changes the story finds the page to change.
+
+**In Dev AIDE, the deployment and migration plan.** On [Deployment and Migration
+Plan](/qapps/dev/Implementation/Deployment) a plan is the file `hemp/deployment/<Name>.xml`, one for each time something
+goes into use. It has the environments and what each is for; the migration items, each with what it comes from, how it
+is moved, how it is checked, the entities and fields it goes to (`maps`, as in a [data
+mapping](Technical-Design.md#data-mapping)) and the service or data file that moves it (`implements`); and the
+cut-over steps in the order of the day, each with who does it and, where there is one, the activity it serves
+(`serves`). A plan is kept in git and many people read it, so it says where a password or a key is kept and never what it
+is. Dev AIDE warns when a text looks like one.
+
 ## Packaged Software and Marketing
 
 One challenge with packaged software is communicating to prospective and current users what a system does and how things
