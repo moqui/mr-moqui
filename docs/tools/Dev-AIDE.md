@@ -532,9 +532,10 @@ marks of its review. A result is shown beside them and is written in no HEMP fil
   that one's date.
 - **Several features.** A step is what the worst of them is: failed, then not run, then ignored, then passed. A feature with
   `where` rows is what its worst row is. The date and the note are those of the one that decides: of failures the newest of
-  this text, and when all passed the oldest. A row that was added since and never ran is not known: run the whole feature. Of an
-  agent's run of some features only (`feature`), rows that passed are not counted for a feature that has more of them; one that
-  failed is.
+  this text, and when all passed the oldest. Rows that passed in a run of some features only
+  (`--feature`, an agent's `feature`) are not counted for a feature that has rows, while one that failed is: after a local run
+  of the whole spec, which knows them all, later runs of some count as they are. A row that was added since and never ran is
+  not known: run the whole spec again.
 - **Whose.** Everyone sees the results about these files. An agent's result on another copy shows only to its own user.
 - **A worktree** picked as the component's root shows no results: they are of the server's own files.
 - **Running them.** The page shows the command that runs the scenario's specs. It has no button: the service writer's Run spec
@@ -998,7 +999,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     tested.
   - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
-    this server does; the server's `moqui_conf__` settings never reach it.
+    this server does; the server's `moqui_conf__` settings, and the defaults of its start (`moqui_conf_default__`), never
+    reach it.
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested and what came of each feature
     (`moqui.dev.DevAideSpecRun`), which the steps of a test scenario show ([The results of the specs](#the-results-of-the-specs)), but not one on
     the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other

@@ -1759,7 +1759,7 @@ its message, `ignored`, or `skipped` with the reason). Dev AIDE shows them on th
 - A run of some features (`--feature`) replaces only theirs, and forgets a `where` row that its name asked for and that is
   gone. Each feature has the date, the spec's hash and the `moqui`
   of its own run, so one that ran on an earlier text of the spec says so. A run of the whole file forgets a feature that is
-  renamed or gone.
+  renamed or gone, and marks the file `whole`: every `where` row is in it, which a run of some features alone cannot say.
 - A spec file that is gone takes its result with it at the next run of its component.
 - A client spec's result is kept when the run started the server (`--serve`) or needs none (`--offline`), also when that
   server did not start: no feature has a result then, and the file says why. A run against another server is kept nowhere:

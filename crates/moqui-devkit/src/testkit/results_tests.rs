@@ -128,6 +128,25 @@ fn a_row_that_is_gone_from_the_feature_that_ran_is_forgotten() {
 }
 
 #[test]
+fn all_rows_are_known_after_a_run_of_all_features_and_only_then() {
+    let runtime = Runtime::new("whole");
+    let row = [("weighs a \"small\" box", Outcome::Passed)];
+    runtime.keep("one", &row, Some("small"));
+    assert!(!runtime.last().whole);
+    runtime.keep("one", &row, None);
+    assert!(runtime.last().whole);
+    // some of them ran since, and the others are kept
+    runtime.keep("one", &row, Some("small"));
+    assert!(runtime.last().whole);
+    // a file that did not load ran none
+    let mut broken = ran(&[]);
+    broken.setup_failure = Some(failure("line 3: Unexpected token"));
+    Keeper::of(&runtime.0).keep(&runtime.site(), &spec("two"), &broken, None);
+    runtime.keep("one", &row, Some("small"));
+    assert!(!runtime.last().whole);
+}
+
+#[test]
 fn a_whole_run_forgets_a_feature_that_is_renamed_and_says_why_none_ran() {
     let runtime = Runtime::new("renamed");
     runtime.keep("one", &[("pack", Outcome::Passed)], None);
