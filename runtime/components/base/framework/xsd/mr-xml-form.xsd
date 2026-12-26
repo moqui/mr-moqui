@@ -447,9 +447,12 @@ along with this software (see the LICENSE.md file). If not, see
                 With transition a step is dragged to another lane or another place, or moved with M and the arrow keys or its
                 menu; each move posts the key fields, the lane and the key of the row before it (previousSiblingId). With
                 link-transition an arrow is added and removed, by a drag from a step's handle, a click on the arrow or the
-                step's menu, and with create-transition or create-screen a step is added in a lane at a place. The list then
-                loads again; a refused change goes back with the answer's message. Give the list paginate="false", since a
-                place is among the rows shown. In qvt from 600 px wide; narrower, the steps in order with their lane and
+                step's menu, and with create-transition or create-screen a step is added in a lane at a place. A change shows
+                at once, and the list then loads again. Changes made quickly are posted one after another, each once the list
+                has loaded with the one before, with the parameters and rows of that load: a transition may check a hash, a
+                version or a revision that hidden-parameters give. A refused change goes back with the answer's message, and
+                those that waited behind it are not made. Give the list paginate="false", since a place is among the rows
+                shown. In qvt from 600 px wide; narrower, the steps in order with their lane and
                 where they lead. In tui the steps in order with their lane, moved with m (its arrows and new steps are the
                 browser's); html shows the list.
             </xs:documentation></xs:annotation><xs:complexType>
@@ -458,16 +461,16 @@ along with this software (see the LICENSE.md file). If not, see
                     no title.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="lane-order" type="xs:string"><xs:annotation><xs:documentation>As view-board column-order: a
                     comma list (or a ${} expression of a list) of the lane values in order, each a lane even with no step.
-                    Lanes it does not name come after them in the order of their first steps.</xs:documentation></xs:annotation></xs:attribute>
+                    Lanes it does not name come after them in the order of their first steps. Without it a status lane-field
+                    has every status of its type as a lane, in their sequence.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="lane-labels" type="xs:string"><xs:annotation><xs:documentation>As view-board column-labels:
                     the titles of the lanes, by value. A lane it does not name takes the description of its status or
-                    enumeration, else its text in a row. In a server-static qvt screen a lane with no step has only the title
-                    given here.</xs:documentation></xs:annotation></xs:attribute>
+                    enumeration (in a server-static qvt screen the browser asks for it), else its text in a row.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="card-title-field" type="xs:string"><xs:annotation><xs:documentation>As view-board
                     card-title-field, and its value names the step in menus, dialogs and what a screen reader hears. The
                     view-board's by default, else the first field of the list.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="card-fields" type="xs:string"><xs:annotation><xs:documentation>As view-board card-fields; the
-                    view-board's by default.</xs:documentation></xs:annotation></xs:attribute>
+                    view-board's by default. A step is removed with a link in one of them that has a confirmation.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="badge-field" type="xs:string"><xs:annotation><xs:documentation>As view-board badge-field; the
                     view-board's by default. A step's number, for example.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="divider-field" type="xs:string"><xs:annotation><xs:documentation>A field whose value makes the
@@ -485,7 +488,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="transition" type="xs:string"><xs:annotation><xs:documentation>The transition a move posts:
                     the key fields, the transition's parameters and the list's hidden-parameters, the lane as parameter-name
                     (with a lane-field, also when it stays the same) and previousSiblingId, the key of the row the step comes
-                    after now (empty for the first), as a view-tree's. Without it steps do not move.</xs:documentation></xs:annotation></xs:attribute>
+                    after now (empty for the first), as a view-tree's. Without it steps do not move. A transition that needs a
+                    reason gets it from a field above the list that hidden-parameters pass on, with move-condition on
+                    it.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="parameter-name" type="xs:string"><xs:annotation><xs:documentation>The name the lane is posted
                     as; lane-field by default.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="move-condition" type="xs:string"><xs:annotation><xs:documentation>As view-board
@@ -500,15 +505,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="link-parameter-name" type="xs:string"><xs:annotation><xs:documentation>The name the key of the
                     step an arrow leads to is posted as (toStatusId); nextId by default.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="link-label-name" type="xs:string"><xs:annotation><xs:documentation>The name an arrow's label
-                    is posted as (transitionName): a new arrow asks for it, and the menu of an arrow changes it. Without it an
-                    arrow's label is only shown.</xs:documentation></xs:annotation></xs:attribute>
+                    is posted as (transitionName): a new arrow asks for it, and the menu of an arrow and the Arrows dialog of
+                    its step change it. Without it an arrow's label is only shown.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="create-transition" type="xs:string"><xs:annotation><xs:documentation>The transition the Add a
                     step form posts: the title as card-title-field, the lane as parameter-name, previousSiblingId, the
                     transition's parameters and the list's hidden-parameters.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="create-screen" type="xs:string"><xs:annotation><xs:documentation>As view-calendar
                     create-screen, for a step with more to fill in than its title: a screen (a path or transition of this one)
-                    loaded in the dialog with the lane, previousSiblingId and the list's hidden-parameters as parameters. It
-                    comes before create-transition when both are given.</xs:documentation></xs:annotation></xs:attribute>
+                    loaded in the dialog with its own parameters, the lane, previousSiblingId and the list's
+                    hidden-parameters. It comes before create-transition when both are given.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
 
         </xs:sequence>

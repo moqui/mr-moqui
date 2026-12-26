@@ -1120,6 +1120,10 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .q-card .m-list-lanes { --m-lanes-bg:var(--m-panel-bg); }
 .m-lanes-bar { gap:4px; min-height:32px; }
 .m-lanes-lifted { min-width:0; font-size:calc(13px * var(--m-fs-small-scale)); }
+/* while changes wait to be saved: over the view's top right corner, or the page's while that is out of view, taking no room */
+.m-lanes-saving { position:sticky; top:60px; z-index:5; height:0; display:flex; justify-content:flex-end; align-items:flex-start; pointer-events:none; }
+.m-lanes-saving > div { margin-top:4px; padding:3px 10px; border:1px solid var(--m-border); border-radius:12px; background:var(--m-panel-bg); font-size:calc(12px * var(--m-fs-small-scale)); }
+.m-lanes-linked .q-item { padding:6px 0; }
 .m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
 .m-lanes-sheet { min-width:100%; position:relative; }
 .m-lanes-heads { display:grid; position:sticky; top:0; z-index:4; background:var(--m-lanes-bg); }

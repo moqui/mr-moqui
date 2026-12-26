@@ -4,6 +4,7 @@
 "use strict";
 
 const ll = moqui.listLanes;
+const lc = moqui.laneChanges;
 const lt = moqui.listTree;
 const story = { keyFields: ["id"], laneField: "actor", titleField: "name", nextField: "next", laneOrder: "Buyer,Seller,Bank" };
 const items = (rows) => rows.map((row, index) => ({ index, row }));
@@ -16,11 +17,57 @@ test("the steps are the rows with a key in the list's order, a divider is a line
     assert.deepEqual(rows.map((row) => [row.key, row.number || row.divider]), [["a", 1], ["p", "The next day"], ["b", 2], ["c", 3]]);
     assert.deepEqual(ll.lanes(rows, cfg).map((lane) => lane.value + ":" + lane.count), ["Buyer:0", "Seller:2", "Bank:0", "Carrier:1"], "an empty lane that is named still shows");
     assert.deepEqual(ll.lanes(ll.rows(list, { keyFields: ["id"] }), { keyFields: ["id"] }).map((lane) => lane.count), [4], "no lane field: one lane");
-    // moved here until the list loads again: its place and lane, and the numbers after it
-    const moved = ll.rows(list, cfg, { key: "c", lane: "Bank", previous: "a" });
-    assert.deepEqual(moved.map((row) => row.key + row.lane), ["aSeller", "cBank", "p", "bCarrier"]);
-    assert.deepEqual(moved.filter((row) => !row.divider).map((row) => row.number), [1, 2, 3]);
-    assert.equal(ll.rows(list, cfg, { key: "c", lane: "Bank", previous: "" })[0].key, "c");
+    // moved here until a list has it: its place and lane, and the numbers after it; the next move is made on what this one gave
+    const shown = (...changes) => ll.rows(list, cfg, changes).map((row) => row.key + row.lane);
+    assert.deepEqual(shown({ key: "c", lane: "Bank", above: ["a"] }), ["aSeller", "cBank", "p", "bCarrier"]);
+    assert.deepEqual(ll.rows(list, cfg, [{ key: "c", lane: "Bank", above: ["a"] }]).filter((row) => !row.divider).map((row) => row.number), [1, 2, 3]);
+    assert.deepEqual(shown({ key: "c", lane: "Bank", above: [] }, { key: "a", lane: "Buyer", above: ["b", "p", "c"] }), ["cBank", "p", "bCarrier", "aBuyer"]);
+    // below the nearest row that is still there
+    assert.deepEqual(shown({ key: "c", lane: "Bank", above: ["gone", "a"] }), ["aSeller", "cBank", "p", "bCarrier"]);
+});
+
+test("changes go one at a time, each from a list that has the one before; a refused one takes back what came after it", () => {
+    const move = (number, key, lane, above) => ({ number, key, lane, above });
+    const arrow = (number, from, to) => ({ number, from, to, action: "add", label: "" });
+    const cfg = Object.assign({ transition: "/move", parameters: { hash: "h1" }, parameterName: "lane", linkTransition: "/link", linkParameters: { hash: "h1" }, linkLabelName: "label" }, story);
+    const list = (...ids) => items(ids.map((id) => step(id, "Buyer")));
+    const numbers = (changes) => changes.map((change) => change.number + (change.state || ""));
+
+    // two moves: the second waits for the answer to the first, and for the list that has it
+    let changes = [move(1, "a", "Buyer", ["b"]), move(2, "c", "Seller", [])];
+    assert.equal(lc.next(changes).number, 1);
+    changes[0].state = "sent";
+    assert.equal(lc.next(changes), null);
+    changes = lc.answered(changes, 1, true);
+    assert.deepEqual([numbers(changes), lc.next(changes)], [["1saved", "2"], null], "answered, and not in the list yet");
+    changes = lc.loaded(changes);
+    assert.deepEqual([numbers(changes), lc.next(changes).number], [["2"], 2], "a load drops only what was answered");
+    assert.deepEqual(numbers(lc.loaded([Object.assign(move(3, "a", "", []), { state: "sent" }), move(4, "b", "", [])])), ["3sent", "4"]);
+
+    // a move and an arrow, posted from the rows and the parameters there are by then
+    changes = [move(1, "a", "Bank", ["b"]), arrow(2, "b", "a")];
+    const later = Object.assign({}, cfg, { parameters: { hash: "h2" }, linkParameters: { hash: "h2" } });
+    assert.deepEqual(lc.posts(changes[0], ll.rows(list("a", "n", "b", "c"), later), later),
+        { action: "/move", params: { hash: "h2", id: "a", lane: "Bank", previousSiblingId: "b" } });
+    assert.deepEqual(lc.posts(changes[0], ll.rows(list("n", "a", "c"), cfg), cfg).params.previousSiblingId, "", "none of the rows it was put after is left");
+    assert.deepEqual(lc.posts(changes[1], ll.rows(list("b", "a"), later), later), { action: "/link", params: { hash: "h2", id: "b", nextId: "a", linkAction: "add", label: "" } });
+    assert.equal(lc.posts(changes[1], ll.rows(list("b"), later), later), null, "a step of it is gone");
+    assert.equal(lc.posts(changes[0], ll.rows(list("a", "b"), cfg), Object.assign({}, cfg, { transition: null })), null, "the steps do not move any more");
+
+    // a refusal between two: what was saved before it stays, what came after goes with it
+    changes = [Object.assign(move(1, "a", "Buyer", []), { state: "saved" }), Object.assign(move(2, "b", "Buyer", []), { state: "sent" }), arrow(3, "a", "b"), { number: 4, create: true }];
+    assert.deepEqual(lc.waiting(changes).map((change) => change.number), [3], "a dialog to open is no change to lose");
+    assert.deepEqual(numbers(lc.answered(changes, 2, false)), ["1saved"]);
+});
+
+test("steps and lanes named as an object's own members are steps and lanes, and an arrow's name is where no other arrow runs", () => {
+    const { plan, paths } = drawing([step("constructor", "toString", "valueOf,b"), step("b", "__proto__", "toString,constructor")], 900);
+    assert.deepEqual(paths.map((path) => path.from + ">" + path.to), ["constructor>b", "b>constructor"]);
+    assert.deepEqual(Object.keys(plan.need), ["constructor", "b"]);
+    // a to c goes past b, whose own arrow runs across at the middle of b's line
+    const { boxes, paths: named } = drawing([step("a", "Buyer", [{ id: "c", label: "Over the limit" }]), step("b", "Seller", "c"), step("c", "Buyer")], 900);
+    const under = boxes.a.y + boxes.a.h;
+    assert.ok(named[0].labelY > under && named[0].labelY < boxes.b.y, "the name is between the lines of a and b");
 });
 
 test("the arrows come from next or previous, as a comma list, keys or maps, one for a pair and only between steps shown", () => {
@@ -97,7 +144,8 @@ test("a step picked up goes a lane or a place at a time, its own place once, and
     assert.deepEqual(go(own, "down", "up"), own);
     assert.deepEqual(go(own, "up", "up", "left", "left"), { lane: 0, at: 0 });
     assert.deepEqual(go(own, "last", "down", "right", "right"), { lane: 2, at: 4 });
-    assert.deepEqual([0, 1, 2, 3, 4].map((at) => ll.previous(rows, "b", at)), ["", "a", "a", "c", "d"]);
+    assert.deepEqual([0, 1, 2, 3, 4].map((at) => ll.above(rows, "b", at)[0] || ""), ["", "a", "a", "c", "d"]);
+    assert.deepEqual([0, 1, 2, 3, 4].map((at) => ll.below(rows, ll.above(rows, "b", at))), [0, 1, 1, 3, 4], "its own place once");
     // the arrow keys between the steps: in order, and to the nearest in the next lane that has one
     assert.deepEqual(["up", "down", "left", "right"].map((how) => ll.beside(rows, lanes, "b", how)), ["a", "c", "a", "d"]);
     assert.equal(ll.beside(rows, lanes, "d", "down"), "");

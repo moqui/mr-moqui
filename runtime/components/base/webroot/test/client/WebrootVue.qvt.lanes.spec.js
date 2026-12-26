@@ -1,5 +1,5 @@
 // The lanes of a list (form-list view-lanes, m-list-lanes; docs/ui/Qvt-Client.md, "Lanes"): the layout and the moves as pure rules, and
-// one page of the view with its keys, a drag, its arrows and a refused change.
+// one page of the view with its keys, a drag, its arrows, changes made one after another and a refused one.
 // WebrootVue.qvt.js starts the Vue app only when the page has #moqui-config plus Vue and Quasar.
 spec({ server: false, timeout: 60 })
 
@@ -8,21 +8,26 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.lanes.page.js",
 })
 
-// Four steps in three lanes, the last one empty; a save waits for held[n](ok), and the list loads again with the rows given to load().
+// Four steps in three lanes, the last one empty; a save waits for held[n](ok), and the list, read again, for load(ids, more): the steps
+// in that order, with a new version and other values of the page; load(null) is a list that does not load.
 const lanesPage = (viewport) => {
     const page = browser.newPage({ settleAfterAction: false, viewport })
     page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
         <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app">
-            <m-list-views id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="['lanes','list']" :rows="rows"
-                :lanes="{laneField:'actor',laneOrder:'Buyer,Seller,Bank',titleField:'name',keyFields:['id'],nextField:'next',parameterName:'lane',transition:'/apps/x/move',
-                    linkTransition:'/apps/x/link',linkParameters:{story:'S'},createTransition:'/apps/x/create',parameters:{story:'S'}}" :reload="() => { reloads++; }" shown="lanes" chosen="lanes"></m-list-views>
+            <m-list-views :key="page" id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="['lanes','list']" :rows="rows"
+                :lanes="{laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',parameterName:'lane',transition:'/apps/x/move',
+                    linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,createTransition:'/apps/x/create',parameters:{version},createParameters:{version}}" :reload="reload" shown="lanes" chosen="lanes"></m-list-views>
         </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
         <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
         window.sent=[]; window.held=[];
         const json={'Content-Type':'application/json'};
-        window.fetch=(url,init)=>{sent.push({path:String(url).split('?')[0],params:Object.fromEntries(new URLSearchParams(init&&init.body||''))});
+        // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
+        const columns=['Buyer','Seller','Bank'].map((value)=>({value,label:value==='Bank'?'The bank':value}));
+        window.fetch=(url,init)=>{if(String(url).startsWith('/listViewColumns'))return Promise.resolve(new Response(JSON.stringify({columns}),{status:200,headers:json}));
+            sent.push({path:String(url).split('?')[0],params:Object.fromEntries(new URLSearchParams(init&&init.body||''))});
             return new Promise((done)=>held.push((ok)=>done(ok?new Response('{}',{status:200,headers:json}):new Response(JSON.stringify({errorCode:400,errors:'Not there'}),{status:400,headers:json}))));};
-        window.load=(rows)=>{vm.rows=rows;return true;};
+        window.loads=[];
+        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
         window.look=()=>({steps:Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane),
             lanes:Array.from(document.querySelectorAll('.m-lanes-head .m-lanes-title'),(lane)=>lane.textContent),arrows:document.querySelectorAll('.m-lanes-arrow').length,
             said:document.querySelector('.m-list-lanes [role=status]').textContent,focus:document.activeElement.dataset.laneStep||'',reloads:vm.reloads});
@@ -31,7 +36,7 @@ const lanesPage = (viewport) => {
             fire(from,'pointerdown',at(from));return {move:(where)=>fire(window,'pointermove',where||at(to)),up:()=>fire(window,'pointerup',at(to))};};
         const app=Vue.createApp({data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
                 {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-            appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,currentParameters:{}};},computed:{currentLinkUrl(){return '/qapps/x/Items';}},methods:{getCsrfToken(){},addNotify(){}}});
+            appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,page:0,version:1,label:null,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:'/x/Items'};},computed:{currentLinkUrl(){return '/qapps/x/Items';}},methods:{getCsrfToken(){},addNotify(){},reload(){this.reloads++;return new Promise((done)=>loads.push(done));}}});
         app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
         window.vm=moqui.webrootVue=app.mount('#app');
         </script></body></html>`)
@@ -44,7 +49,7 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
         const page = lanesPage({ width: 1100, height: 700 })
         const look = () => page.evaluate(() => look())
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
-        assert.deepEqual([look().lanes, look().steps], [["Buyer", "Seller", "Bank"], ["a:Buyer", "b:Seller", "c:Buyer", "d:Seller"]])
+        assert.deepEqual([look().lanes, look().steps], [["Buyer", "Seller", "The bank"], ["a:Buyer", "b:Seller", "c:Buyer", "d:Seller"]])
 
         // picked up, said, put in the empty lane at the start
         page.evaluate(() => { document.querySelector("[data-lane-step=b]").focus(); return true })
@@ -52,17 +57,18 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
         assert.ok(look().said.includes("Offers"))
         page.press("ArrowRight")
         page.press("ArrowUp")
-        assert.equal(look().said, "Bank, 1 of 4")
+        assert.equal(look().said, "The bank, 1 of 4")
         page.press("Enter")
         page.waitFor(() => sent.length === 1)
-        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/move", params: { story: "S", id: "b", lane: "Bank", previousSiblingId: "", moquiSessionToken: "t" } })
+        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/move", params: { version: "1", id: "b", lane: "Bank", previousSiblingId: "", moquiSessionToken: "t" } })
         assert.deepEqual(look().steps, ["b:Bank", "a:Buyer", "c:Buyer", "d:Seller"])
-        // refused: back where it was with the answer's message, the list not read again
+        // refused: back where it was with the answer's message, and the list is read again: it may have changed since
         page.allowProblems(/Not there/)
         page.evaluate(() => { held[0](false); return true })
         page.waitFor(() => look().steps[0] === "a:Buyer")
         page.waitFor(() => document.body.innerText.includes("Not there"))
-        assert.equal(look().reloads, 0)
+        assert.deepEqual([look().said, look().focus, look().reloads], ["Not moved", "b", 1])
+        page.evaluate(() => load(["a", "b", "c", "d"]))
 
         // Escape leaves it; Alt and a key moves it a place at once, and it has the focus when the list has loaded
         page.press("m")
@@ -72,8 +78,8 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
         page.waitFor(() => sent.length === 2)
         assert.deepEqual(page.evaluate(() => [sent[1].params.lane, sent[1].params.previousSiblingId]), ["Seller", "c"])
         page.evaluate(() => { held[1](true); return true })
-        page.waitFor(() => vm.reloads === 1)
-        page.evaluate(() => load(["a", "c", "b", "d"].map((id) => vm.rows.find((row) => row.id === id))))
+        page.waitFor(() => vm.reloads === 2)
+        page.evaluate(() => load(["a", "c", "b", "d"]))
         page.waitFor(() => look().focus === "b")
 
         // a drag to a place in another lane; a touch drags once it was held, and one that moves first scrolls
@@ -97,11 +103,12 @@ feature("an arrow is added by a drag from a step's handle and removed with a cli
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
         page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })
         page.waitFor(() => sent.length === 1)
-        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/link", params: { story: "S", id: "b", nextId: "d", linkAction: "add", moquiSessionToken: "t" } })
+        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/link", params: { version: "1", id: "b", nextId: "d", linkAction: "add", moquiSessionToken: "t" } })
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 5)
         page.allowProblems(/Not there/)
         page.evaluate(() => { held[0](false); return true })
         page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
+        page.evaluate(() => load(["a", "b", "c", "d"]))
         page.evaluate(() => {
             const arrow = document.querySelector(".m-lanes-arrow .m-lanes-hit")
             for (const type of ["pointerdown", "click"]) arrow.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 200, clientY: 200 }))
@@ -111,6 +118,8 @@ feature("an arrow is added by a drag from a step's handle and removed with a cli
         page.waitFor(() => sent.length === 2)
         assert.deepEqual(page.evaluate(() => [sent[1].params.id, sent[1].params.nextId, sent[1].params.linkAction]), ["a", "b", "remove"])
         page.evaluate(() => { held[1](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["a", "b", "c", "d"]))
 
         page.setViewport(390, 800)
         page.waitFor(() => !!document.querySelector(".m-list-lanes--phone"))
@@ -120,5 +129,76 @@ feature("an arrow is added by a drag from a step's handle and removed with a cli
         page.locator("[data-action=up]").click()
         page.waitFor(() => sent.length === 3)
         assert.deepEqual(page.evaluate(() => [sent[2].params.id, sent[2].params.lane, sent[2].params.previousSiblingId]), ["c", "Buyer", "a"])
+    },
+})
+
+feature("changes made quickly show at once and are saved one after another, each from the list that has the one before; a refusal takes back the rest", {
+    expect() {
+        const page = lanesPage({ width: 1100, height: 700 })
+        const look = () => page.evaluate(() => look())
+        const answer = (ok) => { page.evaluate((good) => { held[held.length - 1](good); return true }, ok); page.waitFor(() => loads.length === 1) }
+        const press = (id, keys) => { page.evaluate((step) => { document.querySelector(`[data-lane-step=${step}]`).focus(); return true }, id); page.press(keys) }
+        const last = () => page.evaluate(() => { const { version, id, previousSiblingId, linkAction } = sent[sent.length - 1].params; return [sent.length, version, id, linkAction || previousSiblingId].join(" ") })
+        page.evaluate(() => { vm.label = "label"; return true })
+
+        // two moves and the name of an arrow: all three show, one is sent
+        press("a", "Alt+ArrowDown")
+        press("d", "Alt+ArrowUp")
+        press("a", "a")
+        page.locator(".m-lanes-linked-name input").fill("Asks for it")
+        page.locator(".m-lanes-linked-name button").click()
+        page.press("Escape")
+        page.waitFor(() => !document.querySelector(".q-dialog"))
+        assert.deepEqual([look().steps.map((step) => step[0]).join(""), look().said, last()], ["badc", "Arrow to Offers renamed", "1 1 a b"])
+        page.waitFor(() => !!document.querySelector(".m-lanes-saving"))
+
+        // the next goes from the list that has the first, with its version and the row before it there
+        answer(true)
+        assert.equal(last(), "1 1 a b")
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual([look().steps.map((step) => step[0]).join(""), last()], ["badc", "2 2 d a"])
+        // a page that loads again meanwhile has a new view: it goes on from there, once it has read the list
+        page.evaluate(() => { vm.page++; return true })
+        answer(true)
+        page.evaluate(() => load(["b", "a", "d", "c"]))
+        page.waitFor(() => sent.length === 3)
+        assert.deepEqual([last(), page.evaluate(() => sent[2].params.label)], ["3 3 a update", "Asks for it"])
+
+        // refused with one waiting behind it: both are taken back, and it is said; the view picked meanwhile opens
+        page.allowProblems(/Not there/)
+        press("c", "Alt+ArrowUp")
+        page.locator("[data-view=list]").click()
+        assert.equal(page.evaluate(() => document.querySelector(".m-list-views").dataset.view), "lanes")
+        answer(false)
+        assert.deepEqual([look().steps.map((step) => step[0]).join(""), look().said], ["badc", "Not changed"])
+        page.waitFor(() => document.body.innerText.includes("Changes not saved: 2"))
+        page.evaluate(() => load(["b", "a", "d", "c"]))
+        page.waitFor(() => document.querySelector(".m-list-views").dataset.view === "list")
+        assert.equal(page.evaluate(() => sent.length), 3)
+    },
+})
+
+feature("a new step shows though its answer names no screen, and a list that loads without the lane of a step picked up puts it down", {
+    expect() {
+        const page = lanesPage({ width: 1100, height: 700 })
+        page.evaluate(() => { document.querySelector("[data-lane-step=d]").focus(); return true })
+        page.press("n")
+        page.locator("input[name=name]").fill("Pays")
+        page.locator(".m-lanes-create-submit").click()
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["a", "b", "c", "d"]))
+        page.waitFor(() => !document.querySelector(".q-dialog"))
+
+        page.evaluate(() => { document.querySelector("[data-lane-step=d]").focus(); return true })
+        page.press("m")
+        page.press("ArrowRight")
+        page.waitFor(() => !!document.querySelector(".m-lanes-mark"))
+        page.evaluate(() => load(["a", "b", "c", "d"], { order: "Buyer,Seller" }))
+        page.waitFor(() => !document.querySelector(".m-lanes-mark"))
+        const { lanes, steps, said } = page.evaluate(() => look())
+        assert.deepEqual([lanes, steps.length, said], [["Buyer", "Seller"], 4, "Not moved"])
     },
 })

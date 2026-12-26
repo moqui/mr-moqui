@@ -21,7 +21,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ew8dz" kind="table" label="Steps">
             <shows>a column for each lane with its title, and the steps below each other in order, each in its lane</shows>
             <interaction>step dragged to a lane or place, or moved with the keys or its menu</interaction>
-            <response>the step is there, or goes back with the reason</response>
+            <response>the step is there at once and then saved, each after the one before; or it goes back with the reason, and those
+                after it</response>
+            <link type="designs" ref="story/FindTheWay#aq7mv"/>
+        </element>
+        <element id="ek3vd" kind="label" label="Saving">
+            <shows>that changes are being saved, when they take longer than a moment, and how many were not saved when one was refused
+                or the user left</shows>
             <link type="designs" ref="story/FindTheWay#aq7mv"/>
         </element>
         <element id="ec2ry" kind="link" label="Arrow">

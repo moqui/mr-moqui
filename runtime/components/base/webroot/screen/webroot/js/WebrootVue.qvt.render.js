@@ -11471,10 +11471,11 @@
               ], 8, ["href", "target", "aria-disabled", "tabindex", "onClick"]))
             }
         } },
-        "m-list-lanes": { hash: "ecbbcffd", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createVNode: _createVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, normalizeStyle: _normalizeStyle, renderSlot: _renderSlot, withModifiers: _withModifiers } = Vue
+        "m-list-lanes": { hash: "47cce3d", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, withCtx: _withCtx, normalizeStyle: _normalizeStyle, renderSlot: _renderSlot, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
+              const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_space = _resolveComponent("q-space")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
@@ -11491,15 +11492,29 @@
               const _component_m_form = _resolveComponent("m-form")
 
               return (_openBlock(), _createElementBlock("div", {
-                class: _normalizeClass(["m-list-lanes", {'m-list-lanes--phone': _ctx.phone, 'm-list-lanes--moving': !!_ctx.lift, 'm-list-lanes--linking': !!_ctx.line}])
+                class: _normalizeClass(["m-list-lanes", {'m-list-lanes--phone': _ctx.phone, 'm-list-lanes--moving': !!_ctx.lifted, 'm-list-lanes--linking': !!_ctx.line}])
               }, [
                 _createElementVNode("span", {
                   id: _ctx.uid + '_keys',
                   hidden: ""
-                }, _toDisplayString(_ctx.labels.keys), 9, ["id"]),
-                (_ctx.canCreate || (_ctx.lift && !_ctx.lift.drag))
+                }, _toDisplayString(_ctx.keysText), 9, ["id"]),
+                (_ctx.saving)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 0,
+                      class: "m-lanes-saving"
+                    }, [
+                      _createElementVNode("div", { class: "row items-center no-wrap" }, [
+                        _createVNode(_component_q_spinner, {
+                          size: "14px",
+                          class: "q-mr-xs"
+                        }),
+                        _createTextVNode(_toDisplayString(_ctx.labels.saving), 1)
+                      ])
+                    ]))
+                  : _createCommentVNode("", true),
+                (_ctx.canCreate || (_ctx.lifted && !_ctx.lifted.drag))
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 1,
                       class: "m-lanes-bar row items-center no-wrap"
                     }, [
                       (_ctx.canCreate)
@@ -11515,7 +11530,7 @@
                             onClick: $event => (_ctx.openCreate(null, null))
                           }, null, 8, ["label", "onClick"]))
                         : _createCommentVNode("", true),
-                      (_ctx.lift && !_ctx.lift.drag)
+                      (_ctx.lifted && !_ctx.lifted.drag)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 1,
                             class: "m-lanes-lifted text-primary ellipsis q-ml-sm"
@@ -11540,7 +11555,7 @@
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.laneList, (lane, l) => {
                             return (_openBlock(), _createElementBlock("div", {
                               key: lane.value,
-                              class: _normalizeClass(["m-lanes-head row items-center no-wrap", {'m-lanes-head--target': !!_ctx.lift && _ctx.lift.lane === l}]),
+                              class: _normalizeClass(["m-lanes-head row items-center no-wrap", {'m-lanes-head--target': !!_ctx.lifted && _ctx.lifted.lane === l}]),
                               style: _normalizeStyle({gridColumn: l * 2 + 2})
                             }, [
                               (lane.color)
@@ -11564,13 +11579,13 @@
                                     size: "sm",
                                     icon: "add",
                                     class: "m-lanes-plus",
-                                    "aria-label": _ctx.labels.addIn.replace('{lane}', lane.label),
-                                    onClick: $event => (_ctx.openCreate(l, null))
+                                    "aria-label": _ctx.fill(_ctx.labels.addIn, {lane: lane.label}),
+                                    onClick: $event => (_ctx.openCreate(lane.value, null))
                                   }, {
                                     default: _withCtx(() => [
                                       _createVNode(_component_q_tooltip, null, {
                                         default: _withCtx(() => [
-                                          _createTextVNode(_toDisplayString(_ctx.labels.addIn.replace('{lane}', lane.label)), 1)
+                                          _createTextVNode(_toDisplayString(_ctx.fill(_ctx.labels.addIn, {lane: lane.label})), 1)
                                         ]),
                                         _: 2
                                       }, 1024)
@@ -11590,6 +11605,7 @@
                       style: _normalizeStyle(_ctx.phone ? null : {gridTemplateColumns: _ctx.template}),
                       onPointerdown: _ctx.onDown,
                       onKeydown: _ctx.onKey,
+                      onFocusout: _ctx.onLeave,
                       onClickCapture: _ctx.afterDrag,
                       onDragstart: _withModifiers(() => {}, ["prevent"]),
                       onContextmenu: _ctx.onContext
@@ -11599,7 +11615,7 @@
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.laneList, (lane, l) => {
                               return (_openBlock(), _createElementBlock("div", {
                                 key: 'b' + lane.value,
-                                class: _normalizeClass(["m-lanes-band", {'m-lanes-band--target': !!_ctx.lift && _ctx.lift.lane === l}]),
+                                class: _normalizeClass(["m-lanes-band", {'m-lanes-band--target': !!_ctx.lifted && _ctx.lifted.lane === l}]),
                                 "aria-hidden": "true",
                                 style: _normalizeStyle({left: _ctx.columns.lanes[l].x + 'px', width: _ctx.columns.lanes[l].w + 'px'})
                               }, null, 6))
@@ -11683,7 +11699,7 @@
                               ], 12, ["data-lane-row"]))
                             : (_openBlock(), _createElementBlock("div", {
                                 key: 1,
-                                class: _normalizeClass(["m-board-card m-lane-card", {'m-board-card--selected': _ctx.isPeeked(entry), 'm-lane-card--lifted': !!_ctx.lift && _ctx.lift.key === entry.key, 'm-lane-card--over': _ctx.over === entry.key, 'm-lane-card--moves': _ctx.canMove && !_ctx.phone, 'm-lane-card--menu': _ctx.canChange}]),
+                                class: _normalizeClass(["m-board-card m-lane-card", {'m-board-card--selected': _ctx.isPeeked(entry), 'm-lane-card--lifted': !!_ctx.lifted && _ctx.lifted.key === entry.key, 'm-lane-card--over': _ctx.over === entry.key, 'm-lane-card--moves': _ctx.canMove && !_ctx.phone, 'm-lane-card--menu': _ctx.canChange}]),
                                 role: "listitem",
                                 "data-lane-row": entry.key,
                                 "data-lane-step": entry.key,
@@ -11758,7 +11774,7 @@
                                       class: "m-lane-menu",
                                       "data-card-control": "",
                                       tabindex: entry.key === _ctx.focusShown ? 0 : -1,
-                                      "aria-label": _ctx.labels.menu.replace('{step}', entry.title)
+                                      "aria-label": _ctx.fill(_ctx.labels.menu, {step: entry.title})
                                     }, {
                                       default: _withCtx(() => [
                                         _createVNode(_component_q_menu, { "auto-close": "" }, {
@@ -11842,7 +11858,7 @@
                                                       key: 2,
                                                       clickable: "",
                                                       "data-action": "add",
-                                                      onClick: $event => (_ctx.openCreate(_ctx.laneIndex(entry.lane), entry.key))
+                                                      onClick: $event => (_ctx.openCreate(entry.lane, entry.key))
                                                     }, {
                                                       default: _withCtx(() => [
                                                         _createVNode(_component_q_item_section, null, {
@@ -11904,7 +11920,7 @@
                             class: "m-muted q-pa-md m-lanes-empty"
                           }, _toDisplayString(_ctx.labels.empty), 1))
                         : _createCommentVNode("", true)
-                    ], 44, ["aria-label", "onPointerdown", "onKeydown", "onClickCapture", "onDragstart", "onContextmenu"])
+                    ], 44, ["aria-label", "onPointerdown", "onKeydown", "onFocusout", "onClickCapture", "onDragstart", "onContextmenu"])
                   ], 4)
                 ], 512),
                 _createElementVNode("div", {
@@ -11984,7 +12000,7 @@
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.moving.open,
                   "onUpdate:modelValue": $event => ((_ctx.moving.open) = $event),
-                  title: _ctx.labels.moveStep.replace('{step}', _ctx.titleOf(_ctx.moving.key)),
+                  title: _ctx.fill(_ctx.labels.moveStep, {step: _ctx.titleOf(_ctx.moving.key)}),
                   width: "440"
                 }, {
                   default: _withCtx(() => [
@@ -12032,7 +12048,7 @@
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.linking.open,
                   "onUpdate:modelValue": $event => ((_ctx.linking.open) = $event),
-                  title: _ctx.labels.arrowsOf.replace('{step}', _ctx.titleOf(_ctx.linking.key)),
+                  title: _ctx.fill(_ctx.labels.arrowsOf, {step: _ctx.titleOf(_ctx.linking.key)}),
                   width: "480"
                 }, {
                   default: _withCtx(() => [
@@ -12050,7 +12066,7 @@
                                 class: "m-lanes-linked"
                               }, {
                                 default: _withCtx(() => [
-                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.linked, (arrow) => {
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.linked, (arrow, a) => {
                                     return (_openBlock(), _createBlock(_component_q_item, {
                                       key: arrow.id,
                                       class: "q-px-none"
@@ -12059,17 +12075,43 @@
                                         _createVNode(_component_q_item_section, null, {
                                           default: _withCtx(() => [
                                             _createTextVNode(_toDisplayString(_ctx.stepName(arrow.to)), 1),
-                                            (arrow.label)
-                                              ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                            (_ctx.lanes.linkLabelName)
+                                              ? (_openBlock(), _createElementBlock("form", {
                                                   key: 0,
-                                                  caption: ""
-                                                }, {
-                                                  default: _withCtx(() => [
-                                                    _createTextVNode(_toDisplayString(arrow.label), 1)
-                                                  ]),
-                                                  _: 2
-                                                }, 1024))
-                                              : _createCommentVNode("", true)
+                                                  class: "m-lanes-linked-name row no-wrap items-center",
+                                                  onSubmit: _withModifiers($event => (_ctx.rename(arrow, _ctx.linking.names[arrow.to])), ["prevent"])
+                                                }, [
+                                                  _createVNode(_component_m_text_line, {
+                                                    modelValue: _ctx.linking.names[arrow.to],
+                                                    "onUpdate:modelValue": $event => ((_ctx.linking.names[arrow.to]) = $event),
+                                                    name: 'linkName' + a,
+                                                    id: _ctx.uid + '_lname' + a,
+                                                    class: "col",
+                                                    label: _ctx.labels.name
+                                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "id", "label"]),
+                                                  _createVNode(_component_q_btn, {
+                                                    flat: "",
+                                                    dense: "",
+                                                    "no-caps": "",
+                                                    color: "primary",
+                                                    type: "submit",
+                                                    class: "q-ml-sm",
+                                                    label: _ctx.labels.save,
+                                                    "aria-label": _ctx.fill(_ctx.labels.saveTo, {step: _ctx.titleOf(arrow.to)}),
+                                                    disable: (_ctx.linking.names[arrow.to] || '') === arrow.label
+                                                  }, null, 8, ["label", "aria-label", "disable"])
+                                                ], 40, ["onSubmit"]))
+                                              : (arrow.label)
+                                                ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                    key: 1,
+                                                    caption: ""
+                                                  }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(arrow.label), 1)
+                                                    ]),
+                                                    _: 2
+                                                  }, 1024))
+                                                : _createCommentVNode("", true)
                                           ]),
                                           _: 2
                                         }, 1024),
@@ -12081,7 +12123,7 @@
                                               round: "",
                                               icon: "sym_o_delete",
                                               color: "negative",
-                                              "aria-label": _ctx.labels.removeTo.replace('{step}', _ctx.titleOf(arrow.to)),
+                                              "aria-label": _ctx.fill(_ctx.labels.removeTo, {step: _ctx.titleOf(arrow.to)}),
                                               onClick: $event => (_ctx.unlink(arrow))
                                             }, null, 8, ["aria-label", "onClick"])
                                           ]),
@@ -12154,7 +12196,7 @@
                                 key: 1,
                                 action: _ctx.lanes.createTransition,
                                 "fields-initial": _ctx.create.initial,
-                                onSubmitted: $event => (_ctx.create.open = false)
+                                onSubmitted: _ctx.afterCreate
                               }, {
                                 default: _withCtx((formProps) => [
                                   _createElementVNode("div", { class: "q-gutter-y-md" }, [
@@ -12406,7 +12448,7 @@
               ], 2))
             }
         } },
-        "m-list-views": { hash: "89b96885", make: function (Vue) {
+        "m-list-views": { hash: "2d58876", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, normalizeProps: _normalizeProps, guardReactiveProps: _guardReactiveProps, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
@@ -12672,18 +12714,17 @@
                           })
                         ]), 1032, ["tree", "items", "pref-key", "find", "post", "peekable", "selected", "peek-field", "onSelect", "onMoved", "onLevel", "onFocusrow", "onKeys"]))
                       : _createCommentVNode("", true),
-                    (_ctx.current === 'lanes' && _ctx.conf.lanes)
+                    (_ctx.lanesShown())
                       ? (_openBlock(), _createBlock(_component_m_list_lanes, {
                           key: 1,
-                          lanes: _ctx.conf.lanes,
+                          ref: "lanes",
+                          lanes: _ctx.laneConf,
                           items: _ctx.items,
-                          "pref-key": _ctx.prefKey,
-                          post: _ctx.post,
+                          queue: _ctx.laneQueue,
                           open: _ctx.openCard,
                           peekable: _ctx.peekShown,
                           selected: _ctx.peekShown ? _ctx.peekKey : '',
                           "peek-field": _ctx.peek ? _ctx.peek.keyField : '',
-                          onMoved: _ctx.reloadRows,
                           onFocusrow: (row) => _ctx.treeFocus(_ctx.peekKeyOf(row))
                         }, _createSlots({ _: 2 }, [
                           _renderList(_ctx.slotNames('lanes'), (name) => {
@@ -12701,7 +12742,7 @@
                               ])
                             }
                           })
-                        ]), 1032, ["lanes", "items", "pref-key", "post", "open", "peekable", "selected", "peek-field", "onMoved", "onFocusrow"]))
+                        ]), 1032, ["lanes", "items", "queue", "open", "peekable", "selected", "peek-field", "onFocusrow"]))
                       : _createCommentVNode("", true),
                     (_ctx.current === 'board')
                       ? (_openBlock(), _createElementBlock("div", {
