@@ -150,9 +150,12 @@ along with this software (see the LICENSE.md file). If not, see
          elements, put after one another in their sections: the first of the list goes first in its own (inFields) -->
     <transition name="placeItem" method="post">
         <actions><script><![CDATA[
-            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .place('outline', outline, {component, rootId, hash, itemId: id, previousSiblingId,
-                    parentId: inFields == 'Y' && !parentKey && !previousSiblingId ? undefined : parentKey})
+            const first = inFields == 'Y' && !parentKey && !previousSiblingId
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('outline', outline, {component, rootId, hash, itemId: id, previousSiblingId, parentId: first ? undefined : parentKey})
+            // it is shown first in the list until its answer, and goes back
+            if (first && !ec.message.hasError() && !(out.saved || []).length)
+                ec.message.addMessage('It is the first of its section already: Move to, in the list Elements, takes it to another section', 'info')
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
