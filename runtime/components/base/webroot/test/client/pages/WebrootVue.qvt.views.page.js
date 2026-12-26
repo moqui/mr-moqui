@@ -377,6 +377,8 @@ test("a tree shows the moves made in it, and each posts its parent and the row b
     const cfg = { transition: "move", parameters: { hash: "h2" }, keyFields: ["id"], parentField: "parentId" };
     assert.deepEqual(lt.posts(second, once, cfg), { action: "move", params: { hash: "h2", id: "P2", parentId: "P4", previousSiblingId: "P5" } });
     assert.equal(lt.posts(second, known, cfg).params.previousSiblingId, "P11", "the row before it is not there");
+    const bare = Object.assign({}, second, { above: ["P7"] });
+    assert.deepEqual([lt.posts(bare, once, cfg).params.previousSiblingId, lt.posts(bare, once, cfg, true)], ["", null], "with rows of the parent that are not known it is not put first");
     const { P4, P2, ...others } = known;
     assert.deepEqual([lt.posts(second, Object.assign({ P2 }, others), cfg), lt.posts(second, Object.assign({ P4 }, others), cfg), lt.posts(second, once, { keyFields: ["id"] })], [null, null, null]);
 });
@@ -411,8 +413,8 @@ test("a branch is as the user left it, open or closed; one the tree has not show
         const known = {};
         const children = { "": Object.keys(branches) };
         Object.keys(branches).forEach((key) => { known[key] = { row: { kids: 1 } }; children[key] = branches[key]; branches[key].forEach((kid) => { known[kid] = { row: {} }; }); });
-        const vm = { openState, level: "", prefKey: "T", known, placed: known, children, readChildren: children, loaded: {}, loading: {}, failed: {}, tree: { childCountField: "kids" }, fetchLevel(key) { asked.push(key); } };
-        ["isOpen", "saveOpen", "setOpen", "fetchOpen", "applyLevel", "hasChildren"].forEach((name) => { vm[name] = methods[name]; });
+        const vm = { openState, level: "", prefKey: "T", known, placed: known, children, readChildren: children, loaded: {}, loading: {}, failed: {}, tree: { childCountField: "kids", childrenUrl: "/kids" }, fetchLevel(key) { asked.push(key); } };
+        ["isOpen", "saveOpen", "setOpen", "fetchOpen", "short", "applyLevel", "hasChildren"].forEach((name) => { vm[name] = methods[name]; });
         return vm;
     };
     const open = (vm) => { vm.fetchOpen(); return Object.keys(vm.children).filter((key) => key && vm.isOpen(key)).join(); };
@@ -439,9 +441,9 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     const [rowA, rowB] = at.querySelectorAll("[data-tree-key]");
     const moves = [];
     const rows = ["A", "B"].map((key) => ({ kind: "row", key, level: 1, row: { key } }));
-    const vm = { rows, canMove: true, inTree: false, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
-        moveBy: (entry, how) => moves.push(entry.key + " " + how) };
-    ["focusRow", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
+    const vm = { rows, canMove: true, inTree: false, turns: 0, walk: 0, cursor: {}, $el: at, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
+        moveBy: (key, how) => moves.push(key + " " + how) };
+    ["focusRow", "focusEl", "rowOf", "useKey", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
     at.addEventListener("focusin", vm.onFocusIn);
     // whether the key was left to the browser
     const press = (el, key, shiftKey) => {
