@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Gallery: the lanes view of a list (form-list view-lanes), a small editable example of each shape it is for: a process story
+    (a lane an actor), a flow map (a lane a department), a routing (a lane a work center, its arrows from what an operation comes
+    after) and a status flow (no lanes, named arrows, loops); below them a flat list whose rows only change places (view-tree
+    max-level). The steps are kept in the user's session (example.ExampleServices get# and change#GalleryLanes). -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Lanes" default-menu-index="18" menu-image="sym_o_view_column" menu-image-type="icon">
+
+    <!-- a change of one of the lists: listName and changeName come from the form, the rest is what the view posts -->
+    <transition name="moveStep" method="post">
+        <service-call name="example.ExampleServices.change#GalleryLanes" in-map="Object.assign({changeName: 'move'}, ec.context)"/>
+        <default-response url="."/>
+    </transition>
+    <transition name="linkStep" method="post">
+        <service-call name="example.ExampleServices.change#GalleryLanes" in-map="Object.assign({changeName: 'link'}, ec.context)"/>
+        <default-response url="."/>
+    </transition>
+    <transition name="createStep" method="post">
+        <service-call name="example.ExampleServices.change#GalleryLanes" in-map="Object.assign({changeName: 'create'}, ec.context)"/>
+        <default-response url="."/>
+    </transition>
+    <transition name="startAgain" method="post">
+        <actions><script>ec.web.sessionAttributes.remove('exampleGalleryLanes')</script></actions>
+        <default-response url="."/>
+    </transition>
+
+    <actions>
+        <service-call name="example.ExampleServices.get#GalleryLanes" out-map="context"/>
+    </actions>
+    <widgets>
+        <container-box type="info"><box-header title="Lanes: a list as steps with arrows"/>
+            <box-toolbar><link url="startAgain" text="Start again" icon="sym_o_restart_alt" btn-type="default"/></box-toolbar><box-body>
+            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it. The plus of a lane, or N on a step, adds a step. The changes stay in your session."/>
+        </box-body></container-box>
+
+        <container-box><box-header title="A process story"/><box-body>
+            <form-list name="StoryLanes" list="story" views="lanes,list" paginate="false">
+                <hidden-parameters><parameter name="listName" value="story"/><parameter name="laneName" value="actor"/></hidden-parameters>
+                <view-lanes lane-field="actor" lane-order="Customer,Sales,Manager,Warehouse,Accounting" parameter-name="lane" card-title-field="stepName"
+                        card-fields="note" badge-field="number" next-field="next" key-fields="stepId" transition="moveStep" link-transition="linkStep"
+                        create-transition="createStep"/>
+                <field name="stepId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="No."><display/></default-field></field>
+                <field name="stepName"><default-field title="Step"><display/></default-field></field>
+                <field name="actor"><default-field title="Actor"><display/></default-field></field>
+                <field name="note"><default-field title="Note"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+
+        <container-box><box-header title="A flow map"/><box-body>
+            <form-list name="FlowLanes" list="flow" views="lanes,list" paginate="false">
+                <hidden-parameters><parameter name="listName" value="flow"/><parameter name="laneName" value="laneId"/></hidden-parameters>
+                <view-lanes lane-field="laneId" lane-order="store,office,plant" lane-labels="store:Web store,office:Office,plant:Plant"
+                        parameter-name="lane" card-title-field="stepName" badge-field="kind" next-field="next" key-fields="stepId"
+                        transition="moveStep" link-transition="linkStep" create-transition="createStep"/>
+                <field name="stepId"><default-field><hidden/></default-field></field>
+                <field name="stepName"><default-field title="Step"><display/></default-field></field>
+                <field name="kind"><default-field title="Kind"><display/></default-field></field>
+                <field name="laneId"><default-field title="Lane"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+
+        <container-box><box-header title="A routing"/><box-body>
+            <form-list name="RoutingLanes" list="routing" views="lanes,list" paginate="false">
+                <hidden-parameters><parameter name="listName" value="routing"/><parameter name="laneName" value="workCenter"/></hidden-parameters>
+                <view-lanes lane-field="workCenter" parameter-name="lane" card-title-field="stepName" card-fields="minutes" badge-field="stepId"
+                        previous-field="previous" key-fields="stepId" transition="moveStep" link-transition="linkStep" create-screen="../LanesOperation"/>
+                <field name="stepId"><default-field title="Operation"><display/></default-field></field>
+                <field name="stepName"><default-field title="Name"><display/></default-field></field>
+                <field name="workCenter"><default-field title="Work center"><display/></default-field></field>
+                <field name="minutes"><default-field title="Minutes"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+
+        <container-box><box-header title="A status flow"/><box-body>
+            <form-list name="StatusLanes" list="statuses" views="lanes,list" paginate="false">
+                <hidden-parameters><parameter name="listName" value="statuses"/></hidden-parameters>
+                <view-lanes card-title-field="stepName" next-field="next" key-fields="stepId" transition="moveStep" link-transition="linkStep"
+                        link-label-name="linkName" create-transition="createStep"/>
+                <field name="stepId"><default-field title="Status ID"><display/></default-field></field>
+                <field name="stepName"><default-field title="Status"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+
+        <container-box><box-header title="A flat list whose rows change places"/><box-body>
+            <form-list name="FlatTree" list="priorities" views="tree,list" paginate="false">
+                <hidden-parameters><parameter name="listName" value="priorities"/></hidden-parameters>
+                <view-tree key-fields="stepId" parent-field="parentStepId" max-level="1" transition="moveStep"/>
+                <field name="stepId"><default-field><hidden/></default-field></field>
+                <field name="stepName"><default-field title="Task"><display/></default-field></field>
+                <field name="number"><default-field title="Place"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+    </widgets>
+</screen>

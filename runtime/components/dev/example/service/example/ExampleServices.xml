@@ -197,6 +197,123 @@
         ]]></script></actions>
     </service>
 
+    <!-- The steps of the gallery's Lanes screen (screen/Gallery/Lanes.xml, form-list view-lanes): a process story, a flow map, a
+        routing, a status flow and a flat list, small ones of each, kept as JSON in the user's session, so a change is seen and
+        nothing is written. A story's steps and the statuses name what they lead to with a style or a name (next), a flow map's
+        with a comma list, and an operation of the routing names what it comes after (previous). -->
+    <service verb="get" noun="GalleryLanes">
+        <out-parameters>
+            <parameter name="story" type="List"/>
+            <parameter name="flow" type="List"/>
+            <parameter name="routing" type="List"/>
+            <parameter name="statuses" type="List"/>
+            <parameter name="priorities" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const kept = ec.web ? ec.web.sessionAttributes.get('exampleGalleryLanes') : null
+            const start = () => ({
+                story: [
+                    { stepId: 'S1', actor: 'Customer', stepName: 'Asks for a quote', note: 'By phone, mail or the web store', next: [{ id: 'S2' }] },
+                    { stepId: 'S2', actor: 'Sales', stepName: 'Prepares the quote', note: '', next: [{ id: 'S3' }] },
+                    { stepId: 'S3', actor: 'Customer', stepName: 'Reads the quote', note: '', next: [{ id: 'S4' }, { id: 'S2', style: 'dotted', label: 'Wants changes' }] },
+                    { stepId: 'S4', actor: 'Customer', stepName: 'Orders', note: '', next: [{ id: 'S6' }, { id: 'S5', style: 'dotted', label: 'Over the limit' }] },
+                    { stepId: 'S5', actor: 'Manager', stepName: 'Approves the credit', note: 'Only a manager may', next: [{ id: 'S6', style: 'dotted' }] },
+                    { stepId: 'S6', actor: 'Warehouse', stepName: 'Picks and packs the order', note: 'A short pick waits for stock', next: [{ id: 'S7' }] },
+                    { stepId: 'S7', actor: 'Warehouse', stepName: 'Ships', note: '', next: [{ id: 'S8' }] },
+                    { stepId: 'S8', actor: 'Sales', stepName: 'Follows up', note: '', next: [] }
+                ],
+                flow: [
+                    { stepId: 'F1', laneId: 'store', stepName: 'Order placed', kind: 'Start', next: 'F2' },
+                    { stepId: 'F2', laneId: 'office', stepName: 'Check the order', kind: 'Decision', next: 'F3,F5' },
+                    { stepId: 'F3', laneId: 'plant', stepName: 'Make to order', kind: 'Step', next: 'F4' },
+                    { stepId: 'F4', laneId: 'plant', stepName: 'Inspect', kind: 'Decision', next: 'F3,F5' },
+                    { stepId: 'F5', laneId: 'office', stepName: 'Invoice', kind: 'Step', next: 'F6' },
+                    { stepId: 'F6', laneId: 'store', stepName: 'Order delivered', kind: 'End', next: '' }
+                ],
+                routing: [
+                    { stepId: '10', workCenter: 'Saw', stepName: 'Cut the frame', minutes: 12, previous: '' },
+                    { stepId: '20', workCenter: 'Saw', stepName: 'Cut the panels', minutes: 8, previous: '' },
+                    { stepId: '30', workCenter: 'Weld', stepName: 'Weld the frame', minutes: 25, previous: '10' },
+                    { stepId: '40', workCenter: 'Paint', stepName: 'Paint', minutes: 40, previous: '20,30' },
+                    { stepId: '50', workCenter: 'Assembly', stepName: 'Assemble', minutes: 30, previous: '40' }
+                ],
+                statuses: [
+                    { stepId: 'Draft', stepName: 'Draft', next: [{ id: 'Placed', label: 'Place' }, { id: 'Cancelled', label: 'Cancel' }] },
+                    { stepId: 'Placed', stepName: 'Placed', next: [{ id: 'Approved', label: 'Approve' }, { id: 'Draft', label: 'Reopen' }, { id: 'Cancelled', label: 'Cancel' }] },
+                    { stepId: 'Approved', stepName: 'Approved', next: [{ id: 'Completed', label: 'Complete' }, { id: 'Placed', label: 'Hold' }, { id: 'Cancelled', label: 'Cancel' }] },
+                    { stepId: 'Completed', stepName: 'Completed', next: [] },
+                    { stepId: 'Cancelled', stepName: 'Cancelled', next: [] }
+                ],
+                priorities: [
+                    { stepId: 'P1', stepName: 'Ship what is late' }, { stepId: 'P2', stepName: 'Answer open quotes' },
+                    { stepId: 'P3', stepName: 'Count the fast movers' }, { stepId: 'P4', stepName: 'Clean the cutting area' }
+                ]
+            })
+            const all = kept ? JSON.parse(kept) : start()
+            for (const list of Object.values(all)) list.forEach((row, index) => { row.number = index + 1 })
+            story = all.story
+            flow = all.flow
+            routing = all.routing
+            statuses = all.statuses
+            priorities = all.priorities
+        ]]></script></actions>
+    </service>
+    <!-- One change of a list of get#GalleryLanes, as the transitions of the four editors post it: a step moved (lane and
+        previousSiblingId), added, or an arrow added, removed or renamed (linkAction). Two are refused, to show that the view
+        goes back: the credit approved by anyone but the manager, and an arrow away from a completed or cancelled status. -->
+    <service verb="change" noun="GalleryLanes">
+        <in-parameters>
+            <parameter name="listName" required="true"/>
+            <parameter name="changeName" required="true"/>
+            <parameter name="stepId"/>
+            <parameter name="stepName"/>
+            <parameter name="laneName"/>
+            <parameter name="lane"/>
+            <parameter name="previousSiblingId"/>
+            <parameter name="nextId"/>
+            <parameter name="linkAction"/>
+            <parameter name="linkName"/>
+        </in-parameters>
+        <actions>
+            <service-call name="example.ExampleServices.get#GalleryLanes" out-map="lists"/>
+            <script><![CDATA[
+            const all = JSON.parse(JSON.stringify({ story: lists.story, flow: lists.flow, routing: lists.routing, statuses: lists.statuses, priorities: lists.priorities }))
+            const rows = all[listName]
+            if (!rows) return ec.message.addError(ec.l10n.localize('There is no such list'))
+            const find = (id) => rows.find((row) => row.stepId === id)
+            const row = find(stepId)
+            if (changeName !== 'create' && !row) return ec.message.addError(ec.l10n.localize('There is no such step'))
+            const put = (step) => { rows.splice(previousSiblingId ? rows.findIndex((other) => other.stepId === previousSiblingId) + 1 : 0, 0, step) }
+            if (changeName === 'move') {
+                if (stepId === 'S5' && lane !== 'Manager') return ec.message.addError(ec.l10n.localize('Only the manager approves the credit'))
+                rows.splice(rows.indexOf(row), 1)
+                if (laneName) row[laneName] = lane
+                put(row)
+            } else if (changeName === 'create') {
+                if (!stepName) return ec.message.addError(ec.l10n.localize('Enter a title'))
+                let at = rows.length + 1
+                while (find('N' + at)) at++
+                put(Object.assign({ stepId: 'N' + at, stepName }, laneName ? { [laneName]: lane } : {}))
+            } else {
+                // the records of a list say what they lead to (next) or come after (previous), as text or as a list
+                const back = listName === 'routing'
+                const holder = back ? find(nextId) : row
+                const other = back ? stepId : nextId
+                if (!holder || !find(other)) return ec.message.addError(ec.l10n.localize('There is no such step'))
+                if (listName === 'statuses' && linkAction === 'add' && ['Completed', 'Cancelled'].includes(stepId)) return ec.message.addError(ec.l10n.localize('Nothing leads on from this status'))
+                const field = back ? 'previous' : 'next'
+                const text = back || listName === 'flow'
+                let links = text ? String(holder[field] || '').split(',').filter((id) => id).map((id) => ({ id })) : holder[field] || []
+                const link = links.find((entry) => entry.id === other)
+                if (linkAction === 'remove') links = links.filter((entry) => entry !== link)
+                else if (link) link.label = linkName
+                else links.push({ id: other, label: linkName })
+                holder[field] = text ? links.map((entry) => entry.id).join(',') : links
+            }
+            if (ec.web) ec.web.sessionAttributes.put('exampleGalleryLanes', JSON.stringify(all))
+        ]]></script></actions>
+    </service>
+
     <!-- The create of the gallery's Search screen (screen/Gallery/Search.xml, its New dialog): a name and a description are
         required, so the form marks them when empty. -->
     <service verb="create" noun="GalleryExample">

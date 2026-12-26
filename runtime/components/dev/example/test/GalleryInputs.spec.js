@@ -28,3 +28,21 @@ feature("the calendar returns events from one valid month even when the bookmark
         }
     },
 })
+
+feature("a step of the gallery's lanes goes to the lane and place posted, an arrow is added once, and a refused change leaves both", {
+    expect() {
+        const story = () => JSON.parse(transition("Lanes/actions/StoryLanes", {}, "get").output).story
+        const places = () => story().map(step => step.stepId + ":" + step.actor).join(" ")
+        const change = (name, params) => transition("Lanes/" + name, {listName: "story", laneName: "actor", ...params}, "post").errorMessages.join(" ")
+        transition("Lanes/startAgain", {}, "post")
+        assert.equal(change("moveStep", {stepId: "S7", lane: "Accounting", previousSiblingId: "S1"}), "")
+        assert.ok(places().startsWith("S1:Customer S7:Accounting S2:Sales"))
+        assert.ok(change("moveStep", {stepId: "S5", lane: "Sales", previousSiblingId: ""}).includes("Only the manager"))
+        assert.ok(places().startsWith("S1:Customer S7:Accounting S2:Sales"))
+        assert.equal(change("linkStep", {stepId: "S1", nextId: "S4", linkAction: "add"}), "")
+        assert.equal(change("linkStep", {stepId: "S1", nextId: "S2", linkAction: "remove"}), "")
+        assert.deepEqual(story()[0].next.map(link => link.id), ["S4"])
+        assert.equal(change("createStep", {stepName: "Thinks", lane: "Customer", previousSiblingId: "S1"}), "")
+        assert.equal(story()[1].stepName, "Thinks")
+    },
+})
