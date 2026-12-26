@@ -38,6 +38,8 @@ mod files;
 mod links;
 
 pub(crate) use files::activities_naming;
+#[cfg(test)]
+pub(crate) use links::file_tags;
 pub(crate) use links::{incoming_links, tagged_references, tags_naming};
 
 use super::present::Present;

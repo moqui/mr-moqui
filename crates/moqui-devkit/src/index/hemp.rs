@@ -931,7 +931,8 @@ pub fn in_code(text: &str) -> Vec<bool> {
                     }
                     true
                 }
-                None if run >= 3 => {
+                // a backtick after a run of them on its line makes it inline code (```npm run x```), no fence
+                None if run >= 3 && !(mark == Some('`') && trimmed[run..].contains('`')) => {
                     fence = mark.map(|mark| (mark, run));
                     true
                 }

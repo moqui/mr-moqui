@@ -735,7 +735,8 @@ fn a_style_sheet_and_a_page_have_their_tags_read_but_not_a_pages_code_samples() 
     let page = read(
         ArtifactKind::Doc,
         "component://my-site/docs/screen/Packing.md",
-        "# Packing\n<!-- hemp: my-site:story/FulfilOrder my-site:outline/Pack -->\n\nA tag is:\n\n```\n<!-- hemp: \
+        "# Packing\n```inline code``` is no fence\n<!-- hemp: my-site:story/FulfilOrder my-site:outline/Pack -->\n\nA tag \
+         is:\n\n```\n<!-- hemp: \
          my-site:outline/Sample -->\n```\n\n    <!-- hemp: my-site:outline/Indented -->\n",
     );
     let id = "file:component://my-site/docs/screen/Packing.md";
@@ -746,7 +747,7 @@ fn a_style_sheet_and_a_page_have_their_tags_read_but_not_a_pages_code_samples() 
             (id, "hemp", "my-site:outline/Pack", "hemp-tag")
         ]
     );
-    assert_eq!((page.refs[0].line, page.refs[0].origin.as_str()), (2, "markdown"));
+    assert_eq!((page.refs[0].line, page.refs[0].origin.as_str()), (3, "markdown"));
     for (path, is_page) in [
         ("docs/Packing.md", true),
         ("docs/screen/sales/Orders.md", true),

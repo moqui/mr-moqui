@@ -26,7 +26,7 @@ use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
 use moqui_devkit::index;
-use moqui_devkit::index::hemp::{code_location, page_location, written_page};
+use moqui_devkit::index::hemp::{code_location, is_doc_page, page_location, tag_lines, written_page};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
@@ -762,7 +762,7 @@ pub(crate) fn rewrite_everywhere(
                 continue;
             }
         };
-        if let Some(text) = rewrite_tokens(&loaded.text, remap) {
+        if let Some(text) = rewrite_tags(&relative, &loaded.text, remap) {
             if context.may_write(root, &relative).is_ok() {
                 found
                     .changes
@@ -782,11 +782,29 @@ fn crates_of(set: &Set) -> Option<PathBuf> {
         .flatten()
 }
 
+/// `text`, the text of the implementation file `file`, with the references of its tags that `remap` moves rewritten
+/// ([`rewrite_tokens`]): in a page only on the lines the index reads as its tags, so a code sample that shows how a tag is
+/// written keeps its words. `None` when nothing in it moved.
+fn rewrite_tags(file: &str, text: &str, remap: &Remap) -> Option<String> {
+    if !file.ends_with(".md") {
+        return rewrite_tokens(text, remap);
+    }
+    let tags: HashSet<u32> = tag_lines(file, text).into_iter().map(|(line, _)| line).collect();
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len());
+    for (line, number) in text.split_inclusive('\n').zip(1u32..) {
+        let moved = tags.contains(&number).then(|| rewrite_tokens(line, remap)).flatten();
+        changed |= moved.is_some();
+        out.push_str(moved.as_deref().unwrap_or(line));
+    }
+    changed.then_some(out)
+}
+
 /// The most files a scan for tags looks at in one component.
 const SCAN_LIMIT: usize = 20_000;
 
-/// The files under `dir` (but `hemp`, hidden directories and build output) that may hold a tag: the kinds the index
-/// reads tags in, with `hemp:` in their text.
+/// The files under `dir`, a component's (but `hemp`, hidden directories and build output), that may hold a tag: the kinds
+/// the index reads tags in, of the Markdown files only the documentation's pages, with `hemp:` in their text.
 pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut looked = 0;
@@ -813,9 +831,15 @@ pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
                 );
                 return found;
             }
-            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts", ".fancy", ".css", ".md"]
+            let page = || {
+                path.strip_prefix(dir)
+                    .is_ok_and(|inside| is_doc_page(&inside.to_string_lossy().replace('\\', "/")))
+            };
+            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts", ".fancy", ".css"]
                 .iter()
-                .any(|extension| name.ends_with(extension));
+                .any(|extension| name.ends_with(extension))
+                && !name.ends_with(".min.css")
+                || page();
             if tagged_kind && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("hemp:")) {
                 found.push(path);
             }
