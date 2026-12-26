@@ -37,11 +37,14 @@ pub(crate) struct Call<'a> {
     pub started: Instant,
 }
 
+/// The screen whose transitions are the REST API.
+pub(crate) const REST_SCREEN: &str = "/webroot/rest.xml";
+
 /// Run the wired body for a `rest.xml` transition. `None` means the transition is not wired, so
 /// the caller runs its XML actions and response.
 pub(crate) fn run(call: &Call<'_>) -> Result<Option<bool>, Error> {
     // Only the REST screen has Rust bodies. Another screen's transition of the same name is its own.
-    if !call.transition.screen_location.ends_with("/webroot/rest.xml") {
+    if !call.transition.screen_location.ends_with(REST_SCREEN) {
         return Ok(None);
     }
     let name = call.transition.name.as_str();

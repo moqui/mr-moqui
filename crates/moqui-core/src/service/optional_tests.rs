@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use moqui_lib::object::Value;
 
-use super::{call, coded, coded_start, FailureKind, Outcome};
+use super::{call, coded, coded_line, coded_start, FailureKind, Outcome};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::service::call::CallOptions;
@@ -346,6 +346,12 @@ fn a_code_has_an_underscore_or_is_a_known_word() {
         coded("Service x failed: ORDER_CLOSED: The order is closed\nat line 3"),
         Some(("ORDER_CLOSED", "The order is closed"))
     );
+    // a code as a line of a page's answer has it, with its words
+    assert_eq!(
+        coded_line("Error: VALUE_INVALID[title]: Write a title"),
+        Some(("VALUE_INVALID", "Write a title"))
+    );
+    assert_eq!(coded_line("USD: there is no rate"), None);
     assert_eq!(coded("JSON: bad | URL: worse"), None);
     assert_eq!(coded("xORDER_CLOSED: no"), None, "a code starts a word");
 }

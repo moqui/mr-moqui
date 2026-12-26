@@ -41,6 +41,11 @@ test("a block is rows of cells by column, with the fills of its runs", () => {
     assert.deepEqual(rows.get(6)[2], { text: "12.5", css: { "text-align": "right" }, number: true });
     assert.equal(rows.get(6)[0], undefined);
 });
+test("an answer whose code says that the room is gone has the document opened again", () => {
+    assert.equal(calc.roomGone({errors: "Open it again", reasonCodes: ["ROOM_GONE"]}), true);
+    assert.equal(calc.roomGone({errors: "The cell is locked", reasonCodes: ["CELL_LOCKED"]}), false);
+    assert.equal(calc.roomGone({errors: "The cell is locked"}), false);
+});
 test("the rows asked for are the ones in view and a margin that are not loaded", () => {
     const have = new Set();
     assert.deepEqual(calc.neededRange(have, 1, 30, 100000, 60), { row: 1, height: 90 });

@@ -81,6 +81,7 @@ pub mod multipart;
 pub mod origin;
 pub mod protection_view;
 pub mod reached;
+pub mod refusal_codes;
 pub mod reserved;
 pub mod servlet;
 pub mod status;
@@ -330,6 +331,8 @@ struct WebSlot {
     stream: Option<ResponseStream>,
     /// [`mark_static_file`].
     static_file: bool,
+    /// [`note_page_transition`].
+    page_transition: bool,
     /// The user preferences this request set, by key (`None` removed), which the response tells the client
     /// (`X-Moqui-Preferences`, [`take_changed_preferences`]).
     changed_preferences: BTreeMap<String, Option<String>>,
@@ -392,6 +395,7 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             body: Vec::new(),
             stream: None,
             static_file: false,
+            page_transition: false,
             streaming: None,
         })
     });
@@ -984,6 +988,30 @@ pub(crate) fn mark_static_file() {
     });
 }
 
+/// Whether what answers this request is a page's transition, which a person reads, so that its refusals are written in
+/// words with their codes beside them ([`refusal_codes`]); not a REST call and not an agent's.
+pub(crate) fn note_page_transition(page: bool) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.page_transition = page;
+        }
+    });
+}
+
+/// See [`note_page_transition`].
+pub(crate) fn page_transition() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_transition))
+}
+
+/// `text` as this answer tells it: without its refusal codes when a page's transition answers.
+pub(crate) fn told(text: String) -> String {
+    if page_transition() {
+        refusal_codes::in_words(&text)
+    } else {
+        text
+    }
+}
+
 /// Whether the request was answered with a file under a screen.
 pub(crate) fn static_file() -> bool {
     WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.static_file))
@@ -1309,13 +1337,27 @@ fn head_sent(web: &WebSlot, name: &str) -> bool {
 ///
 /// As Java's `sendJsonResponseInternal`: a string is JSON text already and is sent as it is. Otherwise the messages
 /// are added as `messages` (or make the whole response when there is none), the errors as `errors` unless the map
-/// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault.
+/// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault. A
+/// page's transition tells its refusals in words, with their codes in `reasonCodes` ([`refusal_codes`]).
 pub(crate) fn send_json_response(value: Value) {
     if let Value::String(text) = value {
         send_bytes(200, "application/json", text.into_bytes());
         return;
     }
-    let messages = ExecutionContext::with_current(|ec| ec.message().messages().to_vec()).unwrap_or_default();
+    let mut codes = page_transition().then(refusal_codes::Codes::default);
+    let messages: Vec<String> = ExecutionContext::with_current(|ec| {
+        let facade = ec.message();
+        let told = facade
+            .messages()
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match &mut codes {
+                Some(codes) if refusal_codes::is_refusal_type(facade.message_type(index)) => codes.off(text),
+                _ => text.clone(),
+            });
+        told.collect()
+    })
+    .unwrap_or_default();
     let mut value = value;
     if !messages.is_empty() {
         match &mut value {
@@ -1347,6 +1389,9 @@ pub(crate) fn send_json_response(value: Value) {
         }
         error_status()
     };
+    if let Some(codes) = codes {
+        codes.of_answer(&mut value);
+    }
     if value.is_null() {
         send_bytes(status, "application/json", Vec::new());
         return;
@@ -1368,6 +1413,7 @@ pub(crate) fn send_error(error_code: u16, message: &str, throwable_message: Opti
     } else {
         name.to_string()
     };
+    let message = told(message);
     let path = request_path();
     let accept = request_accept();
     let (content_type, body) = if accept.contains("text/html") {
@@ -1438,16 +1484,20 @@ fn request_accept() -> String {
     WEB.with(|slot| slot.borrow().as_ref().map(|web| web.accept.clone()).unwrap_or_default())
 }
 
-/// `{"errorCode","errors"}` as JSON.
+/// `{"errorCode","errors"}` as JSON, with `reasonCodes` as in [`send_json_response`].
 pub(crate) fn send_json_error(status: u16, message: &str) {
+    send_bytes(status, "application/json", json_error_body(status, message));
+}
+
+fn json_error_body(status: u16, message: &str) -> Vec<u8> {
     let mut map = IndexMap::default();
     map.insert("errorCode".to_string(), Value::I64(i64::from(status)));
     map.insert("errors".to_string(), Value::string(message));
-    send_bytes(
-        status,
-        "application/json",
-        query_rest::encode_json(&Value::Map(map)).into_bytes(),
-    );
+    let mut value = Value::Map(map);
+    if page_transition() {
+        refusal_codes::Codes::default().of_answer(&mut value);
+    }
+    query_rest::encode_json(&value).into_bytes()
 }
 
 /// The type of a plain text answer made here, with its charset (ASVS 4.1.1).
@@ -1480,7 +1530,7 @@ pub(crate) fn send_text_response_with(text: &str, content_type: Option<&str>, fi
     let errors = message_errors();
     if !errors.is_empty() {
         let body: String = errors.iter().map(|error| format!("{error}\n")).collect();
-        send_bytes_with_headers(error_status(), headers, body.into_bytes());
+        send_bytes_with_headers(error_status(), headers, told(body).into_bytes());
         return;
     }
     send_bytes_with_headers(200, headers, text.as_bytes().to_vec());
@@ -3161,10 +3211,7 @@ pub(crate) fn add_retry_after(headers: &mut Vec<(String, String)>, err: &Error) 
 }
 
 pub(crate) fn json_error(status: u16, message: &str) -> WebResponse {
-    let mut map = IndexMap::default();
-    map.insert("errorCode".to_string(), Value::I64(i64::from(status)));
-    map.insert("errors".to_string(), Value::string(message));
-    let mut response = WebResponse::new(status, query_rest::encode_json(&Value::Map(map)).into_bytes());
+    let mut response = WebResponse::new(status, json_error_body(status, message));
     response
         .headers
         .push(("Content-Type".to_string(), "application/json".to_string()));

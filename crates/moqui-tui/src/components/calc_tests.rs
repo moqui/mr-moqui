@@ -233,7 +233,11 @@ fn another_edit_reads_the_room_again_and_a_room_gone_opens_on_enter() {
         json!({"row": 2, "column": 1, "width": 40, "height": 20, "seq": 4, "texts": [], "style_indices": []}),
     );
     assert_eq!(CalcGrid.source(&props, &state).unwrap().0, "calcState");
-    CalcGrid.receive(&props, &mut state, json!({"errors": "ROOM_GONE: open it again"}));
+    CalcGrid.receive(
+        &props,
+        &mut state,
+        json!({"errors": "Open it again", "reasonCodes": ["ROOM_GONE"]}),
+    );
     assert!(CalcGrid.source(&props, &state).is_none());
     assert!(texts(&props, &state, 60)[0].contains("Enter opens it again"));
     assert_eq!(

@@ -193,6 +193,9 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
 - **A JSON client gets the messages in the answer.** A request to `<transition>.json`, or with `Accept:
   application/json`, is answered with JSON in place of a redirect: `screenUrl`, `screenPathList` and
   `screenParameters` for a screen, the messages and the errors. The messages are then not saved for the next page.
+- **A refusal is told in words.** The code of `CODE: words` is not in the text a page gets: a JSON answer has it in
+  `reasonCodes`, which the page's code tests ([Services](../logic/Services.md#a-refusals-code-in-an-answer)). A screen takes no code off
+  by itself in a transition.
 - `ec.artifactExecution.runAsSystem` is refused in screen actions, transitions and widget expressions. Put the work
   in a service ([JS-Service-Scripts](JS-Service-Scripts.md#authorization)).
 

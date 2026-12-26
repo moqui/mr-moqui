@@ -934,7 +934,11 @@ impl Component for CalcGrid {
         let mut view = View::of(props, state);
         let errors = value["errors"].as_str().unwrap_or("").to_string();
         if !errors.is_empty() {
-            if errors.contains(ROOM_GONE) {
+            // the code is beside the words, and in them for an agent's terminal
+            let named = value["reasonCodes"]
+                .as_array()
+                .is_some_and(|codes| codes.iter().any(|code| code == ROOM_GONE));
+            if named || errors.contains(ROOM_GONE) {
                 view.gone = true;
                 view.message = "This document is no longer open here: Enter opens it again".to_string();
                 view.store(state);

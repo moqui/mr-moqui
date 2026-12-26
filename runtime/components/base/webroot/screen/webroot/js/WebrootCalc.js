@@ -346,6 +346,9 @@
         return rows;
     };
 
+    /** Whether an answer says that the server no longer has the room, so that the document is opened again. */
+    calc.roomGone = (answer) => (answer.reasonCodes || []).includes("ROOM_GONE");
+
     /**
      * The rows to ask for so that first to last and a margin each way are loaded: null when have (a Set or Map of the
      * loaded row numbers) holds them all, else {row, height}, from the first row missing to the last, at most
@@ -886,7 +889,7 @@
                 if (!this.stateUrl) { this.forget(changed); return this.load(); }
                 return moqui.request(this.stateUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId }) }).then((result) => {
                     const json = result.json || {};
-                    if (json.errors) { if (String(json.errors).includes("ROOM_GONE")) this.$emit("gone"); return; }
+                    if (json.errors) { if (calc.roomGone(json)) this.$emit("gone"); return; }
                     this.behind = 0;
                     if (newer && !(Number(json.seq) > this.seq)) return;
                     // a state read after a later edit has that one's cells changed too, and its frame is then not followed
@@ -1085,7 +1088,7 @@
                 return moqui.request(this.cellsUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId, sheet: sheetIndex, row: need.row, column: 1, width: this.columnCount, height: need.height }) }).then((result) => {
                     const block = result.json || {};
                     if (block.errors) {
-                        if (String(block.errors).includes("ROOM_GONE")) this.$emit("gone"); else moqui.notifyMessages(null, block.errors);
+                        if (calc.roomGone(block)) this.$emit("gone"); else moqui.notifyMessages(null, block.errors);
                         return;
                     }
                     // the cache may have been emptied by an edit while the request ran: its rows go into the cache of now
@@ -1424,7 +1427,7 @@
                     answered();
                     const json = result.json || {};
                     if (json.errors) {
-                        if (String(json.errors).includes("ROOM_GONE")) { this.$emit("gone"); return null; }
+                        if (calc.roomGone(json)) { this.$emit("gone"); return null; }
                         moqui.notifyMessages(null, json.errors);
                     }
                     // what changed is this edit's alone when the room did not follow another's edit first
