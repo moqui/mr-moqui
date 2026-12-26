@@ -1441,6 +1441,9 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   tree wait behind it too, so that each is for the row the user means. A move is given up, and counted in the message, when that level
   does not load, when its row is gone and when a change before it was refused. The page does not load again and is not closed without
   the question while one waits.
+- A row without a key of its own may have its place as its key, written with `@` first (`@b2`, the second paragraph break of a story).
+  When a move changes the order of such rows, those that wait and the tree take the new keys by comparing the rows with the move and as
+  they were read (`moqui.listTree.placeKeys`, `renamed`); when the two do not have as many, what waits is given up.
 - A tree has the queue from its first move until the page has loaded after the last, so a page with a tree where nothing is moved is as any
   other. A list with the tree or the lanes as its only view is not read by itself: the page loads after each change that is saved, once the
   user pauses, and then the next one goes.

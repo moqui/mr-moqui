@@ -379,6 +379,11 @@ test("a tree shows the moves made in it, and each posts its parent and the row b
     assert.equal(lt.posts(second, known, cfg).params.previousSiblingId, "P11", "the row before it is not there");
     const bare = Object.assign({}, second, { above: ["P7"] });
     assert.deepEqual([lt.posts(bare, once, cfg).params.previousSiblingId, lt.posts(bare, once, cfg, true)], ["", null], "with rows of the parent that are not known it is not put first");
+    // two rows named by their place have passed each other
+    const named = (...keys) => Object.fromEntries(keys.map((key, order) => [key, { key, parent: "", order }]));
+    const passed = lt.changed(named("P1", "@b1", "P2", "@b2"), [{ view: "tree", key: "@b1", parent: "", above: ["@b2"] }]);
+    assert.deepEqual(lt.renamed(lt.placeKeys(passed), lt.placeKeys(named("P1", "P2", "@b1", "@b2"))), { "@b2": "@b1", "@b1": "@b2" });
+    assert.deepEqual([lt.renamed(["@b1"], ["@b1"]), lt.renamed(["@b1"], [])], [{}, null]);
     const { P4, P2, ...others } = known;
     assert.deepEqual([lt.posts(second, Object.assign({ P2 }, others), cfg), lt.posts(second, Object.assign({ P4 }, others), cfg), lt.posts(second, once, { keyFields: ["id"] })], [null, null, null]);
 });

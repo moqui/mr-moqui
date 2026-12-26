@@ -9151,6 +9151,12 @@
                 if ((change.view || "lanes") !== this.current) return null;
                 return this.current === "tree" ? moqui.listTree.posts(change, this.$refs.tree.known, tree, this.$refs.tree.short(change.parent)) : moqui.laneChanges.posts(change, moqui.listLanes.rows(this.items, lanes), lanes);
             },
+            // the keys of the tree that only say where a row is (moqui.listTree.placeKeys), as it was read last, or with a change saved since;
+            // null when it is not shown
+            placeKeys(change) {
+                const { tree } = this.$refs;
+                return this.current === "tree" && tree ? moqui.listTree.placeKeys(moqui.listTree.changed(tree.held || tree.known, change ? [change] : [])) : null;
+            },
             canReadLanes() { return !!(this.reload || this.rowsUrl); },
             // the rows and the settings of the view again, in place; true once they show
             readLanes() {
@@ -9868,6 +9874,18 @@
             return { action: cfg.transition, params: Object.assign({}, cfg.parameters, moqui.listViews.keyParams(node.row, cfg.keyFields),
                 { [cfg.parentField]: parent, previousSiblingId: previous }) };
         },
+        // The keys that only say where a row is in the list (@ first, for one without a key of its own), in the order of the rows.
+        placeKeys(known) {
+            return moqui.listTree.visible(known, moqui.listTree.childrenOf(known), () => true).map((entry) => entry.key).filter((key) => key.startsWith("@"));
+        },
+        // Which of them another has in the list read after a change ({old: new}), by what they were with it (before) and are now; null when that
+        // cannot be told.
+        renamed(before, now) {
+            if (before.length !== now.length) return null;
+            const out = {};
+            before.forEach((key, at) => { if (key !== now[at]) out[key] = now[at]; });
+            return out;
+        },
         // the indent of a level: 20 px a level to the sixth (12 px to the fourth on a phone), then its number shown
         indent(level, phone) {
             const cap = phone ? 4 : 6;
@@ -10388,6 +10406,16 @@
             broken() { return this.given + (this.queue ? this.queue.broken : 0); },
             // the browser asks before it closes the page on a move that waits
             closing(event) { if (this.moving.some((item) => item.move)) event.preventDefault(); },
+            // Rows whose key is their place have others now (laneQueueOf, rename).
+            rename(now) {
+                const at = root.document.activeElement;
+                const key = at && this.$el.contains(at) ? at.getAttribute("data-tree-key") : null;
+                this.openState = Object.fromEntries(Object.entries(this.openState).map(([name, open]) => [now(name), open]));
+                this.saveOpen();
+                this.moving.forEach((item) => Object.assign(item, { key: now(item.key), onto: now(item.onto) }));
+                this.cursor.key = now(this.cursor.key);
+                if (key && now(key) !== key) this.focusRow(now(key)); else this.focusKey = now(this.focusKey);
+            },
             // A row's level known (its children fetched when it may have some), for a move that makes the row its last child. Without a URL for
             // them what is on the page is all there is.
             levelKnown(key) {
@@ -10913,6 +10941,7 @@
         let asked = null; // the page's load (m-list-views, loadPage)
         let late = false; // something was saved since that was asked for
         let twice = false; // it may be from before that, or have what a form posted, and is loaded once more
+        let places = null; // the keys that only say where a row is, in the order they had with the change that was saved
         const waiting = () => rules.waiting(queue.changes).length;
         // a change is not made: what waits was asked for with it, also in the tree (broken)
         const refuse = (change) => { queue.broken++; queue.refused = { number: change.number, key: change.key || change.from, arrow: !change.key }; };
@@ -10982,6 +11011,18 @@
             });
         };
         const run = () => { goOn(); watch(); };
+        // A row whose key is its place has another once a row like it has passed it: what waits, and the tree, have it by that.
+        const rename = () => {
+            const [before, read] = [places, host.placeKeys()];
+            places = null;
+            if (!read) return;
+            const to = moqui.listTree.renamed(before, read);
+            if (!to) { queue.broken++; drop(); return; }
+            if (!Object.keys(to).length) return;
+            const now = (key) => to[key] || key;
+            queue.changes = queue.changes.map((change) => (change.view === "tree" ? Object.assign({}, change, { key: now(change.key), parent: now(change.parent), above: change.above.map(now) }) : change));
+            host.$refs.tree.rename(now);
+        };
         const goOn = () => {
             if (!host || reading || page || queue.changes.some((change) => change.state === "sent")) return;
             // another view reads its own rows (m-list-views, saving), and so do these lanes when they are opened again
@@ -10997,6 +11038,7 @@
             if (host.lanesId() !== id) { drop(); queue.then = ""; return; }
             // the rows of another view are on their way: it opens
             if (host.asking && host.asking !== host.current) return;
+            if (places && !queue.changes.some((change) => change.state) && host.changesReady()) rename();
             const change = rules.next(queue.changes);
             if (change && ((laneSent && laneSent.here()) || formsOut())) return;
             if (queue.changes.length && (stale || !change)) { read(); return; }
@@ -11018,6 +11060,7 @@
                 const waited = waiting();
                 queue.changes = rules.answered(queue.changes, change.number, ok);
                 if (ok) {
+                    places = by.placeKeys(change);
                     savedNow();
                     if (host && host !== by) host.rowsChanged(change.view || "lanes");
                     // another view was picked meanwhile, and the lanes do not read the screen's data with the list
