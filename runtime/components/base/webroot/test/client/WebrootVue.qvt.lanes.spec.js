@@ -79,6 +79,33 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
     },
 })
 
+feature("Alt and a side key take a step over lanes and put it down once, when Alt is let go; the lanes stay in order, an empty one too", {
+    expect() {
+        const page = shared
+        page.evaluate(() => written({ view: "lanes", rows: [["a", "Buyer"], ["b", "Seller"], ["c", "Bank"]].map(([id, actor]) => ({ id, actor, name: "Step " + id })) }))
+        page.waitFor(() => !!document.querySelector("[data-lane-step]"))
+        const told = () => page.evaluate(() => [look().lanes.join(" "), look().steps.join(" "), look().said, sent.map(({ params }) => params.actor + params.hash).join(" ")])
+        const letGo = () => page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt" })))
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
+        for (const key of ["Alt+ArrowRight", "Alt+ArrowRight", "Alt+ArrowLeft"]) page.press(key)
+        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Buyer b:Seller c:Bank", "Seller, 1 of 3", ""])
+        letGo()
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => { vm.rows[0].actor = "Seller"; return load(["a", "b", "c"]) })
+        page.waitFor(() => look().steps[0] === "a:Seller" && loads.length === 0)
+        // the window loses the focus: it stays picked up, and Enter puts it down
+        page.press("Alt+ArrowLeft")
+        page.evaluate(() => window.dispatchEvent(new Event("blur")))
+        letGo()
+        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Seller b:Seller c:Bank", "Buyer, 1 of 3", "Seller1"])
+        page.press("Enter")
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual(told().slice(1), ["a:Buyer b:Seller c:Bank", "Step a moved", "Seller1 Buyer2"])
+    },
+})
+
 feature("an arrow is added by a drag from a step's handle and removed with a click on it; a phone has the steps in order with a menu", {
     expect() {
         const page = lanesPage()

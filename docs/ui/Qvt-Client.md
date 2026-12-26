@@ -1376,7 +1376,7 @@ from a step to each one it leads to. The lanes' settings:
 
 | `lanes` | |
 |---|---|
-| `laneField`, `laneOrder`, `laneLabels`, `columns` | a step's lane, and the lanes as a board's columns (`boardColumns`): the ones named in order, an empty one too, then those the rows have; without `laneField` one lane with no title. `m-list-views` asks `infoUrl` for the `columns` of a status lane, or of the ones named, when there are none (a server-static list) |
+| `laneField`, `laneOrder`, `laneLabels`, `columns` | a step's lane, and the lanes as a board's columns (`boardColumns`): the ones named in order, an empty one too, then those the rows have; without `laneOrder` a lane keeps its place, and stays when its last step leaves it, until the page is opened anew; without `laneField` one lane with no title. `m-list-views` asks `infoUrl` for the `columns` of a status lane, or of the ones named, when there are none (a server-static list) |
 | `titleField`, `keyFields`, `dividerField` | the step's name in menus, dialogs and what is announced, its key (the first key field's value; a row without one is no step), and the field that makes a row a line across the lanes with its text |
 | `numberField` | `view-lanes number-field`: the field with a step's own number (5, 5a). It is written before the step's title, and menus, dialogs, a phone and the terminal name the step by it; a step with no value has none. Without it a card has no number and the steps are counted where they are named. The place that is announced (3 of 8) is always the count |
 | `nextField`, `previousField` | the steps a row leads to, or comes after: a comma list, a list of keys, or a list of `{id, label, style}` (`style` `dotted`, else solid). One arrow for a pair, only between steps shown |
@@ -1398,14 +1398,14 @@ What changes a step or an arrow, each with a key and in the step's menu (its Act
 
 | | |
 |---|---|
-| Move | a drag, from anywhere on the card but a control of it (a touch held a quarter of a second); `M`, then the arrow keys to choose the lane and the place, Enter, or Escape; Alt and an arrow key for one lane or place at once; Move to, Move up and Move down in the menu |
+| Move | a drag, from anywhere on the card but a control of it (a touch held a quarter of a second); `M`, then the arrow keys to choose the lane and the place, Enter, or Escape; Alt with Up or Down for one place at once; Alt with Left or Right for another lane, where the step goes once when Alt is let go (a lane it only passes changes nothing; when the window loses the focus before that, it stays picked up as with `M`); Move to, Move up and Move down in the menu |
 | Arrows | a drag from the handle at a step's corner to another step; `A` or Arrows in the menu, which lists them with a Remove for each and adds one; a click on an arrow removes or renames it. With `linkLabelName` a new arrow asks for its name (the cursor is in it), and the dialog has a field with a Save for the name of each. With `linkScreen` the dialog and the menu of an arrow have Edit |
 | Add | Add a step above the lanes, the plus of a lane (after its last step), `N` or Add after this in the menu |
 
 The arrow keys, Home and End go between the steps (one is in the tab order), Enter opens one, and a change is said in a `role="status"`
 element, as is one that is refused. A step picked up with `M` is put back when the focus goes elsewhere. Narrower than 600 px the steps
 are below each other, each with its number and lane, a mark between two when the first leads to the next and a line for each other
-arrow; `M` and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list `paginate="false"`.
+arrow; `M`, Alt with Left or Right, and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list `paginate="false"`.
 See [The changes of the lanes and of a tree](#the-changes-of-the-lanes-and-of-a-tree) for how they are saved.
 
 **Peek** (style-guide §3.8, form-list `peek-url`). `peek` is `{url, parameters, keyField}`. From 1280 px a Peek toggle by the view switch

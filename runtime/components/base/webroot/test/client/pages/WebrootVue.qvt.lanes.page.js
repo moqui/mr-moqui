@@ -29,6 +29,23 @@ test("the steps are the rows with a key in the list's order, a divider is a line
     assert.deepEqual(shown({ key: "c", lane: "Bank", above: ["gone", "a"] }), ["aSeller", "cBank", "p", "bCarrier"]);
 });
 
+test("with no lane-order the lanes stay as they were first shown, those with no step left too, and new ones come after them", () => {
+    const cfg = Object.assign({}, story, { laneOrder: "", dividerField: "period" });
+    const lanes = (shown, ...list) => ll.lanes(ll.rows(items(list), cfg), cfg, shown).map((lane) => lane.value + ":" + lane.label + ":" + lane.count);
+    const shown = [{ value: "Buyer", label: "The buyer" }, { value: "Seller", label: "Seller" }];
+    const later = [step("b", "Carrier"), step("c", "Seller"), Object.assign(step("d", "Buyer"), { actor_display: "A buyer" })];
+    assert.deepEqual(lanes([], ...later), ["Carrier:Carrier:1", "Seller:Seller:1", "Buyer:A buyer:1"], "as first shown");
+    assert.deepEqual(lanes(shown, ...later), ["Buyer:A buyer:1", "Seller:Seller:1", "Carrier:Carrier:1"]);
+    assert.deepEqual(lanes(shown, later[1]), ["Buyer:The buyer:0", "Seller:Seller:1"]);
+    assert.deepEqual(ll.lanes([], story, [{ value: "Clerk", label: "" }]).map((lane) => lane.value), ["Buyer", "Seller", "Bank"], "an order that is given holds");
+
+    // where a step picked up would be: also which side of a line across the lanes
+    const rows = ll.rows(items([step("a", "Buyer"), { id: "p", period: "The next day" }, step("b", "Buyer")]), cfg);
+    const { fill, liftPlace } = moqui.qvt.components["m-list-lanes"].methods;
+    const said = (at) => liftPlace.call({ rows, steps: [1, 2], lanes: cfg, laneList: [{ label: "Buyer" }], fill, labels: { at: "{place} of {count}", after: "after {text}" } }, { key: "b", lane: 0, at });
+    assert.deepEqual([1, 2].map(said), ["Buyer, 2 of 2", "Buyer, 2 of 2, after The next day"]);
+});
+
 test("changes go one at a time, each from a list that has the one before; a refused one takes back what came after it", () => {
     const move = (number, key, lane, above) => ({ number, key, lane, above });
     const arrow = (number, from, to) => ({ number, from, to, action: "add", label: "" });

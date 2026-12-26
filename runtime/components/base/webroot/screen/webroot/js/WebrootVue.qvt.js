@@ -10460,14 +10460,19 @@
             out.filter((entry) => !entry.divider).forEach((entry) => { entry.place = ++place; entry.number = cfg.numberField ? lv.text(entry.row, cfg.numberField) : place; });
             return out;
         },
-        // The lanes, as a board's columns: the known ones in order, then those the rows have; one with no title without a lane-field.
-        lanes(rows, cfg) {
+        // The lanes, as a board's columns: the known ones in order, then those the rows have; one with no title without a lane-field. shown
+        // are those the list has had: with no lane-order they keep their places, and one whose steps are all elsewhere now stays.
+        lanes(rows, cfg, shown) {
             const steps = rows.filter((entry) => !entry.divider);
             if (!cfg.laneField) return [{ value: "", label: "", color: "", count: steps.length }];
             const moved = {};
             steps.forEach((entry) => { moved[entry.index] = { group: entry.lane }; });
             // a value the server has no description of takes its text in a row
             const known = (cfg.columns || []).map((column) => (lvText(column.label) === lvText(column.value) ? Object.assign({}, column, { label: "" }) : column));
+            if (!moqui.listViews.list(cfg.laneOrder).length) (shown || []).forEach((lane) => {
+                if (known.some((column) => lvText(column.value) === lane.value)) return;
+                known.push(steps.some((entry) => lvText(entry.row[cfg.laneField]) === lane.value) ? { value: lane.value } : lane);
+            });
             return moqui.listViews.boardColumns(steps, { groupField: cfg.laneField, columnOrder: cfg.laneOrder, columnLabels: cfg.laneLabels }, known, moved);
         },
         // The arrows between the steps shown: {id, from, to, label, dotted, up}. changes ({from, to, action, label}) are those added, removed or
@@ -10773,7 +10778,8 @@
     // user goes to another page, when the list does not load or when its step is gone is dropped, and that is said. Another view picked while
     // changes wait opens once they are saved, and the browser asks before it closes the page on them.
     // A queue is its list's and not a component's, since a page that loads again makes those anew. host is the m-list-views that shows the
-    // list, null between two; changes, slow (they take long), then (the view to open after them) and refused are for the templates.
+    // list, null between two; changes, slow (they take long), then (the view to open after them) and refused are for the templates, and so are
+    // lanes, those the list has had since it was opened: a change does not put them in another order under the user's hands.
     const laneQueues = new Map();
     let laneCount = 0;
     let saves = 0; // what was saved in the lists and the forms of the page, for a queue made later: what its list has may be older
@@ -10792,7 +10798,9 @@
         if (laneQueues.has(id)) return laneQueues.get(id);
         const LOOK = 500, SLOW = 1000, PAUSE = 1000, SOON = 200;
         const rules = moqui.laneChanges;
-        const queue = root.Vue.reactive({ id, changes: [], slow: false, then: "", refused: null });
+        // a page made anew for something else had another queue
+        const kept = keptLanes.get(id);
+        const queue = root.Vue.reactive({ id, changes: [], slow: false, then: "", refused: null, lanes: kept && Date.now() - kept.at <= formFocus.MS ? kept.lanes : [] });
         let host = null;
         let reading = false; // the list is being read again in place
         let page = false; // the page is loading again, and the list with it
@@ -11112,12 +11120,13 @@
     // The lanes view of m-list-views (view-lanes). A step's card is the lane_{index} slot the server-merged macros write, else the lane slot
     // (an m-static-form-list's), else its title. The titles of the lanes stay in view while the steps scroll in a box of their own; the
     // arrows are one SVG layer under the cards, laid out once the cards have their heights. A step is moved by a drag (a mouse, a pen, or a
-    // touch held a moment), by M and the arrow keys, by Alt and an arrow key, or in the Move dialog of its menu; an arrow is added by a drag
+    // touch held a moment), by M and the arrow keys, by Alt and an arrow key (up or down at once, to the side when Alt is let go, since a lane it
+    // only passes may change it), or in the Move dialog of its menu; an arrow is added by a drag
     // from a step's handle, or with the others in its Arrows dialog (A), and removed or renamed there or by a click on it; a step is added
     // with a lane's plus, its menu or N. Each is a change of the list's queue (laneQueueOf). On a phone the steps are in order below each
     // other, each with its lane and where it leads, moved by the menu.
-    // Where a view was when its page loaded again, for the one made anew: {at, left, top, key} by the queue's id: when it went, where the box
-    // was scrolled to and the step that gets the focus
+    // Where a view was when its page loaded again, for the one made anew: {at, left, top, key, lanes} by the queue's id: when it went, where
+    // the box was scrolled to, the step that gets the focus and the lanes there were
     const keptLanes = new Map();
     let laneViews = 0;
     component("m-list-lanes", {
@@ -11125,7 +11134,8 @@
         props: { lanes: { type: Object, required: true }, items: { type: Array, default: () => [] }, queue: { type: Object, required: true }, open: Function,
             peekable: Boolean, selected: String, peekField: String },
         emits: ["focusrow"],
-        // lift is the step picked up: {key, lane (its value), above (moqui.listLanes.above), drag}; lifted is where that is in the rows shown
+        // lift is the step picked up: {key, lane (its value), above (moqui.listLanes.above), drag, alt (until Alt is let go)}; lifted is where
+        // that is in the rows shown
         data() {
             return { uid: "mll" + (++laneViews), width: 0, boxes: {}, lift: null, drag: null, line: null, over: "", focusKey: "", hover: "", said: "",
                 arrow: { open: false, id: "", label: "", left: 0, top: 0 }, moving: { open: false, key: "", lane: "", after: "" },
@@ -11274,6 +11284,7 @@
                     arrowsOf: l("Arrows from {step}"), noArrows: l("No arrows yet"), leadsTo: l("Leads to"), addArrow: l("Add the arrow"), title: l("Title"), create: l("Create"),
                     keyArrows: l("The arrow keys go to another card"), keyMove: l("M moves it"), keyLinks: l("A shows its arrows"), keyAdd: l("N adds a card after it"), keyOpen: l("Enter opens it"),
                     lifted: l("Moving {step}: the arrow keys choose the lane and the place, Enter puts it there, Escape cancels"),
+                    held: l("Moving {step}: it goes there when Alt is let go"), after: l("after {text}"),
                     at: l("{place} of {count}"), dropped: l("{step} moved"), cancelled: l("Not moved"), saveTo: l("Save the name of the arrow to {step}"),
                     linkAdd: l("Arrow to {step} added"), linkRemove: l("Arrow to {step} removed"), linkUpdate: l("Arrow to {step} renamed"), unchanged: l("Not changed"), saving: l("Saving\u2026"), saved: l("Saved"),
                     gone: l("The list has changed. Try again.") };
@@ -11299,7 +11310,7 @@
             order() { return this.rows.map((entry) => entry.key).join("\n"); },
             steps() { return this.rows.filter((entry) => !entry.divider); },
             byKey() { const out = Object.create(null); this.rows.forEach((entry) => { out[entry.key] = entry; }); return out; },
-            laneList() { return moqui.listLanes.lanes(this.rows, this.lanes); },
+            laneList() { return moqui.listLanes.lanes(this.rows, this.lanes, this.queue.lanes); },
             arrows() { return moqui.listLanes.arrows(this.rows, this.lanes, this.queue.changes); },
             plan() { return moqui.listLanes.plan(this.rows, this.laneList, this.arrows); },
             columns() { return moqui.listLanes.columns(this.plan, this.laneList.length, this.width); },
@@ -11318,7 +11329,7 @@
                 const lane = lift && this.byKey[lift.key] ? this.laneList.findIndex((other) => other.value === lift.lane) : -1;
                 return lane < 0 ? null : { key: lift.key, lane, at: moqui.listLanes.below(this.rows, lift.above), drag: lift.drag };
             },
-            liftText() { return this.lifted ? this.fill(this.labels.lifted, { step: this.titleOf(this.lifted.key) }) : ""; },
+            liftText() { return this.lifted ? this.fill(this.lift.alt ? this.labels.held : this.labels.lifted, { step: this.titleOf(this.lifted.key) }) : ""; },
             // where the step picked up would go: a line between two rows, in its lane
             mark() {
                 const lift = this.lifted;
@@ -11339,6 +11350,10 @@
                 if (!at || !this.$refs.canvas || !this.$refs.canvas.contains(at)) return;
                 this.$nextTick(() => { if (at.isConnected && root.document.activeElement === root.document.body) at.focus({ preventScroll: true }); });
             },
+            laneList: { handler(lanes) {
+                const more = lanes.filter((lane) => !this.queue.lanes.some((other) => other.value === lane.value));
+                if (more.length) this.queue.lanes = this.queue.lanes.concat(more.map(({ value, label, color }) => ({ value, label, color })));
+            }, immediate: true },
             // the list loaded without the step picked up, or without its lane
             lifted(now) { if (!now && this.lift) { this.endDrag(); this.cancelLift(); } },
             // what the pointer was over is gone, and tells no leaving
@@ -11380,6 +11395,8 @@
             // a touch that drags a step does not scroll too: the listener is there before the touch, and not passive
             this.onTouch = (event) => { if (this.drag && this.drag.on && event.cancelable) event.preventDefault(); };
             this.$refs.scroll.addEventListener("touchmove", this.onTouch, { passive: false });
+            root.addEventListener("keyup", this.altUp);
+            root.addEventListener("blur", this.altLost);
             this.measure();
             this.$nextTick(this.comeBack);
             this.queue.run();
@@ -11390,6 +11407,8 @@
             this.offAnswer();
             if (this.resized) this.resized.disconnect();
             if (this.$refs.scroll) this.$refs.scroll.removeEventListener("touchmove", this.onTouch);
+            root.removeEventListener("keyup", this.altUp);
+            root.removeEventListener("blur", this.altLost);
             this.endDrag();
         },
         methods: {
@@ -11472,7 +11491,7 @@
                 const taken = !!(moqui.watch && moqui.watch.cursor);
                 const free = !taken && (!at || at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu"));
                 keptLanes.forEach((kept, list) => { if (Date.now() - kept.at > formFocus.MS) keptLanes.delete(list); });
-                keptLanes.set(this.queue.id, { at: Date.now(), left: scroll.scrollLeft, top: scroll.scrollTop,
+                keptLanes.set(this.queue.id, { at: Date.now(), left: scroll.scrollLeft, top: scroll.scrollTop, lanes: this.queue.lanes,
                     key: this.focusedStep() || ((this.again || this.dialog.open) && free ? this.backKey : "") });
             },
             comeBack() {
@@ -11617,8 +11636,21 @@
                 const how = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "first", End: "last" }[event.key];
                 const letter = String(event.key || "").toLowerCase();
                 const use = () => { event.preventDefault(); event.stopPropagation(); };
-                if (this.lift && !this.lift.drag) { this.liftKey(event, how, letter, use); return; }
-                if (event.altKey) { if (how && this.canMove) { use(); this.moveBy(entry, how); } return; }
+                if (this.lift && !this.lift.drag) {
+                    // Alt was let go where that is not told
+                    if (!event.altKey || (event.key === "Alt" && !event.repeat)) this.altLost();
+                    this.liftKey(event, how, letter, use);
+                    return;
+                }
+                if (event.altKey) {
+                    if (!how || !this.canMove) return;
+                    use();
+                    if (how !== "left" && how !== "right") this.moveBy(entry, how);
+                    // nothing shows the lane there
+                    else if (this.phone) this.openMove(entry);
+                    else { this.pickUp(entry, true); this.liftKey(event, how, letter, use); }
+                    return;
+                }
                 if (how === "first" || how === "last") { use(); this.focusStep(this.steps[how === "first" ? 0 : this.steps.length - 1].key); }
                 else if (how) { use(); this.focusStep(moqui.listLanes.beside(this.rows, this.laneList, key, how)); }
                 else if (event.key === "Enter") {
@@ -11630,27 +11662,44 @@
                 else if (letter === "a" && this.canDraw) { use(); this.openLinks(entry); }
                 else if (letter === "n" && this.canCreate) { use(); this.openCreate(entry.lane, key); }
             },
-            liftTo(key, lane, at, drag) { this.lift = { key, lane: this.laneList[lane].value, above: moqui.listLanes.above(this.rows, key, at), drag }; },
-            pickUp(entry) {
-                this.liftTo(entry.key, this.laneIndex(entry.lane), this.rows.indexOf(entry), false);
+            liftTo(key, lane, at, drag, alt) { this.lift = { key, lane: this.laneList[lane].value, above: moqui.listLanes.above(this.rows, key, at), drag, alt: !!alt }; },
+            pickUp(entry, alt) {
+                this.liftTo(entry.key, this.laneIndex(entry.lane), this.rows.indexOf(entry), false, alt);
                 this.said = this.liftText;
+            },
+            // A step picked up with Alt is put where it is by now when Alt is let go. When that may go to another window or to a menu of the
+            // browser, it stays picked up as with M, for Enter or Escape.
+            altUp(event) {
+                if (!this.lift || !this.lift.alt || event.altKey) return;
+                if (event.key !== "Alt") { this.altLost(); return; }
+                event.preventDefault();
+                this.putDown();
+            },
+            altLost() { if (this.lift && this.lift.alt) this.lift.alt = false; },
+            putDown() {
+                const lift = this.lifted;
+                this.lift = null;
+                if (lift) this.place(lift.key, this.laneList[lift.lane].value, lift.at);
+            },
+            // the lane and the place among the steps that a step picked up would have, and the line across the lanes it would be under
+            liftPlace({ key, lane, at }) {
+                const line = this.rows[at - 1];
+                const before = this.rows.slice(0, at).filter((entry) => !entry.divider && entry.key !== key).length;
+                return [this.lanes.laneField ? this.laneList[lane].label : "", this.fill(this.labels.at, { place: before + 1, count: this.steps.length }),
+                    line && line.divider ? this.fill(this.labels.after, { text: line.divider }) : ""].filter((text) => text).join(", ");
             },
             liftKey(event, how, letter, use) {
                 const lift = this.lifted;
+                // on its way to another window
+                if (event.key === "Tab" && event.altKey) return;
                 if (event.key === "Tab" || !lift) { this.cancelLift(); return; }
                 use();
                 if (event.key === "Escape") { this.cancelLift(); return; }
-                if (event.key === "Enter" || event.key === " " || letter === "m") {
-                    this.lift = null;
-                    this.place(lift.key, this.laneList[lift.lane].value, lift.at);
-                    return;
-                }
+                if (event.key === "Enter" || event.key === " " || letter === "m") { this.putDown(); return; }
                 if (!how) return;
                 const to = moqui.listLanes.step(this.rows, this.laneList.length, lift.key, lift, how);
-                this.liftTo(lift.key, to.lane, to.at, false);
-                // the lane and the place among the steps it would have
-                const before = this.rows.slice(0, to.at).filter((entry) => !entry.divider && entry.key !== lift.key).length;
-                this.said = [this.lanes.laneField ? this.laneList[to.lane].label : "", this.fill(this.labels.at, { place: before + 1, count: this.steps.length })].filter((text) => text).join(", ");
+                this.liftTo(lift.key, to.lane, to.at, false, this.lift.alt);
+                this.said = this.liftPlace({ key: lift.key, lane: to.lane, at: to.at });
                 this.$nextTick(() => { const mark = this.$refs.canvas && this.$refs.canvas.querySelector(".m-lanes-mark"); if (mark) this.reveal(mark); });
             },
             // one lane or place on, at once

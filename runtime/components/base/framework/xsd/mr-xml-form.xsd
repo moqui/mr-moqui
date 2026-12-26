@@ -464,7 +464,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="lane-order" type="xs:string"><xs:annotation><xs:documentation>As view-board column-order: a
                     comma list (or a ${} expression of a list) of the lane values in order, each a lane even with no step.
                     Lanes it does not name come after them in the order of their first steps. Without it a status lane-field
-                    has every status of its type as a lane, in their sequence.</xs:documentation></xs:annotation></xs:attribute>
+                    has every status of its type as a lane, in their sequence, and any other keeps the order of its lanes
+                    as they were first shown while the page is open, a lane with no step left too.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="lane-labels" type="xs:string"><xs:annotation><xs:documentation>As view-board column-labels:
                     the titles of the lanes, by value. A lane it does not name takes the description of its status or
                     enumeration (in a server-static qvt screen the browser asks for it), else its text in a row.</xs:documentation></xs:annotation></xs:attribute>

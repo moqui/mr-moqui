@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
                 number when it has one</shows>
             <interaction>step dragged to a lane or place, or moved with the keys or its menu</interaction>
             <response>the step is there at once and then saved, each after the one before; or it goes back with the reason, and those
-                after it</response>
+                after it; the lanes keep their order</response>
             <link type="designs" ref="story/FindTheWay#aq7mv"/>
         </element>
         <element id="ek3vd" kind="label" label="Saving">
