@@ -82,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
                 .map((row) => Object.assign({}, row, {stateText: row.state ? ec.l10n.localize(stateText[row.state]) : '',
                     noteText: [row.droppedDate != null ? ec.l10n.localize('not in the file any more') : null,
                         row.ownFetchDepth != null ? say('depth ${depth}', {depth: row.ownFetchDepth}) : null,
+                        row.ownFetchRefPattern ?? null,
                         mirrorSet.inUse && !row.madeBySet ? ec.l10n.localize('mirrored apart from this set') : null].filter((part) => part).join(', ')}))
         ]]></script>
     </actions>

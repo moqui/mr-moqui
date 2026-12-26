@@ -22,7 +22,9 @@ spec({
         const wasDisabled = ec.artifactExecution.disableAuthz()
         try {
             const remote = ec.entity.makeValue("moqui.service.message.SystemMessageRemote")
-            remote.setFields({systemMessageRemoteId: remoteId, description: "Spec field names"}, true, null, null)
+            remote.setFields(
+                {systemMessageRemoteId: remoteId, description: "Spec field names", privateKey: "spec stored key"},
+                true, null, null)
             remote.createOrUpdate()
         } finally {
             if (!wasDisabled) ec.artifactExecution.enableAuthz()
@@ -44,6 +46,37 @@ feature("each configuration control of a connection is named by its setting", {
         assert.ok(named.includes("Reason"), "the reason control is named Reason: " + JSON.stringify(named))
         assert.ok(!named.includes("Value"), "no control is named only Value: " + JSON.stringify(named))
         assert.ok(page.output.includes("enumOptions"), "the mapping dialog should search for enumerations on demand")
+        // the record's own form says that a private key is stored, and does not show it
+        assert.ok(page.output.includes("One is stored. Leave empty to keep it; a change of the send or receive URL"))
+        assert.ok(page.output.includes("Remove the stored key"))
+        assert.ok(!page.output.includes("spec stored key"))
+    }
+})
+
+feature("the record's own form keeps the stored private key when none is entered, takes a new one, and removes it when asked", {
+    expect() {
+        const save = (values) => {
+            const result = ec.screen.makeTest().rootScreen(systemRoot).render(
+                "Integrations/ConnectionDetail/updateMessageRemote",
+                {adapterKey: "remote", connectionKey: remoteId, systemMessageRemoteId: remoteId,
+                    moquiSessionToken: ec.web.sessionToken, ...values},
+                "post"
+            )
+            assert.equal(result.errorMessages.join(" | "), "")
+            const wasDisabled = ec.artifactExecution.disableAuthz()
+            try {
+                const remote = ec.entity.find("moqui.service.message.SystemMessageRemote")
+                    .condition("systemMessageRemoteId", remoteId).one()
+                return {description: remote.description, privateKey: remote.privateKey}
+            } finally {
+                if (!wasDisabled) ec.artifactExecution.enableAuthz()
+            }
+        }
+        assert.deepEqual(save({description: "Renamed", privateKey: ""}),
+            {description: "Renamed", privateKey: "spec stored key"})
+        assert.deepEqual(save({privateKey: "spec new key"}),
+            {description: "Renamed", privateKey: "spec new key"})
+        assert.deepEqual(save({privateKey: "", removePrivateKey: "Y"}), {description: "Renamed", privateKey: null})
     }
 })
 

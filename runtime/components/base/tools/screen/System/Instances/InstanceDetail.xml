@@ -184,7 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatRemove"/></default-field></field>
                     <field name="removeVolumes"><default-field title="Remove its volumes (its data)"><check><option key="true" text=" "/></check></default-field></field>
-                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}? Its link to this manager ends for good and its database user is locked. Volumes that are kept are for recovery by hand: a new provision does not take them."/></default-field></field>
+                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}? Its link to this manager ends for good and its database user is locked. With its volumes ticked, its data is deleted too and cannot be brought back. Volumes that are kept are for recovery by hand: a new provision does not take them."/></default-field></field>
                 </form-single>
                 </widgets></section>
             </box-toolbar><box-body>

@@ -2358,9 +2358,10 @@ if have zip && have unzip && have tar && have gzip; then
         done
         check "$kind keeps a deeper test directory" 0 '' -- grep -qF " $top/components/base/fw-z/service/z/test/Keep.xml" <<<"$list"
         check "$kind keeps a deeper plan directory" 0 '' -- grep -qF " $top/components/base/fw-z/screen/plan/Keep.xml" <<<"$list"
+        check "$kind has the component's hemp/" 0 '' -- grep -qF " $top/components/base/fw-z/hemp/actors.xml" <<<"$list"
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
-            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ fw-z/hemp/ components/test/ components/dev/ \
+            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
             fw-z/target/ __pycache__ 'Edit\.xml~' fw-z/moqui-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
@@ -2388,7 +2389,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme has the steps of a first start, with no database in it" 0 'initial_admin_enabled=true' -- \
             cat "$O/x/$top/README.txt"
-        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/, plans/' -- \
+        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
             cat "$O/x/$top/README.txt"
         check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"

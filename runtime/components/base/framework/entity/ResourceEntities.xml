@@ -234,6 +234,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"><description>The URL as the set's file has it</description></field>
         <field name="ownFetchDepth" type="number-integer"><description>The depth the set's file gives this repository alone,
             which it has whatever GitMirrorSet.fetchDepth is; empty: the set's</description></field>
+        <field name="ownFetchRefPattern" type="text-medium"><description>The branches and tags the set's file names for this
+            repository alone, as ownFetchDepth; empty: the set's</description></field>
         <field name="droppedDate" type="date-time"><description>When the set's file was found not to name it any more; it is
             kept and fetched all the same</description></field>
         <relationship type="one" related="moqui.resource.GitMirrorSet"/>
