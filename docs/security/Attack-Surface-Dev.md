@@ -31,7 +31,7 @@ A conf's `component-list` may name a `component` or a `component-dir`; each goes
 
 - **Caller.** Both ask for the user permission `HEMP_STORY_VIEW` themselves, whatever called them and with artifact authorization on or off. The framework grants it to `ADMIN`; an application grants it to the groups it shows stories to and asks its own right first (IronStone Insights: its flow editors). `allow-remote="false"`; no screen of the framework calls them.
 - **Input.** A component's name and a story's name. Each is looked up among the loaded components and the files listed in the story directory of each; no location is made from what the caller sent, and any other name gets one refusal.
-- **What is read.** Files of the components as they were installed or built in, up to 256 KB each, UTF-8, at most 1000 stories of a component; a file that stands for one elsewhere is not read. The XML reader takes no document type and loads no external entity. A file that cannot be read is named in the list with why, and the others are listed.
+- **What is read.** Files of the components as they were installed or built in, up to 256 KB each, UTF-8, at most 1000 stories of a component; a file that stands for one elsewhere is not read. The XML reader passes over a document type: it expands only the predefined entities and character references, and loads nothing. A file that cannot be read is named in the list with why, and the others are listed.
 - **What it says.** Who does what with the applications, as their makers wrote it: no record, credential or setting of the instance. A site's own component ships its stories the same way, so who holds the permission reads those too.
 
 ## Dev AIDE
