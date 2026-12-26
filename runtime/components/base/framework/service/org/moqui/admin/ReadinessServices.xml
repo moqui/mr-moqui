@@ -40,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="providerKey"/>
             <parameter name="ownerApp"/>
             <parameter name="healthGroupEnumId"/>
-            <parameter name="state"><description>ready, warning, failed or unavailable</description></parameter>
+            <parameter name="state"><description>ready, warning, failed, unavailable, or notReady for every one that is not
+                ready</description></parameter>
             <parameter name="scopeParameters" type="Map"/>
             <parameter name="instanceOnly" type="Boolean" default="false"/>
             <parameter name="expensiveOnly" type="Boolean" default="false"><description>Run only on-demand checks. By default
@@ -81,15 +82,16 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Overview" allow-remote="false">
         <description>What needs attention and the health cards: attention, the checks of get#Readiness that are not
-            ready, worst first, at most ten; and cards, failed job runs and sign-in failures of the last day, system
-            messages in error and backup coverage, each {key, title, value, icon, route, routeId, parameters} with the
-            key of the place that lists it, a count that cannot be read shown unavailable. Refuses a caller without
-            ADMIN_OVERVIEW_VIEW (PERMISSION_DENIED).</description>
+            ready, worst first, at most ten, and notReadyCount, how many there are; and cards, failed job runs and sign-in
+            failures of the last day, system messages in error and backup coverage, each {key, title, value, icon, route,
+            routeId, parameters} with the key of the place that lists it, a count that cannot be read shown unavailable.
+            Refuses a caller without ADMIN_OVERVIEW_VIEW (PERMISSION_DENIED).</description>
         <in-parameters>
             <parameter name="scopeParameters" type="Map"/>
         </in-parameters>
         <out-parameters>
             <parameter name="attention" type="List"/>
+            <parameter name="notReadyCount" type="Integer"/>
             <parameter name="hasExpensive" type="Boolean"/>
             <parameter name="cards" type="List"/>
             <parameter name="failedProviders" type="List"/>
