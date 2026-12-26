@@ -421,12 +421,17 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
                     json!({"path": "/apps/tooltest/Things", "limit": 10, "offset": 40}),
                 ),
                 tool("d9", "data", json!({"path": "/shellData"})),
+                tool(
+                    "d10",
+                    "data",
+                    json!({"path": "/apps/tooltest/Things", "where": {"descriptoin": "%number 7 %"}}),
+                ),
             ]),
             fake::Reply::text("Here they are."),
         ],
         RunState::Completed,
     );
-    assert_eq!(results.len(), 9, "{results:?}");
+    assert_eq!(results.len(), 10, "{results:?}");
     let first: Vec<&str> = results[0].lines().collect();
     assert_eq!(
         first[0], "ThingList on /apps/tooltest/Things (showing 10 of 30)",
@@ -456,6 +461,14 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
         "{filtered}"
     );
     assert!(filtered.contains("E07 | Thing number 7 "), "{filtered}");
+    assert!(!filtered.contains("not applied"), "{filtered}");
+    // a filter the list does not know leaves every row, and says so
+    assert!(
+        results[9].starts_with("ThingList on /apps/tooltest/Things (showing 25 of 30)")
+            && results[9].contains("probably not applied: descriptoin. Its fields: description"),
+        "{}",
+        results[9]
+    );
     assert!(results[3].starts_with("{\"error\":\"no_list\""), "{}", results[3]);
     assert!(results[3].contains("\"did_you_mean\":[\"Notes\"]"), "{}", results[3]);
     assert!(results[4].starts_with("{\"error\":\"no_screen\""), "{}", results[4]);
