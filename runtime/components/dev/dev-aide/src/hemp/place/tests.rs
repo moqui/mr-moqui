@@ -363,7 +363,7 @@ const MADE: &str = r#"<process-story title="Made">
     <description>What moves.</description>
     <!-- the start -->
 
-    <!-- hemp: x:requirements#r1 -->
+    <!-- the first step -->
     <activity id="a1" actors="Clerk"><action>takes the order</action></activity> <!-- by phone too -->
     <alternate after="a1"><activity id="b1"><action>asks again</action></activity></alternate>
     <activity id="a2" actors="Clerk" removed="true"><action>prints it</action></activity>
