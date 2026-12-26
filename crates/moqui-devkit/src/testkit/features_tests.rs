@@ -40,7 +40,7 @@ feature("a rush order ships in 1 days", { expect() { true } })
 
 #[test]
 fn a_tag_joins_the_feature_right_below_it() {
-    let features = SpecFeatures::of(SPEC);
+    let features = SpecFeatures::of(SPEC).unwrap();
     let names: Vec<String> = features.0.iter().map(super::SpecFeature::shown).collect();
     assert_eq!(
         names,
@@ -65,7 +65,7 @@ fn a_tag_joins_the_feature_right_below_it() {
 
 #[test]
 fn a_result_is_of_the_one_feature_its_name_can_be() {
-    let features = SpecFeatures::of(SPEC);
+    let features = SpecFeatures::of(SPEC).unwrap();
     let whose = |name: &str| -> Vec<u32> {
         let of = features.0.iter().filter(|feature| features.is_of(name, feature));
         of.map(|feature| feature.line).collect()
@@ -79,7 +79,8 @@ fn a_result_is_of_the_one_feature_its_name_can_be() {
     // two that could have it: neither's
     let two = SpecFeatures::of(
         "feature('#a ships', { expect() { 1 }, where() { return [] } })\nfeature('it #b', { expect() { 1 }, where: [] })",
-    );
+    ).unwrap();
     assert!(!two.0.iter().any(|feature| two.is_of("it ships", feature)));
-    assert!(SpecFeatures::of("feature(").0.is_empty());
+    assert!(SpecFeatures::of("feature(").is_none());
+    assert!(SpecFeatures::of("spec({})").unwrap().0.is_empty());
 }

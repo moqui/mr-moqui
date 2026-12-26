@@ -826,7 +826,7 @@ pub(crate) struct KeptRun {
     pub ran: i64,
     /// The hash of the tree it tested ([`tree_now`]).
     pub tree: String,
-    /// Only some of the features ran.
+    /// Only some of the features ran, or it was cut off: of one that has rows some may be missing.
     pub some: bool,
     /// On a `moqui` that the server built from the tree.
     pub clean: bool,
@@ -864,8 +864,11 @@ pub(crate) fn kept_runs(ec: &ExecutionContext, component: &str) -> Vec<KeptRun> 
                 return None;
             }
             let mut specs: KeptSpecs = serde_json::from_str(&text("featureResults")).ok()?;
-            for feature in specs.specs.iter_mut().flat_map(|spec| &mut spec.features) {
-                feature.line = plain(&feature.line);
+            for spec in &mut specs.specs {
+                spec.problem = plain(&spec.problem);
+                for feature in &mut spec.features {
+                    feature.line = plain(&feature.line);
+                }
             }
             Some(KeptRun {
                 ran: match row.get("ranDate")? {
@@ -873,7 +876,7 @@ pub(crate) fn kept_runs(ec: &ExecutionContext, component: &str) -> Vec<KeptRun> 
                     _ => return None,
                 },
                 tree: text("treeHash"),
-                some: !text("featureText").is_empty(),
+                some: specs.cut || !text("featureText").is_empty(),
                 clean: of == OF_CLEAN,
                 own: !user.is_empty() && text("userId") == user,
                 specs,

@@ -70,15 +70,16 @@ impl SpecFeature {
 pub struct SpecFeatures(pub Vec<SpecFeature>);
 
 impl SpecFeatures {
-    /// Those of the text `source`; none of a file that does not parse. It is read as [`super::rewrite_spec`] reads it.
+    /// Those of the text `source`; `None` for one that does not parse, which no run loads. It is read as
+    /// [`super::rewrite_spec`] reads it.
     #[must_use]
-    pub fn of(source: &str) -> Self {
+    pub fn of(source: &str) -> Option<Self> {
         let ended = super::lines::end_condition_lines(source);
         let source: &str = &ended;
         let allocator = std::default::Default::default();
         let parsed = Parser::new(&allocator, source, SourceType::script()).parse();
         if parsed.fatal_error || parsed.diagnostics.has_errors() {
-            return Self::default();
+            return None;
         }
         let mut found = Vec::new();
         let mut above = 0;
@@ -91,7 +92,7 @@ impl SpecFeatures {
             }
             above = lines.at(span.end.max(1) - 1);
         }
-        Self(found)
+        Some(Self(found))
     }
 
     /// The feature that something on the 1-based line `line` is above, with nothing but comments between them.

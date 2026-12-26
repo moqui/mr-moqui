@@ -79,14 +79,25 @@ fn kept(at: i64, hash: &str, tree: &str, features: &[FeatureCame]) -> KeptRun {
         own: true,
         specs: KeptSpecs {
             moqui: "0.1.0".into(),
+            cut: false,
             specs: vec![serde_json::from_value(spec).unwrap()],
         },
     }
 }
 
+/// `run` with what went wrong in it beside its features.
+fn with_problem(mut run: KeptRun, problem: &str) -> KeptRun {
+    run.specs.specs[0].problem = problem.into();
+    run
+}
+
 fn step(id: &str, local: Option<SpecLast>, runs: Vec<KeptRun>) -> StepResult {
+    step_of(spec(), id, local, runs)
+}
+
+fn step_of(now: SpecNow, id: &str, local: Option<SpecLast>, runs: Vec<KeptRun>) -> StepResult {
     let read = SpecRead {
-        now: spec(),
+        now,
         local,
         runs: Rc::new(runs),
         tree: Rc::new(|| Some(TREE.to_string())),
@@ -126,14 +137,166 @@ fn a_step_has_the_result_of_the_features_below_its_tag() {
         &[came("packs it", Came::Passed, ""), rows[1].clone()],
     );
     assert_eq!(said(&step("cpack", Some(renamed), vec![])).0, "not run");
-    // the file did not load: why
+}
+
+/// The outcome, what is said of whose files it is about, and the reason.
+fn why(result: &StepResult) -> (&str, &str, &str) {
+    (&result.outcome_text, &result.note, &result.line)
+}
+
+const PACKED: &str = "packs";
+
+#[test]
+fn a_run_that_loaded_no_feature_is_the_last_word_on_each() {
+    let hash = spec().hash;
+    let passed = [came(PACKED, Came::Passed, ""), came("ships by air", Came::Passed, "")];
     let mut broken = local(1, &hash, &[]);
-    broken.problem = "setupSpec: Unexpected token".into();
-    let broken = step("cship", Some(broken), vec![]);
+    broken.problem = "load: Unexpected token".into();
+    let result = step("cship", Some(broken.clone()), vec![]);
+    assert_eq!(why(&result), ("not run", "", "load: Unexpected token"));
+    // an agent's, newer than a pass here on the same files
+    let of_agent = |tree: &str| with_problem(kept(2, &hash, tree, &[]), "setupSpec: the server did not start");
+    let result = step("cship", Some(local(1, &hash, &passed)), vec![of_agent(TREE)]);
+    let not_run = ("not run", "an agent's run", "setupSpec: the server did not start");
+    assert_eq!((why(&result), result.date), (not_run, ran(2, "").millis()));
+    // on other files, or older, it is not the one that shows
+    let result = step("cship", Some(local(1, &hash, &passed)), vec![of_agent("another tree")]);
+    assert_eq!(why(&result), ("passed", "", ""));
+    let result = step("cship", Some(local(3, &hash, &passed)), vec![of_agent(TREE)]);
+    assert_eq!(why(&result), ("passed", "", ""));
+}
+
+#[test]
+fn the_steps_of_a_spec_that_does_not_load_now_are_not_run() {
+    let text = SPEC.replace("TAG", "hemp:") + "feature('more', {";
+    let now = || SpecNow::of("test/Fulfil.spec.js", &text);
+    assert!(now().features.is_none());
+    let earlier = local(1, "another text", &[came(PACKED, Came::Passed, "")]);
+    let result = step_of(now(), "cpack", Some(earlier), vec![]);
     assert_eq!(
-        (said(&broken).0, broken.line.as_str()),
-        ("not run", "setupSpec: Unexpected token")
+        (why(&result), result.date),
+        (("not run", "", "the spec does not load"), None)
     );
+    let mut tried = local(2, &now().hash, &[]);
+    tried.problem = "load: line 12: Expected `}`".into();
+    let result = step_of(now(), "cpack", Some(tried), vec![]);
+    assert_eq!(why(&result), ("not run", "", "load: line 12: Expected `}`"));
+    assert_eq!(result.date, ran(2, "").millis());
+    assert_eq!(said(&step_of(now(), "cbill", None, vec![])).0, "no feature");
+}
+
+#[test]
+fn a_step_whose_setup_failed_says_why() {
+    let hash = spec().hash;
+    let rows = [came(PACKED, Came::Skipped, SETUP_FAILED)];
+    let reason = "setupSpec: Error: no price list";
+    let mut last = local(1, &hash, &rows);
+    last.problem = reason.into();
+    assert_eq!(why(&step("cpack", Some(last.clone()), vec![])), ("not run", "", reason));
+    let run = with_problem(kept(2, &hash, TREE, &rows), reason);
+    assert_eq!(
+        why(&step("cpack", None, vec![run])),
+        ("not run", "an agent's run", reason)
+    );
+    // a run of other features since: its problem is not this one's
+    last.ran = ran(2, &hash);
+    last.problem = "setupSpec: Error: another".into();
+    assert_eq!(why(&step("cpack", Some(last), vec![])), ("not run", "", SETUP_FAILED));
+}
+
+#[test]
+fn a_cleanup_that_failed_changes_no_outcome_and_is_said() {
+    let hash = spec().hash;
+    let rows = [
+        came(PACKED, Came::Passed, ""),
+        came("ships by air", Came::Failed, "Condition not satisfied: a == 1"),
+        came("ships by sea", Came::Passed, ""),
+    ];
+    let mut last = local(1, &hash, &rows[..1]);
+    last.problem = "cleanupSpec: Error: no such row".into();
+    assert_eq!(why(&step("cship", Some(last.clone()), vec![])), ("not run", "", ""));
+    last.features.extend(local(1, &hash, &rows[1..]).features);
+    let failed = step("cship", Some(last.clone()), vec![]);
+    assert_eq!(why(&failed), ("failed", "", "Condition not satisfied: a == 1"));
+    last.features[1].came = came("ships by air", Came::Passed, "");
+    let passed = step("cship", Some(last), vec![]);
+    assert_eq!(why(&passed), ("passed", "", "cleanupSpec: Error: no such row"));
+}
+
+#[test]
+fn a_run_of_one_row_says_when_and_of_which_text_it_was() {
+    let hash = spec().hash;
+    let (air, sea) = ("ships by air", "ships by sea");
+    let of = |rows: &[(i64, &str, &str, Came)]| {
+        let mut last = local(9, &hash, &[]);
+        for (at, text, name, outcome) in rows {
+            last.features
+                .extend(local(*at, text, &[came(name, *outcome, "")]).features);
+        }
+        last
+    };
+    // both passed on an earlier text, then one failed on this one: the step says that failure's date and text
+    let fresh = of(&[(1, "another text", sea, Came::Passed), (5, &hash, air, Came::Failed)]);
+    let result = step("cship", Some(fresh.clone()), vec![]);
+    assert_eq!((said(&result), result.date), (("failed", "", 8), ran(5, "").millis()));
+    // so an agent's older pass on these files does not go before it
+    let whole = kept(
+        3,
+        &hash,
+        TREE,
+        &[came(air, Came::Passed, ""), came(sea, Came::Passed, "")],
+    );
+    assert_eq!(said(&step("cship", Some(fresh), vec![whole])).0, "failed");
+    // of two failures the one on this text, though the other is newer
+    let two = of(&[(5, &hash, air, Came::Failed), (6, "another text", sea, Came::Failed)]);
+    let result = step("cship", Some(two), vec![]);
+    assert_eq!((said(&result), result.date), (("failed", "", 8), ran(5, "").millis()));
+    // a pass of one row is not the feature's: the other's says how much is known
+    let one = of(&[(1, "another text", sea, Came::Passed), (5, &hash, air, Came::Passed)]);
+    let result = step("cship", Some(one), vec![]);
+    assert_eq!(
+        (said(&result), result.date),
+        (("passed", "older than the spec", 8), ran(1, "").millis())
+    );
+}
+
+#[test]
+fn an_agents_run_of_some_rows_or_one_cut_off_says_only_what_did_not_pass() {
+    let hash = spec().hash;
+    let passed = [
+        came("ships by air", Came::Passed, ""),
+        came("ships by sea", Came::Passed, ""),
+    ];
+    let some = |outcome: Came| {
+        let mut run = kept(2, &hash, TREE, &[came("ships by air", outcome, "no")]);
+        run.some = true;
+        said(&step("cship", Some(local(1, &hash, &passed)), vec![run]))
+            .0
+            .to_string()
+    };
+    assert_eq!(some(Came::Failed), "failed");
+    assert_eq!(some(Came::Skipped), "not run");
+    assert_eq!(some(Came::Passed), "passed");
+    let mut run = kept(2, &hash, TREE, &passed[..1]);
+    run.some = true;
+    let result = step("cship", Some(local(1, &hash, &passed)), vec![run.clone()]);
+    assert_eq!(result.date, ran(1, "").millis());
+    // of what it had not ended when its moqui died it says nothing
+    let all = [came(PACKED, Came::Passed, ""), passed[0].clone(), passed[1].clone()];
+    let result = step("cpack", Some(local(1, &hash, &all)), vec![run]);
+    assert_eq!((said(&result).0, result.date), ("passed", ran(1, "").millis()));
+}
+
+#[test]
+fn the_hash_of_a_tree_is_known_for_the_pages_for_a_few_seconds() {
+    let known = TreesKnown::default();
+    let hash = |text: &str| known.hash("my-site", || Some(text.to_string()));
+    assert_eq!(hash("one").as_deref(), Some("one"));
+    assert_eq!(hash("two").as_deref(), Some("one"));
+    assert_eq!(known.hash("another", || None), None);
+    let before = Instant::now().checked_sub(TREE_KNOWN).unwrap();
+    lock(&known.0).insert("my-site".into(), (before, "one".into()));
+    assert_eq!(hash("two").as_deref(), Some("two"));
 }
 
 #[test]

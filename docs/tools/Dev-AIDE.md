@@ -512,19 +512,28 @@ marks of its review. A result is shown beside them and is written in no HEMP fil
 
 - **The join.** A step has the features with its tag above them (`// hemp: my-site:scenario/FulfilOrder#c5jx`) in the specs
   that its scenario names. Save as spec writes the tags. A feature of another spec has its tag by hand, and one that tests
-  several steps names them all in it. **Feature** opens the spec at the feature.
+  several steps names them all in it. A result is joined by the feature's name, so the features of one spec that have a step's
+  tag need names of their own. **Feature** opens the spec at the feature.
 - **Where results come from.** The runs of `./moq test`, `./moq test-client` and `./moq accept` in this runtime
   ([Build-Test, The last results](../Build-Test.md#the-last-results)), the `run_specs` of agents and the clean builds of a landing
   (`moqui.dev.DevAideSpecRun`, kept for 30 days). A run by a `moqui` that the agent built is evidence of nothing and is not
   shown.
 - **Which one shows.** The newest result that is about these files. A local one is when the spec file has the text that ran;
   an agent's when the tree it was given (the framework and the components that its specs need) is as the server has it now, by
-  the hash that a landing compares too. When there is
+  the hash that a landing compares too. The pages remember the server's for five seconds, or until a file is saved. When there is
   none, the newest of the others shows with what differs: "older than the spec" for a local run of another text, "an agent's
   copy" for an agent's run on other files. A local result does not know the other files it ran on: its date says how old it
   is.
+- **How the run ended.** A spec that did not load, or whose server did not start, makes every step of it "not run" with that
+  reason, whatever a run before said. When `setupSpec` failed its failure is the reason; when `cleanupSpec` did, the features
+  keep what they came to with that failure's line. A spec that does not parse as it is now has its steps "not run" too. What a run did
+  not get to, as a feature that `--feature` left out or all that comes after a run was cut off, keeps its own last result, with
+  that one's date.
 - **Several features.** A step is what the worst of them is: failed, then not run, then ignored, then passed. A feature with
-  `where` rows is what its worst row is. An agent's run of some features only (`feature`) is not counted for one with rows.
+  `where` rows is what its worst row is. The date and the note are those of the one that decides: of failures the newest of
+  this text, and when all passed the oldest. A row that was added since and never ran is not known: run the whole feature. Of an
+  agent's run of some features only (`feature`), rows that passed are not counted for a feature that has more of them; one that
+  failed is.
 - **Whose.** Everyone sees the results about these files. An agent's result on another copy shows only to its own user.
 - **A worktree** picked as the component's root shows no results: they are of the server's own files.
 - **Running them.** The page shows the command that runs the scenario's specs. It has no button: the service writer's Run spec

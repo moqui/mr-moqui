@@ -206,6 +206,31 @@ FAILED Orders > refuse
     assert_eq!(one("Broken").problem, "setupSpec: line 3: Unexpected token");
     assert_eq!(one("Wiki").features[0].outcome, Came::Skipped);
     assert_eq!(all.len(), 3);
+    // a failure whose own line was not kept, as the head of a long output
+    let failures = output.split_once("Failures:").unwrap().1;
+    let refused = &printed(failures)[1].features;
+    assert_eq!((refused[0].name.as_str(), refused[0].outcome), ("refuse", Came::Failed));
+}
+
+/// A run that did not come to its summary says so, and the one case of a spec that did not run is why, of no feature.
+#[test]
+fn a_kept_run_says_when_it_was_cut_off_and_why_a_spec_did_not_run() {
+    let texts = ["Orders", "Wiki"].map(|name| SpecText {
+        path: format!("test/{name}.spec.js"),
+        hash: String::new(),
+    });
+    let of = |output: &str| KeptSpecs::of("0.1.0".into(), output, &texts, &|_| true);
+    let passed = "Orders > packs  PASSED (0.05s)\n";
+    assert!(of(passed).cut);
+    let not_built = "Wiki > (every feature)  SKIPPED (0.00s)  requires git\n";
+    let whole = of(&format!(
+        "{passed}{not_built}\n2 features: 1 passed, 1 skipped; 2 specs in 0.10s\n"
+    ));
+    assert!(!whole.cut);
+    assert_eq!(
+        (whole.specs[1].problem.as_str(), whole.specs[1].features.len()),
+        ("requires git", 0)
+    );
 }
 
 /// A kept run names each spec by its path in the component and the text that ran: one of the suite that ran, not the spec of

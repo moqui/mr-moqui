@@ -18,19 +18,41 @@
 //!
 //! **Which result shows**: the newest of those that are about these files, a local one when the text of the spec that ran is the
 //! spec's now, an agent's when the whole tree that it ran on is the server's now. With none of those the newest of the others
-//! shows, and says what differs. A step with several features, or a feature with several rows, is what the worst of them is.
+//! shows, and says what differs.
+//!
+//! **What a run says of a feature**, however it ended. A step never looks better, older or newer than the last run about these
+//! files:
+//!
+//! - It ran the feature: what that came to. What went wrong beside the features changes no outcome, and is the line of one that
+//!   has none of its own: `setupSpec` failed, so the feature did not run for that reason, or `cleanupSpec` did after it passed.
+//! - It ran none, since the file did not load, its server did not start or this `moqui` does not run it: each feature is not
+//!   run, for that reason, whatever a run before said. A spec that does not load as it is now has the steps of its tags all the
+//!   same, and they are not run.
+//! - It ran others only (`--feature`): nothing. The feature keeps its own last run, with that one's date and text.
+//! - It ran some of the feature's rows: a local run keeps each row's own last run. An agent's says something only when a row did
+//!   not pass, since a pass of some is none of the feature.
+//! - It was cut off: nothing of what it had not ended. A local run keeps each spec as it ends, an agent's that was stopped is not
+//!   kept, and one whose `moqui` died says what it had printed, as a run of some rows does.
+//!
+//! **Of several**, a step's features or a feature's rows, one decides, and all that is said is of that one ([`deciding`]): the
+//! worst. When all passed it is the one least about these files, then the oldest, which says how much is known; else, of the
+//! worst, the one most about these files, then the newest.
 //!
 //! A result is a mark beside the derived state, which it never changes; nothing of it is written in a HEMP file. An agent's
 //! result on another tree shows only to the user whose agent it is. A run by a `moqui` that the agent built shows to nobody.
 
 use std::cell::{OnceCell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use moqui_core::context::ExecutionContext;
-use moqui_devkit::testkit::results::{self, Came, FeatureCame, SpecLast};
-use moqui_devkit::testkit::SpecFeatures;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_devkit::testkit::results::{self, Came, FeatureCame, Ran, SpecLast};
+use moqui_devkit::testkit::{SpecFeatures, SETUP_FAILED};
+use moqui_lib::sync::lock;
 use moqui_lib::xml_edit::OutlineNode;
 use serde::Serialize;
 
@@ -119,8 +141,10 @@ pub(crate) struct SpecNow {
     /// Its path in the component.
     pub path: String,
     pub hash: String,
-    pub features: SpecFeatures,
-    /// The features each step's tag is above, by the step's reference: their places in `features`.
+    /// `None` when its text does not parse, so no run loads it.
+    features: Option<SpecFeatures>,
+    /// The features each step's tag is above, by the step's reference: their places in `features`, none in a spec that has no
+    /// features to read.
     tagged: HashMap<String, Vec<usize>>,
 }
 
@@ -130,17 +154,16 @@ impl SpecNow {
         let features = SpecFeatures::of(text);
         let mut tagged: HashMap<String, Vec<usize>> = HashMap::new();
         for (line, references) in moqui_devkit::index::hemp::tag_lines(path, text) {
-            let Some(at) = features
-                .below(line)
-                .and_then(|feature| features.0.iter().position(|other| other == feature))
-            else {
+            let below = features.as_ref().and_then(|features| {
+                let feature = features.below(line)?;
+                features.0.iter().position(|other| other == feature)
+            });
+            if below.is_none() && features.is_some() {
                 continue;
-            };
+            }
             for reference in references {
-                let features = tagged.entry(reference.to_string()).or_default();
-                if !features.contains(&at) {
-                    features.push(at);
-                }
+                let places = tagged.entry(reference.to_string()).or_default();
+                places.extend(below.filter(|at| !places.contains(at)));
             }
         }
         Self {
@@ -152,69 +175,84 @@ impl SpecNow {
     }
 }
 
-/// The result of the feature at `at` of `spec`, of what `local` and `runs` say of it, where `tree` answers the hash of the
-/// component's tree now: the rule of this module.
+/// The outcome of `came` and its line, of a run that had `problem` beside its features.
+fn case_of(came: &FeatureCame, problem: &str) -> (Outcome, String) {
+    let not_set_up = came.outcome == Came::Skipped && came.line == SETUP_FAILED && problem.starts_with("setupSpec");
+    let line = if not_set_up || came.line.is_empty() {
+        problem
+    } else {
+        &came.line
+    };
+    (came.outcome.into(), line.to_string())
+}
+
+/// The one of `results` that decides, of a feature's rows or of a step's features: the rule of this module.
+fn deciding(results: impl Iterator<Item = StepResult>) -> Option<StepResult> {
+    results.max_by_key(|result| {
+        // when the worst passed, they all did
+        let passed = result.outcome == Outcome::Passed;
+        let least_known = passed.then_some((result.about, Reverse(result.date)));
+        let best_known = (!passed).then_some((Reverse(result.about), result.date));
+        (result.outcome, least_known, best_known)
+    })
+}
+
+/// The result of the feature at `at` of the `features` of `spec`, of what `local` and `runs` say of it, where `tree` answers the
+/// hash of the component's tree now: the rule of this module.
 fn of_feature(
     spec: &SpecNow,
-    at: usize,
+    (features, at): (&SpecFeatures, usize),
     local: Option<&SpecLast>,
     runs: &[KeptRun],
     tree: &dyn Fn() -> Option<String>,
 ) -> StepResult {
-    let feature = &spec.features.0[at];
-    let base = |outcome: Outcome| StepResult {
+    let feature = &features.0[at];
+    let base = |(outcome, line): (Outcome, String)| StepResult {
         outcome,
         outcome_text: outcome.text().to_string(),
+        line,
         spec: spec.path.clone(),
         spec_line: feature.line,
         feature: feature.shown(),
         ..StepResult::default()
     };
-    // what a run says of its rows, the worst of them
-    let of_cases = |cases: &mut dyn Iterator<Item = &FeatureCame>| {
-        cases
-            .filter(|came| spec.features.is_of(&came.name, feature))
-            .max_by_key(|came| Outcome::from(came.outcome))
-            .map(|came| StepResult {
-                line: came.line.clone(),
-                ..base(Outcome::from(came.outcome))
-            })
-    };
+    // a run that ran no feature says so of each
+    let of_none =
+        |none: bool, problem: &str| (none && !problem.is_empty()).then(|| (Outcome::NotRun, problem.to_string()));
     let mut candidates: Vec<StepResult> = Vec::new();
     if let Some(local) = local {
-        let rows = || {
-            let of = local.features.iter();
-            of.filter(|last| spec.features.is_of(&last.came.name, feature))
-        };
-        // the last whole run had no such feature: its file did not load, or it was written since
-        let result = of_cases(&mut rows().map(|last| &last.came)).or_else(|| {
-            (local.features.is_empty() && !local.problem.is_empty()).then(|| StepResult {
-                line: local.problem.clone(),
-                ..base(Outcome::NotRun)
-            })
-        });
-        if let Some(mut result) = result {
-            // of rows that ran at several times the oldest says how much is known
-            let oldest = rows().min_by_key(|last| (last.ran.hash == spec.hash, last.ran.millis()));
-            let ran = oldest.map_or(&local.ran, |last| &last.ran);
+        let of_run = |case: (Outcome, String), ran: &Ran| {
+            let mut result = base(case);
             result.date = ran.millis();
             result.moqui = ran.moqui.clone();
             if ran.hash != spec.hash {
                 result.about = About::OlderSpec;
                 result.note = "older than the spec".to_string();
             }
-            candidates.push(result);
-        }
+            result
+        };
+        let rows = local.features.iter();
+        let rows = rows
+            .filter(|last| features.is_of(&last.came.name, feature))
+            .map(|last| {
+                // the problem is the last run's, not that of a row that ran before it
+                let problem = if last.ran == local.ran { &local.problem } else { "" };
+                of_run(case_of(&last.came, problem), &last.ran)
+            });
+        let none = || of_none(local.features.is_empty(), &local.problem).map(|case| of_run(case, &local.ran));
+        candidates.extend(deciding(rows).or_else(none));
     }
     for run in runs {
-        // a run of some features may have some rows only of one that has rows
-        if run.some && !feature.is_plain() {
-            continue;
-        }
         let Some(kept) = run.specs.specs.iter().find(|kept| kept.spec == spec.path) else {
             continue;
         };
-        let Some(mut result) = of_cases(&mut kept.features.iter()) else {
+        let rows = kept.features.iter();
+        let rows = rows.filter(|came| features.is_of(&came.name, feature));
+        let result = deciding(rows.map(|came| base(case_of(came, &kept.problem))))
+            // of one that has rows only some may have run
+            .filter(|result| !run.some || feature.is_plain() || result.outcome != Outcome::Passed)
+            .or_else(|| of_none(kept.features.is_empty(), &kept.problem).map(base));
+        let Some(mut result) = result else {
             continue;
         };
         // one about these files that is newer is there: this one would not show
@@ -242,22 +280,40 @@ fn of_feature(
     candidates
         .into_iter()
         .max_by_key(|result| (result.about == About::These, result.date))
-        .unwrap_or_else(|| base(Outcome::NotRun))
+        .unwrap_or_else(|| base((Outcome::NotRun, String::new())))
 }
 
-/// The result of the step `reference` by the specs its scenario names: of its features the worst, and of those alike the one
-/// that is least about these files, then the oldest.
+/// The result of each step that `spec` has a tag of, when no run loads it as it is now: not run, with why in the words of the
+/// last run of this very text.
+fn of_unread(spec: &SpecNow, local: Option<&SpecLast>) -> StepResult {
+    let ran = local.filter(|local| local.ran.hash == spec.hash && !local.problem.is_empty());
+    StepResult {
+        outcome: Outcome::NotRun,
+        outcome_text: Outcome::NotRun.text().to_string(),
+        line: ran.map_or_else(|| "the spec does not load".to_string(), |local| local.problem.clone()),
+        date: ran.and_then(|local| local.ran.millis()),
+        moqui: ran.map(|local| local.ran.moqui.clone()).unwrap_or_default(),
+        spec: spec.path.clone(),
+        ..StepResult::default()
+    }
+}
+
+/// The result of the step `reference` by the specs its scenario names: of its features the one that decides.
 fn of_step<'a>(reference: &str, specs: impl Iterator<Item = &'a SpecRead>) -> StepResult {
-    specs
-        .flat_map(|spec| {
-            let tagged = spec.now.tagged.get(reference).into_iter().flatten();
-            tagged.map(|at| of_feature(&spec.now, *at, spec.local.as_ref(), &spec.runs, &*spec.tree))
-        })
-        .max_by_key(|result| (result.outcome, result.about, std::cmp::Reverse(result.date)))
-        .unwrap_or_else(|| StepResult {
-            outcome_text: Outcome::None.text().to_string(),
-            ..StepResult::default()
-        })
+    let results = specs.flat_map(|spec| {
+        let (now, local) = (&spec.now, spec.local.as_ref());
+        let places = now.tagged.get(reference);
+        let unread = places.filter(|_| now.features.is_none()).map(|_| of_unread(now, local));
+        let read = now.features.iter().zip(places).flat_map(move |(features, places)| {
+            let each = places.iter();
+            each.map(move |at| of_feature(now, (features, *at), local, &spec.runs, &*spec.tree))
+        });
+        unread.into_iter().chain(read)
+    });
+    deciding(results).unwrap_or_else(|| StepResult {
+        outcome_text: Outcome::None.text().to_string(),
+        ..StepResult::default()
+    })
 }
 
 /// What answers the hash of a component's tree now, made out when it is first asked.
@@ -412,7 +468,8 @@ impl<'a> Results<'a> {
         let tree = trees.entry(component.to_string()).or_insert_with(|| {
             let known = OnceCell::new();
             let component = component.to_string();
-            Rc::new(move || known.get_or_init(|| now_of(&component)).clone())
+            let factory = Arc::clone(self.ec.factory());
+            Rc::new(move || known.get_or_init(|| shown_now(&factory, &component)).clone())
         });
         Rc::clone(tree)
     }
@@ -496,6 +553,40 @@ fn live_steps(outline: &OutlineNode) -> impl Iterator<Item = &OutlineNode> {
 /// a set in a worktree has none.
 pub(crate) fn shown_for(set: &Set) -> bool {
     set.indexed
+}
+
+/// How long the hash of a component's tree is remembered for the pages, so that opening several of them lists its files once.
+const TREE_KNOWN: Duration = Duration::from_secs(5);
+
+/// The hashes of the components' trees that the pages of this server asked for, each with when. A save, or a change that the
+/// file watcher sees, forgets them all.
+#[derive(Default)]
+struct TreesKnown(Mutex<HashMap<String, (Instant, String)>>);
+
+impl TreesKnown {
+    fn of(factory: &Arc<ExecutionContextFactory>) -> Arc<Self> {
+        factory.extension::<Self>(|factory| {
+            moqui_devkit::on_reload(factory, |factory, _| lock(&Self::of(factory).0).clear());
+            Self::default()
+        })
+    }
+
+    /// The hash of `component`'s tree, by `make` when it is not known since `TREE_KNOWN` at most.
+    fn hash(&self, component: &str, make: impl FnOnce() -> Option<String>) -> Option<String> {
+        let known = lock(&self.0).get(component).cloned();
+        if let Some((_, hash)) = known.filter(|(when, _)| when.elapsed() < TREE_KNOWN) {
+            return Some(hash);
+        }
+        let asked = Instant::now();
+        let hash = make()?;
+        lock(&self.0).insert(component.to_string(), (asked, hash.clone()));
+        Some(hash)
+    }
+}
+
+/// [`now_of`] for a page, as it was a few seconds ago at most: never for a run or a landing.
+fn shown_now(factory: &Arc<ExecutionContextFactory>, component: &str) -> Option<String> {
+    TreesKnown::of(factory).hash(component, || now_of(component))
 }
 
 /// The hash of `component`'s tree as the server has it now; `None` when it cannot be made out, and an agent's result is of

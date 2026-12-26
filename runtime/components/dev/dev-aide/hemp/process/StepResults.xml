@@ -27,8 +27,10 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="t7lcl"><text>Take each feature's last local result, and note when the spec file is another one now.</text></step>
     <step id="t2agn"><text>Take the results of agents' runs and clean builds, and note when the files that ran are not these. Leave
         out a run by a server that the agent built, and another user's run on other files.</text></step>
+    <step id="t6end"><text>When a run loaded none of the spec's features, or its setup failed, take each as not run with that
+        reason. When it did not get to a feature, keep the run before for it.</text></step>
     <step id="t9new"><text>Show the newest result about these files; with none, the newest of the others and what
         differs.</text></step>
-    <step id="t5wrs"><text>Give a step with several features the worst result of them, and count the steps by
-        result.</text></step>
+    <step id="t5wrs"><text>Give a step with several features the worst result of them, with that one's date and files, and count
+        the steps by result.</text></step>
 </process-outline>

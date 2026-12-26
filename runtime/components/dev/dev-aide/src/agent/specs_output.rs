@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use moqui_devkit::testkit::results::{first_line, Came, FeatureCame};
+use moqui_devkit::testkit::EVERY_FEATURE;
 use moqui_llm::images::ToolImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -44,11 +45,7 @@ const NOTHING: &str =
 /// the output's tail when there is no summary (a spec that did not load, a build without the feature).
 pub(super) fn read_output(output: &str) -> Json {
     let lines: Vec<&str> = output.lines().collect();
-    let summary = lines
-        .iter()
-        .rev()
-        .find(|line| line.contains(" features: "))
-        .map(|line| line.trim().to_string());
+    let summary = summary_of(output);
     let mut features = Vec::new();
     for line in &lines {
         for word in ["PASSED", "FAILED", "SKIPPED", "IGNORED"] {
@@ -101,6 +98,12 @@ pub(super) fn read_output(output: &str) -> Json {
     answer
 }
 
+/// The line that ends the report of a run that came to its end: `32 features: 32 passed; 4 specs in 2.00s`.
+fn summary_of(output: &str) -> Option<String> {
+    let line = output.lines().rev().find(|line| line.contains(" features: "))?;
+    Some(line.trim().to_string())
+}
+
 /// The most features of a run that are kept with it.
 const MAX_KEPT: usize = 1_000;
 
@@ -109,6 +112,9 @@ const MAX_KEPT: usize = 1_000;
 pub(crate) struct KeptSpecs {
     /// The `moqui` that ran them, in words.
     pub moqui: String,
+    /// It ended before it had its summary, as when its `moqui` died: what it had not printed is not here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     pub specs: Vec<KeptSpec>,
 }
 
@@ -119,6 +125,7 @@ pub(crate) struct KeptSpec {
     pub spec: String,
     /// The SHA-256 of the text that ran.
     pub hash: String,
+    /// What went wrong beside its features, or why none of them ran.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub problem: String,
     pub features: Vec<FeatureCame>,
@@ -134,15 +141,22 @@ impl KeptSpecs {
                 .iter()
                 .filter(|text| text.path.ends_with(&file) && is_of(&text.path));
             let text = named.next()?;
+            // the one case of a spec that did not run says why of all of them
+            let (every, features): (Vec<_>, Vec<_>) = one
+                .features
+                .into_iter()
+                .partition(|feature| feature.name == EVERY_FEATURE);
+            let why = every.into_iter().next().map(|every| every.line).unwrap_or_default();
             Some(KeptSpec {
                 spec: text.path.clone(),
                 hash: text.hash.clone(),
-                problem: one.problem,
-                features: one.features,
+                problem: if one.problem.is_empty() { why } else { one.problem },
+                features,
             })
         });
         Self {
             moqui,
+            cut: summary_of(output).is_none(),
             specs: specs.collect(),
         }
     }
@@ -180,11 +194,20 @@ pub(super) fn printed(output: &str) -> Vec<Printed> {
             first_line(&detail.by_ref().take(FAILURE_LINES).collect::<Vec<_>>().join("\n"))
         };
         if let Some(title) = line.strip_prefix("FAILED ") {
-            if let Some((spec, name)) = title.split_once(" > ") {
-                let of_spec = all.iter_mut().find(|one| one.spec == spec);
-                let failed = of_spec.into_iter().flat_map(|one| &mut one.features);
-                for feature in failed.filter(|one| one.name == name && one.outcome == Came::Failed) {
-                    feature.line = message();
+            if let Some((spec, name)) = title.split_once(" > ").filter(|(spec, _)| is_spec(spec)) {
+                let line = message();
+                let features = features_of(&mut all, spec);
+                let of_name = |one: &&mut FeatureCame| one.name == name && one.outcome == Came::Failed;
+                let mut known = features.iter_mut().filter(of_name).peekable();
+                if known.peek().is_some() {
+                    known.for_each(|feature| feature.line.clone_from(&line));
+                } else {
+                    // its own line was past the most, or is not in what was kept of a long output
+                    features.push(FeatureCame {
+                        name: name.to_string(),
+                        outcome: Came::Failed,
+                        line,
+                    });
                 }
             } else if let Some((spec, phase)) = title.rsplit_once(' ') {
                 let spec = spec.rsplit('/').next().unwrap_or(spec);
@@ -224,16 +247,21 @@ pub(super) fn printed(output: &str) -> Vec<Printed> {
                 Came::Passed | Came::Failed => String::new(),
             },
         };
-        match all.iter_mut().find(|one| one.spec == spec) {
-            Some(one) => one.features.push(feature),
-            None => all.push(Printed {
-                spec: spec.to_string(),
-                problem: String::new(),
-                features: vec![feature],
-            }),
-        }
+        features_of(&mut all, spec).push(feature);
     }
     all
+}
+
+/// The features of the spec `spec` in `all`, which has it from now on.
+fn features_of<'a>(all: &'a mut Vec<Printed>, spec: &str) -> &'a mut Vec<FeatureCame> {
+    let at = all.iter().position(|one| one.spec == spec).unwrap_or_else(|| {
+        all.push(Printed {
+            spec: spec.to_string(),
+            ..Printed::default()
+        });
+        all.len() - 1
+    });
+    &mut all[at].features
 }
 
 /// What the runner left of each failed feature's pages in `out`, beside the failure's text: its picture among `images`, and
