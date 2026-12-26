@@ -327,6 +327,8 @@ pub static CATALOG: &[Unit] = &[
             single("malware-scan", Class::Live),
             // what is asked of each file as it arrives (resource::arrival)
             single("uploads", Class::Live),
+            // whether a stranger's file is read by a process of its own (moqui_core::apart)
+            single("parsers", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)

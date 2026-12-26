@@ -659,9 +659,99 @@ pub(crate) enum Sticker {
     },
 }
 
-/// A sticker's picture: its format from its bytes, its sides from its header, and only then its decode, within limits.
+/// The work's name ([`crate::apart`]).
+#[cfg(feature = "image")]
+pub(crate) const APART_STICKER: &str = "sticker";
+
+/// [`sticker_here`] in a process of its own, where there is one; one that gives no answer refuses the sticker.
 #[cfg(feature = "image")]
 pub(crate) fn sticker_thumbnail(bytes: &[u8], max_side: u32, thumb_size: u32) -> Sticker {
+    if !crate::apart::on() {
+        return sticker_here(bytes, max_side, thumb_size);
+    }
+    let args = serde_json::json!({"maxSide": max_side, "thumbSize": thumb_size});
+    let time = std::time::Duration::from_secs(20);
+    let read = || -> Result<Sticker, moqui_lib::error::Error> {
+        let mut reading = crate::apart::read(APART_STICKER, &args, bytes, time, None)?;
+        let answer = reading.answer()?;
+        let side = |name: &str| answer[name].as_u64().and_then(|side| u32::try_from(side).ok());
+        let format = ["png", "gif", "webp"]
+            .into_iter()
+            .find(|known| answer["format"] == *known);
+        let (width, height) = (side("width"), side("height"));
+        match (format, width, height, side("thumbWidth"), side("thumbHeight")) {
+            (Some(format), Some(width), Some(height), Some(thumb_width), Some(thumb_height)) => Ok(Sticker::Made {
+                format,
+                width,
+                height,
+                thumb: Thumbnail {
+                    width: thumb_width,
+                    height: thumb_height,
+                    png: reading.bytes()?,
+                },
+            }),
+            _ => Ok(Sticker::Refused {
+                reason: if answer["reason"] == "tooLarge" {
+                    "tooLarge"
+                } else {
+                    "badType"
+                },
+                format,
+                width,
+                height,
+            }),
+        }
+    };
+    read().unwrap_or(Sticker::Refused {
+        reason: "badType",
+        format: None,
+        width: None,
+        height: None,
+    })
+}
+
+/// The other side: check and scale the sticker in this process.
+#[cfg(feature = "image")]
+pub(crate) fn sticker_apart(
+    args: &serde_json::Value,
+    file: &[u8],
+    out: &mut moqui_helper::process::apart::Frames<'_>,
+) -> std::io::Result<()> {
+    let side = |name: &str| {
+        args[name]
+            .as_u64()
+            .and_then(|side| u32::try_from(side).ok())
+            .unwrap_or_default()
+    };
+    match sticker_here(file, side("maxSide"), side("thumbSize")) {
+        Sticker::Refused {
+            reason,
+            format,
+            width,
+            height,
+        } => crate::apart::answer(
+            out,
+            &serde_json::json!({"reason": reason, "format": format, "width": width, "height": height}),
+        ),
+        Sticker::Made {
+            format,
+            width,
+            height,
+            thumb,
+        } => {
+            crate::apart::answer(
+                out,
+                &serde_json::json!({"format": format, "width": width, "height": height, "thumbWidth": thumb.width,
+                    "thumbHeight": thumb.height}),
+            )?;
+            out.send(&thumb.png)
+        }
+    }
+}
+
+/// A sticker's picture: its format from its bytes, its sides from its header, and only then its decode, within limits.
+#[cfg(feature = "image")]
+fn sticker_here(bytes: &[u8], max_side: u32, thumb_size: u32) -> Sticker {
     use ::image::{ImageFormat, ImageReader, Limits};
     let refused = |reason, format, width, height| Sticker::Refused {
         reason,

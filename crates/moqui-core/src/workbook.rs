@@ -289,7 +289,19 @@ pub fn model_xlsx(model: &Model<'_>) -> Result<Vec<u8>, Error> {
 /// Returns the reader's error, or the refusal of [`crate::service::spreadsheet::check_book`]: a file whose parts expand
 /// past [`crate::service::spreadsheet::MAX_EXPANDED_BYTES`], do not read, or hold more styles or shared strings than its
 /// caps; or of [`crate::service::spreadsheet::book_slot`] when the server is reading as many books as it reads at once.
+///
+/// It is read in a process of its own where there is one ([`crate::apart`]).
 pub fn open_xlsx(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
+    if crate::apart::on() {
+        let model = crate::service::spreadsheet::model_apart(bytes, name)
+            .map_err(|err| Error::new(err.message().to_string()))?;
+        return model_of_bytes(&model);
+    }
+    open_xlsx_here(bytes, name)
+}
+
+/// [`open_xlsx`] in this process.
+pub(crate) fn open_xlsx_here(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
     // the engine's reader builds each part's XML tree in memory with no bound of its own (SEC-TLS-114), makes a style of
     // each one the part lists and a cell of each `c`
     let checked = crate::service::spreadsheet::checked_book(bytes, crate::service::spreadsheet::MAX_SHEET_CELLS, true)

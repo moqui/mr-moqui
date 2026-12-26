@@ -169,6 +169,34 @@ pub fn pixels(_bytes: &[u8]) -> Result<Pixels, RenderError> {
     ))
 }
 
+/// The pixels of the image in `bytes` as RGBA bytes, row by row, upright, for a caller that draws it on a picture of its
+/// own; nothing when its header gives a side past `max_side` or none. It waits for an image slot.
+///
+/// # Errors
+///
+/// As [`render`].
+#[cfg(feature = "image")]
+pub fn rgba(bytes: &[u8], max_side: u32) -> Result<Option<(u32, u32, Vec<u8>)>, RenderError> {
+    if size_of(bytes).is_none_or(|(width, height)| width.max(height) > max_side) {
+        return Ok(None);
+    }
+    let _slot = slot()?;
+    let image = super::images::decode(bytes)?.0.into_rgba8();
+    Ok(Some((image.width(), image.height(), image.into_raw())))
+}
+
+/// [`rgba`] in a build with no image decoder: an error.
+///
+/// # Errors
+///
+/// Always.
+#[cfg(not(feature = "image"))]
+pub fn rgba(_bytes: &[u8], _max_side: u32) -> Result<Option<(u32, u32, Vec<u8>)>, RenderError> {
+    Err(RenderError::Refused(
+        "no image decoder is built into this server (the image feature)".to_string(),
+    ))
+}
+
 /// The JPEG file of `rgb`, the RGB bytes of an image of `width` by `height` row by row: a frame of a video being made. It
 /// takes no image slot, as nothing of it came from outside.
 ///

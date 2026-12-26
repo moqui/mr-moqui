@@ -237,3 +237,28 @@ fn directly_hidden_runs_and_sections_are_not_indexed() {
         assert!(!doc.warnings.is_empty());
     }
 }
+
+/// Read by a process of its own, a document gives what it gives here: its text, its member and its refusal.
+#[test]
+fn a_document_read_apart_is_the_one_read_here() {
+    let docx = package(&[(
+        "word/document.xml",
+        r#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>First ä</w:t></w:r></w:p></w:body></w:document>"#,
+    )]);
+    let zip = package(&[("inner.rtf", r"{\rtf1 Within}"), ("note.txt", "a\nb")]);
+    let mail = b"From: a@example.com\r\nSubject: Hi\r\n\r\nBody\r\n";
+    let files: [(&str, &[u8], Value); 7] = [
+        ("a.docx", &docx, json!({})),
+        ("a.zip", &zip, json!({})),
+        ("a.zip", &zip, json!({"range": {"member": "m1"}})),
+        ("a.zip", &zip, json!({"range": {"member": "m9"}})),
+        ("a.eml", mail, json!({})),
+        ("a.docx", b"not a zip", json!({})),
+        ("a.docx", &docx, json!({"op": "info"})),
+    ];
+    for (name, bytes, request) in files {
+        let read = || crate::document::read(name, "", bytes, &request, std::sync::Arc::new(|| false));
+        let (here, apart) = (read(), crate::apart::tests::apart(read));
+        assert_eq!(format!("{here:?}"), format!("{apart:?}"), "{name} {request}");
+    }
+}

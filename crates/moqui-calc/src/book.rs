@@ -30,7 +30,46 @@ use crate::fill::CellData;
 /// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
 /// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xlsb
 /// or ods sheet are then typed over its values ([`type_formulas`]), so the engine calculates them; no style is read.
+///
+/// The file is read in a process of its own where there is one ([`moqui_core::apart`]), and in this one elsewhere.
 pub(crate) fn workbook_model(
+    bytes: &[u8],
+    name: &str,
+) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
+    if !moqui_core::apart::on() {
+        return workbook_model_here(bytes, name);
+    }
+    let unread = |err: moqui_lib::error::Error| Error::new(err.message().to_string());
+    let _slot = moqui_core::service::spreadsheet::book_slot().map_err(unread)?;
+    let args = serde_json::json!({ "name": name });
+    let time = moqui_core::service::spreadsheet::APART_TIME;
+    let mut reading = moqui_core::apart::read(APART, &args, bytes, time, None).map_err(|err| unread(err.into()))?;
+    let answer = reading.answer().map_err(unread)?;
+    let model = reading.bytes().map_err(|err| unread(err.into()))?;
+    let left_out = answer["leftOut"].as_array().into_iter().flatten();
+    Ok((
+        workbook::model_of_bytes(&model)?,
+        left_out.filter_map(|name| name.as_str().map(str::to_string)).collect(),
+    ))
+}
+
+/// The work's name.
+const APART: &str = "calcgrid";
+
+/// Have this executable's `parse` mode open a workbook for CalcGrid ([`moqui_core::apart::register`]).
+pub fn offer_apart() {
+    moqui_core::apart::register(APART, |args, file, out| {
+        match workbook_model_here(file, args["name"].as_str().unwrap_or_default()) {
+            Ok((model, left_out)) => {
+                moqui_core::apart::answer(out, &serde_json::json!({ "leftOut": left_out }))?;
+                out.send(&model.to_bytes())
+            }
+            Err(refused) => moqui_core::apart::refuse(out, refused.message()),
+        }
+    });
+}
+
+fn workbook_model_here(
     bytes: &[u8],
     name: &str,
 ) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {

@@ -14,7 +14,8 @@
 
 //! The helper's limits on itself (plans/archive/ML-Helper.md §2.1, "The helper is confined";
 //! docs/interfaces/Ml-Helper.md, The boundary), each through a safe API and each logged, never fatal, when the system
-//! does not have it (as moqui-gpl-helper's media helper does).
+//! does not have it (as moqui-gpl-helper's media helper does). How is `moqui_helper::confine`'s, and what is reached is
+//! here.
 //!
 //! - **No core dump** ([`no_core_dumps`]): a crash does not write the weights or a caller's text to disk (every Unix), and
 //!   on Linux the process is not dumpable, so no core goes to a program the system names (`core_pattern` with a `|`)
@@ -45,6 +46,8 @@
 
 use std::path::{Path, PathBuf};
 
+use moqui_helper::confine::{existing, PLAIN_DEVICES};
+pub use moqui_helper::confine::{no_core_dumps, no_new_sockets, Reach};
 use moqui_ml_meta::device::BuiltWith;
 use moqui_ml_proto::message::{Configure, CUDA_KERNELS};
 
@@ -82,48 +85,9 @@ const SYSTEM: &[&str] = &[
     "/sys/fs/cgroup",
 ];
 
-/// The device files every process may use, read and written.
-const PLAIN_DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/full", "/dev/urandom", "/dev/random"];
-
 /// The GPU device files a driver opens: DRM's render and card nodes (Vulkan) and AMD's compute node; with every entry
 /// of `/dev` named `nvidia*` (each GPU, the control, UVM and capability nodes).
 const GPU_DEVICES: &[&str] = &["/dev/dri", "/dev/kfd"];
-
-/// What the helper may reach once confined, each path that exists (see the module notes).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reach {
-    /// Read (files and listings), never executed: the models, the scripts and their libraries, its own executable.
-    pub data: Vec<PathBuf>,
-    /// Read, never executed: the system's libraries and the files of [`SYSTEM`].
-    pub system: Vec<PathBuf>,
-    /// Read and written (made, removed, renamed), never executed: the kernel cache and the spill directory.
-    pub write: Vec<PathBuf>,
-    /// Read, written and given ioctls: the GPU device files and the plain devices.
-    pub devices: Vec<PathBuf>,
-}
-
-/// No core dump, its hard limit kept, and on Linux not dumpable, as the server. Whether it was set, for the log.
-pub fn no_core_dumps() -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
-        let held = getrlimit(Resource::Core);
-        setrlimit(
-            Resource::Core,
-            Rlimit {
-                current: Some(0),
-                maximum: held.maximum,
-            },
-        )
-        .map_err(|error| format!("RLIMIT_CORE=0: {error}"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::process::{set_dumpable_behavior, DumpableBehavior};
-        set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|error| format!("PR_SET_DUMPABLE=0: {error}"))?;
-    }
-    Ok(())
-}
 
 /// What `configure` lets the helper reach, for the executable `exe` (its own file, never its directory), each path
 /// that exists (the kernel cache and the spill directory made first).
@@ -189,126 +153,19 @@ fn nvidia_devices() -> Vec<PathBuf> {
     found
 }
 
-/// The paths that exist, each once.
-fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut kept: Vec<PathBuf> = Vec::new();
-    for path in paths {
-        if path.exists() && !kept.contains(&path) {
-            kept.push(path);
-        }
-    }
-    kept
-}
-
 /// Holds the process to what [`reach`] lists for `configure` (see the module notes). Whether it is enforced, and how, for
 /// the log and the status.
-#[cfg(target_os = "linux")]
 pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
-    confine_to(configure, &[])
+    confine_serving(configure, &[])
 }
 
 /// [`confine`] for the serve mode: `read` (the offered models' scripts, directories and libraries) read too (see the
 /// module notes).
-#[cfg(target_os = "linux")]
 pub fn confine_serving(configure: &Configure, read: &[PathBuf]) -> Result<(bool, &'static str), String> {
-    confine_to(configure, read)
-}
-
-#[cfg(target_os = "linux")]
-fn confine_to(configure: &Configure, read: &[PathBuf]) -> Result<(bool, &'static str), String> {
-    use landlock::{
-        make_bitflags, path_beneath_rules, Access, AccessFs, AccessNet, CompatLevel, Compatible, RestrictSelfAttr,
-        Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, ABI,
-    };
-    // ABI 9 handles connecting to a pathname Unix socket (granted nowhere); an older kernel takes what it has
-    let abi = ABI::V9;
     let exe = std::env::current_exe().ok();
     let mut reach = reach(configure, exe.as_deref());
     reach.data = existing(reach.data.into_iter().chain(read.iter().cloned()).collect());
-    let read = make_bitflags!(AccessFs::{ReadFile | ReadDir});
-    let never = make_bitflags!(AccessFs::{
-        Execute | MakeChar | MakeBlock | MakeFifo | MakeSock | MakeSym | IoctlDev | ResolveUnix
-    });
-    let written = AccessFs::from_all(abi) & !never;
-    let devices = make_bitflags!(AccessFs::{ReadFile | WriteFile | ReadDir | IoctlDev});
-    let status = Ruleset::default()
-        .set_compatibility(CompatLevel::BestEffort)
-        .handle_access(AccessFs::from_all(abi))
-        .and_then(|ruleset| ruleset.handle_access(AccessNet::from_all(abi)))
-        .and_then(|ruleset| ruleset.scope(Scope::from_all(abi)))
-        .and_then(|ruleset| ruleset.create())
-        .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.data, read)))
-        .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.system, read)))
-        .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.write, written)))
-        .and_then(|ruleset| ruleset.add_rules(path_beneath_rules(&reach.devices, devices)))
-        // the threads started before it too (a GPU driver's, at the hello), where the kernel can (ABI 8)
-        .and_then(|ruleset| ruleset.all_threads(true))
-        .and_then(|ruleset| ruleset.restrict_self())
-        .map_err(|error| error.to_string())?;
-    Ok(match status.ruleset {
-        RulesetStatus::NotEnforced => (false, how_held(None, false)),
-        full => (
-            true,
-            how_held(Some(full == RulesetStatus::FullyEnforced), status.all_threads),
-        ),
-    })
-}
-
-/// How Landlock holds the process, for the log and the status: `full` whether every right it asks for is held (`None`:
-/// nothing is), and `all_threads` whether every thread is, as the kernel answered.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn how_held(full: Option<bool>, all_threads: bool) -> &'static str {
-    match (full, all_threads) {
-        (None, _) => "not supported by this kernel",
-        (Some(true), true) => "fully enforced, on every thread",
-        (Some(false), true) => "partly enforced (a kernel without every Landlock ABI it asks), on every thread",
-        (Some(_), false) => {
-            "partly enforced, on the engine's threads only: a kernel before Landlock's ABI 8 does not hold those a GPU \
-             driver started before"
-        }
-    }
-}
-
-/// Landlock is Linux's; elsewhere the helper reads what its user may.
-#[cfg(not(target_os = "linux"))]
-pub fn confine(_configure: &Configure) -> Result<(bool, &'static str), String> {
-    Ok((false, "not available on this system (Linux only)"))
-}
-
-/// Landlock is Linux's; elsewhere the serving helper reads and binds what its user may.
-#[cfg(not(target_os = "linux"))]
-pub fn confine_serving(_configure: &Configure, _read: &[PathBuf]) -> Result<(bool, &'static str), String> {
-    Ok((false, "not available on this system (Linux only)"))
-}
-
-/// No socket made from here on, by any thread (see the module notes): `socket` and `io_uring_setup` answer `EACCES`.
-///
-/// # Errors
-///
-/// The system has no seccomp, or its architecture is not one the filter is built for.
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub fn no_new_sockets() -> Result<(), String> {
-    use std::collections::BTreeMap;
-
-    use seccompiler::{apply_filter_all_threads, BpfProgram, SeccompAction, SeccompFilter, TargetArch};
-    let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|error| error.to_string())?;
-    // a syscall with no rule's conditions is matched at every call
-    let refused = BTreeMap::from([(libc::SYS_socket, Vec::new()), (libc::SYS_io_uring_setup, Vec::new())]);
-    let filter = SeccompFilter::new(
-        refused,
-        SeccompAction::Allow,
-        SeccompAction::Errno(libc::EACCES.unsigned_abs()),
-        arch,
-    )
-    .and_then(BpfProgram::try_from)
-    .map_err(|error| error.to_string())?;
-    apply_filter_all_threads(&filter).map_err(|error| error.to_string())
-}
-
-/// seccomp's filter is built for Linux on a 64-bit machine.
-#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-pub fn no_new_sockets() -> Result<(), String> {
-    Err("not available on this system (Linux on a 64-bit machine only)".to_string())
+    moqui_helper::confine::confine(&reach)
 }
 
 #[cfg(test)]

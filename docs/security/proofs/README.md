@@ -3,18 +3,10 @@
 The framework's standing against the OWASP Application Security Verification Standard (ASVS) 5.0.0, requirement by
 requirement, and the proofs that show it. The plan is [Proofs-Initial](../../../plans/Proofs-Initial.md).
 
-Status 2026-12-23: the set is being completed ([Proofs-Complete](../../../plans/Proofs-Complete.md)). The matrix now holds
-level 3 too, from one reading of the code at mr-moqui `7b552bee5`; its rows, and the Gap rows of levels 1 and 2 that
-later fixes closed, get their proofs batch by batch.
-
-Status 2026-11-18: the responsibility matrix (phase P1) is written for levels 1 and 2, the harness that runs the
-proofs (P2) is built, the framework's security client specs that prove a requirement are moved into proofs (P3), and
-every level 1 row that can take a proof has one (P4), and so does every level 2 Framework and Configuration row (P5):
-client features in a spec file per chapter, and in-process proofs (Rust tests and framework specs) where a client cannot
-see the claim. The cross-references to five other standards and the certifier's guide are
-written (P6); BOSS has its matrix and proofs (P7); and the desktop and mobile apps theirs against OWASP MASVS (P8).
-A status is one reading of the code at mr-moqui `bf7034ec9`, mr-pass `d2dfa67` and mr-mantle `dff2c9fe`. A Framework
-status is a claim until a proof shows it, and a Gap closes when its fix lands and a proof shows it.
+The matrix holds levels 1 to 3. A row that can take a proof has one: client features in a spec file per chapter, and
+in-process proofs (Rust tests and framework specs) where a client cannot see the claim. BOSS and PASS have matrices and
+proofs of their own, and the desktop and mobile apps theirs against OWASP MASVS. A Framework status is a claim until a
+proof shows it, and a Gap closes when its fix lands and a proof shows it.
 
 To check a deployment, start with the [certifier's guide](Certifier-Guide.md). To find where mr-moqui stands from
 another standard (the OWASP Top 10, the API and LLM Top 10s, NIST SP 800-63B, the CWE Top 25), see the
@@ -69,10 +61,10 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
 | [V13 Configuration](V13-Configuration.md) | 21 | 14 | 4 | 0 | 3 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 7 | 2 | 3 | 1 | 0 |
-| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 12 | 3 | 4 | 2 | 0 |
+| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 13 | 3 | 4 | 1 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 4 | 0 | 0 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
-| **All** | 345 | 234 | 47 | 32 | 17 | 15 |
+| **All** | 345 | 235 | 47 | 32 | 16 | 15 |
 
 ## Running the proofs
 

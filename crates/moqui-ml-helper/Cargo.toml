@@ -30,6 +30,8 @@ moqui-ml = { workspace = true }
 moqui-ml-proto = { workspace = true }
 moqui-ml-meta = { workspace = true }
 serde_json = { workspace = true }
+# The helper holds itself to the directories of its configure and makes no socket once confined (src/sandbox.rs).
+moqui-helper = { workspace = true, features = ["confine"] }
 # The serve mode (src/api, plans/Candle-Vulkan.md §6 RH2): OpenAI's API over HTTP from the helper's own engine, so a
 # GPU in another machine serves a server. The API's reading and writing are moqui-ml-api's (the server's gateway links
 # it too); the audio a transcription decodes and a speech call encodes, moqui-audio's (the engine links it already).
@@ -66,13 +68,6 @@ socket2 = { workspace = true }
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
 # print cannot break a frame; the standalone scripts' file system kind (statfs: no cleanup on a network one).
 rustix = { workspace = true, features = ["process", "stdio", "fs"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The helper holds itself to the directories of its configure (src/sandbox.rs), as moqui-gpl-helper's media does.
-landlock = { workspace = true }
-# And makes no socket once confined (src/sandbox.rs): a seccomp filter, with libc's syscall numbers.
-seccompiler = { workspace = true }
-libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto picks

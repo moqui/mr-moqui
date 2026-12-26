@@ -1545,6 +1545,13 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="parsers">
+                    <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
+                        Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
             <xs:attribute name="xsl-fo-handler-factory" type="xs:string"><xs:annotation><xs:documentation>

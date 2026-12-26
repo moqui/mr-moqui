@@ -39,6 +39,8 @@ pub(crate) mod entities;
 pub(crate) mod error_info;
 mod files;
 pub(crate) use files::{check_grant, make_grant};
+#[cfg(feature = "image")]
+pub(crate) use files::{sticker_apart, APART_STICKER};
 pub(crate) mod globals;
 mod l10n;
 pub(crate) mod list_iterator;

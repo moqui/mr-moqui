@@ -172,6 +172,12 @@ A file over `max-bytes`, or that the scanner calls too large, is refused (`over-
 
 The connection to clamd has no password and no encryption, as its protocol has neither, and carries the files: keep it on the machine or a private network. Its address is an operator's setting, so it is not under the outbound guard.
 
+## The process that reads a file
+
+A file that someone else wrote is read by a process of its own (`crates/moqui-core/src/apart/mod.rs`, `moqui parse`), which starts for that file and ends with it: an Office file, an e-book, RTF, mail, an archive or a SQLite file that is shown, indexed or given to a model (`document/away.rs`), each member of an archive or a mail again; a workbook that is previewed, imported, calculated or opened in CalcGrid (`service/spreadsheet_apart.rs`, `moqui-calc/src/book.rs`); and the pixels of a picture (`service/images_apart.rs`), a sticker whole. What it may take and reach is in [Process](Attack-Surface-Process.md). The server takes from it only the text, the rows or the samples, each checked for its length, never a path or a command; a crash or a limit is a refusal of that file. The limits below hold within that process as they do without it, and the number of files read at once (`image-max-concurrent`, the workbook places, `document-reader@max-concurrent`) is the server's.
+
+In the server's own process stay a picture's header, read for its size; plain text, calendars and contacts; and the links and metadata looked for as a file arrives. A PDF is Chromium's. With `resource-facade/parsers@apart` off, and in a mobile app, which can start no process, all of it is read in the server's process.
+
 ## Archive extraction and image decoding
 
 The script host function `resource_extract_archive` (`crates/moqui-core/src/script/host/archive.rs`) reads a tar, gunzipped when its first bytes are the gzip magic. It writes regular files only; a link, a device or any other entry type is skipped as `not a regular file`. An entry path with a root, a prefix or a `..` component is skipped as `an absolute or parent path`. The archive is read through once before anything is written: one of more than `maxBytes` expanded (4 GiB when the script gives none) or `maxEntries` entries, folders not counted (1000000 when the script gives none), is refused whole. Each file is then written to `<target>/<path>` through the resource facade. `resource_gunzip` also cuts its expanded output at a byte limit.

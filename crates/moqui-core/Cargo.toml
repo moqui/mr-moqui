@@ -19,6 +19,8 @@ inventory = { workspace = true }
 moqui-lib = { workspace = true }
 moqui-db = { workspace = true }
 moqui-entity = { workspace = true }
+# A file from outside read by another run of this executable (src/apart, ASVS 15.2.5).
+moqui-helper = { workspace = true, features = ["apart", "confine"] }
 encoding_rs = { workspace = true }
 tracing = { workspace = true }
 arc-swap = { workspace = true }

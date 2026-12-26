@@ -24,8 +24,11 @@
 //!   (`negotiate`, `EXIT_VERSION`) and `open_enum!`. A helper links it through its protocol's crate.
 //! - `process` (feature `process`): mr-moqui's side, the process started (`Spawn`, `CommandSpawn`) and supervised
 //!   (`Supervisor`) for a protocol's `Layer`, with the watchdogs a layer picks from (`NoAnswerCount`,
-//!   `ProgressWatch`).
+//!   `ProgressWatch`). With `apart`, one request answered by a process that then ends (`process::apart`).
+//! - `confine` (feature `confine`): what such a process does to hold itself: Landlock, seccomp, no core dump.
 
+#[cfg(feature = "confine")]
+pub mod confine;
 pub mod lookup;
 #[cfg(feature = "process")]
 pub mod process;

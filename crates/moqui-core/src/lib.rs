@@ -14,6 +14,7 @@
 
 //! Framework. Synchronous and multi-threaded. No listen socket and no database driver.
 
+pub mod apart;
 pub mod backup;
 pub mod build_info;
 pub mod built_in;

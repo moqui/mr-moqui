@@ -1182,6 +1182,12 @@
             when the drive's own limits are higher; empty is no limit but the drive's. -->
         <uploads refuse-archive-links="false" remove-image-metadata="false" image-max-pixels=""
                 personal-drive-max-bytes="" personal-drive-max-files=""/>
+        <!-- apart: a file that someone else wrote (an Office file, a workbook, mail, an archive, a SQLite file, a picture) is
+            read by a process of its own, which starts for it and ends with it: one that crashes its reader, or takes too much
+            time or memory (1.5 GB), costs its own reading only. On Linux that process reads no file of the server and makes
+            no connection. false reads files in the server's own process, as a mobile app does, which can start none: each file
+            is read some 20 ms sooner. -->
+        <parsers apart="true"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>

@@ -28,6 +28,9 @@
 //! Files previews read through [`preview_rows`] (the first rows of one sheet) and [`sheet_text`] (the text of every
 //! sheet, for search). Both stop reading an xlsx or xlsb sheet as soon as they have enough.
 
+#[path = "spreadsheet_apart.rs"]
+mod away;
+pub(crate) use away::{model as model_apart, work_apart, APART};
 #[path = "spreadsheet_calc.rs"]
 mod calc;
 #[path = "spreadsheet_formula.rs"]
@@ -126,6 +129,13 @@ pub struct SheetData {
 ///
 /// Returns an error when the bytes are not a spreadsheet, it has no such sheet, or the sheet is too large.
 pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> Result<SheetData, LibError> {
+    if crate::apart::on() {
+        return away::read_sheet_bytes(bytes, sheet_name, sheet_index);
+    }
+    read_sheet_here(bytes, sheet_name, sheet_index)
+}
+
+fn read_sheet_here(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> Result<SheetData, LibError> {
     let (mut book, _slot) = open_book(bytes, MAX_SHEET_CELLS)?;
     let names = book.sheet_names();
     let chosen = if sheet_name.is_empty() {
@@ -146,7 +156,11 @@ pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> R
     book_sheet(&mut book, names, chosen, MAX_SHEET_CELLS)
 }
 
-/// Every sheet of a spreadsheet's bytes, in order, from one read of the file ([`BookSheets`]).
+/// The longest a workbook takes in a process of its own ([`crate::apart`]).
+pub const APART_TIME: std::time::Duration = away::TIME;
+
+/// Every sheet of a spreadsheet's bytes, in order, from one read of the file ([`BookSheets`]). It is read in this
+/// process: a caller with a stranger's file does its work in one of its own ([`crate::apart::register`]).
 ///
 /// # Errors
 ///
@@ -311,11 +325,32 @@ fn file_bytes(parameters: &BTreeMap<String, Value>) -> Result<Vec<u8>, LibError>
 
 fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
     let bytes = file_bytes(parameters)?;
-    let (mut book, _slot) = open_book(&bytes, REQUEST_CELLS)?;
+    let read = if crate::apart::on() {
+        away::read_table
+    } else {
+        read_table_here
+    };
+    read(
+        &bytes,
+        &param_text(parameters, "sheetName"),
+        number(parameters, "sheetIndex").unwrap_or(0),
+        flag(parameters, "headerRow", true),
+        number(parameters, "maxRows"),
+    )
+}
+
+/// The rows of a sheet in this process, the first as its headers with `header_row`, at most `max_rows` of the others.
+fn read_table_here(
+    bytes: &[u8],
+    sheet_name: &str,
+    index: usize,
+    header_row: bool,
+    max_rows: Option<usize>,
+) -> Result<Sheet, LibError> {
+    let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
     let names = book.sheet_names();
-    let sheet_name = param_text(parameters, "sheetName");
+    let sheet_name = sheet_name.to_string();
     let chosen = if sheet_name.is_empty() {
-        let index = number(parameters, "sheetIndex").unwrap_or(0);
         names
             .get(index)
             .cloned()
@@ -329,8 +364,7 @@ fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
         )));
     };
     let range = sheet_range(&mut book, &chosen, REQUEST_CELLS)?;
-    let max_rows = number(parameters, "maxRows");
-    let (headers, rows) = sheet_rows(&range, flag(parameters, "headerRow", true), max_rows);
+    let (headers, rows) = sheet_rows(&range, header_row, max_rows);
     Ok(Sheet { names, headers, rows })
 }
 
@@ -718,6 +752,18 @@ pub fn preview_rows(
     max_rows: usize,
     max_cols: usize,
 ) -> Result<SheetPreview, LibError> {
+    if crate::apart::on() {
+        return away::preview_rows(bytes, sheet_name, max_rows, max_cols);
+    }
+    preview_rows_here(bytes, sheet_name, max_rows, max_cols)
+}
+
+fn preview_rows_here(
+    bytes: &[u8],
+    sheet_name: &str,
+    max_rows: usize,
+    max_cols: usize,
+) -> Result<SheetPreview, LibError> {
     let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
     let names = visible_sheet_names(&book)?;
     let chosen = if sheet_name.is_empty() {
@@ -792,6 +838,13 @@ pub fn preview_rows(
 /// Returns an error when the bytes are not a spreadsheet calamine reads. A sheet that cannot be read is logged and
 /// left out.
 pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
+    if crate::apart::on() {
+        return away::sheet_text(bytes, max_chars);
+    }
+    sheet_text_here(bytes, max_chars)
+}
+
+fn sheet_text_here(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
     // only the Drive's background extraction reads a book's text (extract#DriveFileText): one slot at most
     let (mut book, _slot) = open_book_for(bytes, REQUEST_CELLS, SlotUse::Background)?;
     let zone = crate::l10n::time_zone();
@@ -868,6 +921,18 @@ pub struct SheetText {
 ///
 /// When [`check_book`] refuses the file, the book has no such sheet, a sheet does not read, or it passes `limits`.
 pub fn sheet_text_rows(
+    bytes: &[u8],
+    sheet_name: &str,
+    sheet_index: usize,
+    limits: TextLimits,
+) -> Result<Option<SheetText>, LibError> {
+    if crate::apart::on() {
+        return away::sheet_text_rows(bytes, sheet_name, sheet_index, limits);
+    }
+    sheet_text_rows_here(bytes, sheet_name, sheet_index, limits)
+}
+
+fn sheet_text_rows_here(
     bytes: &[u8],
     sheet_name: &str,
     sheet_index: usize,
@@ -2079,5 +2144,38 @@ mod tests {
         let settings: Vec<u8> = (0..4096_u32).map(|byte| (byte % 251) as u8).collect();
         let bytes = xlsx_with_part("xl/printerSettings/printerSettings1.bin", &settings);
         crate::workbook::open_xlsx(&bytes, "settings").unwrap();
+    }
+
+    /// Read by a process of its own, a workbook gives what it gives here.
+    #[cfg(unix)]
+    #[test]
+    fn a_workbook_read_apart_is_the_one_read_here() {
+        // a refusal by its message: where it was raised is another line
+        fn same<T: std::fmt::Debug>(read: impl Fn() -> Result<T, LibError>) {
+            let shown = |read: Result<T, LibError>| format!("{:?}", read.map_err(|err| err.message().to_string()));
+            assert_eq!(shown(crate::apart::tests::apart_again(&read)), shown(read()));
+        }
+        let limits = TextLimits {
+            max_rows: 100,
+            max_columns: 50,
+            max_cell_chars: 1_000,
+            max_chars: 10_000,
+        };
+        let few = TextLimits { max_rows: 1, ..limits };
+        for book in [preview_book(), import_book(), b"no workbook".to_vec()] {
+            same(|| read_sheet_bytes(&book, "", 0));
+            same(|| read_sheet_bytes(&book, "No such", 0));
+            same(|| preview_rows(&book, "", 2, 3));
+            same(|| sheet_text(&book, 500));
+            same(|| sheet_text_rows(&book, "", 0, limits));
+            same(|| sheet_text_rows(&book, "", 0, few));
+            let parameters = BTreeMap::from([("contentBytes".to_string(), Value::Bytes(book.clone()))]);
+            same(|| read_sheet(&parameters).map(|sheet| (sheet.names, sheet.headers, sheet.rows)));
+            same(|| {
+                crate::workbook::open_xlsx(&book, "book")
+                    .map(|model| model.to_bytes())
+                    .map_err(|err| LibError::new(err.message().to_string()))
+            });
+        }
     }
 }

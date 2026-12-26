@@ -91,9 +91,25 @@ fn read(source: &Value, wal: &Value, queries: &Value, limits: &Value) -> Result<
 }
 
 #[cfg(feature = "sqlite")]
-pub(crate) use native::document;
+pub(crate) use native::{document, scratch_for_document};
 #[cfg(not(feature = "sqlite"))]
 pub(crate) fn document(_: &[u8], _: &mut crate::document::Document) -> Result<(), &'static str> {
+    Err("featureOff")
+}
+
+/// No directory: a build that reads no SQLite file gives its reader none.
+#[cfg(not(feature = "sqlite"))]
+pub(crate) struct Scratch;
+
+#[cfg(not(feature = "sqlite"))]
+impl Scratch {
+    pub(crate) fn path(&self) -> &std::path::Path {
+        std::path::Path::new("")
+    }
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub(crate) fn scratch_for_document() -> Result<Scratch, &'static str> {
     Err("featureOff")
 }
 
@@ -104,8 +120,14 @@ mod native {
     /// A value longer than [`LONGEST_SHOWN`] is left out as a blob is.
     pub(crate) fn document(bytes: &[u8], doc: &mut crate::document::Document) -> Result<(), &'static str> {
         use serde_json::json;
-        let dir = scratch().map_err(|_| "unavailable")?;
-        let path = dir.0.join("data.db");
+        // a process of its own was given one, which the server removes
+        let own = match &doc.scratch {
+            Some(_) => None,
+            None => Some(scratch().map_err(|_| "unavailable")?),
+        };
+        let given = doc.scratch.clone();
+        let dir = own.as_ref().map(|own| own.0.clone()).or(given).ok_or("unavailable")?;
+        let path = dir.join("data.db");
         copy_to(&path, &Value::Bytes(bytes.to_vec()), bytes.len() as u64, "file").map_err(|_| "unavailable")?;
         let conn = open(&path, Instant::now() + Duration::from_secs(5), LONGEST_SHOWN).map_err(|_| "malformed")?;
         // Use the pragma directly. A file can contain a view named pragma_table_list.
@@ -218,7 +240,13 @@ mod native {
     const MAX_PATTERN_BYTES: i32 = 1_000;
 
     /// A new private directory, removed with what is in it when the call ends.
-    struct Scratch(PathBuf);
+    pub(crate) struct Scratch(PathBuf);
+
+    impl Scratch {
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
 
     impl Drop for Scratch {
         fn drop(&mut self) {
@@ -247,6 +275,11 @@ mod native {
             })?;
         }
         Ok(Scratch(dir))
+    }
+
+    /// The directory a document's process may write in, removed when this drops.
+    pub(crate) fn scratch_for_document() -> Result<Scratch, HostError> {
+        scratch()
     }
 
     /// A reader that fails once more than `left` bytes pass through it.

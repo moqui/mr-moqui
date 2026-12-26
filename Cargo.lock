@@ -5355,10 +5355,8 @@ dependencies = [
  "moqui-lib",
  "moqui-tools",
  "regex",
- "rustix",
  "serde_json",
  "sha2 0.11.3",
- "sysinfo",
  "tracing",
  "unicode-normalization",
  "zip",
@@ -5478,6 +5476,7 @@ dependencies = [
  "memchr",
  "moqui-db",
  "moqui-entity",
+ "moqui-helper",
  "moqui-lib",
  "moqui-tui",
  "moqui-vault",
@@ -5675,11 +5674,16 @@ dependencies = [
 name = "moqui-helper"
 version = "0.1.0"
 dependencies = [
+ "landlock",
+ "libc",
  "moqui-helper",
  "rustix",
+ "seccompiler",
  "serde",
  "serde_json",
+ "sysinfo",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5993,9 +5997,8 @@ dependencies = [
  "bytes",
  "hyper",
  "hyper-util",
- "landlock",
- "libc",
  "moqui-audio",
+ "moqui-helper",
  "moqui-ml",
  "moqui-ml-api",
  "moqui-ml-meta",
@@ -6004,7 +6007,6 @@ dependencies = [
  "reqwest",
  "rustix",
  "rustls",
- "seccompiler",
  "serde",
  "serde_json",
  "sha2 0.11.3",

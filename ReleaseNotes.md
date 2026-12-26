@@ -55,6 +55,9 @@ On by default:
   "Response headers" in the checklist before you put the server under a name that has other sites below it.
 - **Signing out** removes the drafts and unsent messages kept in the browser, and asks first when there are some. Chat keys stay,
   but on a shared device.
+- **Files from outside** (Office files, workbooks, mail, archives, pictures) are each read by a process of its own, held to 1.5 GB,
+  so a container needs that memory beside the server's; `resource-facade/parsers@apart` turns it off
+  ([the process that reads a file](docs/security/Attack-Surface-Files.md#the-process-that-reads-a-file)).
 - **The embedded database** is used by a role that is no superuser
   ([the database's role](docs/Run-Deploy.md#the-databases-role)).
 - **Requests.** Each address takes only the HTTP method it is made for, a form's action only a POST; another is answered 405. A
