@@ -291,20 +291,26 @@ along with this software (see the LICENSE.md file). If not, see
         and are never called. -->
     <service verb="define" noun="OwnedResourceLookup" type="interface">
         <description>What userId owns of the owner's kind, for an offboarding preview: resourceList, each {resourceId,
-            resourceName, resourceKind, transferable, note}; names only, never contents. The caller's own, or another user's with
-            the owner's own permission.</description>
+            resourceName, resourceKind, transferable, note}, with organizationPartyId (the organization it belongs to, for one that
+            an organization owns and the user alone manages: it is handed on when they leave that organization, also when they work
+            for another) and movedByStaff (true for one that the caller may not move, but the owner's own staff may: its name says
+            who); names only, never contents. The caller's own, or another user's with the owner's own permission.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="resourceList" type="List"/></out-parameters>
     </service>
     <service verb="define" noun="OwnedResourceTransfer" type="interface">
         <description>Move one resource (the owner's own id parameter) from fromUserId to toUserId: refused (an error) without the
-            owner's permission or when toUserId may not own it; the result names what changed (transferred).</description>
+            owner's permission or when toUserId may not own it; the result names what changed (transferred), and note what whoever
+            hands it on should know, if anything.</description>
         <in-parameters>
             <parameter name="fromUserId" required="true"/>
             <parameter name="toUserId" required="true"/>
             <parameter name="reason"/>
         </in-parameters>
-        <out-parameters><parameter name="transferred" type="Boolean"/></out-parameters>
+        <out-parameters>
+            <parameter name="transferred" type="Boolean"/>
+            <parameter name="note"/>
+        </out-parameters>
     </service>
     <service verb="define" noun="OwnedResourcePause" type="interface">
         <description>Pause what runs as or for userId of the owner's kind (an owner's schedules) until a new owner takes it;
