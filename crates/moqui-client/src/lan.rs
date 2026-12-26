@@ -736,7 +736,7 @@ impl Routes {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .connect_timeout(LAN_CONNECT)
-            .user_agent(concat!("moqui-client/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::outdated::USER_AGENT)
             .build()
             .map_err(|err| Error::new(format!("LAN HTTP client: {err}")))?;
         let mut clients = lock(&self.clients);

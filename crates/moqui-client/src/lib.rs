@@ -78,6 +78,7 @@ pub mod mesh;
 pub mod mesh;
 pub mod modes;
 pub mod offline;
+pub mod outdated;
 pub mod packages;
 pub mod proxy;
 pub mod release_check;

@@ -297,6 +297,15 @@ impl Client {
         crate::sync::feeds::server_of(self, id)
     }
 
+    /// The oldest version the account's server takes, when this app is older ([`crate::outdated`]): by its last answer, else
+    /// by its kept client config. The account's data stays as it is, its outbox and drafts included.
+    pub fn outdated(&self, id: &str) -> Option<String> {
+        let server = moqui_lib::sync::lock(&self.accounts).get(id)?.server.clone();
+        self.proxy
+            .refused_as_older(&server)
+            .or_else(|| self.server_sync_of(id).outdated)
+    }
+
     /// The comms app of an account as noted in memory, never read from the store or the conf (for the main thread).
     pub fn noted_comms_root(&self, id: &str) -> Option<String> {
         moqui_lib::sync::lock(&self.comms).get(id).cloned()

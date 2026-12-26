@@ -269,7 +269,10 @@ impl Link {
         let (tcp, stream) = reached.map_err(|tried| match tried {
             Tried::Unreachable(text) | Tried::Answered(text) => text,
         })?;
-        let request = tungstenite::ClientRequestBuilder::new(uri).with_header("login_key", self.key.clone());
+        let request = tungstenite::ClientRequestBuilder::new(uri)
+            .with_header("login_key", self.key.clone())
+            // the app's version, as its requests say it (crate::outdated)
+            .with_header("User-Agent", crate::outdated::USER_AGENT);
         let mut socket = match tungstenite::client(request, stream) {
             Ok((socket, _)) => socket,
             // the key no longer signs in

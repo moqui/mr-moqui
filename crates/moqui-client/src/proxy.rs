@@ -23,7 +23,8 @@
 //! The server lets a request with no `Origin` through, so the proxy is the cross-site check: a request another site
 //! started (its `Origin` or `Sec-Fetch-Site` says so) is refused before it gets the key.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moqui_lib::error::Error;
@@ -145,6 +146,8 @@ impl Upstream {
 pub struct Proxy {
     http: reqwest::blocking::Client,
     routes: Arc<Routes>,
+    /// The servers whose last answer refused this app as too old, with the oldest version each takes.
+    outdated: Mutex<HashMap<String, String>>,
 }
 
 impl Proxy {
@@ -166,7 +169,13 @@ impl Proxy {
         Ok(Self {
             http: client_with(Duration::from_secs(TIMEOUT_MINUTES * 60))?,
             routes,
+            outdated: Mutex::default(),
         })
+    }
+
+    /// The oldest version the server `base` takes, when its last answer refused this app as older ([`crate::outdated`]).
+    pub fn refused_as_older(&self, base: &str) -> Option<String> {
+        moqui_lib::sync::lock(&self.outdated).get(base).cloned()
     }
 
     /// The paths to the accounts' servers.
@@ -180,7 +189,8 @@ impl Proxy {
     /// # Errors
     ///
     /// Returns an error for a request another site started, a method a page does not send, a path that is not one on
-    /// the server, or the transport's when the server does not answer.
+    /// the server, a server that refuses this app as too old ([`crate::outdated`]: as one not reached, so nothing queued
+    /// is taken as rejected), or the transport's when the server does not answer.
     pub fn send(&self, base: &str, key: Option<&str>, origin: &str, request: Request) -> Result<Upstream, Error> {
         self.forward(base, key, origin, request, None, None)
     }
@@ -295,6 +305,12 @@ impl Proxy {
         let response = sent.map_err(|tried| match tried {
             Tried::Unreachable(text) | Tried::Answered(text) => Error::new(text),
         })?;
+        if let Some(oldest) = crate::outdated::by_refusal(&response) {
+            let text = crate::outdated::message(&oldest);
+            moqui_lib::sync::lock(&self.outdated).insert(base.to_string(), oldest);
+            return Err(Error::new(text));
+        }
+        moqui_lib::sync::lock(&self.outdated).remove(base);
         let status = response.status().as_u16();
         let answered: Vec<(String, String)> = response
             .headers()

@@ -182,9 +182,7 @@ pub async fn client_sign_in(
                 return Ok((signed, None));
             };
             // who the key signs in, and the server's name, from its client config
-            let config = moqui_client::login::client_config(&base, &key)
-                .map_err(|err| err.to_string())?
-                .ok_or("The server did not take the new key")?;
+            let config = moqui_client::login::new_key_config(&base, &key).map_err(|err| err.to_string())?;
             Ok((SignIn::Key(key), Some(config)))
         })
         .await?
@@ -399,9 +397,8 @@ pub fn sso_returned(app: &AppHandle, link: &tauri::Url) {
             moqui_client::sso::exchange(&pending, &code, &device)
                 .map_err(|err| err.to_string())
                 .and_then(|key| {
-                    let config = moqui_client::login::client_config(&pending.server, &key)
-                        .map_err(|err| err.to_string())?
-                        .ok_or("The server did not take the new key")?;
+                    let config =
+                        moqui_client::login::new_key_config(&pending.server, &key).map_err(|err| err.to_string())?;
                     signed_in(&app, &pending.server, "", &key, &config, wanted)
                 })
         }))

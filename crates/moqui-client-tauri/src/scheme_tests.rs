@@ -445,3 +445,36 @@ fn a_401_checks_the_key_and_one_that_no_longer_signs_in_is_forgotten_and_signed_
     assert_eq!(signed_out(), vec![account.clone()], "and the account signed out");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-2 (docs/security/proofs/clients/README.md): the shell hears with its
+/// account's settings that the server takes no app this old, whether the server refused the request or a kept answer says
+/// so; the server's pages get the refusal's text, and the account stays signed in here.
+#[test]
+fn the_shell_hears_that_its_server_takes_no_app_this_old() {
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = fixture("outdated", true);
+    *moqui_lib::sync::lock(&host.network) = true;
+    let (base, heads) = answering(&["426 Upgrade Required\r\nX-Moqui-Oldest-Client: 99.0.0"; 2]);
+    {
+        let mut accounts = moqui_lib::sync::lock(state.core.accounts());
+        let mut kept = accounts.get(&account).unwrap().clone();
+        kept.server = base;
+        accounts.put(kept);
+        accounts.set_current(&account);
+    }
+    let settings = |path: &str, origin: &str| super::answer(&state, "main", get(path, &[]), origin, &super::NoHooks);
+    let refused = settings("/qapps/clientConfig", SHELL_ORIGIN);
+    assert_eq!(refused.headers().get("X-Moqui-Outdated").unwrap(), "99.0.0");
+    let page = settings("/qapps/Other/data", APP_ORIGIN);
+    assert_eq!(page.status(), 502);
+    assert!(page.headers().get("X-Moqui-Outdated").is_none());
+    assert!(String::from_utf8_lossy(page.body()).contains("update the app"));
+    heads.join().unwrap();
+    assert!(state.core.keys().get(&account).is_some(), "the account stays signed in");
+    assert!(moqui_lib::sync::lock(&host.signed_out).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

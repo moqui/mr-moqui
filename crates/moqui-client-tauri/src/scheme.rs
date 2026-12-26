@@ -269,8 +269,31 @@ pub fn answered(
     })
 }
 
-/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages').
+/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages'). The shell's for the
+/// account's settings says in `X-Moqui-Outdated` the oldest version of this app the server takes, when this one is older
+/// ([`moqui_client::outdated`]), whether the server refused the request or answered it.
 pub fn answer(
+    state: &ClientState,
+    label: &str,
+    request: tauri::http::Request<Vec<u8>>,
+    origin: &str,
+    hooks: &dyn SchemeHooks,
+) -> Response<Vec<u8>> {
+    let settings = origin == SHELL_ORIGIN && request.uri().path() == "/qapps/clientConfig";
+    let mut response = answer_by_path(state, label, request, origin, hooks);
+    if settings {
+        let oldest = state
+            .account_of(label)
+            .and_then(|(account, _)| state.core.outdated(&account.id));
+        if let Some(oldest) = oldest.and_then(|oldest| tauri::http::HeaderValue::from_str(&oldest).ok()) {
+            response.headers_mut().insert("X-Moqui-Outdated", oldest);
+        }
+    }
+    response
+}
+
+/// [`answer`] by the path.
+fn answer_by_path(
     state: &ClientState,
     label: &str,
     request: tauri::http::Request<Vec<u8>>,

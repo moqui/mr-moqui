@@ -59,7 +59,7 @@ pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client
         .http2_keep_alive_interval(Duration::from_secs(PING_SECONDS))
         .http2_keep_alive_timeout(Duration::from_secs(PING_SECONDS))
         .http2_keep_alive_while_idle(true)
-        .user_agent(concat!("moqui-client/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::outdated::USER_AGENT)
         .build()
         .map_err(|err| Error::new(format!("HTTP client: {err}")))
 }

@@ -438,6 +438,16 @@ pub(crate) async fn listen(
             Arc::new(move || factory.conf_setting("telemetry", "query-values") == "all")
         },
     };
+    // an app older than the server takes (client-pages@oldest-client), before every route and socket; a request forwarded
+    // from an edge node is for the node behind it to judge
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        {
+            let factory = Arc::clone(&factory);
+            Arc::new(move || moqui_core::context::conf_env::setting_on(&factory, crate::oldest_client::SETTING))
+                as crate::oldest_client::Setting
+        },
+        crate::oldest_client::refuse_older,
+    ));
     // inside the request log: on an edge node, a terminate host's request goes down its node's link here
     let app = app.layer(axum::middleware::from_fn(edge_forward));
     let app = app.layer(axum::middleware::from_fn_with_state(request_telemetry, log_http));

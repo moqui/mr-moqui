@@ -53,6 +53,10 @@ pub struct Sendable {
 /// stay signed in, so it is an error and not a session.
 pub const NO_KEY: &str = "the server signed in but made no login key";
 
+/// The header of a server's refusal (426) of an app older than it takes (`client-pages@oldest-client`): the oldest
+/// version it takes. The app tells that refusal by it, from any other 426 a proxy may answer.
+pub const OLDEST_CLIENT_HEADER: &str = "x-moqui-oldest-client";
+
 /// A sign-in's request that reached no server (no network, a wrong address, a server that is down, no connection in
 /// time): the transport's own text says neither, and the apps show this to the person signing in (the Android app's
 /// first open with no network, plans/Mobile-Desktop-Exit-Checks.md MD6 check 2). The request's URL follows it, as it

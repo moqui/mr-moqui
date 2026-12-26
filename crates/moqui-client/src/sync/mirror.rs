@@ -458,10 +458,14 @@ pub fn start(client: &Arc<Client>, host: &Arc<dyn ClientHost>, id: &str) -> bool
 }
 
 /// One run for the account `id`, with its key, mode and comms app.
-fn run_for(host: &dyn ClientHost, client: &Client, id: &str, generation: u64, heads_only: bool) -> Ended {
+pub(crate) fn run_for(host: &dyn ClientHost, client: &Client, id: &str, generation: u64, heads_only: bool) -> Ended {
     let Some((account, Some(key))) = client.account(id) else {
         return Ended::Cancelled;
     };
+    // a server that takes no app this old: nothing is read until the update
+    if client.outdated(id).is_some() {
+        return Ended::Offline;
+    }
     let comms_root = client.comms_root_of(id);
     let transport = ProxyTransport {
         host,

@@ -68,8 +68,12 @@
         published in /qapps/clientConfig as server.features.webHosts and mediaHosts; the app takes no host from a page.
         web-hosts, the hosts of moquiDesktop.webRequest (a page that relays a sandboxed script's API calls); media-hosts,
         the hosts of the media its pages play through the app's media relay (moquiDesktop.mediaRelay). Each a list of
-        DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
-    <client-pages web-hosts="" media-hosts=""/>
+        DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none.
+        oldest-client, the oldest version of the mobile and desktop apps this server takes, as 0.2.0: an older app is
+        refused on every request (426) but its sign-out, says to update, and keeps what it has, its unsent work included;
+        empty takes every version. It goes by what the app says of itself, so it is no access check. Raise it once the
+        newer version can be had by everyone who uses the server. -->
+    <client-pages web-hosts="" media-hosts="" oldest-client=""/>
 
     <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
         public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with

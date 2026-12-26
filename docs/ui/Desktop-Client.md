@@ -87,6 +87,29 @@ Chromium's. An event stream is answered 503.
   app's; the page sends only the action and the minutes, as
   a server page's script can call the IPC itself ([Vaults](../security/Vaults.md#the-desktop-and-mobile-apps)).
 
+### An app too old for the server
+
+A server may name the oldest version of the apps it takes, `client-pages@oldest-client`
+([Run-Deploy](../Run-Deploy.md), empty as shipped: every version). The desktop and the mobile app follow it alike
+(`moqui_client::outdated`):
+
+- **The server refuses.** Each request and socket of an app says its version (`User-Agent: moqui-client/<version>`). An
+  older one is answered 426 with the oldest version in `X-Moqui-Oldest-Client`, before any route
+  (`crates/moqui-host/src/oldest_client.rs`), its sign-in included. Only `/rest/logout` is served, so a sign-out still
+  revokes the key.
+- **The app keeps to it too.** `/qapps/clientConfig` names the version as `server.oldestClient`. An older app sends no
+  outbox, reads no feeds and no mirror, and a sign-in ends with the message to update and its new key revoked, also where
+  something between the two dropped the `User-Agent`.
+- **Nothing is deleted.** A refused request counts as one to a server out of reach: queued operations stay queued, and
+  drafts, the offline store, the account and its key stay. They go on once the app is updated or the server takes this
+  version again.
+- **What the person sees.** At a start the page "Update this app", with "Check again" and "Use another account" in place of
+  the shell; a shell already open stays, with a chip in its header; a sign-in shows the message. The app does not update
+  itself here: the desktop's updater, where a build has one, and the store or APK do.
+
+The version is the app's own word, so this makes people update and is no access check. Someone who changes the app, or
+calls the server with the key and another `User-Agent`, is served what the key allows.
+
 ## Device modes and client-conf
 
 Whose device this is decides how much is kept and for how long. A build sets it in its runtime conf, read by the host

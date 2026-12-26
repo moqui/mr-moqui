@@ -3096,6 +3096,10 @@ along with this software (see the LICENSE.md file). If not, see
                 moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
                 the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="oldest-client" type="xs:string" default=""><xs:annotation><xs:documentation>The oldest
+                version of the mobile and desktop apps this server takes, such as 0.2.0; empty takes every one. An older
+                app is refused on every request but its sign-out, says to update, and keeps its data and unsent work.
+                It goes by the version the app says of itself, so it is no access check.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="client-lan">
