@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         const found = lib.board(component, rootId, path)
         ec.message.clearErrors()
         if (found.error) ec.web.sendJsonResponse({error: found.error})
-        else ec.web.sendJsonResponse(Object.assign({}, found, {linkInfos: lib.linkInfos(found.links)}))
+        else ec.web.sendJsonResponse(Object.assign({}, found, {linkInfos: lib.linkInfos(found.links, found)}))
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- the whiteboard's Save: {scene, preview} posted as JSON; the board and the hash it was read at are the extra path
@@ -124,7 +124,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- what a hemp: or artifact: link names: its label and the url that opens it -->
     <transition name="linkInfo" method="get" read-only="true"><actions><script><![CDATA[
-        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkInfos([String(link || '')])[0])
+        const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+        ec.web.sendJsonResponse(lib.linkInfos([String(link || '')], lib.setOf(component, rootId))[0])
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- Link to's choices: the artifact index's search, each a hemp: or artifact: link -->

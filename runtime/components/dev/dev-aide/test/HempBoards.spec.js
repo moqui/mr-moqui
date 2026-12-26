@@ -278,7 +278,7 @@ feature(
             twin.status == 200 && twin.errorMessages.length == 0 && !out.includes("Error rendering")
             out.includes('"text":"Talk"') && out.includes("Who packs?")
             out.includes("Packer packs the shipment.") &&
-                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&story=Pack")
+                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&rootId=" + ROOT + "&story=Pack")
             out.includes("entity:moqui.basic.Enumeration")
             out.includes(
                 "Draw it in the browser: /qapps/dev/Boards/Board?component=hbrd-site&rootId=" +
@@ -423,6 +423,7 @@ feature("notes become activities in the order of the board, each linked to its o
         story() == before && board() == null
         const made = make("")
         !made.error && made.ids.length == 3 && made.skipped == ["Packs it"]
+        made.storyUrl.includes("component=hbrd-site&rootId=" + ROOT + "&story=Pack")
         const rows = call("org.moqui.devaide.HempServices.get#HempStory", {component: "hbrd-site", rootId: ROOT, story: "Pack"}).rows
         rows.map(row => row.id) == ["a1pck"].concat(made.ids)
         rows.map(row => row.action).slice(1) == ["weighs the box", "calls the customer", "Clerk files the slip"]
