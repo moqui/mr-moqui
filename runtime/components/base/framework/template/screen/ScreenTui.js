@@ -1597,7 +1597,8 @@ try {
                         ${vl("divider-field") ? `$s.divider = $value(${jsString(vl("divider-field"))}) && ${viewText(vl("divider-field"))};
                         ` : ""}if (!$s.divider) {
                             $s.title = ${viewText(vl("card-title-field") || viewTitle)};
-                            ${laneField ? `$s.lane = $value(${jsString(laneField)});
+                            ${vl("number-field") ? `$s.number = ${viewText(vl("number-field"))};
+                            ` : ""}${laneField ? `$s.lane = $value(${jsString(laneField)});
                             $s.laneText = ${viewText(laneField)};
                             ` : ""}${stepBadge ? `$s.badge = ${viewText(stepBadge)};
                             ` : ""}${stepFields.map((name, index) => `$s.f${index} = ${viewText(name)};

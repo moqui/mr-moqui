@@ -10266,8 +10266,9 @@
             });
             return out;
         },
-        // The rows in order: a step ({key, index, row, lane, title, number}) or a line across the lanes (divider, its text); a row without a
-        // key is neither. changes are those made here that are in no list yet (moqui.laneChanges): each step moved is where it was put.
+        // The rows in order: a step ({key, index, row, lane, title, place, number}), its place counted from 1 and its number its own (by
+        // numberField), else the place; or a line across the lanes (divider, its text). A row without a key is neither. changes are those
+        // made here that are in no list yet (moqui.laneChanges): each step moved is where it was put.
         rows(items, cfg, changes) {
             const lv = moqui.listViews;
             let out = [];
@@ -10284,8 +10285,8 @@
                 out = out.filter((entry) => entry !== moved);
                 out.splice(moqui.listLanes.below(out, change.above), 0, Object.assign({}, moved, { lane: change.lane }));
             });
-            let number = 0;
-            out.forEach((entry) => { if (!entry.divider) entry.number = ++number; });
+            let place = 0;
+            out.filter((entry) => !entry.divider).forEach((entry) => { entry.place = ++place; entry.number = cfg.numberField ? lv.text(entry.row, cfg.numberField) : place; });
             return out;
         },
         // The lanes, as a board's columns: the known ones in order, then those the rows have; one with no title without a lane-field.
@@ -10981,8 +10982,8 @@
                                         ' :class="{\'m-board-card--selected\': isPeeked(entry), \'m-lane-card--lifted\': !!lifted && lifted.key === entry.key, \'m-lane-card--over\': over === entry.key,' +
                                             ' \'m-lane-card--moves\': canMove && !phone, \'m-lane-card--menu\': canChange}"' +
                                         ' @click="onClick($event, entry)" @focus="onFocus(entry)" @pointerenter="hover = entry.key" @pointerleave="hover = \'\'">' +
-                                    '<div v-if="phone" class="m-lane-name text-caption text-primary">{{entry.number}}<template v-if="lanes.laneField"> · {{laneLabel(entry.lane)}}</template></div>' +
-                                    '<slot :name="\'lane_\' + entry.index" :index="entry.index" :row="entry.row"><slot name="lane" :index="entry.index" :row="entry.row">' +
+                                    '<div v-if="phone" class="m-lane-name text-caption text-primary">{{[entry.number, lanes.laneField && laneLabel(entry.lane)].filter((text) => text).join(\' · \')}}</div>' +
+                                    '<slot :name="\'lane_\' + entry.index" key="cells" :index="entry.index" :row="entry.row"><slot name="lane" :index="entry.index" :row="entry.row">' +
                                         '<div class="m-card-title">{{entry.title}}</div></slot></slot>' +
                                     '<div v-if="phone && leads(entry).length" class="m-lane-leads">' +
                                         '<div v-for="arrow in leads(entry)" :key="arrow.id" class="m-lane-lead row items-center no-wrap" :class="{\'m-lane-lead--dotted\': arrow.dotted}">' +
@@ -11208,7 +11209,11 @@
                 canvas.querySelectorAll("[data-lane-row]").forEach((el) => { boxes[el.getAttribute("data-lane-row")] = { y: el.offsetTop, h: el.offsetHeight }; });
                 if (JSON.stringify(boxes) !== JSON.stringify(this.boxes)) this.boxes = boxes;
             },
-            placeOf(entry, at) { return { gridRow: at + 1, gridColumn: this.laneIndex(entry.lane) * 2 + 2, minHeight: this.plan.need[entry.key] + "px" }; },
+            // in the grid; its own number is a text its title starts with (WebrootVue.qvt.css)
+            placeOf(entry, at) {
+                return { gridRow: at + 1, gridColumn: this.laneIndex(entry.lane) * 2 + 2, minHeight: this.plan.need[entry.key] + "px",
+                    "--m-lane-number": this.lanes.numberField && entry.number ? JSON.stringify(entry.number) : null };
+            },
             laneIndex(value) { return Math.max(0, this.laneList.findIndex((lane) => lane.value === value)); },
             laneLabel(value) { const lane = this.laneList.find((other) => other.value === value); return lane ? lane.label : value; },
             // a text with {step} or {lane} in it: a title is put in as it is
@@ -11220,7 +11225,7 @@
             // what a screen reader says of a step: its place, its lane and where it leads
             describe(entry) {
                 const leads = this.arrows.filter((arrow) => arrow.from === entry.key).map((arrow) => (arrow.label ? arrow.label + ": " : "") + this.titleOf(arrow.to));
-                return [entry.title, this.laneLabel(entry.lane), this.fill(this.labels.at, { place: entry.number, count: this.steps.length }),
+                return [this.lanes.numberField ? this.stepName(entry.key) : entry.title, this.laneLabel(entry.lane), this.fill(this.labels.at, { place: entry.place, count: this.steps.length }),
                     leads.length ? this.labels.leadsTo + " " + leads.join(", ") : ""].filter((text) => text).join(". ");
             },
             // on a phone: a plain arrow to the very next step is a mark between the two, the others are named

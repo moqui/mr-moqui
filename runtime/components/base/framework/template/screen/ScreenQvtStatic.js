@@ -2219,7 +2219,7 @@
             const text = (name) => { if (!of(lanes, name)) return null; exprs.push(textOf(lanes, name)); return "@@" + (exprs.length - 1) + "@@"; };
             const lanesCfg = lanes ? {
                 laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
-                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null,
+                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null, numberField: of(lanes, "number-field") || null,
                 laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
                 parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts(lanes, "transition"),
                 linkTransition: movePath(lanes, "link-transition"), linkParameters: posts(lanes, "link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,

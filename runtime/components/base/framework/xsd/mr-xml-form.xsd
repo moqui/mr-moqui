@@ -473,7 +473,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="card-fields" type="xs:string"><xs:annotation><xs:documentation>As view-board card-fields; the
                     view-board's by default. A step is removed with a link in one of them that has a confirmation.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="badge-field" type="xs:string"><xs:annotation><xs:documentation>As view-board badge-field; the
-                    view-board's by default. A step's number, for example.</xs:documentation></xs:annotation></xs:attribute>
+                    view-board's by default.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="number-field" type="xs:string"><xs:annotation><xs:documentation>The field with a step's own
+                    number (5, 5a), which its title starts with and by which menus, dialogs, a phone and the terminal name it; a
+                    step with no value has none. Leave it out of the title field's text. Without it a card has no number, and
+                    the steps are counted where they are named.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="divider-field" type="xs:string"><xs:annotation><xs:documentation>A field whose value makes the
                     row a line across the lanes with that text, not a step (the period of a time flow, a paragraph break). It
                     keeps its place, and its key is the row before for a step put after it.</xs:documentation></xs:annotation></xs:attribute>

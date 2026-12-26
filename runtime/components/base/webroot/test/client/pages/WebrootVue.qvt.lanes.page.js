@@ -15,6 +15,8 @@ test("the steps are the rows with a key in the list's order, a divider is a line
     const cfg = Object.assign({ dividerField: "period" }, story);
     const rows = ll.rows(list, cfg);
     assert.deepEqual(rows.map((row) => [row.key, row.number || row.divider]), [["a", 1], ["p", "The next day"], ["b", 2], ["c", 3]]);
+    const own = ll.rows(list, Object.assign({ numberField: "actor" }, cfg)).filter((row) => !row.divider);
+    assert.deepEqual(own.map((row) => row.place + row.number), ["1Seller", "2Carrier", "3Seller"], "a number of their own");
     assert.deepEqual(ll.lanes(rows, cfg).map((lane) => lane.value + ":" + lane.count), ["Buyer:0", "Seller:2", "Bank:0", "Carrier:1"], "an empty lane that is named still shows");
     assert.deepEqual(ll.lanes(ll.rows(list, { keyFields: ["id"] }), { keyFields: ["id"] }).map((lane) => lane.count), [4], "no lane field: one lane");
     // moved here until a list has it: its place and lane, and the numbers after it; the next move is made on what this one gave

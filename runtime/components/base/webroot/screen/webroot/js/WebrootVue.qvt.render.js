@@ -11471,7 +11471,7 @@
               ], 8, ["href", "target", "aria-disabled", "tabindex", "onClick"]))
             }
         } },
-        "m-list-lanes": { hash: "34f7e144", make: function (Vue) {
+        "m-list-lanes": { hash: "7e3dcd79", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, withCtx: _withCtx, normalizeStyle: _normalizeStyle, renderSlot: _renderSlot, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
@@ -11717,16 +11717,10 @@
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 0,
                                       class: "m-lane-name text-caption text-primary"
-                                    }, [
-                                      _createTextVNode(_toDisplayString(entry.number), 1),
-                                      (_ctx.lanes.laneField)
-                                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                                            _createTextVNode(" · " + _toDisplayString(_ctx.laneLabel(entry.lane)), 1)
-                                          ], 64))
-                                        : _createCommentVNode("", true)
-                                    ]))
+                                    }, _toDisplayString([entry.number, _ctx.lanes.laneField && _ctx.laneLabel(entry.lane)].filter((text) => text).join(' · ')), 1))
                                   : _createCommentVNode("", true),
                                 _renderSlot(_ctx.$slots, 'lane_' + entry.index, {
+                                  key: "cells",
                                   index: entry.index,
                                   row: entry.row
                                 }, () => [
