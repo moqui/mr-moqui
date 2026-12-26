@@ -403,7 +403,7 @@ struct Candidate<'a> {
 }
 
 /// The last time at or before `now` that `cron_text` names, in epoch milliseconds: None when it names none yet.
-fn last_occurrence(cron_text: &str, now: jiff::Timestamp) -> Result<Option<i64>, Error> {
+pub(super) fn last_occurrence(cron_text: &str, now: jiff::Timestamp) -> Result<Option<i64>, Error> {
     let cron = super::schedule::cached_cron(cron_text)?;
     Ok(cron
         .last_at_or_before(&now.to_zoned_datetime(job_time_zone()))
@@ -524,9 +524,10 @@ fn readiness(
         .and_then(|lock| lock.get("lastRunTime").cloned())
         .unwrap_or(Value::Null);
     let last_run_ms = millis_of(&last_run_time);
-    // A held lock's lastRunTime is when its run was claimed, so a running job is not due either.
+    // lastRunTime is when the last run was claimed, while it runs and after: an occurrence up to then was that run's, and
+    // one that came while it ran is due once it ends, late and once however many there were, as Java has it.
     if let Some(occurrence) = candidate.occurrence {
-        if last_run_ms.is_some_and(|last_run| occurrence < last_run) {
+        if last_run_ms.is_some_and(|last_run| occurrence <= last_run) {
             return Ok(Due::NotNow);
         }
     }
@@ -566,7 +567,7 @@ fn readiness(
                 .or_else(|| millis_of(last.get("startTime").unwrap_or(&Value::Null)));
             let retry = number(job, "minRetryTime").unwrap_or(DEFAULT_RETRY_MINUTES);
             if let Some(stamp) = stamp {
-                // A success that was not kept (`errorHistoryOnly`) moves lastRunTime past this error, so the old
+                // A success that was not kept (`errorHistoryOnly`) started after this error, and so is lastRunTime: the old
                 // error row does not delay the next occurrence. An error restores lastRunTime to the time before
                 // it, which is before the error, so the delay still holds until minRetryTime has passed.
                 let ran_since = last_run_ms.is_some_and(|last_run| last_run >= stamp);
@@ -732,7 +733,7 @@ fn dispatch(
         if counted {
             take_back_count(facade, &job_name);
         }
-        if let Err(err) = plan.release(&job_name, &run_id, &last_run_time) {
+        if let Err(err) = plan.release(&job_name, &run_id, Some(&last_run_time)) {
             tracing::warn!(job = %job_name, run = %run_id, error = %err, "could not clear the job lock");
         }
         delete_run(facade, &run_id);
@@ -740,9 +741,9 @@ fn dispatch(
     }
     if let Err(err) = submitted {
         // As Java's `ScheduledJobRunner`, a run that could not be started is a failed run: the lock is cleared and
-        // keeps this pass's run time, and the run row records the error.
+        // keeps the claim's run time, and the run row records the error.
         tracing::error!(job = %job_name, run = %run_id, error = %err, "Error running scheduled job");
-        if let Err(err) = plan.release(&job_name, &run_id, now_stamp) {
+        if let Err(err) = plan.release(&job_name, &run_id, None) {
             tracing::warn!(job = %job_name, run = %run_id, error = %err, "could not clear the job lock");
         }
         record(
@@ -1723,18 +1724,15 @@ impl Drop for RunEnd<'_> {
 fn finish_run(facade: &EntityFacade, job: &JobRun, outcome: &RunOutcome) {
     // Frames the service left open are rolled back first, so the records below do not join them.
     super::pool::rollback_frames(facade);
-    // The lock goes first: a failure restores the previous run time so the job is due again.
-    let restored = if outcome.has_error {
-        job.last_run_time.clone()
-    } else {
-        now_stamp()
-    };
+    // The lock goes first: a failure restores the previous run time so the job is due again. A success keeps the time it
+    // was claimed at, so that an occurrence that came while it ran is not taken for done, nor what was written meanwhile
+    // for seen by a service that asks what is new since its `lastRunTime`.
     if !job.delete_when_done {
-        release_lock(facade, job, &restored);
+        release_lock(facade, job, outcome.has_error.then_some(&job.last_run_time));
     }
     // `errorHistoryOnly`: a success is not history. The row existed so the lock could point at it and Job Detail
     // could open the active run; a success removes it. Java keeps every run. An error row stays, so the retry delay
-    // and the job error screen still have it. The lock's lastRunTime, set above, is what says the job ran.
+    // and the job error screen still have it. The lock's lastRunTime, set by the claim, is what says the job ran.
     let forget_run = job.error_history_only && !outcome.has_error;
     let end_fields = [
         ("endTime", now_stamp()),
@@ -1855,7 +1853,7 @@ pub(crate) fn abandon(job: JobRun) {
         return;
     };
     tracing::warn!(job = %job.job_name, run = %job.job_run_id, "service worker pool stopped before the job ran");
-    release_lock(&facade, &job, &job.last_run_time);
+    release_lock(&facade, &job, Some(&job.last_run_time));
     record(
         &facade,
         &job.job_run_id,
@@ -1884,8 +1882,9 @@ fn holds_lock(facade: &EntityFacade, job: &JobRun) -> bool {
     }
 }
 
-/// Clear this run's hold on the job lock and set `lastRunTime`. A failure is logged.
-fn release_lock(facade: &EntityFacade, job: &JobRun, last_run: &Value) {
+/// Clear this run's hold on the job lock and set `lastRunTime` to `last_run`; with none it stays when the run was claimed.
+/// A failure is logged.
+fn release_lock(facade: &EntityFacade, job: &JobRun, last_run: Option<&Value>) {
     if let Err(err) = LockPlan::new(facade).and_then(|plan| plan.release(&job.job_name, &job.job_run_id, last_run)) {
         tracing::warn!(job = %job.job_name, run = %job.job_run_id, error = %err, "could not clear the job lock");
     }
@@ -2227,6 +2226,8 @@ struct LockPlan {
     claim_free_sql: String,
     claim_run_sql: String,
     release_sql: String,
+    /// The release that leaves `lastRunTime` as the claim set it.
+    release_kept_sql: String,
     delete_sql: String,
     /// `SET runCount = ? WHERE jobName = ? AND runCount IS NULL`.
     count_seed_sql: String,
@@ -2258,6 +2259,13 @@ impl LockPlan {
                     claim_free_sql: update(entity, dialect, &set, Some(&free))?.sql,
                     claim_run_sql: update(entity, dialect, &set, Some(&held))?.sql,
                     release_sql: update(entity, dialect, &set, Some(&held))?.sql,
+                    release_kept_sql: update(
+                        entity,
+                        dialect,
+                        &["jobRunId", "leaseOwner", "leaseExpireDate"],
+                        Some(&held),
+                    )?
+                    .sql,
                     delete_sql: moqui_db::sql::delete(entity, dialect, Some(&by_job))?.sql,
                     count_seed_sql: update(entity, dialect, &["runCount"], Some(&seed))?.sql,
                     count_step_sql: update(entity, dialect, &["runCount"], Some(&step))?.sql,
@@ -2363,18 +2371,25 @@ impl LockPlan {
         Ok(())
     }
 
-    /// Clear `run_id`'s hold and its lease and set the run time. Does nothing if another run holds the lock now.
-    fn release(&self, job: &str, run_id: &str, last_run: &Value) -> Result<(), Error> {
-        let params = [
+    /// Clear `run_id`'s hold and its lease and set the run time, which stays the claim's with none. Does nothing if another
+    /// run holds the lock now.
+    fn release(&self, job: &str, run_id: &str, last_run: Option<&Value>) -> Result<(), Error> {
+        let mut params = vec![
             Value::Null,
-            last_run.clone(),
             Value::Null,
             Value::Null,
             Value::string(job),
             Value::string(run_id),
         ];
+        let sql = match last_run {
+            Some(last_run) => {
+                params.insert(1, last_run.clone());
+                &self.release_sql
+            }
+            None => &self.release_kept_sql,
+        };
         reserve(&self.tx, |conn| {
-            conn.execute(&self.release_sql, &params)?;
+            conn.execute(sql, &params)?;
             Ok(())
         })
     }
