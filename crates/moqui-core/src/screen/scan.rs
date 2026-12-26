@@ -201,7 +201,7 @@ pub(crate) fn resolve(
         .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
         .unwrap_or_default();
     if !errors.is_empty() {
-        web::send_json_error(400, &errors.join("; "));
+        web::send_json_error(400, &errors.join("\n"));
         return Ok(());
     }
     let answer = match result {

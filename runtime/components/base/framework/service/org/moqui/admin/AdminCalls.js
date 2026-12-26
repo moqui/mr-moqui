@@ -11,7 +11,38 @@
 // refusal's sentence is not a refusal (an exception's text could otherwise reach the screen). The optional call
 // (ec.service.sync()...optional(), service/optional.rs coded and coded_start, Big-Reviews1 4.6 and Q15) reads codes by the
 // same rule in Rust; read() can move onto it, and then this copy goes.
-const singleWordCodes = new Set(["FORBIDDEN", "FAILED", "INCOMPLETE", "PURGED", "SELF", "SETTLED", "UNPACKAGED"])
+const singleWordCodes = new Set([
+    "ACTIVE",
+    "CANCELLED",
+    "CLOSED",
+    "COMPLETED",
+    "CONFLICT",
+    "EMPTY",
+    "EXPIRED",
+    "FAILED",
+    "FORBIDDEN",
+    "GUEST",
+    "INCOMPLETE",
+    "NONADDITIVE",
+    "ORGANIZATION",
+    "OUTSTANDING",
+    "OVERDUE",
+    "OVERLAP",
+    "PENDING",
+    "PRINTED",
+    "PURGED",
+    "REFUSED",
+    "REVIEW",
+    "SELF",
+    "SETTLED",
+    "SHORTAGE",
+    "SHORTFALL",
+    "UNBALANCED",
+    "UNCONFIRMED",
+    "UNPACKAGED",
+    "WAITLISTED",
+    "WITHDRAWN"
+])
 const refusalLength = 300
 function reasonOf(text) {
     const value = String(text || "")

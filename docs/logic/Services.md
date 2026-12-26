@@ -83,6 +83,27 @@ Otherwise 401 and 403 are sign-in and authorization errors of their kind, as bef
 that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for
 any error here, while its REST API answers 400; MR Moqui answers a refusal 400 in both.
 
+### A refusal's code in an answer
+
+A service writes a refusal as `CODE: words` (`STATUS_FLOW_MISSING: A request does not move from ...`). The code is for
+programs, the words are for people. So a page's transition, in the browser and in the terminal, answers the words, and
+a JSON answer has the codes in a field of its own, `reasonCodes`: a list with each code once
+(`web/refusal_codes.rs`).
+
+- **What is changed:** `errors` (also when the page's script wrote it), `validationErrors`, the `danger` ones of
+  `messageInfos` and `messages`, the answer for an error the transition threw, `sendJsonError`, `sendError`,
+  `sendTextResponse`'s errors, and what the next page shows after a redirect (`ec.web.savedErrors`). Each line of a text
+  is read by itself, and `Error: ` before a code goes with it.
+- **What keeps the code in the text:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
+  tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
+- **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or
+  one of a short list of single words (`FAILED`, `FORBIDDEN`, `OVERDUE`), then a colon and words; also with the field it is about
+  (`VALUE_INVALID[title]: ...`). `USD: ...`, `SKU: ...` and a database's own codes are not. A new code has an underscore. A text that
+  starts with a record's id and a colon may be taken for one: begin it with a word (`Work item ${id}: ...`).
+
+A page's own code tests `reasonCodes`, never the words:
+`if ((json.reasonCodes || []).includes('ROOM_GONE')) this.openAgain()`.
+
 ## A probe call
 
 A call whose failure the caller expects and gets past (one item of many, a check the screen only shows, a refresh that

@@ -120,7 +120,7 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         exported.status == 200
         !others.blockJson
         others.errors.includes("ROOM_GONE")
-        String(closed.json.errors).includes("ROOM_GONE")
+        closed.json.reasonCodes.includes("ROOM_GONE")
     },
 })
 
@@ -1004,14 +1004,14 @@ feature("a member whose scope changed leaves a saved document's room: on a viewp
     then({saved, first, polled, reopened, inScope, refreshed, framed, afterFrame}) {
         !saved.json.errors
         String(first).startsWith("d")
-        String(polled.json.errors).includes("ROOM_GONE")
+        polled.json.reasonCodes.includes("ROOM_GONE")
         !reopened.json.errors
         reopened.json.roomId != first
         !inScope.json.errors
-        String(refreshed.json.errors).includes("ROOM_GONE")
+        refreshed.json.reasonCodes.includes("ROOM_GONE")
         framed.includes('"name":"enumId"')
         // back in the scope of the room it left: the frame's leaving is why it is gone
-        String(afterFrame.json.errors).includes("ROOM_GONE")
+        afterFrame.json.reasonCodes.includes("ROOM_GONE")
     },
 })
 
@@ -1102,14 +1102,14 @@ feature("a share taken away ends the other person's open editing and frames at o
         before.frame.frame.includes("saved value")
         !before.edit.json.errors
         !unshared.json.errors
-        String(after.edit.json.errors).includes("ROOM_GONE")
+        after.edit.json.reasonCodes.includes("ROOM_GONE")
         String(after.open.json.errors).includes("may not read definition")
         after.frame.frame == "null"
         after.frame.errors.includes("may not read definition")
         !reopened.json.errors
         left.frame.frame == "null"
         left.frame.errors.includes("may not read definition")
-        String(left.cells.json.errors).includes("ROOM_GONE")
+        left.cells.json.reasonCodes.includes("ROOM_GONE")
         !mine.errors
         mine.saved == "saved value"
         mine.second == "second editor"

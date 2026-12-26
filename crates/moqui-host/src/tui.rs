@@ -711,6 +711,7 @@ impl Transport for InProcess {
         let values = value_map(&ask.parameters);
         let options = lock(&self.options).clone();
         let gated = options.gate != moqui_core::screen::TransitionGate::Open;
+        let told = ask.json && !options.origin.is_agent();
         let attributes = Arc::clone(&self.attributes);
         let tab = tab_ask();
         let link = Arc::clone(&self.link);
@@ -767,7 +768,14 @@ impl Transport for InProcess {
             }
             drop(shared);
             rendered
-        })?;
+        });
+        // a refusal the transition threw comes as an error, not in an answer the server told in words
+        let output = match output {
+            Err(LinkError::Remote(text)) if told => {
+                return Err(LinkError::Remote(moqui_core::web::refusal_codes::in_words(&text)))
+            }
+            output => output?,
+        };
         if gated && output.status == 409 {
             if let Ok(body) = serde_json::from_str::<serde_json::Value>(&output.body_text()) {
                 if body.get("heldWrite").is_some() {

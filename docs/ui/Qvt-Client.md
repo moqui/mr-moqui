@@ -2363,7 +2363,7 @@ level at the path itself (no walk down the default subscreens), which is how the
 - **Safety.** Every string of the document is stripped of C0 and C1 controls but tab and newline on the server, and again, with the bidi
   overrides, by the client before it draws (D9).
 - **Answers to the client's calls** are the shell's: a transition with `Accept: application/json` answers `screenUrl`, `messageInfos` and
-  `validationErrors` (or `sendJsonResponse`'s `messages` and `errors`); a 401 asks for a login. The shell data's `tui` key carries the theme's
+  `validationErrors` (or `sendJsonResponse`'s `messages` and `errors`), and `reasonCodes` with a refusal; a 401 asks for a login. The shell data's `tui` key carries the theme's
   `breakpoints`, `colors` and `keys` (the `STRT_TUI_*` resource types) and the user's `drawerOpen` (`TUI_DRAWER_OPEN`, posted to
   `/apps/setPreference`). The client also reads the shell data's `apps`, `providers` (`quickCreate`, `paletteActions`), the tray screens and
   `counts`; `/shellSearch`, `/shellCounts`, `/menuData` (each level's `screenDocList` and the screen's `savedFinds`) and a screen's `screenDoc` with

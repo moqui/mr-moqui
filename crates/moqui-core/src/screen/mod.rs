@@ -919,7 +919,7 @@ fn dispatch_request(
         // Only a kind names a client error. A script or load failure is a 500 whatever it says, unless the database
         // was unavailable under it (a 503).
         let status = web::status_for(&err);
-        let message = web::error_text(status, &err);
+        let message = web::told(web::error_text(status, &err));
         if web::stream::committed() {
             // the client has part of the page: say where it stops and why, then end the body abnormally, so the part
             // is not taken for the whole (a render error, or a commit that failed)
