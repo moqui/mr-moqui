@@ -317,9 +317,7 @@ impl Component for Lanes {
         let lifted = read.lift(&seen);
         if is_lifted(&seen) && lifted.is_none() {
             state.local = Value::Null;
-            return Some(vec![Act::Message(
-                "The list has changed: the step was not moved.".to_string(),
-            )]);
+            return Some(vec![Act::Message("The list has changed. Try again.".to_string())]);
         }
         let current = read.highlighted(&seen)?;
         state.at = current;
@@ -372,7 +370,7 @@ impl Component for Lanes {
             Key::PageDown => state.at = read.current((current + 10).min(read.rows.len() - 1))?,
             Key::Char('m') if press.is_plain() => {
                 if prop(props, "move", "").is_empty() {
-                    return Some(vec![Act::Message("These steps do not move.".to_string())]);
+                    return Some(vec![Act::Message("The cards here do not move.".to_string())]);
                 }
                 read.set_lift(
                     state,
@@ -401,10 +399,10 @@ impl Component for Lanes {
 
     fn help(&self) -> &'static [(&'static str, &'static str)] {
         &[
-            ("Up/Down", "Previous / next step"),
-            ("Home/End", "First / last step"),
-            ("m", "Move the step to another lane or place"),
-            ("Enter", "Open the step"),
+            ("Up/Down", "Previous / next card"),
+            ("Home/End", "First / last card"),
+            ("m", "Move the card to another lane or place"),
+            ("Enter", "Open the card"),
         ]
     }
 }
