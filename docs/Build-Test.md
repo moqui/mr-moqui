@@ -1756,14 +1756,16 @@ its message, `ignored`, or `skipped` with the reason). Dev AIDE shows them on th
 
 - A spec's file is written as the spec ends, whole and then moved in place, so a run that dies leaves the results of the
   specs before it. The workers of `--workers` and two runs at once take turns.
-- A run of some features (`--feature`) replaces only theirs. Each feature has the date, the spec's hash and the `moqui`
+- A run of some features (`--feature`) replaces only theirs, and forgets a `where` row that its name asked for and that is
+  gone. Each feature has the date, the spec's hash and the `moqui`
   of its own run, so one that ran on an earlier text of the spec says so. A run of the whole file forgets a feature that is
   renamed or gone.
 - A spec file that is gone takes its result with it at the next run of its component.
-- A client spec's result is kept when the run started the server (`--serve`) or needs none (`--offline`). A run against
-  another server is kept nowhere: that server may have other files than these.
+- A client spec's result is kept when the run started the server (`--serve`) or needs none (`--offline`), also when that
+  server did not start: no feature has a result then, and the file says why. A run against another server is kept nowhere:
+  that server may have other files than these.
 - Only the specs of this runtime's components are kept, not those of a directory given by its path.
-- A result that cannot be written is one warning in the log, and the run goes on.
+- A result that cannot be written is one warning in the log, and the run goes on: the other specs' results are kept.
 
 Nothing deletes them by age. `./moq clean-dev`, `load-save` and `clean-all` remove `runtime/tmp` whole, and the results with
 it: until its next run a spec has none, and a scenario's step says "not run".

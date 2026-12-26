@@ -585,7 +585,7 @@ fn run_against(
             result
         };
         if of_these_files {
-            keeper.keep(&component.dir, spec, &result, args.feature.is_some());
+            keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
         }
         let recorder = lock(&host.recording).take();
         if let Some(path) = recorder.and_then(video::Recorder::finish) {

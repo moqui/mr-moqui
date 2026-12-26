@@ -206,10 +206,14 @@ impl SpecLast {
         }
     }
 
-    /// This run of some of the spec's features, with what `earlier` says of the others.
-    fn with_others_of(mut self, earlier: SpecLast) -> Self {
+    /// This run of the spec's features whose name contains `asked`, with what `earlier` says of the others. One that was asked
+    /// for and did not run is gone from the spec, as a `where` row that was taken out.
+    fn with_others_of(mut self, earlier: SpecLast, asked: &str) -> Self {
         let mut all = earlier.features;
-        all.retain(|had| !self.features.iter().any(|now| now.came.name == had.came.name));
+        all.retain(|had| {
+            let name = &had.came.name;
+            !name.contains(asked) && !self.features.iter().any(|now| now.came.name == *name)
+        });
         all.append(&mut self.features);
         Self { features: all, ..self }
     }
@@ -246,7 +250,7 @@ pub struct Keeper {
     dir: PathBuf,
     /// The components of the runtime: a spec of any other directory (a path given to `moqui test-client`) is not of these files.
     components: Vec<PathBuf>,
-    /// One could not be written: the rest of the run keeps none.
+    /// One could not be written, which was said: another that fails like it is not.
     failed: AtomicBool,
 }
 
@@ -270,39 +274,40 @@ impl Keeper {
     }
 
     fn takes(&self, component: &Path) -> bool {
-        !self.failed.load(Ordering::Relaxed)
-            && std::fs::canonicalize(component).is_ok_and(|dir| self.components.contains(&dir))
+        std::fs::canonicalize(component).is_ok_and(|dir| self.components.contains(&dir))
     }
 
-    /// Keep `result`, a run of `spec` of the component at `component`: of all its features, or of `some`, which leaves the
-    /// others' as they are. A failure is a warning, once in a run.
-    pub fn keep(&self, component: &Path, spec: &SpecFile, result: &SpecResult, some: bool) {
+    /// Keep `result`, a run of `spec` of the component at `component`: of all its features, or of those whose name contains
+    /// `asked` (the runner's own rule), which leaves the others' as they are. A failure is a warning, once in a run, and the next
+    /// spec is kept all the same.
+    pub fn keep(&self, component: &Path, spec: &SpecFile, result: &SpecResult, asked: Option<&str>) {
         // none of its features has the name asked for: nothing ran
-        let nothing = some && result.cases.is_empty() && result.setup_failure.is_none();
+        let nothing = asked.is_some() && result.cases.is_empty() && result.setup_failure.is_none();
         let Some(path) = file_of(&self.dir, &spec.display).filter(|_| !nothing && self.takes(component)) else {
             return;
         };
         // a file that did not load, or that this moqui does not run, says so of every feature
-        let some = some && result.cases.iter().any(|case| case.name != EVERY_FEATURE);
-        if let Err(err) = self.write(&path, SpecLast::of(spec, result), some) {
+        let asked = asked.filter(|_| result.cases.iter().any(|case| case.name != EVERY_FEATURE));
+        if let Err(err) = self.write(&path, SpecLast::of(spec, result), asked) {
             if !self.failed.swap(true, Ordering::Relaxed) {
                 tracing::warn!(
-                    "The results of this run's specs are not kept: {}: {err}",
+                    "The result of {} is not kept, nor of any other spec of this run that fails like it (said once): {}: {err}",
+                    spec.display,
                     path.display()
                 );
             }
         }
     }
 
-    fn write(&self, path: &Path, last: SpecLast, some: bool) -> std::io::Result<()> {
+    fn write(&self, path: &Path, last: SpecLast, asked: Option<&str>) -> std::io::Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return Ok(());
         };
         std::fs::create_dir_all(folder)?;
         let _turn = turn(&self.dir);
-        let last = match read_file(path).filter(|_| some) {
-            Some(earlier) => last.with_others_of(earlier),
+        let last = match asked.and_then(|asked| Some((read_file(path)?, asked))) {
+            Some((earlier, asked)) => last.with_others_of(earlier, asked),
             None => last,
         };
         let number = WRITES.fetch_add(1, Ordering::Relaxed);
@@ -361,9 +366,12 @@ impl Keeper {
 /// The turn of a writer in the results directory `dir`, held until it is dropped: two that read and write one file at once
 /// would lose what one of them wrote. `None` when it did not come in time, as when a stopped process holds it.
 fn turn(dir: &Path) -> Option<std::fs::File> {
+    // Windows locks no file that is open only to append
     let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
         .create(true)
-        .append(true)
+        .truncate(false)
         .open(dir.join(LOCK))
         .ok()?;
     let asked = Instant::now();

@@ -1293,7 +1293,7 @@ fn run_component_specs(
             for case in &result.cases {
                 println!("{}", report::case_line(&spec.name, case));
             }
-            keeper.keep(&component.dir, spec, &result, args.feature.is_some());
+            keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
             results.push(report::ComponentSpec {
                 component: component.name.clone(),
                 result,
@@ -1314,7 +1314,7 @@ fn run_component_specs(
                 failure.message.lines().next().unwrap_or("")
             );
         }
-        keeper.keep(&component.dir, spec, &result, args.feature.is_some());
+        keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
         results.push(report::ComponentSpec {
             component: component.name.clone(),
             result,
