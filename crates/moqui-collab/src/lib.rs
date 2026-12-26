@@ -2040,7 +2040,7 @@ fn close_room(key: &str, shared: &Arc<Mutex<Room>>, may: impl Fn(&Room) -> bool)
 #[cfg(test)]
 pub(crate) fn test_serial() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let turn = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let turn = lock(&SERIAL);
     lock(rooms()).clear();
     lock(events()).clear();
     turn

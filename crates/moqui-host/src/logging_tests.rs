@@ -104,7 +104,7 @@ fn an_entry_without_addresses_has_none_in_its_fields() {
     };
     fields.each_text(without_addresses);
     assert_eq!(fields.message, "from hidden");
-    assert_eq!(fields.error.unwrap().1, "hidden closed it");
+    assert_eq!(fields.error.as_ref().unwrap().1, "hidden closed it");
     assert_eq!(fields.extra, [("peer".to_string(), "hidden".to_string())]);
     fields.message = "code sent to ann@example.com".to_string();
     fields.each_text(personal::without_personal_data);

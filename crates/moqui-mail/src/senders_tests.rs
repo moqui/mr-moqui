@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
@@ -722,7 +722,7 @@ fn webroot() -> std::path::PathBuf {
 
 /// The session cookie key a request needs, for the life of a test, under the lock of the process properties.
 struct Env {
-    _lock: MutexGuard<'static, ()>,
+    _lock: moqui_lib::sync::MutexGuard<'static, ()>,
 }
 
 impl Env {

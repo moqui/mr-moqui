@@ -24,7 +24,7 @@ use moqui_core::screen::PDF_UNAVAILABLE;
 use moqui_lib::object::Value;
 
 /// The tests set `email-client` `allowed-hosts`, a process property, so they share the property lock.
-fn lock_tests() -> std::sync::MutexGuard<'static, ()> {
+fn lock_tests() -> moqui_lib::sync::MutexGuard<'static, ()> {
     moqui_core::user::session::cookie_property_lock()
 }
 

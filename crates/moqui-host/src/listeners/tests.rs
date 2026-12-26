@@ -118,7 +118,7 @@ impl Fake {
         lock(&self.script).busy = ports.to_vec();
     }
 
-    fn script(&self) -> std::sync::MutexGuard<'_, Script> {
+    fn script(&self) -> moqui_lib::sync::MutexGuard<'_, Script> {
         lock(&self.script)
     }
 

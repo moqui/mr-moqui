@@ -133,6 +133,12 @@ macro_rules! guard {
                 self.guard.fmt(f)
             }
         }
+
+        impl<T: ?Sized + std::fmt::Display> std::fmt::Display for $name<'_, T> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.guard.fmt(f)
+            }
+        }
     };
 }
 

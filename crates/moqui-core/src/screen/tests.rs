@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -38,7 +38,7 @@ fn test_cookie_key() -> String {
 }
 
 struct Env {
-    _lock: MutexGuard<'static, ()>,
+    _lock: moqui_lib::sync::MutexGuard<'static, ()>,
     names: Vec<String>,
 }
 
