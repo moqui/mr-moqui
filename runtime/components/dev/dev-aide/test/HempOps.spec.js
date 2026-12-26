@@ -480,10 +480,6 @@ feature("data statements are written by story flow, and Add to data model writes
             entity: "moqui.basic.Enumeration",
             field: "description"
         }).includes("is a field of the upstream entity moqui.basic.Enumeration")
-        const flow = renderTui("TechnicalDesign/DataStatements", {})
-        flow.ok &&
-            flow.out.includes("Shipment has a packed date. (Shipment)") &&
-            flow.out.includes('"button":"About Data Statements"')
     }
 })
 
@@ -916,7 +912,7 @@ feature("a review round's marks change the activities' state, and a scenario sav
 
 // A link is changed since when its activity says something else than when it was made or last confirmed (plans/Dev-HEMP.md
 // 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link; a rename of the
-// actor renews the pins, so it marks nothing. The two Review screens are rendered here, marked, and the dialog once.
+// actor renews the pins, so it marks nothing. The two Review screens and the Data Statements are rendered here, marked, and the dialog once.
 feature("a link whose activity is reworded is marked until Still fits, and a renamed actor marks nothing", {
     expect() {
         const rowOf = parameters =>
@@ -924,6 +920,12 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
         const before = rowOf({})
         const ship = before.id
         before.changed == 0
+        const signs = site("get#HempStory", {story: "Delivery"}).rows.find(row => row.text.includes("signs for")).id
+        site("create#HempDataStatement", {
+            concept: "Shipment",
+            text: "Shipment has a delivered date.",
+            activities: ["story/Delivery#" + ship, "story/Delivery#" + signs]
+        })
         site("update#HempActivity", {
             story: "Delivery",
             activityId: ship,
@@ -931,10 +933,10 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
             action: "delivers the shipment to the door"
         })
         const marked = rowOf({changedOnly: true})
-        marked.changed == 2 && marked.state == before.state
+        marked.changed == 3 && marked.state == before.state
         const reference = "hops-site:story/Delivery#" + ship
         const {links} = site("get#HempChangedLinks", {reference})
-        links.map(link => link.type) == ["reviews", "tests"]
+        links.map(link => link.type).sort() == ["designs", "reviews", "tests"]
         // this root has no git: no old sentence, and all else works
         links.every(link => link.now == "Carrier delivers the shipment to the door." && link.was == "" && !link.readOnly)
 
@@ -953,12 +955,22 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
         // a step's Tests opens the activity it tests at its row in the story editor (HEMP-UI-004)
         scenarios.out.includes(`Requirements/Stories/Edit?component=hops-site&rootId=${ROOT}&story=Delivery&onlyActivity=${ship}`)
 
+        // by story flow the mark is on the row of the activity reworded, not on the other one of the same statement
+        const {flow} = site("get#HempDataStatements", {})
+        flow.filter(row => row.changed).map(row => row.reference) == [reference]
+        const statements = renderTui("TechnicalDesign/DataStatements", {})
+        statements.ok &&
+            statements.out.includes("Shipment has a packed date. (Shipment)") &&
+            statements.out.includes("Shipment has a delivered date. (Shipment)") &&
+            statements.out.includes('"button":"About Data Statements"') &&
+            statements.out.includes('"button":"Changed since"')
+
         // what is confirmed is what was shown: refused when the activity says something else by then
         const shown = {links: links.map(({from, type, to, seen}) => ({from, type, to, seen}))}
-        refusal("confirm#HempLinks", {rootId: ROOT, from: links[0].from, type: "reviews", to: reference, seen: "00000000"}).includes(
+        refusal("confirm#HempLinks", {rootId: ROOT, from: links[0].from, type: links[0].type, to: reference, seen: "00000000"}).includes(
             "was changed since it was shown"
         )
-        site("confirm#HempLinks", shown).confirmed == 2
+        site("confirm#HempLinks", shown).confirmed == 3
         rowOf({}).changed == 0
         const pin = pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship)
         pin == links[0].seen

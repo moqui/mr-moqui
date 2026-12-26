@@ -109,9 +109,12 @@ along with this software (see the LICENSE.md file). If not, see
             brokenConcepts = concepts.filter(item => item.error).map(item => item.name + ': ' + item.error).join('; ')
             flowRows = (found.flow || []).map(row => Object.assign({}, row, {
                 sentenceText: (row.depth ? ' '.repeat(row.depth) + '↳ ' : '') + row.sentence,
-                statementsText: (row.statements || []).map(statement => statement.text + ' (' + statement.conceptTitle + (statement.changed ? ', changed since' : '') + ')').join('; ') || '',
+                statementsText: (row.statements || []).map(statement => statement.text + ' (' + statement.conceptTitle + ')').join('; ') || '',
                 domId: String(row.number)}))
-            unplacedRows = found.unplaced || []
+            anyFlowChanged = flowRows.some(row => row.changed)
+            unplacedRows = (found.unplaced || []).map(statement => Object.assign({}, statement, {
+                domId: String(statement.reference).replace(/[^A-Za-z0-9]/g, '_')}))
+            anyUnplacedChanged = unplacedRows.some(row => row.changed)
             conceptInfo = found.conceptInfo || {}
             conceptHash = conceptInfo.hash || ''
             statementRows = (found.conceptStatements || []).map(statement => Object.assign({}, statement, {
@@ -155,9 +158,15 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- hemp: dev-aide:outline/DataStatements#e06es -->
             <form-list name="FlowRows" list="flowRows" skip-form="true" paginate="false">
                 <field name="number"><default-field title="#"><display/></default-field></field>
-                <field name="sentenceText"><default-field title="Activity"><display/></default-field></field>
+                <field name="sentenceText" priority="1"><default-field title="Activity"><display/></default-field></field>
+                <!-- of the row's own activity: a statement for two of them is listed under the first -->
+                <field name="changedMark" hide="!anyFlowChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="FlowChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="storyTitle"><default-field title="Story"><display/></default-field></field>
-                <field name="statementsText"><default-field title="Data statements"><display/></default-field></field>
+                <field name="statementsText" priority="1"><default-field title="Data statements"><display/></default-field></field>
                 <field name="addStatement" align="right"><default-field title="">
                     <container-dialog id="AddStatement_${domId}" button-text="Add a statement" title="A data statement for this activity"
                             disable-condition="!mayWrite || !conceptChoices.length"
@@ -175,7 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                 </default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="sentenceText"/></column>
+                    <column><field-ref name="number"/><field-ref name="sentenceText"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="statementsText"/><field-ref name="addStatement"/></column>
                 </columns>
             </form-list>
@@ -183,10 +192,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Statements for no activity of these stories"/><box-body>
                     <form-list name="UnplacedRows" list="unplacedRows" skip-form="true" paginate="false">
                         <field name="text"><default-field title="Statement"><display/></default-field></field>
+                        <field name="changedMark" hide="!anyUnplacedChanged" priority="1">
+                            <conditional-field condition="changed" title="Changed"><dynamic-dialog id="UnplacedChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                    title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                    parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                            <default-field title="Changed"><display text=""/></default-field></field>
                         <field name="conceptTitle"><default-field title="Data concept"><link url="." text="${conceptTitle}" link-type="anchor"
                                 parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: 'concept', concept: concept}"/></default-field></field>
                         <columns type="mobile">
-                            <column><field-ref name="text"/></column>
+                            <column><field-ref name="text"/><field-ref name="changedMark"/></column>
                             <column><field-ref name="conceptTitle"/></column>
                         </columns>
                     </form-list>

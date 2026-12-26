@@ -254,7 +254,7 @@ is **changed since**. It is a mark beside the state, never one, and a link with 
 
 - **The mark.** Changed since, an icon and the words, with how many links where there may be several: on an activity's row
   in the story editor and in Overlaps and Gaps, on an outline and its elements, a process outline, a system interface, a
-  data statement, an overlap or gap description, a scenario and its steps, and an item of a review's current round. The
+  data statement, an activity of the statements' story flow (for a statement made from it), an overlap or gap description, a scenario and its steps, and an item of a review's current round. The
   Trace and the Browser's cards mark what they reached by such a link. The story editor and the Implementation Review
   filter by it. The Overview and the phase pages count it.
 - **Its dialog** (`Changed.xml` below each of those screens, `template/HempParts.xml` HempChanged;

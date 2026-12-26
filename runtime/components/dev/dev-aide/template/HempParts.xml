@@ -162,7 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="${changedGroup.activityUrl}" url-type="plain" text="${changedGroup.activity}" link-type="anchor"
                             condition="changedGroup.activityUrl" tooltip="The activity in its story"/>
                     <section name="ChangedWas" condition="changedGroup.was"><widgets>
-                        <label type="p" text="As it was, last on ${changedGroup.wasDay}" style="text-caption text-weight-medium q-mb-none"/>
+                        <label type="p" text="As it was, in the version of ${changedGroup.wasDay}" style="text-caption text-weight-medium q-mb-none"/>
                         <section name="ChangedWasStyled" condition="changedStyled"><widgets>
                             <container style="q-mb-sm"><section-iterate name="ChangedWasParts" list="changedGroup.wasParts" entry="part"><widgets>
                                 <label type="span" text="${part.text}" style="${part.changed ? 'text-strike text-weight-bold' : ''}"/>

@@ -557,8 +557,9 @@ fn statement_row(
 /// `get#HempDataStatements`: the Data Statements of a component (§7.3): its data concepts (name, title, description,
 /// path, hash, statement count); every statement with its concept, its activities and what was made for it; the
 /// statements by story flow (`flow`: each activity of the component's stories in order with the statements that design
-/// it, a statement under the first of its activities, then those that design none in the flow); and with `concept`,
-/// that concept's statements in file order, tombstones too (`removed`).
+/// it, a statement under the first of its activities, and whether a statement's link to it is changed since, then those
+/// that design none in the flow); and with `concept`, that concept's statements in file order, tombstones too
+/// (`removed`).
 fn get_data_statements(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -574,6 +575,8 @@ fn get_data_statements(
         .map(|(index, activity)| (activity.reference.clone(), index + 1))
         .collect();
     let now = Now::default();
+    // the activities reworded since a statement was made from them
+    let mut changed_activities: HashSet<String> = HashSet::new();
     let mut concepts = Vec::new();
     let mut statements = Vec::new();
     let asked = text(parameters, "concept");
@@ -600,8 +603,12 @@ fn get_data_statements(
             }
         };
         let title = outline.attr("title").unwrap_or(&name).to_string();
-        let found = statements_of(&outline, &set.component);
+        let mut found = statements_of(&outline, &set.component);
+        for reference in found.iter_mut().flat_map(|statement| &mut statement.designs) {
+            *reference = catalog.present_text(reference);
+        }
         let changed = Changed::of(&now, &catalog, &outline, &set.component);
+        changed_activities.extend(changed.activities().cloned());
         concepts.push(json!({
             "name": name, "title": title, "description": child_text(&outline, "description"),
             "path": set.relative(&path), "hash": loaded.hash,
@@ -647,6 +654,7 @@ fn get_data_statements(
         by_flow.push(json!({
             "number": index + 1, "reference": activity.reference, "sentence": activity.sentence,
             "storyTitle": activity.story_title, "depth": activity.depth, "statements": under,
+            "changed": changed_activities.contains(&activity.reference),
         }));
     }
     let unplaced: Vec<Json> = statements

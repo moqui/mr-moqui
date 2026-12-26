@@ -100,27 +100,36 @@ impl Now {
     }
 }
 
-/// How many links of a HEMP file are changed since, by the item each is from.
+/// How many links of a HEMP file are changed since, by the item each is from, and the activities they name.
 #[derive(Debug, Default)]
-pub(crate) struct Changed(HashMap<Option<String>, usize>);
+pub(crate) struct Changed {
+    items: HashMap<Option<String>, usize>,
+    activities: BTreeSet<String>,
+}
 
 impl Changed {
     pub(crate) fn of(now: &Now, catalog: &Catalog<'_>, outline: &OutlineNode, component: &str) -> Self {
-        let mut found = HashMap::new();
+        let mut found = Self::default();
         for link in now.changed(catalog, outline, component) {
-            *found.entry(link.item).or_insert(0) += 1;
+            *found.items.entry(link.item).or_insert(0) += 1;
+            found.activities.insert(link.target.to_string());
         }
-        Self(found)
+        found
     }
 
     /// Those of the item `id`.
     pub(crate) fn item(&self, id: &str) -> usize {
-        self.0.get(&Some(id.to_string())).copied().unwrap_or_default()
+        self.items.get(&Some(id.to_string())).copied().unwrap_or_default()
     }
 
     /// Those of the file and its items.
     pub(crate) fn all(&self) -> usize {
-        self.0.values().sum()
+        self.items.values().sum()
+    }
+
+    /// The activities a changed link of the file names, each once.
+    pub(crate) fn activities(&self) -> impl Iterator<Item = &String> {
+        self.activities.iter()
     }
 }
 

@@ -636,11 +636,12 @@ function itemUrl(reference, component, rootId) {
 
 // The changed links of an activity, or of an item or file made from activities (get#HempChangedLinks), as the dialog
 // shows them (template/HempParts.xml HempChanged): {error, summary, groups, all}. A group is the links to one activity
-// that keep the same sentence: activity and activityUrl (its place in its story; none in the activity's own dialog), the
-// day it was last so, and the two sentences in runs of words (nowParts, wasParts, the spaces with what does not differ)
-// and as a text with what differs in square brackets (nowText, wasText), for a render without styles. Each of its links
-// has its name (what was made from the activity), note, and in the activity's dialog openUrl. all is the links the user
-// may confirm as JSON (confirm#HempLinks), "" for fewer than two.
+// that keep the same sentence: activity and activityUrl (its place in its story; none in the activity's own dialog),
+// wasDay (the day of the version that says the old sentence), and the two sentences in runs of words (nowParts,
+// wasParts, the spaces with what does not differ) and as a text with what differs in square brackets (nowText,
+// wasText), for a render without styles. Each of its links has its name (what was made from the activity), note, and in
+// the activity's dialog openUrl. all is the links the user may confirm as JSON (confirm#HempLinks), "" for fewer than
+// two.
 function changedLinks(component, rootId, reference) {
     const found = read("get#HempChangedLinks", {component, rootId, reference})
     const ofActivity = /(^|:)story\//.test(String(reference || ""))

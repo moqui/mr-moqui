@@ -32,7 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e987k" kind="button" label="Changed since">
             <shows>an icon and the words Changed since, with how many links where there may be more than one: on an
                 activity of the story editor and the Overlaps and Gaps, a screen outline and its elements, a process
-                outline, a system interface, a data statement, an overlap or gap description, a scenario and its steps,
+                outline, a system interface, a data statement, an activity whose data statements were made from other
+                words, an overlap or gap description, a scenario and its steps,
                 and an item of a review's current round; as a chip in the Trace, and as a count on the Overview and the
                 phase pages; nothing where no link is changed since</shows>
             <interaction>clicked</interaction>
@@ -43,8 +44,8 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="sw0nu" title="The dialog">
         <element id="e0q4j" kind="table" label="Changed links">
-            <shows>for each activity the sentence as it was with the day it was last so, from the git history of its story,
-                and the sentence as it is, the words that differ struck out in the old one and bold in the new one, in
+            <shows>for each activity the sentence as it was with the day of the version that says it, from the git history of
+                its story, and the sentence as it is, the words that differ struck out in the old one and bold in the new one, in
                 square brackets in the terminal; where no version that was read says it, that it was not found, and
                 the sentence as it is alone; then what was made from it, each with its kind and its file</shows>
             <link type="designs" ref="story/GatherRequirements#ajdfr"/>

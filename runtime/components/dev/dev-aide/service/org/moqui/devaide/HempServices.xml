@@ -845,7 +845,7 @@ along with this software (see the LICENSE.md file). If not, see
                 changed (how many of its links to activities are changed since),
                 implements (index ids), code (files), implementsText.</description></parameter>
             <parameter name="flow" type="List"><description>Maps: number, reference, sentence, storyTitle, depth,
-                statements.</description></parameter>
+                statements, changed (whether a statement's link to it is changed since).</description></parameter>
             <parameter name="unplaced" type="List"/>
             <parameter name="concept"/><parameter name="conceptInfo" type="Map"/>
             <parameter name="conceptStatements" type="List"/><parameter name="removedStatements" type="List"/>
