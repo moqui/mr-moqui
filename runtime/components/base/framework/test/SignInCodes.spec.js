@@ -162,9 +162,13 @@ feature("with emailed codes turned off none is offered, sent or set up, and the 
         }))
         noFactors()
         const plain = withConf("user-facade/login@email-codes", "false", () => offers().required)
-        return {mail, on, off, plain}
+        // nor is an account whose one factor is a phone that was never confirmed left out
+        call("create#UserAuthcFactorSms", {userId: USER, factorOption: "+15555550176"})
+        const phone = withConf("user-facade/login@email-codes", "false", () => ({offers: offers(), readiness: readiness()}))
+        noFactors()
+        return {mail, on, off, plain, phone}
     },
-    then({mail, on, off, plain}) {
+    then({mail, on, off, plain, phone}) {
         on.offers.required == true
         on.offers.ids == [mail]
         on.readiness.length > 10 && !on.readiness.includes("FACTOR_KIND_OFF")
@@ -175,6 +179,8 @@ feature("with emailed codes turned off none is offered, sent or set up, and the 
         off.sent == null
         off.sentAccount == null
         plain == false
+        phone.offers.required == true && phone.offers.ids == []
+        phone.readiness.includes("FACTOR_KIND_OFF")
     }
 })
 

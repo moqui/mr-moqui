@@ -365,7 +365,8 @@ const instanceChecks = {
     },
     // the accounts that owe a second factor and have none a sign-in takes, since the conf turned a kind off
     // (login@email-codes, login@phone-codes): they cannot sign in until an administrator recovers them. Looked for among
-    // those with a factor of a kind that is off and, with emailed codes off, the members of a group that requires one.
+    // those with a factor of a kind that is off and, with emailed codes off, those with a phone's (one not confirmed yet is
+    // no factor) and the members of a group that requires one.
     "admin.usableFactors": () => {
         const key = "admin.usableFactors"
         const title = "Second factors in use"
@@ -375,7 +376,7 @@ const instanceChecks = {
         const now = nowMs()
         const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
         const userIds = new Set(
-            Array.from(find("moqui.security.UserAuthcFactor").condition("factorTypeEnumId", "in", off).list())
+            Array.from(find("moqui.security.UserAuthcFactor").condition("factorTypeEnumId", "in", emailCodes ? off : ["UafEmail", "UafSms"]).list())
                 .filter(inDate)
                 .map(row => row.userId)
         )
@@ -908,7 +909,7 @@ function screenOpens(location, authzRows) {
         const grants = authzRows.filter(row => {
             if (row.nameIsPattern !== "Y") return row.artifactName === step
             try {
-                return new RegExp("^(?:" + row.artifactName + ")$").test(step)
+                return StringUtilities.regexTest("^(?:" + row.artifactName + ")$", step)
             } catch (error) {
                 return false
             }

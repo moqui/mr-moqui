@@ -669,7 +669,7 @@ function allowedRequests(provider) {
     return allowed
 }
 // Whether a request's path matches a tile template of a layer the caller may be offered (a wmtsrest rule's)
-const restAllowed = (provider, path) => allowedRequests(provider).rest.some(pattern => new RegExp(pattern).test(path))
+const restAllowed = (provider, path) => allowedRequests(provider).rest.some(pattern => StringUtilities.regexTest(pattern, path))
 
 // A request's parameters checked by themselves, by their upper-case names; the names of what is drawn (IDENTITY) are compared
 // with a layer the caller may be offered
