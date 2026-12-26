@@ -23,6 +23,7 @@ const STORY: &str = r#"<process-story title="Fulfil Order">
     <activity id="a2pck" actors="Packer"><condition>When all items of the order are picked and nothing is missing from the
         shelves of the warehouse</condition><action>packs the shipment, weighs it and prints its label</action></activity>
     <activity id="a3old" removed="true"><action>is gone</action></activity>
+    <alternate after="a2pck"><activity id="a5dmg" actors="Packer"><action>sets a damaged item aside</action></activity></alternate>
     <period name="weekly"><activity id="a4cnt" actors="Packer"><action>counts the boxes</action></activity></period>
 </process-story>
 "#;
@@ -55,7 +56,7 @@ fn a_page_from_a_story_has_its_steps_as_headings_and_goes_with_its_link() {
         "# Fulfil Order\n<!-- hemp: site:story/Fulfil -->\n\n## Customer places an order\n\n## When all items of the \
          order are picked and nothing is missing from the shelves of the ...\n\nWhen all items of the order are picked and \
          nothing is missing from the shelves of the warehouse, Packer packs the shipment, weighs it and prints its \
-         label.\n\n## weekly\n\n### Packer counts the boxes\n"
+         label.\n\n### Packer sets a damaged item aside\n\n## weekly\n\n### Packer counts the boxes\n"
     );
     let story = text_of(".xml");
     assert!(

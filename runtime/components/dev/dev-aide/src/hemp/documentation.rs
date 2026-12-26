@@ -35,6 +35,7 @@ use super::built::{self, Built, Text};
 use super::changes;
 use super::read::{header, Catalog, Row};
 use super::{outline_of, require_file, set_of, Set};
+use crate::overview::page_there;
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
 
@@ -151,7 +152,7 @@ struct Names {
 /// `get#HempDocumentation`: the pages of a component's documentation, each with the stories, activities and outlines it
 /// documents, of any set in scope (by their links and by the page's tags, and where one lacks the other); the pages its
 /// designs name that are not there; and its stories and outlines with no page, a story having one when it or one of its
-/// activities does.
+/// activities does. A page that is not there is none ([`page_there`]): its design is counted and listed with no page.
 fn get_documentation(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -163,6 +164,7 @@ fn get_documentation(
     let mut by_page: BTreeMap<String, BTreeMap<Reference, Names>> = BTreeMap::new();
     let (mut without, mut counts) = (Vec::new(), Vec::new());
     for of in &catalog.sets {
+        let set_dir = of.component_dir();
         for (dir, kind) in DOCUMENTED {
             let (mut all, mut with) = (0, 0);
             for name in super::names_in(of, dir) {
@@ -175,9 +177,10 @@ fn get_documentation(
                     id,
                 };
                 let named = documented(&outline, &of.component);
+                let has_page = named.iter().any(|(page, _)| page_there(page, &of.component, &set_dir));
                 all += 1;
-                with += usize::from(!named.is_empty());
-                if of.component == set.component && named.is_empty() {
+                with += usize::from(has_page);
+                if of.component == set.component && !has_page {
                     let file = reference(None);
                     without.push(json!({"reference": file.to_string(), "kind": kind, "name": name,
                         "title": catalog.summary(&file)}));
@@ -295,14 +298,17 @@ fn new_page_text(title: &str, parts: &[(usize, String)]) -> String {
     format!("{}\n", text.trim_end())
 }
 
-/// The headings of a page made from a story: its live activities in order, those of a time flow under their period's.
+/// The headings of a page made from a story: its live activities in order, those of a time flow under their period's and
+/// those of an alternate flow a level below the steps it goes with.
 fn story_parts(rows: &[Row]) -> Vec<(usize, String)> {
     rows.iter()
         .filter(|row| !row.removed)
         .filter_map(|row| match row.kind.as_str() {
             "period" => Some((2, row.text.clone())),
-            "activity" if row.period.is_empty() => Some((2, row.text.clone())),
-            "activity" => Some((3, row.text.clone())),
+            "activity" => {
+                let above = usize::from(!row.period.is_empty()) + usize::from(row.depth);
+                Some((2 + above, row.text.clone()))
+            }
             _ => None,
         })
         .filter(|(_, text)| !text.trim().is_empty())

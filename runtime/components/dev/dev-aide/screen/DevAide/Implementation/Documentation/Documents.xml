@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!reference) ec.message.addError('Pick what the page documents')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('link#HempBuilt', {component, rootId, reference, type: 'documents', file: 'component://' + component + '/' + file})
+                .writeDocument('link#HempBuilt', {component, rootId, reference, file})
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="unlinkDocument" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('unlink#HempBuilt', {component, rootId, reference, type: 'documents', file: 'component://' + component + '/' + file})
+                .writeDocument('unlink#HempBuilt', {component, rootId, reference, file})
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>

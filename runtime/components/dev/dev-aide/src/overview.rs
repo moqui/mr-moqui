@@ -468,13 +468,12 @@ fn merged(root: &MNode, element: &str, component: &str) -> Item {
     item
 }
 
-/// `pages` without those of `component` that are not in its directory `dir`: a page of another component counts as
-/// written.
-fn pages_there(pages: &mut Vec<String>, component: &str, dir: &Path) {
-    pages.retain(|page| {
-        let file = written_page(component, page);
-        file.contains("://") || dir.join(file).is_file()
-    });
+/// Whether the page at the location `page`, which a design of `component` (in the directory `dir`) names, documents it:
+/// a page of the component when its file is there, one of another component as written. The one rule of the Overview's
+/// count and of the Documentation screen's.
+pub(crate) fn page_there(page: &str, component: &str, dir: &Path) -> bool {
+    let file = written_page(component, page);
+    file.contains("://") || dir.join(file).is_file()
 }
 
 /// Reads the HEMP set of `component` from its directory `dir` (the component's), every file kind the Overview counts.
@@ -549,7 +548,7 @@ pub(crate) fn read_set_with(component: &str, component_dir: &Path, given: Option
             match kind {
                 "story" => {
                     let mut story = story_of(&root, reference, component);
-                    pages_there(&mut story.pages, component, component_dir);
+                    story.pages.retain(|page| page_there(page, component, component_dir));
                     set.stories.push(story);
                 }
                 "experience" => set.experiences.push(merged(&root, "paragraph", component)),
@@ -587,7 +586,7 @@ pub(crate) fn read_set_with(component: &str, component_dir: &Path, given: Option
                     let names = outline_files.get_or_insert_with(|| file_names(&hemp.join(dir)));
                     outline.image = beside(names, stem, crate::hemp::outline::images::IMAGE_EXTENSIONS);
                     outline.sketch = beside(names, stem, &["excalidraw"]);
-                    pages_there(&mut outline.pages, component, component_dir);
+                    outline.pages.retain(|page| page_there(page, component, component_dir));
                     set.outlines.push(outline);
                 }
                 "data-concept" => set

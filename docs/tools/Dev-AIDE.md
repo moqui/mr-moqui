@@ -401,7 +401,10 @@ picker, and an upstream set is read only.
   `docs/plans/`), each with the stories, outlines and activities it documents, and below them the live stories and the
   outlines with no page. A page says what it documents in its tag, `<!-- hemp: <component>:<ref> -->` below its
   title, and the design names the page with a `documents` link; Documents, in a page's row, writes and removes both in one
-  change set. **Add page** (`create#HempPage`) makes a page from a story or an outline, its headings the story's
+  change set, for a design of another repository too (from a worktree only for those of its own). A design whose page is not
+  there has none, here and in the Overview, and the page's row says that it is not there. The other Markdown files (a
+  README, a plan) and a page's code samples have no tags, for the index as for a rename or a delete in a worktree.
+  **Add page** (`create#HempPage`) makes a page from a story or an outline, its headings the story's
   activities or the outline's sections with nothing written under them, or links one that is there. A page's title
   opens it in the Workspace. A story's `documents` link is not pinned: `hemp.changed` would mark a page for each word of a story, and
   the page is of the whole story.

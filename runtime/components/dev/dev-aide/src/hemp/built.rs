@@ -1030,6 +1030,8 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
             // the framework's Rust, or another component's page, in the root that has it
             if path.contains("://") {
                 let found = moqui_devkit::index::location_file(&context.factory, path)
+                    // the roots are real paths, a component's directory may be a link to one
+                    .map(|file| std::fs::canonicalize(&file).unwrap_or(file))
                     .ok_or_else(|| LibError::new(format!("there is no file {path} here")))?;
                 let (root, relative) = crate::roots::locate(&context.roots, &found)
                     .ok_or_else(|| LibError::new(format!("{path} is in no repository of the Workspace")))?;

@@ -612,6 +612,22 @@ function documentChoices(component, rootId, term) {
         .slice(0, 2 * MAX_CHOICES)
 }
 
+// A documents link between a page (file, its path in component, whose root is rootId) and the design reference written or
+// taken out with the page's tag (noun link#HempBuilt or unlink#HempBuilt). A design of the page's repository is the one in
+// that root, a worktree's too, and one of another repository is in its own indexed set. Refused from a worktree for the
+// second: the link would be in one tree and the tag in the other.
+function writeDocument(noun, {component, rootId, reference, file}) {
+    const owner = storyOf(reference, component).component
+    const here = (read("get#HempComponents", {}).components || []).filter(item => item.rootId === rootId)
+    const inRoot = !rootId || owner === component || here.some(item => item.component === owner)
+    if (!inRoot && here.some(item => item.component === component && !item.indexed)) {
+        ec.message.addError(owner + " is in another repository: a worktree's page is linked only with the designs of its own repository")
+        return {}
+    }
+    const root = inRoot ? rootId : ""
+    return write(noun, {component, rootId: root, reference, type: "documents", file: "component://" + component + "/" + file})
+}
+
 // The pages of a component's documentation as {value: its path in the component, label}, those with the term.
 function pageChoices(component, rootId, term) {
     const needle = String(term || "")
@@ -797,6 +813,7 @@ function after(value) {
     head,
     read,
     write,
+    writeDocument,
     ids,
     brief,
     activityIds,

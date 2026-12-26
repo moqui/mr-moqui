@@ -2,7 +2,8 @@
 // Graphic Design, Deployment and Migration Plan and documentation page are read with what each links to; and on a
 // throw-away root (test/GuidedFixture.js) a graphic design keeps its rules, its mockup and its style sheet's tag through
 // a rename; a plan keeps each kind of item in its own list, a step's activity is marked when it is reworded, and an actor
-// a step names is not deleted; and a page made from a story has its steps as headings and goes with its link and tag.
+// a step names is not deleted; a design of another repository is changed from its page's dialog; and a page made from a
+// story has its steps as headings and goes with its link and tag.
 // Each of the three screens is rendered once, in the terminal's mode, on the example set.
 // Run: ./moq test dev-aide --spec HempArtifacts
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
@@ -24,7 +25,10 @@ const FILES = {
     <activity id="a2pck" actors="Customer"><action>gets the shipment</action></activity>
 </process-story>
 `,
-    [SITE + "outline/Pack.xml"]: `${XML}<screen-outline title="Pack a shipment"/>
+    [SITE + "outline/Pack.xml"]: `${XML}<screen-outline title="Pack a shipment">
+    <link type="documents" file="docs/Gone.md"/>
+    <link type="documents" file="component://example/docs/Group-Tasks.md"/>
+</screen-outline>
 `,
     "harts-site/screen/site.css": ".late { color: red; }\n"
 }
@@ -148,6 +152,26 @@ feature("a plan keeps each kind of item in its list, marks a reworded activity, 
         plan().file.changed == 1 && plan().steps[0].changed == 1
         refusal(S + "delete#HempItem", {reference: "actors#Packer"}).includes("step of a deployment")
         refusal(A + "update#HempCutoverStep", {plan: "GoLive", hash: "stale", stepId: step, text: "x"}).includes("changed since it was read")
+    }
+})
+
+// The example's page has no tag for the outline, so its Remove writes in the throw-away root alone.
+feature("the page's dialog changes a design of another repository, and a page that is not there documents nothing", {
+    expect() {
+        const lib = ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+        const page = {component: "example", rootId: call(A + "get#HempDocumentation", {component: "example"}).rootId, file: "docs/Group-Tasks.md"}
+        page.rootId != ROOT && site(A + "get#HempDocumentation", {}).outlineDocumented == 1
+        lib.writeDocument("unlink#HempBuilt", Object.assign({reference: "harts-site:outline/Pack"}, page)).saved.length == 1
+        !read(SITE + "outline/Pack.xml").includes("component://example")
+        const pages = site(A + "get#HempDocumentation", {})
+        pages.pages.find(row => row.file == "docs/Gone.md").missing
+        pages.outlineDocumented == 0 && pages.without.some(row => row.name == "Pack")
+        // a root that is not the loaded one, as a worktree's: its link would be in one tree and the tag in the other
+        const other = {component: "harts-site", rootId: ROOT, file: "docs/Fulfil.md", reference: "example:outline/GroupTasksByMilestone"}
+        const kept = lib.writeDocument("link#HempBuilt", other)
+        const refused = String(ec.message.getErrors())
+        const cleared = ec.message.clearErrors()
+        !kept.saved && !cleared && refused.includes("only with the designs of its own repository")
     }
 })
 
