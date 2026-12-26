@@ -76,7 +76,7 @@ fn get_actors(
         .into_iter()
         .filter(|actor| show_removed || !actor.removed)
         .map(
-            |crate::hemp::read::ActorDef {
+            |ActorDef {
                  id,
                  name,
                  nature,

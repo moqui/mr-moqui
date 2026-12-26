@@ -207,8 +207,8 @@ fn get_activities(
                     component: component.clone(),
                     story: reference.path.clone(),
                     story_title: catalog.title(&component, &path),
-                    id: row.id,
-                    sentence: row.text,
+                    id: row.read.id,
+                    sentence: row.read.text,
                 });
             }
         }

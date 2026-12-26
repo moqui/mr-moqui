@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 
 use moqui_core::context::Error;
 use moqui_core::native::{NativeRegistry, Parameters};
+pub(crate) use moqui_devkit::hemp::story::{child_text, find_id, valid_name};
 use moqui_devkit::hemp::{registry, Reference, HEMP_DIR};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -404,14 +405,6 @@ pub(crate) fn story_path(name: &str) -> Result<String, LibError> {
     Ok(format!("story/{name}.xml"))
 }
 
-/// Whether `name` may be a HEMP file's name: letters, digits, `-` and `_`, starting with a letter or digit.
-pub(crate) fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 120
-        && name.chars().next().is_some_and(char::is_alphanumeric)
-        && name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_')
-}
-
 /// Why `name` may not be a Screen Outline's name, or `None`: one ending in `-` and digits (`Pack-2`) would be read as a
 /// numbered state of the outline before it, whose images and layout sketches are named so (`Pack-2.png` beside
 /// `Pack.xml`, H20, H25).
@@ -454,14 +447,6 @@ pub(crate) fn apply(text: &str, ops: &[Op]) -> Result<String, LibError> {
     Ok(xml_edit::apply(text, ops)?.text)
 }
 
-/// The element of `id` (an `id` attribute) anywhere under `node`, depth first.
-pub(crate) fn find_id<'a>(node: &'a OutlineNode, id: &str) -> Option<&'a OutlineNode> {
-    if node.attr("id") == Some(id) {
-        return Some(node);
-    }
-    node.children.iter().find_map(|child| find_id(child, id))
-}
-
 /// The element at `path` under `root`.
 pub(crate) fn at_path<'a>(root: &'a OutlineNode, path: &[usize]) -> Option<&'a OutlineNode> {
     let mut at = root;
@@ -469,16 +454,6 @@ pub(crate) fn at_path<'a>(root: &'a OutlineNode, path: &[usize]) -> Option<&'a O
         at = at.children.get(*index)?;
     }
     Some(at)
-}
-
-/// The text of `node`'s first child named `name`, its whitespace made single spaces; empty when it has none.
-pub(crate) fn child_text(node: &OutlineNode, name: &str) -> String {
-    node.children
-        .iter()
-        .find(|child| child.name == name)
-        .and_then(|child| child.text.as_deref())
-        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .unwrap_or_default()
 }
 
 /// Sentences joined into one line, as `joinSentences` in `HempScreens.js` does: a sentence that ends with its own stop
