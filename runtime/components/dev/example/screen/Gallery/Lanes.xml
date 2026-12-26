@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Gallery: the lanes view of a list (form-list view-lanes), a small editable example of each shape it is for: a process story
     (a lane an actor), a flow map (a lane a department), a routing (a lane a work center, its arrows from what an operation comes
-    after) and a status flow (no lanes, named arrows, loops); below them a flat list whose rows only change places (view-tree
-    max-level). The steps are kept in the user's session (example.ExampleServices get# and change#GalleryLanes). -->
+    after) and a status flow (no lanes, named arrows with a screen of their own, loops); below them a flat list whose rows only change
+    places (view-tree max-level). The steps are kept in the user's session (example.ExampleServices get# and change#GalleryLanes). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Lanes" default-menu-index="18" menu-image="sym_o_view_column" menu-image-type="icon">
 
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box type="info"><box-header title="Lanes: a list as steps with arrows"/>
             <box-toolbar><link url="startAgain" text="Start again" icon="sym_o_restart_alt" btn-type="default"/></box-toolbar><box-body>
-            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it. The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session."/>
+            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it, or in the status flow to edit it. The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session."/>
         </box-body></container-box>
 
         <container-box><box-header title="A process story"/><box-body>
@@ -89,7 +89,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <hidden-parameters><parameter name="listName" value="routing"/><parameter name="expectedVersion" from="versions.routing"/>
                     <parameter name="laneName" value="workCenter"/></hidden-parameters>
                 <view-lanes lane-field="workCenter" parameter-name="lane" card-title-field="stepName" card-fields="minutes" badge-field="stepId"
-                        previous-field="previous" key-fields="stepId" transition="moveStep" link-transition="linkStep" create-screen="../LanesOperation"/>
+                        previous-field="previous" key-fields="stepId" transition="moveStep" link-transition="linkStep" create-screen="../LanesOperation"
+                        create-title="Add an operation"/>
                 <field name="stepId"><default-field title="Operation"><display/></default-field></field>
                 <field name="stepName"><default-field title="Name"><display/></default-field></field>
                 <field name="workCenter"><default-field title="Work center"><display/></default-field></field>
@@ -101,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="StatusLanes" list="statuses" views="lanes,list" paginate="false">
                 <hidden-parameters><parameter name="listName" value="statuses"/><parameter name="expectedVersion" from="versions.statuses"/></hidden-parameters>
                 <view-lanes card-title-field="stepName" next-field="next" key-fields="stepId" transition="moveStep" link-transition="linkStep"
-                        link-label-name="linkName" create-transition="createStep"/>
+                        link-label-name="linkName" link-screen="../LanesMove" create-transition="createStep" create-title="Add a status"/>
                 <field name="stepId"><default-field title="Status ID"><display/></default-field></field>
                 <field name="stepName"><default-field title="Status"><display/></default-field></field>
             </form-list>

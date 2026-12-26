@@ -49,5 +49,12 @@ feature("a step of the gallery's lanes goes to the lane and place posted, an arr
         assert.equal(story()[1].stepName, "Thinks")
         assert.equal(change("removeStep", {stepId: "S4"}), "")
         assert.ok(!story().some(step => step.stepId === "S4" || step.next?.some(link => link.id === "S4")))
+        // an arrow of the status flow, as its own screen posts it
+        const move = (params) => {
+            assert.deepEqual(transition("LanesMove/storeMove", {stepId: "Draft", nextId: "Placed", linkAction: "update", ...params}, "post").errorMessages, [])
+            return JSON.parse(transition("Lanes/actions/StatusLanes", {}, "get").output).statuses[0].next[0]
+        }
+        assert.deepEqual([move({linkName: "Send", whoMay: "Sales"}), move({linkName: "Place", whoMay: ""})],
+            [{id: "Placed", label: "Send", whoMay: "Sales"}, {id: "Placed", label: "Place", whoMay: ""}])
     },
 })

@@ -9,7 +9,8 @@ const galleryScreens = [
     ["Landing", "qvt"], ["List", "qvt"], ["Detail", "qvt"], ["Record360", "qvt"], ["Task", "qvt"],
     ["Board", "qvue"], ["Calendar", "qvue"], ["Split", "qvt"], ["Settings", "qvt"], ["Wizard", "qvt"],
     ["Dialog", "qvt"], ["Report", "qvt"], ["Panel", "qvt"], ["Widgets", "qvt"], ["Editor", "qvt"], ["QuickNote", "qvt"], ["QuickTask", "qvue"],
-    ["Chatter", "qvt"], ["RecordFiles", "qvt"], ["Message", "qvt"], ["Views", "qvt"], ["Lanes", "qvt"], ["LanesOperation", "qvt"], ["Search", "qvt"], ["Handheld", "qvt"],
+    ["Chatter", "qvt"], ["RecordFiles", "qvt"], ["Message", "qvt"], ["Views", "qvt"], ["Lanes", "qvt"], ["LanesOperation", "qvt"], ["LanesMove", "qvt"],
+    ["Search", "qvt"], ["Handheld", "qvt"],
     ["NavCards", "qvt"],
 ]
 

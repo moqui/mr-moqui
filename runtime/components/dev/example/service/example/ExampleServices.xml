@@ -281,6 +281,7 @@
             <parameter name="nextId"/>
             <parameter name="linkAction"/>
             <parameter name="linkName"/>
+            <parameter name="whoMay"><description>Of an arrow of the status flow, as its screen posts it.</description></parameter>
         </in-parameters>
         <actions>
             <service-call name="example.ExampleServices.get#GalleryLanes" out-map="lists"/>
@@ -322,7 +323,7 @@
                 let links = text ? String(holder[field] || '').split(',').filter((id) => id).map((id) => ({ id })) : holder[field] || []
                 const link = links.find((entry) => entry.id === other)
                 if (linkAction === 'remove') links = links.filter((entry) => entry !== link)
-                else if (link) link.label = linkName
+                else if (link) { link.label = linkName; if (whoMay != null) link.whoMay = whoMay }
                 else links.push({ id: other, label: linkName })
                 holder[field] = text ? links.map((entry) => entry.id).join(',') : links
             }
