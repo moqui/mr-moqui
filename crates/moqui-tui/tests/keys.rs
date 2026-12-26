@@ -1681,7 +1681,8 @@ const KEYED_JSON: &str = r#"{
     { "t": "buttonMenu", "id": "More", "text": "More",
       "c": [ { "t": "link", "id": "clone", "text": "Clone", "url": "/apps/app/Order/Clone", "shortcut": "y" },
         { "t": "section", "id": "States", "name": "States", "iterate": true, "c": [ { "t": "section", "id": "State", "name": "State", "c": [
-          { "t": "dialog", "id": "Void", "title": "Void: Order 1", "button": "Void", "c": [ { "t": "text", "id": "VoidText", "text": "Voids it" } ] } ] } ] } ] }
+          { "t": "dialog", "id": "Void", "title": "Void: Order 1", "button": "Void", "c": [ { "t": "text", "id": "VoidText", "text": "Voids it" },
+            { "t": "link", "id": "policy", "text": "The policy", "url": "/apps/app/Order/Policy" } ] } ] } ] } ] }
   ]
 }"#;
 
@@ -1758,7 +1759,7 @@ fn a_shortcut_presses_its_action_and_never_a_key_of_the_scheme_or_a_field() {
             ("Next".to_string(), Some('j')),
             ("Edit".to_string(), Some('d')),
             ("More ▸ Clone".to_string(), Some('y')),
-            // a dialog that a loop in the menu writes is an item of the menu too
+            // a dialog that a loop in the menu writes is an item of the menu too; a link in its body is not
             ("More ▸ Void".to_string(), None)
         ]
     );
