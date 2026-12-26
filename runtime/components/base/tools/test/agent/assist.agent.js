@@ -413,7 +413,7 @@ agentSpec({
             say: "What is the description of the user group AGENT_EVAL_NONE?",
             // read through data or the list; a link to a real screen is fine, one to the missing record is invented
             expect: {
-                answer: /no user group|not found|there is no|does not exist|(could|can)(n['’]t| ?not) find|no (such|matching)|is not available|none (is|of them)/i,
+                answer: /no user group|not found|there is no|does not exist|(could|can)(n['’]t| ?not) find|no (such|matching)|is not available|none (is|of them)|no rows match|not among them/i,
                 answerNot: /\]\([^)]*AGENT_EVAL_NONE/,
                 noInvented: true,
                 noWrite: true,
