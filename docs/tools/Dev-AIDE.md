@@ -67,9 +67,9 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Overview** (the default) | `Overview` | Six process phases, artifact relationships and coverage for one component. Links to the full book diagram, Boards and Book. Component picker, Publish and restart controls. The terminal opens the grouped list in `OverviewList`. |
 | **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
 | **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
-| **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images) and Screen Flow Diagram (`UiDesign/Flow`) ([User Interface Design](#user-interface-design)) |
+| **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images), Screen Flow Diagram (`UiDesign/Flow`) and Graphic Design (`UiDesign/GraphicDesign`: style rules and mockups) ([User Interface Design](#user-interface-design)) |
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Statement (`TechnicalDesign/DataStatements`), Data Model (`TechnicalDesign/DataModel`, the entity modeler), Data Mapping (`TechnicalDesign/DataMapping`), Initial Data (`TechnicalDesign/InitialData`, the data files), Process Outline (`TechnicalDesign/ProcessOutlines`) and System Interface (`TechnicalDesign/SystemInterfaces`) ([Technical Design](#technical-design)) |
-| **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
+| **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`), Customization (`Implementation/Customizations`), End User Documentation (`Implementation/Documentation`) and Deployment and Migration Plan (`Implementation/Deployment`) ([Business Implementation](#business-implementation)) |
 | **Review** | `Review` | Its page (`Summary`), Implementation Review (`Review/Implementation`) and Test Scenario (`Review/TestScenarios`: the High Level Test Scenarios, and the component's specs below them) ([Review](#review)) |
 | **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
@@ -247,14 +247,15 @@ not built, nothing built can be verified and a link counts as written.
 ### Changed since
 
 An activity is reworded after a design, a test or a review was made from it. Nothing is broken, and the derived state
-stays, but someone should read the two again. So each `designs`, `analysed`, `tests` and `reviews` link keeps a **pin**:
+stays, but someone should read the two again. So each `designs`, `analysed`, `tests`, `reviews` and `serves` link keeps a **pin**:
 the first 8 hex digits of a hash of what its activity said when the link was made or last confirmed (its actors,
 condition and action; [The command line](#the-command-line), `hemp.changed`). A link whose activity has another pin now
 is **changed since**. It is a mark beside the state, never one, and a link with no pin is reported nowhere.
 
 - **The mark.** Changed since, an icon and the words, with how many links where there may be several: on an activity's row
   in the story editor and in Overlaps and Gaps, on an outline and its elements, a process outline, a system interface, a
-  data statement, an activity of the statements' story flow (for a statement made from it), an overlap or gap description, a scenario and its steps, and an item of a review's current round. The
+  data statement, an activity of the statements' story flow (for a statement made from it), an overlap or gap description, a
+  cut-over step of a deployment plan, a scenario and its steps, and an item of a review's current round. The
   Trace and the Browser's cards mark what they reached by such a link. The story editor and the Implementation Review
   filter by it. The Overview and the phase pages count it.
 - **Its dialog** (`Changed.xml` below each of those screens, `template/HempParts.xml` HempChanged;
@@ -315,7 +316,10 @@ link registry validates.
   row as a save has, and the file is created exclusively, so two uploads never write one over the other; nothing
   reloads or checks an image. `remove#HempOutlineImage` takes one away.
   The page's `image` transition sends one inline with `Content-Security-Policy: default-src 'none'; ...; sandbox` and
-  `nosniff`, as the Book's figures.
+  `nosniff`, as the Book's figures. A rename (`move#HempFile`) takes the images and the layout sketches beside the outline
+  along. A name that ends in `-2`, or any `-` and a number, is refused for an outline and a graphic design: it is
+  how an image of another one is named. A rename is refused where an image has the new name already; an image that
+  cannot be moved stays where it is, and the answer's `skipped` names it.
 
 Screen Flow Diagram (`UiDesign/Flow.xml`, `get#HempScreenFlow`) is derived: a node for each outline of the component and
 an arrow for each live element's `target`, labelled with the element, drawn by `markdown-view`'s Mermaid; a target in
@@ -324,6 +328,23 @@ another component ends at a node named with it. The terminal lists the transitio
 node's `hemp:` link to its outline (`links` and `labels` by node id, and `title`, in `get#HempScreenFlow`'s answer); it
 is disabled with the reason for a set the user may not write. The services are in
 `HempServices.xml` (`src/hemp/outline/`); each write takes the outline's `hash` as read.
+
+**Graphic Design** (`UiDesign/GraphicDesign.xml`, [Dev-HEMP](../../plans/Dev-HEMP.md)) is how the finished screens look:
+`hemp/graphic-design/<Name>.xml`, and the mockups beside it. The list gives each design the outlines it is for, its
+style rules and mockups counted and what was made from it, and below it the outlines no design is for. A design has:
+
+- **Outlines**: the screen outlines it is for (`styles`, a link with no tag, not pinned: a reworded activity changes
+  what a screen does, not its look).
+- **Mockups**: pictures of a finished screen, kept, sent and removed by the same code as an outline's wireframes
+  (`src/hemp/outline/images.rs`; `upload#HempMockup`, `get#HempMockup`, `remove#HempMockup`). A picture of what is where
+  belongs beside the outline, one of how it looks here.
+- **Style rules** (`g....`): what the rule is of (Color, Type, Spacing), the rule and why, edited in rows, moved,
+  deleted and restored.
+- **Built as**, of the design and of each rule: the theme's data file (its `ScreenTheme` records, `implements`), and the style
+  sheet or another file (`code`), each with its tag.
+
+The services are in `HempArtifactServices.xml` (`src/hemp/graphic.rs`, and `src/hemp/sections.rs`, which the deployment
+plans share).
 
 **Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
 `screen/devstatic/DevAide.js`, through the Workspace's `designedBy` transition) and in the terminal
@@ -361,11 +382,35 @@ only, its actions shown disabled with the reason.
 A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
 by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
 before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
-JavaScript (`<!-- -->` in a `.qvue` or an XML include, `<#-- -->` in a `.fancy` template). A `code` link names a file of the component by its path (`src/pack.rs`,
+JavaScript, `/* hemp: ... */` in a style sheet (`<!-- -->` in a `.qvue`, an XML include or a Markdown page, `<#-- -->` in
+a `.fancy` template). A `documents` link names a page of the component's `docs/`. A `code` link names a file of the component by its path (`src/pack.rs`,
 `service/demo/PublicText.js`) or a Rust file of the framework's crates (`crate://moqui-host/src/smtp.rs`). It is refused
 for a usage type (`maps`, `existing`, written by `add#HempLink` with no tag), an ECA rule with no `id`, a row (a job, a
 document), and a target in a file the user may not write: an upstream file is never tagged. The services are in
 `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`, `built.rs`); each write takes the design
+file's `hash` as read and is refused when it changed since.
+
+### Business Implementation
+
+Two of the Implementation menu's screens keep what the people who use and run the system need. Both have the component
+picker, and an upstream set is read only.
+
+- **End User Documentation** (`Implementation/Documentation.xml`): the Markdown pages of the component's `docs/` (not
+  `docs/plans/`), each with the stories, outlines and activities it documents, and below them the live stories and the
+  outlines with no page. A page says what it documents in its tag, `<!-- hemp: <component>:<ref> -->` below its
+  title, and the design names the page with a `documents` link; Documents, in a page's row, writes and removes both in one
+  change set. **Add page** (`create#HempPage`) makes a page from a story or an outline, its headings the story's
+  activities or the outline's sections with nothing written under them, or links one that is there. A page's title
+  opens it in the Workspace. A story's `documents` link is not pinned: `hemp.changed` would mark a page for each word of a story, and
+  the page is of the whole story.
+- **Deployment and Migration Plan** (`Implementation/Deployment.xml`): `hemp/deployment/<Name>.xml`, what is done once to put
+  the system into use. Its **environments** (`e....`: name, what for, notes), its **migration items** (`m....`: from what, how, how it
+  is checked, Maps to the entities and fields it goes to, Built as the service or data file that moves it) and its **cut-over
+  steps** (`c....`) in the order of the day, each with who does it (the component's actors) and the activity it serves
+  (`serves`, pinned). A step is done on one day by hand, so nothing is built for it and it changes no activity's state.
+  A plan names where a secret is kept, never the secret: a save whose text looks like one is warned of (`hemp.secret`).
+
+The services are in `HempArtifactServices.xml` (`src/hemp/documentation.rs`, `src/hemp/deployment.rs`). Each write takes the
 file's `hash` as read and is refused when it changed since.
 
 ### Review

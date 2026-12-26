@@ -40,6 +40,19 @@ fn an_attached_image_is_named_for_its_outline_and_checked_by_its_bytes() {
 }
 
 #[test]
+fn a_files_images_are_named_for_it_when_it_is_renamed() {
+    let dir = std::env::temp_dir().join(format!("dev-aide-image-moves-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["Pack.png", "Pack-2.svg", "Packing.png", "Pack.xml"] {
+        std::fs::write(dir.join(name), "x").unwrap();
+    }
+    let found = moves(&dir, "Pack", "Ship");
+    let _ = std::fs::remove_dir_all(&dir);
+    let pair = |from: &str, to: &str| (from.to_string(), to.to_string());
+    assert_eq!(found, [pair("Pack-2.svg", "Ship-2.svg"), pair("Pack.png", "Ship.png")]);
+}
+
+#[test]
 fn an_image_is_written_to_a_new_file_and_never_over_one() {
     let dir = std::env::temp_dir().join(format!("dev-aide-outline-images-{}", std::process::id()));
     let path = dir.join("outline").join("Pack.png");

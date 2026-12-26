@@ -49,11 +49,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <option key="analysis" text="Analysis"/><option key="overlap" text="Overlap"/><option key="gap" text="Gap"/>
                 <option key="outline" text="Screen outline"/><option key="outline-section" text="Outline section"/>
                 <option key="outline-element" text="Outline element"/><option key="outline-field" text="Outline field"/>
+                <option key="graphic-design" text="Graphic design"/><option key="style-rule" text="Style rule"/>
                 <option key="data-concept" text="Data concept"/><option key="data-statement" text="Data statement"/>
                 <option key="process-outline" text="Process outline"/><option key="process-step" text="Process step"/>
                 <option key="interface" text="System interface"/><option key="interface-field" text="Interface field"/>
                 <option key="scenario" text="Test scenario"/><option key="scenario-step" text="Scenario step"/>
                 <option key="review" text="Implementation review"/><option key="review-item" text="Review item"/>
+                <option key="deployment-plan" text="Deployment plan"/><option key="environment" text="Environment"/>
+                <option key="migration-item" text="Migration item"/><option key="cutover-step" text="Cut-over step"/>
                 <option key="board" text="Board"/><option key="file" text="Tagged file"/>
             </drop-down></default-field></field>
             <field name="component"><default-field title="Component"><text-line size="20"/></default-field></field>

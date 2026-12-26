@@ -13,12 +13,12 @@
  */
 
 //! A built-for link and its tag, written together in one change set (plans/Dev-HEMP.md §3.3, §3.4, H30): the
-//! `<link type="implements|prototype|spec|code|documents" ...>` under a design item in its HEMP file, and the tag
-//! naming the item in what was built from it: `<!-- hemp: <component>:<ref> -->` directly before the target element of
-//! an XML file (the file's root element for a screen, a data file or a whole screen extension), or a `// hemp:
-//! <component>:<ref>` line (`<!-- hemp: ... -->` in a `.qvue`, `.html`, XML include or documentation page, `<#-- hemp:
-//! ... -->` in a `.fancy`, `/* hemp: ... */` in a style sheet) in a code file. Every HEMP operation that records what
-//! was built from a design goes through here, so a link never goes without its tag and the check (`hemp.untagged`,
+//! `<link type="implements|prototype|spec|code|documents" ...>` under a design item in its HEMP file, and the tag naming
+//! the item in what was built from it: `<!-- hemp: <component>:<ref> -->` directly before the target element of an XML
+//! file (the file's root element for a screen, a data file or a whole screen extension), or a line of its own in a code
+//! file: `// hemp: <component>:<ref>`, `<!-- hemp: ... -->` in a `.qvue`, `.html`, XML include or documentation page,
+//! `<#-- hemp: ... -->` in a `.fancy`, `/* hemp: ... */` in a style sheet. Every HEMP operation that records what was
+//! built from a design goes through here, so a link never goes without its tag and the check (`hemp.untagged`,
 //! `hemp.unlinked`) stays quiet.
 //!
 //! The API, from the most to the least the caller does:

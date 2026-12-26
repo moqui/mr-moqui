@@ -541,13 +541,19 @@ fn delete_actor(
     let edit = Edit::of(&context, parameters, "actors.xml")?;
     let id = text(parameters, "actorId");
     let catalog = Catalog::new(&context, &edit.set);
-    let naming = activities_naming(&catalog, &edit.set.component, &id);
-    refuse_used(&id, &naming)?;
+    refuse_used(&id, &naming(&catalog, &edit.set.component, &id))?;
     let new = tombstone_text(edit.require()?, &id)?;
     edit.save(&context, new)
 }
 
-/// The refusal of deleting the actor `id` while `naming` (the activities naming it) is not empty.
+/// The activities and the steps of deployment plans in scope that name the actor `id` of `component`.
+fn naming(catalog: &Catalog<'_>, component: &str, id: &str) -> Vec<serde_json::Value> {
+    let mut found = activities_naming(catalog, component, id);
+    found.extend(super::deployment::steps_naming(catalog, component, id));
+    found
+}
+
+/// The refusal of deleting the actor `id` while `naming` (the activities and steps naming it) is not empty.
 pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), LibError> {
     if naming.is_empty() {
         return Ok(());
@@ -559,9 +565,15 @@ pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), 
         .collect();
     stories.dedup();
     Err(LibError::new(format!(
-        "actor {id} is not deleted: {} {} name it, in {}",
+        "actor {id} is not deleted: {} {} it, in {}",
         naming.len(),
-        if naming.len() == 1 { "activity" } else { "activities" },
+        match naming.iter().filter(|row| row["step"].as_bool() == Some(true)).count() {
+            0 if naming.len() == 1 => "activity names",
+            0 => "activities name",
+            1 if naming.len() == 1 => "step of a deployment plan names",
+            steps if steps == naming.len() => "steps of a deployment plan name",
+            _ => "activities and steps of a deployment plan name",
+        },
         stories.join(", ")
     )))
 }
@@ -990,7 +1002,7 @@ fn delete_item(
     let id = id.ok_or_else(|| LibError::new("name the item by its reference with its id"))?;
     if path == "actors.xml" {
         let catalog = Catalog::new(&context, &set);
-        refuse_used(&id, &activities_naming(&catalog, &set.component, &id))?;
+        refuse_used(&id, &naming(&catalog, &set.component, &id))?;
     }
     let loaded = item_file(&context, parameters, &set, &path)?;
     let new = tombstone_text(&loaded.text, &id)?;

@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Changed.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Changed.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Changed.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Deployment/Changed.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/Implementation/Changed.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/TestScenarios/Changed.xml"/>
     <link type="code" file="template/HempParts.xml"/>

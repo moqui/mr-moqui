@@ -13,9 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The page of a HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level
-    activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen where Dev
-    AIDE has one ("no screen yet" where it has none) with its count and coverage line for the component picked (the
-    Overview's, OverviewServices.get#HempOverview) and About for its section of the book, and About, the phase's
+    activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen, with its
+    count and coverage line for the component picked (the Overview's, OverviewServices.get#HempOverview) and About for its section of the book, and About, the phase's
     chapter. A screen includes the HempPhase section after setting phaseKey to the phase's key in
     service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too.
 
@@ -50,9 +49,8 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Who: ${phase.who}" id="HempPhaseWho"/>
             <label type="h6" text="Artifacts${phaseComponent ? ' of ' + phaseComponent : ''}"/>
             <form-list name="PhaseArtifacts" list="phaseArtifacts" skip-form="true" paginate="false">
-                <field name="name"><conditional-field condition="url" title="Artifact">
-                    <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></conditional-field>
-                    <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
+                <field name="name"><default-field title="Artifact">
+                    <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></default-field></field>
                 <field name="countText"><default-field title="Count"><display/></default-field></field>
                 <field name="coverageText"><default-field title="Coverage"><display/></default-field></field>
                 <!-- its links to activities that say something else since (src/overview.rs) -->
@@ -246,6 +244,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="interface" from="linkParams.interface"><default-field><hidden/></default-field></field>
                     <!-- Review › Test Scenarios' own -->
                     <field name="scenario" from="linkParams.scenario"><default-field><hidden/></default-field></field>
+                    <!-- Implementation › Deployment and Migration Plan's own -->
+                    <field name="plan" from="linkParams.plan"><default-field><hidden/></default-field></field>
                     <field name="activity"><default-field title="Link an activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
                         <dynamic-options transition="activityChoices" server-search="true" min-length="0"
                             parameter-map="{component: linkParams.component, rootId: linkParams.rootId}"/></drop-down></default-field></field>

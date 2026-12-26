@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="End User Documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Implementation › End User Documentation: the pages of a component's docs directory with the
+        stories, activities and outlines each documents, and the stories and outlines with no page.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Documentation.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Documentation/Page.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Documentation/Documents.xml"/>
+    <link type="code" file="src/hemp/documentation.rs"/>
+    <section id="sra1e" title="Pages">
+        <element id="eaxk7" kind="table" label="Pages">
+            <shows>each page's title, file and what it documents, and a note where a link has no tag, a tag no link,
+                or the page is not there</shows>
+            <interaction>the page's title clicked; Documents</interaction>
+            <response>the page opens in the Workspace's editor; what it documents</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation.xml#PageRows"/>
+            <link type="target" ref="outline/Workspace"/>
+            <link type="designs" ref="story/Implement#a2c74"/>
+        </element>
+        <element id="evpr2" kind="form" label="Documents">
+            <shows>the stories, activities and outlines a page documents</shows>
+            <interaction>one picked; Remove</interaction>
+            <response>the documents link and the tag in the page written together, or taken out together</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation/Documents.xml#LinkDocument"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Documentation/Documents.xml#linkDocument:post"/>
+            <link type="designs" ref="story/Implement#a2c74"/>
+        </element>
+    </section>
+    <section id="shz8w" title="Stories and outlines with no page">
+        <element id="e58p8" kind="table" label="With no page">
+            <shows>the component's stories and outlines that no page documents</shows>
+            <interaction>one opened; Add page</interaction>
+            <response>the story or the outline; the Add page dialog</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation.xml#WithoutRows"/>
+            <link type="designs" ref="story/Implement#a2c74"/>
+        </element>
+        <element id="ehebs" kind="form" label="Add page">
+            <shows>a title and a file for a new page, and the pages that are there</shows>
+            <interaction>a page made, or one that is there linked</interaction>
+            <response>the page written with the story's steps, or the outline's sections, as its headings, with the
+                link and the tag</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation/Page.xml#NewPage"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Documentation/Page.xml#LinkPage"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Documentation/Page.xml#createPage:post"/>
+            <link type="designs" ref="story/Implement#a2c74"/>
+        </element>
+    </section>
+</screen-outline>

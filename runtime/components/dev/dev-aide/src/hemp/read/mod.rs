@@ -510,13 +510,15 @@ impl<'a> Catalog<'a> {
     }
 }
 
-/// An item's text for a list: its text, label, title or description.
+/// An item's text for a list: its text, label, title or description, and the title first where an item has both (a style
+/// rule, an environment, a migration item), as in the index.
 pub(crate) fn item_text(node: &OutlineNode) -> String {
     if node.attr("removed") == Some("true") {
         return "removed".to_string();
     }
     let text = child_text(node, "text");
-    if !text.is_empty() {
+    let named = matches!(node.name.as_str(), "rule" | "environment" | "migration") && node.attr("title").is_some();
+    if !text.is_empty() && !named {
         return text;
     }
     node.attr("label")
@@ -528,7 +530,7 @@ pub(crate) fn item_text(node: &OutlineNode) -> String {
 
 /// The links of an item as rows: type, the attribute and value as written, the reference with its component (for a
 /// `ref`), its target's summary, and whether that is an activity changed since.
-fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<Json> {
+pub(crate) fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<Json> {
     let now = super::changed::Now::default();
     node.children
         .iter()

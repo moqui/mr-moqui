@@ -1,0 +1,337 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Graphic Design (plans/Dev-HEMP.md H38): a component's graphic designs, hemp/graphic-design/(Name).xml
+    (get#HempGraphicDesigns): the list with the outlines each is for, its style rules, its mockups and what was made from
+    it, and the outlines with none; New graphic design; and a design's style rules (what each is of, the rule and why),
+    each edited in its row, added, moved up or down, deleted (a tombstone) and restored; its mockups, images beside the
+    file, uploaded and removed here and shown with the policy that runs nothing in an SVG; the outlines it is for
+    (GraphicDesign/Outlines.xml) and the theme's data file and style sheets made from it (GraphicDesign/Built.xml, the
+    link and the tag together). Every write is one operation given the design's hash as read. XML form-lists and dialogs,
+    so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/GraphicDesign -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Graphic Design" default-menu-index="4">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="design"/>
+
+    <transition name="createFile" method="post">
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempGraphicDesign', {component, rootId, title: title || '', name: name || '', description: description || ''})
+            madeName = ec.message.hasError() ? '' : (made.design || '')
+            ]]></script></actions>
+        <conditional-response url="." condition="madeName"><parameter name="design" from="madeName"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateFile" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.update#HempGraphicDesign', {component, rootId, hash: hash || '', design, title: title || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="rename" method="post">
+        <actions><script><![CDATA[
+            const moved = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('move#HempFile', {component, rootId, hash: hash || '', path: 'graphic-design/' + design, name: name || ''})
+            renamed = ec.message.hasError() ? design : String(moved.reference || '').replace(/^.*\//, '')
+            ]]></script></actions>
+        <conditional-response url="." condition="renamed"><parameter name="design" from="renamed"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createRule" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempStyleRule', {component, rootId, hash: hash || '', design, title: title || '', text: text || '', reason: reason || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/GraphicDesign#ekewr -->
+    <transition name="updateRule" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.update#HempStyleRule', {component, rootId, hash: hash || '', design, ruleId, title: title || '', text: text || '', reason: reason || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveRule" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.move#HempStyleRule', {component, rootId, hash: hash || '', design, ruleId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('delete#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a mockup, sent inline as an outline's attached wireframe is: the policy keeps an SVG opened on its own from running
+        script or loading anything -->
+    <!-- hemp: dev-aide:outline/GraphicDesign#eaaar -->
+    <transition name="mockup" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .read('org.moqui.devaide.HempArtifactServices.get#HempMockup', {component, rootId, design, name: imageName})
+            if (found.error || !found.bytes) ec.web.sendJsonError(404, 'No such image')
+            else {
+                ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+                ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
+                ec.web.sendBytesResponse(found.bytes, found.contentType, true, found.name)
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="uploadMockup" method="post">
+        <actions><script><![CDATA[
+            if (!file) ec.message.addError('Choose the image to attach')
+            else {
+                const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .write('org.moqui.devaide.HempArtifactServices.upload#HempMockup', {component, rootId, design, hash: hash || '', file})
+                if (out.name) ec.message.addMessage('Attached ' + out.name, 'success')
+            }
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="removeMockup" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.remove#HempMockup', {component, rootId, design, name: imageName})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            fileName = String(design || '')
+            found = lib.read('org.moqui.devaide.HempArtifactServices.get#HempGraphicDesigns', {component: pick.component, rootId: pick.rootId, design: fileName})
+            shown = found.file || {}
+            hasFile = !!fileName && !found.error && !!shown.name
+            hempHead = lib.head(pick, Object.assign({}, found, {path: hasFile ? shown.path : found.path}), '', 'Graphic Design')
+            mayWrite = !found.error && !found.readOnly
+            const count = (number, one, many) => (number || 0) + ' ' + (number == 1 ? one : many)
+            fileRows = (found.files || []).map(row => Object.assign({}, row, {
+                outlinesText: row.error || row.outlinesText || 'none yet', madeText: row.madeText || 'not built yet',
+                rulesText: count(row.itemCount, 'rule', 'rules'), imagesText: count(row.imageCount, 'mockup', 'mockups')}))
+            withoutText = (found.withoutDesign || []).map(row => row.title || row.name).join(', ')
+            fileHash = shown.hash || ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, design: fileName}
+            mockups = (shown.images || []).map(name => ({imageName: name}))
+            ruleRows = (found.rules || []).map(item => Object.assign({}, item, {ruleId: item.id, briefText: lib.brief(item.title),
+                domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_'),
+                madeText: (item.links || []).map(link => link.target).join(', ')}))
+            anyMade = ruleRows.some(row => row.madeText)
+            removedItems = (found.removedItems || []).map(item => Object.assign({}, item, {name: item.title || item.text}))
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <section name="FileList" condition="!hasFile"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="GraphicDesignsHead">
+                <label text="Graphic Designs of ${hempHead.component}" type="h5" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewDialog" button-text="New graphic design" type="primary" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewFile" transition="createFile" focus-field="title">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Graphic design" tooltip="What it is the look of: Warehouse screens"><text-line size="50"/></default-field></field>
+                        <field name="description"><default-field title="What it covers"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="name"><default-field title="File name" tooltip="graphic-design/(name).xml; from the title when empty"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="The graphic design ${fileName} is not in ${hempHead.component}." condition="fileName &amp;&amp; !hempHead.error" style="text-warning"/>
+            <label type="p" style="m-muted" condition="!fileRows.length &amp;&amp; !hempHead.error" id="GraphicDesignsEmpty"
+                    text="No Graphic Designs yet. A graphic design says what the screens look like: mockups of a few of them, and the style rules every screen keeps."/>
+            <!-- hemp: dev-aide:outline/GraphicDesign#enjhr -->
+            <form-list name="FileRows" list="fileRows" skip-form="true" paginate="false">
+                <field name="title"><default-field title="Graphic design"><link url="." text="${title}" link-type="anchor"
+                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: name}"/></default-field></field>
+                <field name="outlinesText"><default-field title="For the outlines"><display/></default-field></field>
+                <field name="rulesText"><default-field title="Style rules"><display/></default-field></field>
+                <field name="imagesText"><default-field title="Mockups"><display/></default-field></field>
+                <field name="madeText"><default-field title="Built as"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="outlinesText"/></column>
+                    <column><field-ref name="rulesText"/><field-ref name="imagesText"/><field-ref name="madeText"/></column>
+                </columns>
+            </form-list>
+            <label type="p" text="Outlines with no graphic design: ${withoutText}" style="text-caption" condition="withoutText" id="OutlinesWithout"/>
+        </widgets></section>
+
+        <section name="FileShown" condition="hasFile"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="GraphicDesignHeader">
+                <container style="col-xs-12 col-sm">
+                    <label text="${shown.title}" type="h5" style="q-my-none"/>
+                    <label text="Graphic Design · ${shown.reference}" style="text-caption m-muted"/>
+                </container>
+                <dynamic-dialog id="DesignOutlines" button-text="Outlines" title="The outlines this graphic design is for" transition="Outlines"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
+                <dynamic-dialog id="DesignBuilt" button-text="Built as" title="The theme and the style sheets made from it" transition="Built"
+                        parameter-map="Object.assign({reference: shown.reference, builtHash: fileHash}, pageParams)"/>
+                <container-dialog id="EditDialog" button-text="Edit" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="EditFile" transition="updateFile">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="design" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="title" from="shown.title"><default-field title="Graphic design"><text-line size="50"/></default-field></field>
+                        <field name="description" from="shown.description"><default-field title="What it covers"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <container-dialog id="RenameDialog" button-text="Rename" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="RenameFile" transition="rename">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="design" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="name" from="fileName"><default-field title="File name" tooltip="Letters, digits, - and _; the title stays"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Rename"><submit confirmation="Rename the file and rewrite every link and tag to it?"/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <link url="." text="All graphic designs" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: ''}"/>
+            </container>
+            <label type="p" text="${shown.description}" condition="shown.description"/>
+            <label type="p" text="For the outlines: ${shown.outlinesText || 'none yet'}" style="text-caption"/>
+            <label type="p" text="Built as: ${shown.madeText || 'not built yet'}" style="text-caption"/>
+
+            <container style="row items-center q-mx-sm q-mt-md" id="MockupsHead">
+                <label type="h6" text="Mockups" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="AttachMockupDialog" button-text="Attach mockup" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <label type="p" text="A picture of a finished screen: a PNG, JPEG, GIF, WebP or SVG image, kept beside the design and named for it." style="m-muted"/>
+                    <form-single name="AttachMockup" transition="uploadMockup">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="design" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="file"><default-field title="Image"><file/></default-field></field>
+                        <field name="submitButton"><default-field title="Attach"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No mockup yet." style="m-muted" condition="!mockups.length"/>
+            <section-iterate name="Mockups" list="mockups" entry="image"><widgets>
+                <!-- the width of its column: never wider than the page, on a phone too -->
+                <container-row><row-col md="6" style="q-pa-sm">
+                    <link url="mockup" text="" link-type="anchor" target-window="_blank"
+                            parameter-map="Object.assign({imageName: image.imageName}, pageParams)"><image url="mockup" url-type="transition"
+                            alt="Mockup ${image.imageName} of ${shown.title}" style="full-width" parameter-map="Object.assign({imageName: image.imageName}, pageParams)"/></link>
+                    <container style="row items-center">
+                        <label text="${image.imageName}" style="text-caption m-muted q-mr-md"/>
+                        <link url="removeMockup" text="Remove" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Remove the mockup ${image.imageName}? It goes from the component; git still has it."
+                                parameter-map="Object.assign({imageName: image.imageName}, pageParams)"/>
+                    </container>
+                </row-col></container-row>
+            </widgets></section-iterate>
+
+            <container style="row items-center q-mx-sm q-mt-md" id="RulesHead">
+                <label type="h6" text="Style rules" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewRuleDialog" button-text="New style rule" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewRule" transition="createRule" focus-field="title">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="design" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Of" tooltip="What the rule is of: Color, Type, Spacing, Logo"><text-line size="30"/></default-field></field>
+                        <field name="text"><default-field title="Rule" tooltip="What every screen keeps: a late shipment is red, and says late"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="reason"><default-field title="Why"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No style rule yet." style="m-muted" condition="!ruleRows.length"/>
+            <!-- hemp: dev-aide:outline/GraphicDesign#ekewr -->
+            <form-list name="RuleRows" list="ruleRows" transition="updateRule" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <parameter name="design" from="fileName"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <field name="ruleId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="title">
+                    <conditional-field condition="mayWrite" title="Of"><text-line size="15"/></conditional-field>
+                    <default-field title="Of"><display/></default-field></field>
+                <field name="text">
+                    <conditional-field condition="mayWrite" title="Rule"><text-area rows="2" cols="45" autogrow="true"/></conditional-field>
+                    <default-field title="Rule"><display/></default-field></field>
+                <field name="reason">
+                    <conditional-field condition="mayWrite" title="Why"><text-area rows="2" cols="35" autogrow="true"/></conditional-field>
+                    <default-field title="Why"><display/></default-field></field>
+                <field name="madeText" hide="!anyMade"><default-field title="Built as"><display/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <dynamic-dialog id="RuleBuilt_${domId}" button-text="Built as" title="The style sheet or code file that keeps the rule" transition="Built"
+                                parameter-map="Object.assign({reference: reference, builtHash: fileHash, ruleOnly: 'true'}, pageParams)"/>
+                        <link url="moveRule" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: fileName, hash: fileHash, ruleId: id, direction: 'up'}"/>
+                        <link url="moveRule" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: fileName, hash: fileHash, ruleId: id, direction: 'down'}"/>
+                        <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Delete the style rule “${briefText}”? It is kept, marked deleted, and can be restored."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: fileName, hash: fileHash, reference: reference}"/>
+                    </container>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="title"/><field-ref name="text"/><field-ref name="reason"/></column>
+                    <column><field-ref name="madeText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+            <section name="RemovedItems" condition="removedItems.length"><widgets>
+                <container-box id="RemovedItemsBox"><box-header title="Deleted"/><box-body>
+                    <form-list name="RemovedRows" list="removedItems" skip-form="true" paginate="false">
+                        <field name="what"><default-field title="Kind"><display/></default-field></field>
+                        <field name="name"><default-field title="Item"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: fileName, hash: fileHash, reference: reference}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="what"/><field-ref name="name"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

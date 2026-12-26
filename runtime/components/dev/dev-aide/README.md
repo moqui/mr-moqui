@@ -21,7 +21,9 @@ What is here:
   gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical
   Design's data statements with Add to data model, data mapping, process outlines and system interfaces, and the
   built-for link written with its tag in one change set, `hemp/built.rs`; the pins of the links to activities,
-  `hemp/pins.rs`, and the links that are changed since, `hemp/changed.rs`; plans/Dev-HEMP.md §3.3, §3.4, §3.6, §5,
+  `hemp/pins.rs`, and the links that are changed since, `hemp/changed.rs`; and over `HempArtifactServices.xml` the graphic
+  designs, the deployment and migration plans and the pages of the end user documentation, `hemp/graphic.rs`,
+  `hemp/deployment.rs`, `hemp/documentation.rs`; plans/Dev-HEMP.md §3.3, §3.4, §3.6, §5,
   §7.1, §7.3, §7.4).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
@@ -30,7 +32,7 @@ What is here:
   over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
   `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Statement, Data Model, Data Mapping, Initial Data, Process Outline, System Interface:
   `screen/DevAide/TechnicalDesign/` with `template/HempTechnical.xml`), Implementation (Screen, Service &
-  API, ECA Rule, Customization), Review (Implementation Review, Test Scenario: `screen/DevAide/Review/`) and Boards (the component's boards and layout sketches and the board editor,
+  API, ECA Rule, Customization, End User Documentation, Deployment and Migration Plan), Review (Implementation Review, Test Scenario: `screen/DevAide/Review/`) and Boards (the component's boards and layout sketches and the board editor,
   `screen/DevAide/Boards/` over `service/org/moqui/devaide/Boards.js` and `BoardServices.xml`), then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
   Overview offers Phases, Relationships, Coverage and the full book diagram (`Overview.qvue`). Its terminal list

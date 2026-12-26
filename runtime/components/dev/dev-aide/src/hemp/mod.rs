@@ -22,7 +22,10 @@
 //! Interfaces ([`process`], §7.4); the design items that name an implementation artifact, "Designed by" ([`designed`],
 //! §6, P4); and Review (P5, §7.5): the Implementation Review's rounds and marks ([`review`]) and the High Level Test
 //! Scenarios with Save as spec ([`scenario`]). A link to an activity keeps what the activity said ([`pins`]), and one
-//! whose activity says something else now is marked, shown beside what it said, and confirmed ([`changed`]).
+//! whose activity says something else now is marked, shown beside what it said, and confirmed ([`changed`]). And in
+//! `org.moqui.devaide.HempArtifactServices` the last artifacts of the book's diagram (H38): the Graphic Design
+//! ([`graphic`]), the Deployment and Migration Plan ([`deployment`]), both files of items under heads ([`sections`]),
+//! and the End User Documentation ([`documentation`]), the pages of a component's `docs/`.
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -37,8 +40,11 @@ pub(crate) mod built;
 pub(crate) mod changed;
 pub(crate) mod changes;
 mod clipboard;
+mod deployment;
 pub(crate) mod designed;
+mod documentation;
 mod earlier;
+mod graphic;
 mod ids;
 mod items;
 mod links;
@@ -51,6 +57,7 @@ mod read;
 mod rename;
 mod review;
 mod scenario;
+mod sections;
 pub(crate) mod state;
 mod statements;
 mod story;
@@ -85,7 +92,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     scenario::register(registry)?;
     outline::register(registry)?;
     designed::register(registry)?;
-    changed::register(registry)
+    changed::register(registry)?;
+    graphic::register(registry)?;
+    deployment::register(registry)?;
+    documentation::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.
@@ -416,10 +426,15 @@ pub(crate) fn valid_name(name: &str) -> bool {
 /// numbered state of the outline before it, whose images and layout sketches are named so (`Pack-2.png` beside
 /// `Pack.xml`, H20, H25).
 pub(crate) fn outline_name_refusal(name: &str) -> Option<String> {
+    image_name_refusal(name, "outline")
+}
+
+/// [`outline_name_refusal`] for a file that is a `what` (`graphic design`), with images beside it.
+pub(crate) fn image_name_refusal(name: &str, what: &str) -> Option<String> {
     let (stem, number) = name.rsplit_once('-')?;
     (!stem.is_empty() && !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit())).then(|| {
         format!(
-            "{name} is no outline name: one ending in - and a number is read as another state of {stem}, \
+            "{name} is no {what} name: one ending in - and a number is read as another state of {stem}, \
              as its images are named ({stem}-{number}.png)"
         )
     })
