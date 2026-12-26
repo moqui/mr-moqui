@@ -1,6 +1,6 @@
 # Security review
 
-> Archived 2026-11-27: finished. Of its 778 findings, 776 are fixed (725), fixed in part (15), accepted (27, all
+> Archived 2026-11-27: finished. Of its 778 findings, 776 are fixed (726), fixed in part (15), accepted (26, all
 > Info), refuted (4), moved (4) or kept by decision (1): the last 220 were closed on 2026-11-27 in four reviewed
 > batches ([What is left](#what-is-left), item 14). The other two, SEC-CLI-128 and SEC-CLI-129, are `proposed`: the
 > security cost of [App-Startup](../App-Startup.md#decisions)'s undecided D1 and D3, which go with that plan's
@@ -526,7 +526,7 @@ Checked by a reviewer and reported as holding (none read a second time unless a 
    by a reviewer and read again after its follow-ups (two or three rounds each): F1, the framework's web, routes,
    administration, tools, AI, git, data, script, outbound and development findings (70); F2, mail, files, calls and
    chat, cluster and the clients (53); C1, PASS and the forum (45); C2, BOSS, the business apps and SEC-DAT-86 and 88
-   (52). Of the 220: 170 fixed, 15 fixed in part, 28 accepted (every one Info; SEC-BOS-134 fixed since, 2026-12-23), 4 refuted (SEC-BOS-111, SEC-BOS-128,
+   (52). Of the 220: 170 fixed, 15 fixed in part, 28 accepted (every one Info; SEC-BOS-134 fixed since, 2026-12-23, and SEC-BAP-132, 2026-12-25), 4 refuted (SEC-BOS-111, SEC-BOS-128,
    SEC-BAP-122, SEC-BAP-130), 4 moved (SEC-COM-84, SEC-DAT-13, SEC-PSF-07, SEC-PSA-11) and SEC-BOS-105 kept by
    decision; no new id was filed. Every finding of the register now has one of those statuses or `fixed`, but for SEC-CLI-128 and
    SEC-CLI-129, filed the same day by the [App-Startup](../App-Startup.md#decisions) plan with the status `proposed`:
@@ -1363,7 +1363,7 @@ Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/d
 | SEC-BAP-129 | `runtime/components/addon/mr-mantle/service/mantle/product/StorePromotions.js:185-197`; `runtime/components/addon/mr-mantle/service/mantle/product/PromotionServices.xml:499`, `:614`, `:698-702` | A promotion rule's numbers are unbounded, so a discount can exceed the line or become a surcharge | Info | fixed |
 | SEC-BAP-130 | `runtime/components/addon/mr-boss/screen/Shared/RecordFiles.xml:138-147`; `runtime/components/addon/mr-boss/service/ironstone/shared/RecordFilesServices.xml:471`; `runtime/components/addon/mr-mantle/service/mantle/product/Content.js:156-209` | The record files panel streams a product content row's stored location with no location rule, a second reader of SEC-PSS-82's location | Info | refuted |
 | SEC-BAP-131 | `runtime/components/addon/mr-mantle/service/mantle/order/SalesOrderChanges.js:290-327`; `runtime/components/addon/mr-mantle/service/mantle/order/OrderChanges.js:288-294` | A price change is not refused for a line on a draft invoice that is not a pack invoice | Info | fixed |
-| SEC-BAP-132 | `runtime/components/addon/mr-mantle/service/mantle/order/PurchaseOrders.js:545`; `runtime/components/addon/mr-boss/service/ironstone/purchasing/Orders.js:499`; `runtime/components/addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1060-1063` | Purchasing and return exception decisions accept a missing revision | Info | accepted |
+| SEC-BAP-132 | `runtime/components/addon/mr-mantle/service/mantle/order/PurchaseOrders.js:545`; `runtime/components/addon/mr-boss/service/ironstone/purchasing/Orders.js:499`; `runtime/components/addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1060-1063` | Purchasing and return exception decisions accept a missing revision | Info | fixed |
 | SEC-BAP-133 | `runtime/components/addon/mr-mantle/service/mantle/order/OrderChanges.js:663-664`; `runtime/components/addon/mr-boss/screen/Shared/OrderChangeDetail.xml:47-50` | Sales' change filing keeps any request id as the change's case | Info | accepted |
 | SEC-BAP-134 | `runtime/components/addon/mr-mantle/service/mantle/ext/party/GooglePartyServices.xml:94`, `:117-127` | The Google place search writes the API key to the log | Info | fixed |
 | SEC-BAP-135 | `runtime/components/addon/mr-mantle/entity/EdiEntities.xml:85-86`; `runtime/components/addon/mr-mantle/service/mantle/edi/X12Lib.js:118-122`; `crates/moqui-core/src/script/host/edi.rs:105-110` | EDI profile rows name a script file and a service, and the generic entity tools write them | Info | fixed |
