@@ -21,7 +21,8 @@
 //! - `known-issues`: the project's open issues in the file a self audit reads (known_issues.rs);
 //! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs);
 //! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
-//! - `advisories`: the security advisories of the crates against the project's patching goals (advisories.rs).
+//! - `advisories`: the security advisories of the crates against the project's patching goals (advisories.rs);
+//! - `mirror-sets`: the generated lists of the components' git-mirrors.xml, written from the locks (mirror_sets.rs).
 
 mod advisories;
 mod audit;
@@ -33,6 +34,7 @@ mod known_issues;
 mod licenses;
 #[cfg(test)]
 mod lock_fields_tests;
+mod mirror_sets;
 mod notices;
 mod report;
 mod repos;
@@ -58,7 +60,8 @@ const USAGE: &str = "usage:
   moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]
   moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--lock FILE]... [--pins FILE]... [--version X] [--out FILE]
                      [--root DIR]
-  moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]";
+  moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]
+  moqui-release mirror-sets [component...] [--check] [--check-urls] [--root DIR]";
 
 #[derive(Default)]
 struct Args {
@@ -76,6 +79,7 @@ struct Args {
     target: Option<String>,
     title: Option<String>,
     check: bool,
+    check_urls: bool,
     push: bool,
     sign: bool,
     release: bool,
@@ -115,6 +119,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--pins" => parsed.pins.push(value("--pins")?),
             "--release" => parsed.release = true,
             "--check" => parsed.check = true,
+            "--check-urls" => parsed.check_urls = true,
             "--push" => parsed.push = true,
             "--sign" => parsed.sign = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
@@ -157,6 +162,7 @@ fn main() -> ExitCode {
             apps: args.apps,
             release: args.release,
         }),
+        "mirror-sets" => run_mirror_sets(root, args),
         "known-issues" => {
             let repository = args.positional.first().map_or("moqui/mr-moqui", String::as_str);
             known_issues::run(&root, repository).map(|out| print!("{out}"))
@@ -248,6 +254,20 @@ fn run_version(root: PathBuf, args: Args) -> Result<(), String> {
     }
     println!("Written. Read the diffs and commit in each repository: ./moq git diff");
     Ok(())
+}
+
+fn run_mirror_sets(root: PathBuf, args: Args) -> Result<(), String> {
+    let mode = match (args.check, args.check_urls) {
+        (true, true) => return Err("mirror-sets takes --check or --check-urls, not both".to_string()),
+        (true, false) => mirror_sets::Mode::Check,
+        (false, true) => mirror_sets::Mode::CheckUrls,
+        (false, false) => mirror_sets::Mode::Write,
+    };
+    mirror_sets::run(&mirror_sets::Options {
+        root,
+        components: args.positional,
+        mode,
+    })
 }
 
 /// The inventory of `--build`'s binaries and the repository's libraries, to `--out` or standard output.

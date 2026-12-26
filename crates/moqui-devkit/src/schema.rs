@@ -42,6 +42,7 @@ pub const ROOTS: &[(&str, &str)] = &[
     ("emecas", "mr-email-eca.xsd"),
     ("gitecas", "mr-git-eca.xsd"),
     ("ci", "mr-git-ci.xsd"),
+    ("git-mirrors", "mr-git-mirrors.xsd"),
     ("resource", "mr-rest-api.xsd"),
     ("moqui-conf", "mr-moqui-conf.xsd"),
     // HEMP, the files under a component's hemp/ (plans/Dev-HEMP.md §3).

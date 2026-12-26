@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use crate::authors::{self, AuthorsFile, How, Resolved};
 use crate::cmd;
 use crate::licenses::{self, Class, Package};
+use crate::mirror_sets;
 use crate::report::{cell, fenced, table, Report, Status};
 use crate::repos::{self, Repo};
 use crate::versions;
@@ -55,6 +56,8 @@ pub fn run(opts: &Options) -> (String, Status) {
     report.section("Licenses", licenses_md);
     let notes_md = release_notes_section(root, &repos, &mut report);
     report.section("Release notes", notes_md);
+    let mirrors_md = mirror_sets::audit(root, &mut report);
+    report.section("Mirror sets", mirrors_md);
     report.section("About this report", ABOUT.to_string());
 
     // the summary lists the checks by area in the order of the sections
@@ -66,6 +69,7 @@ pub fn run(opts: &Options) -> (String, Status) {
         "Licenses",
         "Build",
         "Release notes",
+        "Mirror sets",
     ];
     report
         .checks

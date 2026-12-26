@@ -1,0 +1,1074 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What MR Moqui is built from, as sets of git repositories to mirror (docs/interfaces/Git-Hosting.md). The lists of
+    rust-crates and javascript are written by ./moq mirror-sets from the locks (docs/Build-Test.md); the others are
+    written here. A mirror follows no redirect, so each address is the one its server answers at: the task's check-urls
+    option tries them all. -->
+<git-mirrors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-git-mirrors.xsd">
+    <mirror-set name="mr-moqui" title="MR Moqui" fetch-interval-minutes="1440"
+            description="The framework, its helper programs, and the application and other components of the MR Moqui project.">
+        <repository url="https://github.com/moqui/mr-moqui"/>
+        <repository url="https://github.com/moqui/mr-gpl-helper"/>
+        <repository url="https://github.com/moqui/mr-mantle"/>
+        <repository url="https://github.com/moqui/mr-boss"/>
+        <repository url="https://github.com/moqui/mr-pass"/>
+        <repository url="https://github.com/moqui/mr-marble"/>
+        <repository url="https://github.com/moqui/mr-l10n"/>
+        <repository url="https://github.com/moqui/mr-home"/>
+        <repository url="https://github.com/moqui/mr-three"/>
+        <repository url="https://github.com/moqui/mr-android"/>
+        <repository url="https://github.com/moqui/mr-code"/>
+        <repository url="https://github.com/moqui/mr-finance"/>
+        <repository url="https://github.com/moqui/mr-keyboard"/>
+        <repository url="https://github.com/moqui/mr-map"/>
+        <repository url="https://github.com/moqui/mr-moqui-info"/>
+        <repository url="https://github.com/moqui/mr-moqui-plc"/>
+        <repository url="https://github.com/moqui/mr-phone"/>
+    </mirror-set>
+
+    <mirror-set name="moqui-forks" title="Forks MR Moqui builds with" fetch-interval-minutes="1440"
+            description="The libraries built from a fork of the MR Moqui project, with changes not yet in a release of their own.">
+        <repository url="https://github.com/moqui/candle"/>
+        <repository url="https://github.com/moqui/IronCalc"/>
+        <repository url="https://github.com/moqui/quickjs-oxide"/>
+        <repository url="https://github.com/moqui/rust-mysql-simple"/>
+        <repository url="https://github.com/moqui/stun-proto"/>
+        <repository url="https://github.com/moqui/y-crdt"/>
+    </mirror-set>
+
+    <mirror-set name="rust-crates" title="Rust crates" fetch-interval-minutes="10080"
+            description="The source of every crate the server, the mobile and desktop apps and the GPL helper lock: several hundred repositories, more than 11 GB.">
+        <generated from="cargo" manifests="Cargo.toml,crates/moqui-mobile/Cargo.toml,crates/moqui-desktop/Cargo.toml,crates/moqui-client-tauri/Cargo.toml,helpers/mr-gpl-helper/Cargo.toml"/>
+        <repository url="https://codeberg.org/cesarb/constant_time_eq" for="constant_time_eq"/>
+        <repository url="https://codeberg.org/commons-rs/unit-prefix" for="unit-prefix"/>
+        <repository url="https://codeberg.org/dirs/dirs-rs" for="dirs"/>
+        <repository url="https://codeberg.org/jssfr/rxml" for="rxml,rxml_proc,rxml_validation"/>
+        <repository url="https://codeberg.org/sarah-quinones/dyn-stack" for="dyn-stack"/>
+        <repository url="https://codeberg.org/swsnr/gethostname.rs" for="gethostname"/>
+        <repository url="https://github.com/1Password/arboard" for="arboard"/>
+        <repository url="https://github.com/abonander/mime_guess" for="mime_guess"/>
+        <repository url="https://github.com/Actyx/sync_wrapper" for="sync_wrapper"/>
+        <repository url="https://github.com/addr-rs/psl-types" for="psl-types"/>
+        <repository url="https://github.com/akhilles/crc-catalog" for="crc-catalog"/>
+        <repository url="https://github.com/alacritty/vte" for="utf8parse,vte"/>
+        <repository url="https://github.com/alexcrichton/bufstream" for="bufstream"/>
+        <repository url="https://github.com/alexcrichton/debug-cell" for="dioxus-debug-cell"/>
+        <repository url="https://github.com/alexcrichton/filetime" for="filetime"/>
+        <repository url="https://github.com/alexcrichton/scoped-tls" for="scoped-tls"/>
+        <repository url="https://github.com/alexheretic/ab-glyph" for="ab_glyph,ab_glyph_rasterizer"/>
+        <repository url="https://github.com/alexheretic/owned-ttf-parser" for="owned_ttf_parser"/>
+        <repository url="https://github.com/Alexhuszagh/fast-float-rust" for="fast-float2"/>
+        <repository url="https://github.com/Alexhuszagh/minimal-lexical" for="minimal-lexical"/>
+        <repository url="https://github.com/algesten/dimpl" for="dimpl"/>
+        <repository url="https://github.com/algesten/sctp-proto" for="sctp-proto"/>
+        <repository url="https://github.com/algesten/str0m" for="is,str0m,str0m-aws-lc-rs,str0m-proto"/>
+        <repository url="https://github.com/algesten/ureq" for="ureq"/>
+        <repository url="https://github.com/algesten/ureq-proto" for="ureq-proto"/>
+        <repository url="https://github.com/algesten/utf8-zero" for="utf8-zero"/>
+        <repository url="https://github.com/allan2/dotenvy" for="dotenvy"/>
+        <repository url="https://github.com/AltF02/x11-rs" for="x11,x11-dl"/>
+        <repository url="https://github.com/Amanieu/parking_lot" for="lock_api,parking_lot,parking_lot_core"/>
+        <repository url="https://github.com/ancwrd1/ipp.rs" for="ipp"/>
+        <repository url="https://github.com/andrewhickman/fs-err" for="fs-err"/>
+        <repository url="https://github.com/andrewhickman/prost-reflect" for="prost-reflect"/>
+        <repository url="https://github.com/andrewhickman/protox" for="protox,protox-parse"/>
+        <repository url="https://github.com/apache/arrow-rs" for="parquet"/>
+        <repository url="https://github.com/ardaku/whoami" for="whoami"/>
+        <repository url="https://github.com/as1100k/pastey" for="pastey"/>
+        <repository url="https://github.com/ash-rs/ash" for="ash"/>
+        <repository url="https://github.com/AspectUnk/russh-sftp" for="russh-sftp"/>
+        <repository url="https://github.com/async-rs/futures-timer" for="futures-timer"/>
+        <repository url="https://github.com/avitex/rust-aliasable" for="aliasable"/>
+        <repository url="https://github.com/aws/aws-lc-rs" for="aws-lc-rs,aws-lc-sys"/>
+        <repository url="https://github.com/awxkee/moxcms" for="moxcms"/>
+        <repository url="https://github.com/awxkee/pxfm" for="pxfm"/>
+        <repository url="https://github.com/bitflags/bitflags" for="bitflags"/>
+        <repository url="https://github.com/bitshifter/glam-rs" for="glam"/>
+        <repository url="https://github.com/bkchr/proc-macro-crate" for="proc-macro-crate"/>
+        <repository url="https://github.com/blackbeam/named_pipe" for="named_pipe"/>
+        <repository url="https://github.com/blackbeam/rust_mysql_common" for="mysql-common-derive,mysql_common"/>
+        <repository url="https://github.com/blas-lapack-rs/accelerate-src" for="accelerate-src"/>
+        <repository url="https://github.com/bluejekyll/enum-as-inner" for="enum-as-inner"/>
+        <repository url="https://github.com/bluss/arrayvec" for="arrayvec"/>
+        <repository url="https://github.com/bluss/maplit" for="maplit"/>
+        <repository url="https://github.com/bluss/scopeguard" for="scopeguard"/>
+        <repository url="https://github.com/bojand/infer" for="infer"/>
+        <repository url="https://github.com/Boshen/unicode-id-start" for="unicode-id-start"/>
+        <repository url="https://github.com/breeswish/saturating-rs" for="saturating"/>
+        <repository url="https://github.com/brendanzab/approx" for="approx"/>
+        <repository url="https://github.com/Brendonovich/swift-rs" for="swift-rs"/>
+        <repository url="https://github.com/briansmith/ring" for="ring"/>
+        <repository url="https://github.com/briansmith/untrusted" for="untrusted"/>
+        <repository url="https://github.com/BugenZhao/task-local" for="task-local"/>
+        <repository url="https://github.com/BurntSushi/aho-corasick" for="aho-corasick"/>
+        <repository url="https://github.com/BurntSushi/bstr" for="bstr"/>
+        <repository url="https://github.com/BurntSushi/byteorder" for="byteorder"/>
+        <repository url="https://github.com/BurntSushi/jiff" for="jiff,jiff-core,jiff-static,jiff-tzdb,jiff-tzdb-platform"/>
+        <repository url="https://github.com/BurntSushi/memchr" for="memchr"/>
+        <repository url="https://github.com/BurntSushi/rust-csv" for="csv,csv-core"/>
+        <repository url="https://github.com/BurntSushi/rust-snappy" for="snap"/>
+        <repository url="https://github.com/BurntSushi/same-file" for="same-file"/>
+        <repository url="https://github.com/BurntSushi/termcolor" for="termcolor"/>
+        <repository url="https://github.com/BurntSushi/walkdir" for="walkdir"/>
+        <repository url="https://github.com/BurntSushi/winapi-util" for="winapi-util"/>
+        <repository url="https://github.com/bytecodealliance/rustix" for="rustix"/>
+        <repository url="https://github.com/bytecodealliance/target-lexicon" for="target-lexicon"/>
+        <repository url="https://github.com/bytecodealliance/wasi" for="wasi"/>
+        <repository url="https://github.com/bytecodealliance/wasi-rs" for="wasip2"/>
+        <repository url="https://github.com/bytecodealliance/wit-bindgen" for="wit-bindgen"/>
+        <repository url="https://github.com/cameron1024/unarray" for="unarray"/>
+        <repository url="https://github.com/camino-rs/camino" for="camino"/>
+        <repository url="https://github.com/chanced/jsonptr" for="jsonptr"/>
+        <repository url="https://github.com/chelsea0x3b/cudarc" for="cudarc"/>
+        <repository url="https://github.com/chippers/serialize-to-javascript" for="serialize-to-javascript,serialize-to-javascript-impl"/>
+        <repository url="https://github.com/chipsenkbeil/typed-path" for="typed-path"/>
+        <repository url="https://github.com/ChrisDenton/static_vcruntime" for="static_vcruntime"/>
+        <repository url="https://github.com/chronotope/chrono" for="chrono"/>
+        <repository url="https://github.com/chronotope/chrono-tz" for="chrono-tz"/>
+        <repository url="https://github.com/clap-rs/clap" for="clap,clap_builder,clap_derive,clap_lex"/>
+        <repository url="https://github.com/cloudhead/nonempty" for="nonempty"/>
+        <repository url="https://github.com/colin-kiegel/rust-derive-builder" for="derive_builder,derive_builder_core,derive_builder_macro"/>
+        <repository url="https://github.com/comex/rust-shlex" for="shlex"/>
+        <repository url="https://github.com/composefs/tar-rs" for="tar"/>
+        <repository url="https://github.com/console-rs/console" for="console"/>
+        <repository url="https://github.com/console-rs/indicatif" for="indicatif"/>
+        <repository url="https://github.com/contain-rs/bit-set" for="bit-set"/>
+        <repository url="https://github.com/contain-rs/bit-vec" for="bit-set,bit-vec"/>
+        <repository url="https://github.com/contain-rs/linked-hash-map" for="linked-hash-map"/>
+        <repository url="https://github.com/contain-rs/lru-cache" for="lru-cache"/>
+        <repository url="https://github.com/cptpcrd/close_fds" for="close_fds"/>
+        <repository url="https://github.com/crossbeam-rs/crossbeam" for="crossbeam-channel,crossbeam-deque,crossbeam-epoch,crossbeam-queue,crossbeam-utils"/>
+        <repository url="https://github.com/crossterm-rs/crossterm" for="crossterm"/>
+        <repository url="https://github.com/crossterm-rs/crossterm-winapi" for="crossterm_winapi"/>
+        <repository url="https://github.com/cryptocorrosion/cryptocorrosion" for="ppv-lite86"/>
+        <repository url="https://github.com/cuviper/autocfg" for="autocfg"/>
+        <repository url="https://github.com/cuviper/rayon-cond" for="rayon-cond"/>
+        <repository url="https://github.com/daac-tools/daachorse" for="daachorse"/>
+        <repository url="https://github.com/dalek-cryptography/curve25519-dalek" for="curve25519-dalek,curve25519-dalek-derive,ed25519-dalek,x25519-dalek"/>
+        <repository url="https://github.com/dalek-cryptography/subtle" for="subtle"/>
+        <repository url="https://github.com/danburkert/fs2-rs" for="fs2"/>
+        <repository url="https://github.com/danieldg/ordered-stream" for="ordered-stream"/>
+        <repository url="https://github.com/danielhenrymantilla/macro_rules_attribute-rs" for="macro_rules_attribute,macro_rules_attribute-proc_macro"/>
+        <repository url="https://github.com/danipopes/const-hex" for="const-hex"/>
+        <repository url="https://github.com/daxpedda/web-time" for="web-time"/>
+        <repository url="https://github.com/dcchut/async-recursion" for="async-recursion"/>
+        <repository url="https://github.com/debris/tiny-keccak" for="tiny-keccak"/>
+        <repository url="https://github.com/Diggsey/rust-field-offset" for="field-offset"/>
+        <repository url="https://github.com/dirs-dev/dirs-sys-rs" for="dirs-sys"/>
+        <repository url="https://github.com/diwic/dbus-rs" for="dbus,libdbus-sys"/>
+        <repository url="https://github.com/djc/hashlink" for="hashlink"/>
+        <repository url="https://github.com/djc/hostname" for="hostname"/>
+        <repository url="https://github.com/djc/instant-acme" for="instant-acme"/>
+        <repository url="https://github.com/djc/rustc-version-rs" for="rustc_version"/>
+        <repository url="https://github.com/djc/tokio-imap" for="imap-proto"/>
+        <repository url="https://github.com/DoumanAsh/clipboard-win" for="clipboard-win"/>
+        <repository url="https://github.com/DoumanAsh/error-code" for="error-code"/>
+        <repository url="https://github.com/DoumanAsh/xxhash-rust" for="xxhash-rust"/>
+        <repository url="https://github.com/doy/vt100-rust" for="vt100"/>
+        <repository url="https://github.com/dropbox/rust-alloc-no-stdlib" for="alloc-no-stdlib,alloc-stdlib"/>
+        <repository url="https://github.com/dropbox/rust-brotli" for="brotli"/>
+        <repository url="https://github.com/dropbox/rust-brotli-decompressor" for="brotli-decompressor"/>
+        <repository url="https://github.com/dtolnay/anyhow" for="anyhow"/>
+        <repository url="https://github.com/dtolnay/async-trait" for="async-trait"/>
+        <repository url="https://github.com/dtolnay/dtoa" for="dtoa"/>
+        <repository url="https://github.com/dtolnay/dyn-clone" for="dyn-clone"/>
+        <repository url="https://github.com/dtolnay/erased-serde" for="erased-serde"/>
+        <repository url="https://github.com/dtolnay/inventory" for="inventory"/>
+        <repository url="https://github.com/dtolnay/itoa" for="itoa"/>
+        <repository url="https://github.com/dtolnay/monostate" for="monostate,monostate-impl"/>
+        <repository url="https://github.com/dtolnay/paste" for="paste"/>
+        <repository url="https://github.com/dtolnay/path-to-error" for="serde_path_to_error"/>
+        <repository url="https://github.com/dtolnay/prettyplease" for="prettyplease"/>
+        <repository url="https://github.com/dtolnay/proc-macro2" for="proc-macro2"/>
+        <repository url="https://github.com/dtolnay/quote" for="quote"/>
+        <repository url="https://github.com/dtolnay/ref-cast" for="ref-cast,ref-cast-impl"/>
+        <repository url="https://github.com/dtolnay/rustversion" for="rustversion"/>
+        <repository url="https://github.com/dtolnay/ryu" for="ryu"/>
+        <repository url="https://github.com/dtolnay/semver" for="semver"/>
+        <repository url="https://github.com/dtolnay/seq-macro" for="seq-macro"/>
+        <repository url="https://github.com/dtolnay/serde-repr" for="serde_repr"/>
+        <repository url="https://github.com/dtolnay/serde-untagged" for="serde-untagged"/>
+        <repository url="https://github.com/dtolnay/syn" for="syn"/>
+        <repository url="https://github.com/dtolnay/target-tuple" for="target-tuple"/>
+        <repository url="https://github.com/dtolnay/thiserror" for="thiserror,thiserror-impl"/>
+        <repository url="https://github.com/dtolnay/typeid" for="typeid"/>
+        <repository url="https://github.com/dtolnay/unicode-ident" for="unicode-ident"/>
+        <repository url="https://github.com/dtolnay/zmij" for="zmij"/>
+        <repository url="https://github.com/dunmatt/no-std-net" for="no-std-net"/>
+        <repository url="https://github.com/dzamlo/rust-bitfield" for="bitfield,bitfield-macros"/>
+        <repository url="https://github.com/ebarnard/rust-plist" for="plist"/>
+        <repository url="https://github.com/eira-fransham/crunchy" for="crunchy"/>
+        <repository url="https://github.com/ejmahler/RustFFT" for="rustfft"/>
+        <repository url="https://github.com/ejmahler/strength_reduce" for="strength_reduce"/>
+        <repository url="https://github.com/ejmahler/transpose" for="transpose"/>
+        <repository url="https://github.com/elastio/bon" for="bon,bon-macros"/>
+        <repository url="https://github.com/elinorbgr/dlib" for="dlib"/>
+        <repository url="https://github.com/EmbarkStudios/cfg-expr" for="cfg-expr"/>
+        <repository url="https://github.com/emilio/precomputed-hash" for="precomputed-hash"/>
+        <repository url="https://github.com/emk/cesu8-rs" for="cesu8"/>
+        <repository url="https://github.com/enarx/flagset" for="flagset"/>
+        <repository url="https://github.com/entropyxyz/crypto-primes" for="crypto-primes"/>
+        <repository url="https://github.com/EricLBuehler/float8" for="float8"/>
+        <repository url="https://github.com/etemesi254/zune-image" for="zune-core,zune-jpeg"/>
+        <repository url="https://github.com/fancy-regex/fancy-regex" for="fancy-regex"/>
+        <repository url="https://github.com/fitzgen/bumpalo" for="bumpalo"/>
+        <repository url="https://github.com/fizyk20/generic-array" for="generic-array"/>
+        <repository url="https://github.com/Frommi/miniz_oxide" for="miniz_oxide"/>
+        <repository url="https://github.com/gdesmott/system-deps" for="system-deps"/>
+        <repository url="https://github.com/Geal/nom" for="nom"/>
+        <repository url="https://github.com/gentoo90/winreg-rs" for="winreg"/>
+        <repository url="https://github.com/Gilnaa/memoffset" for="memoffset"/>
+        <repository url="https://github.com/GitoxideLabs/gitoxide" for="gix,gix-actor,gix-attributes,gix-bitmap,gix-chunk,gix-command,gix-commitgraph,gix-config,gix-config-value,gix-credentials,gix-date,gix-diff,gix-discover,gix-encoding,gix-error,gix-filter,gix-fs,gix-glob,gix-hash,gix-hashtable,gix-ignore,gix-imara-diff,gix-index,gix-lock,gix-macros,gix-merge,gix-negotiate,gix-note,gix-object,gix-odb,gix-pack,gix-packetline,gix-parallel,gix-path,gix-pathspec,gix-prompt,gix-protocol,gix-quote,gix-ref,gix-refspec,gix-revision,gix-revwalk,gix-sec,gix-shallow,gix-submodule,gix-tempfile,gix-trace,gix-transport,gix-traverse,gix-url,gix-utils,gix-validate,gix-worktree,gix-worktree-stream,gix-zlib"/>
+        <repository url="https://github.com/GitoxideLabs/prodash" for="prodash"/>
+        <repository url="https://github.com/gluon-lang/lsp-types" for="lsp-types"/>
+        <repository url="https://github.com/google/argh" for="argh,argh_derive,argh_shared"/>
+        <repository url="https://github.com/google/zerocopy" for="zerocopy,zerocopy-derive"/>
+        <repository url="https://github.com/GREsau/schemars" for="schemars,schemars_derive"/>
+        <repository url="https://github.com/grpc/grpc-rust" for="tonic,tonic-build,tonic-prost,tonic-prost-build"/>
+        <repository url="https://github.com/gtk-rs/gtk-rs-core" for="cairo-rs,cairo-sys-rs,gdk-pixbuf,gdk-pixbuf-sys,gio,gio-sys,glib,glib-macros,glib-sys,gobject-sys,graphene-rs,graphene-sys,pango,pango-sys"/>
+        <repository url="https://github.com/gtk-rs/gtk3-rs" for="atk,atk-sys,gdk,gdk-sys,gdkwayland-sys,gdkx11,gdkx11-sys,gtk,gtk-sys,gtk3-macros"/>
+        <repository url="https://github.com/gtk-rs/gtk4-rs" for="gdk4,gdk4-sys,gdk4-wayland,gdk4-wayland-sys,gdk4-x11,gdk4-x11-sys,gsk4,gsk4-sys,gtk4,gtk4-macros,gtk4-sys"/>
+        <repository url="https://github.com/GuillaumeGomez/sysinfo" for="sysinfo"/>
+        <repository url="https://github.com/guoqingbao/cudaforge" for="cudaforge"/>
+        <repository url="https://github.com/gz/rust-cpuid" for="raw-cpuid"/>
+        <repository url="https://github.com/h4llow3En/mac-notification-sys" for="mac-notification-sys"/>
+        <repository url="https://github.com/hack-ink/unescaper" for="unescaper"/>
+        <repository url="https://github.com/hanmertens/dary_heap" for="dary_heap"/>
+        <repository url="https://github.com/hannobraun/inotify-rs" for="inotify"/>
+        <repository url="https://github.com/hannobraun/inotify-sys" for="inotify-sys"/>
+        <repository url="https://github.com/haraldh/array-const-fn-init" for="array-const-fn-init"/>
+        <repository url="https://github.com/haraldh/rust_uds_windows" for="uds_windows"/>
+        <repository url="https://github.com/harfbuzz/ttf-parser" for="ttf-parser"/>
+        <repository url="https://github.com/HarpeLm/Heifer" for="heifer,heifer-hevc-dec,heifer-isobmff"/>
+        <repository url="https://github.com/harryfei/which-rs" for="which"/>
+        <repository url="https://github.com/havarnov/multimap" for="multimap"/>
+        <repository url="https://github.com/hawk90/revue" for="revue,revue-macros"/>
+        <repository url="https://github.com/HEnquist/realfft" for="realfft"/>
+        <repository url="https://github.com/hermit-os/hermit-rs" for="hermit-abi"/>
+        <repository url="https://github.com/hickory-dns/hickory-dns" for="hickory-net,hickory-proto,hickory-resolver"/>
+        <repository url="https://github.com/hickory-dns/resolv-conf" for="resolv-conf"/>
+        <repository url="https://github.com/hjr3/hyper-timeout" for="hyper-timeout"/>
+        <repository url="https://github.com/hoodie/notify-rust" for="notify-rust"/>
+        <repository url="https://github.com/hsivonen/codepage" for="codepage"/>
+        <repository url="https://github.com/hsivonen/encoding_rs" for="encoding_rs"/>
+        <repository url="https://github.com/hsivonen/idna_adapter" for="idna_adapter"/>
+        <repository url="https://github.com/hsivonen/multiversion_no_op" for="multiversion_no_op"/>
+        <repository url="https://github.com/hsivonen/utf8_iter" for="utf8_iter"/>
+        <repository url="https://github.com/hsivonen/utf_types" for="utf_types"/>
+        <repository url="https://github.com/huggingface/safetensors" for="safetensors"/>
+        <repository url="https://github.com/huggingface/spm_precompiled" for="spm_precompiled"/>
+        <repository url="https://github.com/huggingface/tokenizers" for="tokenizers"/>
+        <repository url="https://github.com/huonw/primal" for="primal-check"/>
+        <repository url="https://github.com/huskarl-rs/huskarl" for="huskarl,huskarl-core,huskarl-crypto-native,huskarl-crypto-webcrypto,huskarl-macros"/>
+        <repository url="https://github.com/hwchen/secret-service-rs" for="secret-service"/>
+        <repository url="https://github.com/hyperium/h2" for="h2"/>
+        <repository url="https://github.com/hyperium/http" for="http"/>
+        <repository url="https://github.com/hyperium/http-body" for="http-body,http-body-util"/>
+        <repository url="https://github.com/hyperium/hyper" for="hyper"/>
+        <repository url="https://github.com/hyperium/hyper-util" for="hyper-util"/>
+        <repository url="https://github.com/hyperium/mime" for="mime"/>
+        <repository url="https://github.com/ia0/data-encoding" for="data-encoding"/>
+        <repository url="https://github.com/ibraheemdev/matchit" for="matchit"/>
+        <repository url="https://github.com/idubrov/json-patch" for="json-patch"/>
+        <repository url="https://github.com/illicitonion/num_enum" for="num_enum,num_enum_derive"/>
+        <repository url="https://github.com/image-rs/byteorder-lite" for="byteorder-lite"/>
+        <repository url="https://github.com/image-rs/color_quant" for="color_quant"/>
+        <repository url="https://github.com/image-rs/fdeflate" for="fdeflate"/>
+        <repository url="https://github.com/image-rs/image" for="image"/>
+        <repository url="https://github.com/image-rs/image-gif" for="gif"/>
+        <repository url="https://github.com/image-rs/image-png" for="png"/>
+        <repository url="https://github.com/image-rs/image-tiff" for="tiff"/>
+        <repository url="https://github.com/image-rs/image-webp" for="image-webp"/>
+        <repository url="https://github.com/image-rs/weezl" for="weezl"/>
+        <repository url="https://github.com/indexmap-rs/equivalent" for="equivalent"/>
+        <repository url="https://github.com/indexmap-rs/indexmap" for="indexmap"/>
+        <repository url="https://github.com/iovxw/ksni" for="ksni"/>
+        <repository url="https://github.com/jannschu/datamatrix-rs" for="datamatrix"/>
+        <repository url="https://github.com/jcreekmore/pem-rs" for="pem"/>
+        <repository url="https://github.com/jedisct1/rust-minisign-verify" for="minisign-verify"/>
+        <repository url="https://github.com/jedisct1/rust-siphash" for="siphasher"/>
+        <repository url="https://github.com/JelteF/derive_more" for="derive_more,derive_more-impl"/>
+        <repository url="https://github.com/jeromefroe/lru-rs" for="lru"/>
+        <repository url="https://github.com/jethrogb/rust-cexpr" for="cexpr"/>
+        <repository url="https://github.com/jhpratt/deranged" for="deranged"/>
+        <repository url="https://github.com/jhpratt/num-conv" for="num-conv"/>
+        <repository url="https://github.com/jhpratt/powerfmt" for="powerfmt"/>
+        <repository url="https://github.com/jmcnamara/rust_xlsxwriter" for="rust_xlsxwriter"/>
+        <repository url="https://github.com/jni-rs/jni-rs" for="jni,jni-macros"/>
+        <repository url="https://github.com/jni-rs/jni-sys" for="jni-sys,jni-sys-macros"/>
+        <repository url="https://github.com/johalun/sysctl-rs" for="sysctl"/>
+        <repository url="https://github.com/johnstonskj/rust-email_address" for="email_address"/>
+        <repository url="https://github.com/JohnTitor/mach2" for="mach2"/>
+        <repository url="https://github.com/jonasbb/serde_with" for="serde_with,serde_with_macros"/>
+        <repository url="https://github.com/jonhoo/rust-imap" for="imap"/>
+        <repository url="https://github.com/jtakakura/io-kit-rs" for="io-kit-sys"/>
+        <repository url="https://github.com/katharostech/cfg_aliases" for="cfg_aliases"/>
+        <repository url="https://github.com/keepsimple1/mdns-sd" for="mdns-sd"/>
+        <repository url="https://github.com/KillingSpark/zstd-rs" for="ruzstd"/>
+        <repository url="https://github.com/kitegi/dynstack" for="dyn-stack-macros"/>
+        <repository url="https://github.com/knurling-rs/defmt" for="defmt,defmt-macros,defmt-parser"/>
+        <repository url="https://github.com/kobzol/rust-delegate" for="delegate"/>
+        <repository url="https://github.com/KokaKiwi/rust-hex" for="hex"/>
+        <repository url="https://github.com/kornelski/rust-security-framework" for="security-framework,security-framework-sys"/>
+        <repository url="https://github.com/krisprice/ipnet" for="ipnet"/>
+        <repository url="https://github.com/KyleMayes/clang-sys" for="clang-sys"/>
+        <repository url="https://github.com/lambda-fairy/rust-errno" for="errno"/>
+        <repository url="https://github.com/landlock-lsm/rust-landlock" for="landlock"/>
+        <repository url="https://github.com/launchbadge/sqlx" for="sqlx,sqlx-core,sqlx-macros,sqlx-macros-core,sqlx-postgres"/>
+        <repository url="https://github.com/lettre/email-encoding" for="email-encoding"/>
+        <repository url="https://github.com/lettre/lettre" for="lettre"/>
+        <repository url="https://github.com/libpnet/libpnet" for="pnet_base,pnet_macros,pnet_macros_support,pnet_packet"/>
+        <repository url="https://github.com/liranringel/ipconfig" for="ipconfig"/>
+        <repository url="https://github.com/llogiq/bytecount" for="bytecount"/>
+        <repository url="https://github.com/Lokathor/bytemuck" for="bytemuck,bytemuck_derive"/>
+        <repository url="https://github.com/Lokathor/tinyvec" for="tinyvec"/>
+        <repository url="https://github.com/LPGhatguy/nonmax" for="nonmax"/>
+        <repository url="https://github.com/LukasKalbertodt/litrs" for="litrs"/>
+        <repository url="https://github.com/lunacookies/etcetera" for="etcetera"/>
+        <repository url="https://github.com/maciejhirsz/logos" for="logos,logos-codegen,logos-derive"/>
+        <repository url="https://github.com/madsmtm/objc2" for="block2,dispatch2,objc2,objc2-app-kit,objc2-application-services,objc2-cloud-kit,objc2-core-data,objc2-core-foundation,objc2-core-graphics,objc2-core-image,objc2-core-location,objc2-core-services,objc2-core-text,objc2-core-video,objc2-encode,objc2-exception-helper,objc2-foundation,objc2-io-kit,objc2-io-surface,objc2-javascript-core,objc2-metal,objc2-osa-kit,objc2-quartz-core,objc2-security,objc2-system-configuration,objc2-ui-kit,objc2-uniform-type-identifiers,objc2-user-notifications,objc2-web-kit"/>
+        <repository url="https://github.com/magic-akari/zmij_ecma" for="zmij_ecma"/>
+        <repository url="https://github.com/marcianx/downcast-rs" for="downcast-rs"/>
+        <repository url="https://github.com/MarcusGrass/parse-range-headers" for="http-range-header"/>
+        <repository url="https://github.com/marmeladema/clru-rs" for="clru"/>
+        <repository url="https://github.com/marshallpierce/rust-base64" for="base64"/>
+        <repository url="https://github.com/Marwes/combine" for="combine"/>
+        <repository url="https://github.com/matklad/once_cell" for="once_cell"/>
+        <repository url="https://github.com/Matthias247/futures-intrusive" for="futures-intrusive"/>
+        <repository url="https://github.com/MattiasBuelens/wasm-streams" for="wasm-streams"/>
+        <repository url="https://github.com/mbrubeck/rust-debug-unreachable" for="new_debug_unreachable"/>
+        <repository url="https://github.com/mbrubeck/tree_magic" for="tree_magic_mini"/>
+        <repository url="https://github.com/mcgoo/vcpkg-rs" for="vcpkg"/>
+        <repository url="https://github.com/mcountryman/simd-adler32" for="simd-adler32"/>
+        <repository url="https://github.com/mdevils/rust-osakit" for="osakit"/>
+        <repository url="https://github.com/mdsteele/rust-cfb" for="cfb"/>
+        <repository url="https://github.com/mdsteele/rust-ico" for="ico"/>
+        <repository url="https://github.com/meithecatte/enumflags2" for="enumflags2,enumflags2_derive"/>
+        <repository url="https://github.com/meshtastic/rust" for="meshtastic"/>
+        <repository url="https://github.com/messense/if-addrs" for="if-addrs"/>
+        <repository url="https://github.com/mgeisler/smawk" for="smawk"/>
+        <repository url="https://github.com/mgeisler/textwrap" for="textwrap"/>
+        <repository url="https://github.com/microsoft/windows-rs" for="windows,windows-collections,windows-core,windows-future,windows-implement,windows-interface,windows-link,windows-numerics,windows-registry,windows-result,windows-strings,windows-sys,windows-targets,windows-threading,windows-version,windows_aarch64_gnullvm,windows_aarch64_msvc,windows_i686_gnu,windows_i686_gnullvm,windows_i686_msvc,windows_x86_64_gnu,windows_x86_64_gnullvm,windows_x86_64_msvc"/>
+        <repository url="https://github.com/mit-plv/fiat-crypto" for="fiat-crypto"/>
+        <repository url="https://github.com/mitsuhiko/minijinja" for="minijinja,minijinja-contrib"/>
+        <repository url="https://github.com/mitsuhiko/sha1-smol" for="sha1_smol"/>
+        <repository url="https://github.com/mitsuhiko/similar" for="similar"/>
+        <repository url="https://github.com/mmastrac/linktime" for="ctor,link-section"/>
+        <repository url="https://github.com/ModProg/manyhow" for="manyhow,manyhow-macros"/>
+        <repository url="https://github.com/ModProg/proc-macro-utils" for="proc-macro-utils"/>
+        <repository url="https://github.com/moka-rs/moka" for="moka"/>
+        <repository url="https://github.com/moqui/candle" for="candle-core,candle-kernels,candle-metal-kernels,candle-nn,candle-vulkan-kernels"/>
+        <repository url="https://github.com/moqui/IronCalc" for="ironcalc,ironcalc_base"/>
+        <repository url="https://github.com/moqui/quickjs-oxide" for="quickjs-oxide,quickjs-oxide-core,quickjs-oxide-regexp"/>
+        <repository url="https://github.com/moqui/rust-mysql-simple" for="mysql"/>
+        <repository url="https://github.com/moqui/stun-proto" for="stun-proto,stun-types"/>
+        <repository url="https://github.com/moqui/y-crdt" for="yrs"/>
+        <repository url="https://github.com/mrhooray/crc-rs" for="crc"/>
+        <repository url="https://github.com/MSxDOS/ntapi" for="ntapi"/>
+        <repository url="https://github.com/mullvad/system-configuration-rs" for="system-configuration,system-configuration-sys"/>
+        <repository url="https://github.com/murarth/smallstr" for="smallstr"/>
+        <repository url="https://github.com/mvdnes/spin-rs" for="spin"/>
+        <repository url="https://github.com/mystor/synstructure" for="synstructure"/>
+        <repository url="https://github.com/n1t0/unicode-normalization" for="unicode-normalization-alignments"/>
+        <repository url="https://github.com/nabijaczleweli/rust-embed-resource" for="embed-resource"/>
+        <repository url="https://github.com/nabijaczleweli/vswhom-sys.rs" for="vswhom-sys"/>
+        <repository url="https://github.com/nabijaczleweli/vswhom.rs" for="vswhom"/>
+        <repository url="https://github.com/nagisa/rust_libloading" for="libloading"/>
+        <repository url="https://github.com/Narsil/esaxx-rs" for="esaxx-rs"/>
+        <repository url="https://github.com/nayuki/QR-Code-generator" for="qrcodegen"/>
+        <repository url="https://github.com/near/borsh-rs" for="borsh,borsh-derive"/>
+        <repository url="https://github.com/nervosnetwork/faster-hex" for="faster-hex"/>
+        <repository url="https://github.com/nical/android_system_properties" for="android_system_properties"/>
+        <repository url="https://github.com/niklak/dom_query" for="dom_query"/>
+        <repository url="https://github.com/niklasf/rust-btoi" for="btoi"/>
+        <repository url="https://github.com/nix-rust/nix" for="nix"/>
+        <repository url="https://github.com/notgull/xkeysym" for="xkeysym"/>
+        <repository url="https://github.com/notify-rs/notify" for="notify,notify-types"/>
+        <repository url="https://github.com/notpeter/env-home" for="env_home"/>
+        <repository url="https://github.com/nox/serde_urlencoded" for="serde_urlencoded"/>
+        <repository url="https://github.com/Nullus157/async-compression" for="async-compression,compression-codecs,compression-core"/>
+        <repository url="https://github.com/nvzqz/embed-plist-rs" for="embed_plist"/>
+        <repository url="https://github.com/nvzqz/static-assertions-rs" for="static_assertions"/>
+        <repository url="https://github.com/oconnor663/os_pipe.rs" for="os_pipe"/>
+        <repository url="https://github.com/oli-obk/cargo_metadata" for="cargo_metadata"/>
+        <repository url="https://github.com/oliver-giersch/tagptr" for="tagptr"/>
+        <repository url="https://github.com/open-source-cooperative/apple-native-keyring-store" for="apple-native-keyring-store"/>
+        <repository url="https://github.com/open-source-cooperative/keyring-core" for="keyring-core"/>
+        <repository url="https://github.com/open-source-cooperative/windows-native-keyring-store" for="windows-native-keyring-store"/>
+        <repository url="https://github.com/open-source-cooperative/zbus-secret-service-keyring-store" for="zbus-secret-service-keyring-store"/>
+        <repository url="https://github.com/open-telemetry/opentelemetry-rust" for="opentelemetry,opentelemetry-proto,opentelemetry_sdk"/>
+        <repository url="https://github.com/OpenByteDev/dlopen2" for="dlopen2,dlopen2_derive"/>
+        <repository url="https://github.com/orlp/foldhash" for="foldhash"/>
+        <repository url="https://github.com/oxc-project/oxc" for="oxc_allocator,oxc_ast,oxc_ast_macros,oxc_ast_visit,oxc_data_structures,oxc_diagnostics,oxc_ecmascript,oxc_estree,oxc_parser,oxc_regular_expression,oxc_span,oxc_str,oxc_syntax"/>
+        <repository url="https://github.com/oxc-project/oxc-index-vec" for="oxc_index"/>
+        <repository url="https://github.com/oyvindln/adler2" for="adler2"/>
+        <repository url="https://github.com/pacman82/atoi-rs" for="atoi"/>
+        <repository url="https://github.com/paholg/typenum" for="typenum"/>
+        <repository url="https://github.com/ParkMyCar/compact_str" for="compact_str"/>
+        <repository url="https://github.com/paupino/rust-decimal" for="rust_decimal"/>
+        <repository url="https://github.com/pdf-rs/fax" for="fax"/>
+        <repository url="https://github.com/Peternator7/strum" for="strum,strum_macros"/>
+        <repository url="https://github.com/petgraph/fixedbitset" for="fixedbitset"/>
+        <repository url="https://github.com/petgraph/petgraph" for="petgraph"/>
+        <repository url="https://github.com/pfernie/cookie_store" for="cookie_store"/>
+        <repository url="https://github.com/pixsper/socket-pktinfo" for="socket-pktinfo"/>
+        <repository url="https://github.com/polyfill-rs/is_terminal_polyfill" for="is_terminal_polyfill"/>
+        <repository url="https://github.com/polyfill-rs/once_cell_polyfill" for="once_cell_polyfill"/>
+        <repository url="https://github.com/PolyMeilex/rfd" for="rfd"/>
+        <repository url="https://github.com/proptest-rs/proptest" for="proptest"/>
+        <repository url="https://github.com/psychon/x11rb" for="x11rb,x11rb-protocol"/>
+        <repository url="https://github.com/pyfisch/httpdate" for="httpdate"/>
+        <repository url="https://github.com/pyfisch/keyboard-types" for="keyboard-types"/>
+        <repository url="https://github.com/qnighy/yasna.rs" for="yasna"/>
+        <repository url="https://github.com/quinn-rs/quinn" for="quinn,quinn-proto,quinn-udp"/>
+        <repository url="https://github.com/r-efi/r-efi" for="r-efi"/>
+        <repository url="https://github.com/Ralith/lru-slab" for="lru-slab"/>
+        <repository url="https://github.com/randomites/plain" for="plain"/>
+        <repository url="https://github.com/raphlinus/pulldown-cmark" for="pulldown-cmark,pulldown-cmark-escape"/>
+        <repository url="https://github.com/rapidfuzz/strsim-rs" for="strsim"/>
+        <repository url="https://github.com/rayon-rs/either" for="either"/>
+        <repository url="https://github.com/rayon-rs/rayon" for="rayon,rayon-core"/>
+        <repository url="https://github.com/RazrFalcon/memmap2-rs" for="memmap2"/>
+        <repository url="https://github.com/restsend/opus-rs" for="opus-rs"/>
+        <repository url="https://github.com/restsend/rsipstack" for="rsipstack"/>
+        <repository url="https://github.com/retep998/winapi-rs" for="winapi,winapi-i686-pc-windows-gnu,winapi-x86_64-pc-windows-gnu"/>
+        <repository url="https://github.com/RoDmitry/atoi_simd" for="atoi_simd"/>
+        <repository url="https://github.com/RoDmitry/debug_unsafe" for="debug_unsafe"/>
+        <repository url="https://github.com/rodrigocfd/winsafe" for="winsafe"/>
+        <repository url="https://github.com/rozbb/rust-hpke" for="hpke"/>
+        <repository url="https://github.com/RReverser/cow-utils-rs" for="cow-utils"/>
+        <repository url="https://github.com/RReverser/serde-wasm-bindgen" for="serde-wasm-bindgen"/>
+        <repository url="https://github.com/rushmorem/publicsuffix" for="publicsuffix"/>
+        <repository url="https://github.com/rusqlite/rusqlite" for="libsqlite3-sys,rusqlite"/>
+        <repository url="https://github.com/rust-ammonia/ammonia" for="ammonia"/>
+        <repository url="https://github.com/rust-bakery/nom" for="nom"/>
+        <repository url="https://github.com/rust-cli/anstyle" for="anstream,anstyle,anstyle-parse,anstyle-query,anstyle-wincon,colorchoice"/>
+        <repository url="https://github.com/rust-cli/env_logger" for="env_filter"/>
+        <repository url="https://github.com/rust-embedded/critical-section" for="critical-section"/>
+        <repository url="https://github.com/rust-fuzz/arbitrary" for="arbitrary,derive_arbitrary"/>
+        <repository url="https://github.com/rust-itertools/itertools" for="itertools"/>
+        <repository url="https://github.com/rust-lang-nursery/lazy-static.rs" for="lazy_static"/>
+        <repository url="https://github.com/rust-lang/cargo" for="cargo-platform"/>
+        <repository url="https://github.com/rust-lang/cc-rs" for="cc,find-msvc-tools"/>
+        <repository url="https://github.com/rust-lang/cfg-if" for="cfg-if"/>
+        <repository url="https://github.com/rust-lang/cmake-rs" for="cmake"/>
+        <repository url="https://github.com/rust-lang/compiler-builtins" for="libm"/>
+        <repository url="https://github.com/rust-lang/flate2-rs" for="flate2"/>
+        <repository url="https://github.com/rust-lang/futures-rs" for="futures,futures-channel,futures-core,futures-executor,futures-io,futures-macro,futures-sink,futures-task,futures-util"/>
+        <repository url="https://github.com/rust-lang/getopts" for="getopts"/>
+        <repository url="https://github.com/rust-lang/glob" for="glob"/>
+        <repository url="https://github.com/rust-lang/hashbrown" for="hashbrown"/>
+        <repository url="https://github.com/rust-lang/jobserver-rs" for="jobserver"/>
+        <repository url="https://github.com/rust-lang/libc" for="libc"/>
+        <repository url="https://github.com/rust-lang/log" for="log"/>
+        <repository url="https://github.com/rust-lang/pkg-config-rs" for="pkg-config"/>
+        <repository url="https://github.com/rust-lang/regex" for="regex,regex-automata,regex-lite,regex-syntax"/>
+        <repository url="https://github.com/rust-lang/rust-analyzer" for="lsp-server,smol_str"/>
+        <repository url="https://github.com/rust-lang/rust-bindgen" for="bindgen"/>
+        <repository url="https://github.com/rust-lang/rustc-hash" for="rustc-hash"/>
+        <repository url="https://github.com/rust-lang/socket2" for="socket2"/>
+        <repository url="https://github.com/rust-mobile/android-activity" for="android-activity"/>
+        <repository url="https://github.com/rust-mobile/android_log-sys-rs" for="android_log-sys"/>
+        <repository url="https://github.com/rust-mobile/android_logger-rs" for="android_logger"/>
+        <repository url="https://github.com/rust-mobile/ndk" for="ndk,ndk-sys"/>
+        <repository url="https://github.com/rust-num/num" for="num"/>
+        <repository url="https://github.com/rust-num/num-bigint" for="num-bigint"/>
+        <repository url="https://github.com/rust-num/num-complex" for="num-complex"/>
+        <repository url="https://github.com/rust-num/num-integer" for="num-integer"/>
+        <repository url="https://github.com/rust-num/num-iter" for="num-iter"/>
+        <repository url="https://github.com/rust-num/num-rational" for="num-rational"/>
+        <repository url="https://github.com/rust-num/num-traits" for="num-traits"/>
+        <repository url="https://github.com/rust-phf/rust-phf" for="phf,phf_codegen,phf_generator,phf_macros,phf_shared"/>
+        <repository url="https://github.com/rust-postgres/rust-postgres" for="postgres-protocol,postgres-types"/>
+        <repository url="https://github.com/rust-random/getrandom" for="getrandom"/>
+        <repository url="https://github.com/rust-random/rand" for="rand,rand_chacha,rand_core"/>
+        <repository url="https://github.com/rust-random/rand_core" for="rand_core"/>
+        <repository url="https://github.com/rust-random/rand_distr" for="rand_distr"/>
+        <repository url="https://github.com/rust-random/rngs" for="rand_pcg,rand_xorshift"/>
+        <repository url="https://github.com/rust-vmm/seccompiler" for="seccompiler"/>
+        <repository url="https://github.com/rust-windowing/android-ndk-rs" for="ndk-context"/>
+        <repository url="https://github.com/rust-windowing/cursor-icon" for="cursor-icon"/>
+        <repository url="https://github.com/rust-windowing/keyboard-types" for="keyboard-types"/>
+        <repository url="https://github.com/rust-windowing/raw-window-handle" for="raw-window-handle"/>
+        <repository url="https://github.com/rust-windowing/softbuffer" for="softbuffer"/>
+        <repository url="https://github.com/rust-windowing/winit" for="dpi,winit,winit-android,winit-appkit,winit-common,winit-core,winit-orbital,winit-uikit,winit-web,winit-win32"/>
+        <repository url="https://github.com/rust-windowing/xkbcommon-dl" for="xkbcommon-dl"/>
+        <repository url="https://github.com/RustCrypto/AEADs" for="aes-gcm,ccm,chacha20poly1305"/>
+        <repository url="https://github.com/RustCrypto/block-ciphers" for="aes,blowfish,des"/>
+        <repository url="https://github.com/RustCrypto/block-modes" for="cbc,ctr"/>
+        <repository url="https://github.com/RustCrypto/crypto-bigint" for="crypto-bigint"/>
+        <repository url="https://github.com/RustCrypto/elliptic-curves" for="p256,p384,p521,primefield,primeorder,wnaf"/>
+        <repository url="https://github.com/RustCrypto/formats" for="base16ct,base64ct,const-oid,der,der_derive,pem-rfc7468,phc,pkcs1,pkcs5,pkcs8,sec1,serdect,spki,x509-cert"/>
+        <repository url="https://github.com/RustCrypto/hashes" for="blake2,md-5,sha1,sha2,sha3"/>
+        <repository url="https://github.com/RustCrypto/hybrid-array" for="hybrid-array"/>
+        <repository url="https://github.com/RustCrypto/KDFs" for="hkdf"/>
+        <repository url="https://github.com/RustCrypto/KEMs" for="ml-kem,module-lattice,x-wing"/>
+        <repository url="https://github.com/RustCrypto/MACs" for="hmac"/>
+        <repository url="https://github.com/RustCrypto/password-hashes" for="argon2,bcrypt-pbkdf,pbkdf2,scrypt"/>
+        <repository url="https://github.com/RustCrypto/RSA" for="rsa"/>
+        <repository url="https://github.com/RustCrypto/signatures" for="ecdsa,ed25519,rfc6979"/>
+        <repository url="https://github.com/RustCrypto/sponges" for="keccak"/>
+        <repository url="https://github.com/RustCrypto/SSH" for="ssh-cipher,ssh-encoding,ssh-key"/>
+        <repository url="https://github.com/RustCrypto/stream-ciphers" for="chacha20,salsa20"/>
+        <repository url="https://github.com/RustCrypto/traits" for="aead,cipher,crypto-common,digest,elliptic-curve,kem,password-hash,signature,universal-hash"/>
+        <repository url="https://github.com/RustCrypto/universal-hashes" for="ghash,poly1305,polyval"/>
+        <repository url="https://github.com/RustCrypto/utils" for="block-buffer,block-padding,cmov,cpubits,cpufeatures,ctutils,hex-literal,inout,sponge-cursor,zeroize,zeroize_derive"/>
+        <repository url="https://github.com/RustCrypto/XOFs" for="shake,turboshake"/>
+        <repository url="https://github.com/rusticata/asn1-rs" for="asn1-rs,asn1-rs-derive,asn1-rs-impl"/>
+        <repository url="https://github.com/rusticata/der-parser" for="der-parser"/>
+        <repository url="https://github.com/rusticata/oid-registry" for="oid-registry"/>
+        <repository url="https://github.com/rusticata/rusticata-macros" for="rusticata-macros"/>
+        <repository url="https://github.com/rusticata/x509-parser" for="x509-parser"/>
+        <repository url="https://github.com/rusticstuff/simdutf8" for="simdutf8"/>
+        <repository url="https://github.com/rustls/hyper-rustls" for="hyper-rustls"/>
+        <repository url="https://github.com/rustls/openssl-probe" for="openssl-probe"/>
+        <repository url="https://github.com/rustls/pemfile" for="rustls-pemfile"/>
+        <repository url="https://github.com/rustls/pki-types" for="rustls-pki-types"/>
+        <repository url="https://github.com/rustls/rcgen" for="rcgen"/>
+        <repository url="https://github.com/rustls/rustls" for="rustls"/>
+        <repository url="https://github.com/rustls/rustls-native-certs" for="rustls-native-certs"/>
+        <repository url="https://github.com/rustls/rustls-platform-verifier" for="rustls-platform-verifier,rustls-platform-verifier-android"/>
+        <repository url="https://github.com/rustls/tokio-rustls" for="tokio-rustls"/>
+        <repository url="https://github.com/rustls/webpki" for="rustls-webpki"/>
+        <repository url="https://github.com/rustls/webpki-roots" for="webpki-root-certs,webpki-roots"/>
+        <repository url="https://github.com/rustwasm/gloo" for="gloo-timers"/>
+        <repository url="https://github.com/rutrum/convert-case" for="convert_case"/>
+        <repository url="https://github.com/sagebind/castaway" for="castaway"/>
+        <repository url="https://github.com/sarah-ek/gemm" for="gemm,gemm-c32,gemm-c64,gemm-common,gemm-f16,gemm-f32,gemm-f64"/>
+        <repository url="https://github.com/sarah-ek/reborrow" for="reborrow"/>
+        <repository url="https://github.com/sarah-quinones/pulp" for="pulp,pulp-wasm-simd-flag"/>
+        <repository url="https://github.com/seancroach/simd_cesu8" for="simd_cesu8"/>
+        <repository url="https://github.com/seanmonstar/httparse" for="httparse"/>
+        <repository url="https://github.com/seanmonstar/num_cpus" for="num_cpus"/>
+        <repository url="https://github.com/seanmonstar/reqwest" for="reqwest"/>
+        <repository url="https://github.com/seanmonstar/try-lock" for="try-lock"/>
+        <repository url="https://github.com/seanmonstar/unicase" for="unicase"/>
+        <repository url="https://github.com/seanmonstar/want" for="want"/>
+        <repository url="https://github.com/serde-rs/bytes" for="serde_bytes"/>
+        <repository url="https://github.com/serde-rs/json" for="serde_json"/>
+        <repository url="https://github.com/serde-rs/serde" for="serde,serde_core,serde_derive,serde_derive_internals"/>
+        <repository url="https://github.com/SergioBenitez/cookie-rs" for="cookie"/>
+        <repository url="https://github.com/SergioBenitez/proc-macro2-diagnostics" for="proc-macro2-diagnostics"/>
+        <repository url="https://github.com/SergioBenitez/version_check" for="version_check"/>
+        <repository url="https://github.com/SergioBenitez/yansi" for="yansi"/>
+        <repository url="https://github.com/serialport/serialport-rs" for="serialport"/>
+        <repository url="https://github.com/servo/core-foundation-rs" for="core-foundation,core-foundation-sys,core-graphics,core-graphics-types"/>
+        <repository url="https://github.com/servo/html5ever" for="html5ever,markup5ever,tendril,web_atoms"/>
+        <repository url="https://github.com/servo/rust-cssparser" for="cssparser,cssparser-macros"/>
+        <repository url="https://github.com/servo/rust-fnv" for="fnv"/>
+        <repository url="https://github.com/servo/rust-url" for="form_urlencoded,idna,percent-encoding,url"/>
+        <repository url="https://github.com/servo/string-cache" for="string_cache,string_cache_codegen"/>
+        <repository url="https://github.com/servo/stylo" for="selectors,servo_arc"/>
+        <repository url="https://github.com/servo/unicode-bidi" for="unicode-bidi"/>
+        <repository url="https://github.com/sfackler/fallible-streaming-iterator" for="fallible-streaming-iterator"/>
+        <repository url="https://github.com/sfackler/foreign-types" for="foreign-types,foreign-types-macros,foreign-types-shared"/>
+        <repository url="https://github.com/sfackler/rust-fallible-iterator" for="fallible-iterator"/>
+        <repository url="https://github.com/sfackler/rust-stringprep" for="stringprep"/>
+        <repository url="https://github.com/shepmaster/snafu" for="snafu,snafu-derive"/>
+        <repository url="https://github.com/shepmaster/twox-hash" for="twox-hash"/>
+        <repository url="https://github.com/slint-ui/document-features" for="document-features"/>
+        <repository url="https://github.com/smallvec/smallvec" for="smallvec"/>
+        <repository url="https://github.com/smithay/wayland-rs" for="wayland-backend,wayland-client,wayland-protocols,wayland-protocols-wlr,wayland-scanner,wayland-sys"/>
+        <repository url="https://github.com/smol-rs/async-broadcast" for="async-broadcast"/>
+        <repository url="https://github.com/smol-rs/async-channel" for="async-channel"/>
+        <repository url="https://github.com/smol-rs/async-executor" for="async-executor"/>
+        <repository url="https://github.com/smol-rs/async-io" for="async-io"/>
+        <repository url="https://github.com/smol-rs/async-lock" for="async-lock"/>
+        <repository url="https://github.com/smol-rs/async-process" for="async-process"/>
+        <repository url="https://github.com/smol-rs/async-signal" for="async-signal"/>
+        <repository url="https://github.com/smol-rs/async-task" for="async-task"/>
+        <repository url="https://github.com/smol-rs/atomic-waker" for="atomic-waker"/>
+        <repository url="https://github.com/smol-rs/blocking" for="blocking"/>
+        <repository url="https://github.com/smol-rs/concurrent-queue" for="concurrent-queue"/>
+        <repository url="https://github.com/smol-rs/event-listener" for="event-listener"/>
+        <repository url="https://github.com/smol-rs/event-listener-strategy" for="event-listener-strategy"/>
+        <repository url="https://github.com/smol-rs/fastrand" for="fastrand"/>
+        <repository url="https://github.com/smol-rs/futures-lite" for="futures-lite"/>
+        <repository url="https://github.com/smol-rs/parking" for="parking"/>
+        <repository url="https://github.com/smol-rs/piper" for="piper"/>
+        <repository url="https://github.com/smol-rs/polling" for="polling"/>
+        <repository url="https://github.com/snapview/tokio-tungstenite" for="tokio-tungstenite"/>
+        <repository url="https://github.com/snapview/tungstenite-rs" for="tungstenite"/>
+        <repository url="https://github.com/soc/dirs-rs" for="dirs"/>
+        <repository url="https://github.com/soc/option-ext" for="option-ext"/>
+        <repository url="https://github.com/SoftbearStudios/bitcode" for="bitcode,bitcode_derive"/>
+        <repository url="https://github.com/someguynamedjosh/ouroboros" for="ouroboros,ouroboros_macro"/>
+        <repository url="https://github.com/Spxg/sqlite-wasm-rs" for="rsqlite-vfs,sqlite-wasm-rs"/>
+        <repository url="https://github.com/srijs/rust-crc32fast" for="crc32fast"/>
+        <repository url="https://github.com/srijs/sha1dc" for="sha1dc"/>
+        <repository url="https://github.com/stainless-steel/md5" for="md5"/>
+        <repository url="https://github.com/staktrace/quoted-printable" for="quoted_printable"/>
+        <repository url="https://github.com/stalwartlabs/encodify" for="encodify"/>
+        <repository url="https://github.com/stalwartlabs/hashify" for="hashify"/>
+        <repository url="https://github.com/stalwartlabs/mail-auth" for="mail-auth"/>
+        <repository url="https://github.com/stalwartlabs/mail-parser" for="mail-parser"/>
+        <repository url="https://github.com/statrs-dev/statrs" for="statrs"/>
+        <repository url="https://github.com/Stebalien/tempfile" for="tempfile"/>
+        <repository url="https://github.com/Stebalien/xattr" for="xattr"/>
+        <repository url="https://github.com/steffengy/schannel-rs" for="schannel"/>
+        <repository url="https://github.com/storyyeller/stable_deref_trait" for="stable_deref_trait"/>
+        <repository url="https://github.com/strawlab/iana-time-zone" for="iana-time-zone,iana-time-zone-haiku"/>
+        <repository url="https://github.com/sunfishcode/linux-raw-sys" for="linux-raw-sys"/>
+        <repository url="https://github.com/swgillespie/unicode-categories" for="unicode_categories"/>
+        <repository url="https://github.com/tafia/calamine" for="calamine"/>
+        <repository url="https://github.com/tafia/quick-xml" for="quick-xml"/>
+        <repository url="https://github.com/taiki-e/derive_utils" for="derive_utils"/>
+        <repository url="https://github.com/taiki-e/io-enum" for="io-enum"/>
+        <repository url="https://github.com/taiki-e/pin-project" for="pin-project,pin-project-internal"/>
+        <repository url="https://github.com/taiki-e/pin-project-lite" for="pin-project-lite"/>
+        <repository url="https://github.com/taiki-e/portable-atomic" for="portable-atomic"/>
+        <repository url="https://github.com/taiki-e/portable-atomic-util" for="portable-atomic-util"/>
+        <repository url="https://github.com/tailhook/quick-error" for="quick-error"/>
+        <repository url="https://github.com/tauri-apps/cef-rs" for="cef,cef-dll-sys,download-cef"/>
+        <repository url="https://github.com/tauri-apps/global-hotkey" for="global-hotkey"/>
+        <repository url="https://github.com/tauri-apps/javascriptcore-rs" for="javascriptcore-rs,javascriptcore-rs-sys"/>
+        <repository url="https://github.com/tauri-apps/muda" for="muda"/>
+        <repository url="https://github.com/tauri-apps/plugins-workspace" for="tauri-plugin-clipboard-manager,tauri-plugin-global-shortcut,tauri-plugin-notification,tauri-plugin-updater"/>
+        <repository url="https://github.com/tauri-apps/tao" for="tao,tao-macros"/>
+        <repository url="https://github.com/tauri-apps/tauri" for="tauri,tauri-build,tauri-codegen,tauri-macros,tauri-plugin,tauri-runtime,tauri-runtime-cef,tauri-runtime-wry,tauri-utils"/>
+        <repository url="https://github.com/tauri-apps/tauri-plugin-vibrancy" for="window-vibrancy"/>
+        <repository url="https://github.com/tauri-apps/tray-icon" for="tray-icon"/>
+        <repository url="https://github.com/tauri-apps/webkit2gtk-rs" for="webkit2gtk,webkit2gtk-sys"/>
+        <repository url="https://github.com/tauri-apps/winit-gtk4" for="winit-gtk4"/>
+        <repository url="https://github.com/tauri-apps/winres" for="tauri-winres"/>
+        <repository url="https://github.com/tauri-apps/winrt-notification" for="tauri-winrt-notification"/>
+        <repository url="https://github.com/tauri-apps/wry" for="wry"/>
+        <repository url="https://github.com/TedDriggs/darling" for="darling,darling_core,darling_macro"/>
+        <repository url="https://github.com/TedDriggs/ident_case" for="ident_case"/>
+        <repository url="https://github.com/tesuji/junction" for="junction"/>
+        <repository url="https://github.com/theseus-rs/postgresql-embedded" for="postgresql_archive,postgresql_commands,postgresql_embedded"/>
+        <repository url="https://github.com/thomcc/core_detect" for="core_detect"/>
+        <repository url="https://github.com/tiborschneider/prefix-trie" for="prefix-trie"/>
+        <repository url="https://github.com/tikv/jemallocator" for="tikv-jemalloc-sys,tikv-jemallocator"/>
+        <repository url="https://github.com/time-rs/time" for="time,time-core,time-macros"/>
+        <repository url="https://github.com/tkaitchuck/ahash" for="ahash"/>
+        <repository url="https://github.com/tkaitchuck/constrandom" for="const-random,const-random-macro"/>
+        <repository url="https://github.com/TobTheRock/sframe-rs" for="sframe"/>
+        <repository url="https://github.com/tokio-rs/axum" for="axum,axum-core,axum-macros"/>
+        <repository url="https://github.com/tokio-rs/bytes" for="bytes"/>
+        <repository url="https://github.com/tokio-rs/mio" for="mio"/>
+        <repository url="https://github.com/tokio-rs/prost" for="prost,prost-build,prost-derive,prost-types"/>
+        <repository url="https://github.com/tokio-rs/slab" for="slab"/>
+        <repository url="https://github.com/tokio-rs/tokio" for="tokio,tokio-macros,tokio-stream,tokio-util"/>
+        <repository url="https://github.com/tokio-rs/tracing" for="tracing,tracing-attributes,tracing-core"/>
+        <repository url="https://github.com/toml-rs/toml" for="serde_spanned,toml,toml_datetime,toml_edit,toml_parser,toml_writer"/>
+        <repository url="https://github.com/tormol/encode_unicode" for="encode_unicode"/>
+        <repository url="https://github.com/tower-rs/tower" for="tower,tower-layer,tower-service"/>
+        <repository url="https://github.com/tower-rs/tower-http" for="tower-http"/>
+        <repository url="https://github.com/trifectatechfoundation/bzip2-rs" for="bzip2"/>
+        <repository url="https://github.com/trifectatechfoundation/libbzip2-rs" for="libbz2-rs-sys"/>
+        <repository url="https://github.com/trifectatechfoundation/zlib-rs" for="zlib-rs"/>
+        <repository url="https://github.com/TrueLayer/reqwest-middleware" for="reqwest-middleware,reqwest-retry,reqwest-tracing"/>
+        <repository url="https://github.com/TrueLayer/retry-policies" for="retry-policies"/>
+        <repository url="https://github.com/unicode-org/icu4x" for="icu_collections,icu_locale_core,icu_locale_fallback,icu_locale_fallback_data,icu_normalizer,icu_normalizer_data,icu_properties,icu_properties_data,icu_provider,icu_segmenter,icu_segmenter_data,litemap,potential_utf,tinystr,writeable,yoke,yoke-derive,zerofrom,zerofrom-derive,zerotrie,zerovec,zerovec-derive"/>
+        <repository url="https://github.com/unicode-rs/unicode-normalization" for="unicode-normalization"/>
+        <repository url="https://github.com/unicode-rs/unicode-properties" for="unicode-properties"/>
+        <repository url="https://github.com/unicode-rs/unicode-segmentation" for="unicode-segmentation"/>
+        <repository url="https://github.com/unicode-rs/unicode-width" for="unicode-width"/>
+        <repository url="https://github.com/upsuper/dtoa-short" for="dtoa-short"/>
+        <repository url="https://github.com/uuid-rs/uuid" for="uuid"/>
+        <repository url="https://github.com/VoidStarKat/half-rs" for="half"/>
+        <repository url="https://github.com/VoidStarKat/widestring-rs" for="widestring"/>
+        <repository url="https://github.com/vorner/arc-swap" for="arc-swap"/>
+        <repository url="https://github.com/vorner/signal-hook" for="signal-hook,signal-hook-mio,signal-hook-registry"/>
+        <repository url="https://github.com/warp-tech/russh" for="pageant,russh,russh-cryptovec,russh-util"/>
+        <repository url="https://github.com/wasm-bindgen/wasm-bindgen" for="js-sys,wasm-bindgen,wasm-bindgen-futures,wasm-bindgen-macro,wasm-bindgen-macro-support,wasm-bindgen-shared,web-sys"/>
+        <repository url="https://github.com/webdesus/fs_extra" for="fs_extra"/>
+        <repository url="https://github.com/whizsid/wasmtimer-rs" for="wasmtimer"/>
+        <repository url="https://github.com/winnow-rs/winnow" for="winnow"/>
+        <repository url="https://github.com/withoutboats/heck" for="heck"/>
+        <repository url="https://github.com/wravery/webview2-rs" for="webview2-com,webview2-com-macros,webview2-com-sys"/>
+        <repository url="https://github.com/xacrimon/dashmap" for="dashmap"/>
+        <repository url="https://github.com/yaahc/displaydoc" for="displaydoc"/>
+        <repository url="https://github.com/YaLTeR/wl-clipboard-rs" for="wl-clipboard-rs"/>
+        <repository url="https://github.com/yescallop/fluent-uri-rs" for="fluent-uri"/>
+        <repository url="https://github.com/ystreet/sans-io-time" for="sans-io-time"/>
+        <repository url="https://github.com/ystreet/turn-proto" for="turn-client-proto,turn-server-proto,turn-types"/>
+        <repository url="https://github.com/z-galaxy/ordered-stream" for="ordered-stream"/>
+        <repository url="https://github.com/z-galaxy/zbus" for="zbus,zbus_macros,zbus_names,zbus_utils,zvariant,zvariant_derive,zvariant_utils"/>
+        <repository url="https://github.com/z-galaxy/zcheapstr" for="zcheapstr"/>
+        <repository url="https://github.com/z-galaxy/zocket" for="zocket"/>
+        <repository url="https://github.com/z-galaxy/zruntime" for="zruntime"/>
+        <repository url="https://github.com/zakarumych/allocator-api2" for="allocator-api2"/>
+        <repository url="https://github.com/zeenix/endi" for="endi"/>
+        <repository url="https://github.com/zesterer/flume" for="flume"/>
+        <repository url="https://github.com/zesterer/pollster" for="pollster"/>
+        <repository url="https://github.com/zip-rs/zip2" for="zip"/>
+        <repository url="https://github.com/zkat/miette" for="miette,miette-derive"/>
+        <repository url="https://github.com/zkcrypto/ff" for="ff"/>
+        <repository url="https://github.com/zkcrypto/group" for="group"/>
+        <repository url="https://github.com/zmwangx/rust-ffmpeg" for="ffmpeg-next"/>
+        <repository url="https://github.com/zmwangx/rust-ffmpeg-sys" for="ffmpeg-sys-next"/>
+        <repository url="https://github.com/zopfli-rs/zopfli" for="zopfli"/>
+        <repository url="https://gitlab.com/antonok/enum_dispatch.git" for="enum_dispatch"/>
+        <repository url="https://gitlab.com/cardoe/enum-primitive-derive.git" for="enum-primitive-derive"/>
+        <repository url="https://gitlab.com/kornelski/dunce.git" for="dunce"/>
+        <repository url="https://gitlab.com/lib.rs/cargo_toml.git" for="cargo_toml"/>
+        <repository url="https://gitlab.com/philbooth/unicode-bom.git" for="unicode-bom"/>
+        <repository url="https://gitlab.com/rust-kqueue/rust-kqueue.git" for="kqueue"/>
+        <repository url="https://gitlab.com/rust-kqueue/rust-kqueue-sys.git" for="kqueue-sys"/>
+        <repository url="https://gitlab.com/timvisee/version-compare.git" for="version-compare"/>
+        <repository url="https://gitlab.com/xmpp-rs/xmpp-rs.git" for="jid,minidom,sasl,tokio-xmpp,xmpp-parsers,xso,xso_proc"/>
+        <repository url="https://gitlab.gnome.org/World/Rust/soup3-rs.git" for="soup3,soup3-sys"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/event.git" for="redox_event"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/kernel.git" for="redox_syscall"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/libredox.git" for="libredox"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/orbclient.git" for="orbclient"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/syscall.git" for="redox_syscall"/>
+        <repository url="https://gitlab.redox-os.org/redox-os/users.git" for="redox_users"/>
+    </mirror-set>
+
+    <mirror-set name="javascript" title="JavaScript libraries" fetch-interval-minutes="10080"
+            description="The source of every npm package that the browser libraries and the whiteboard are built from.">
+        <generated from="npm" locks="runtime/components/base/webroot/build/libs/package-lock.json,runtime/components/base/webroot/build/whiteboard/package-lock.json" none="@excalidraw/laser-pointer,@excalidraw/mermaid-to-excalidraw,reference-spec-reader"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/autocomplete" for="@codemirror/autocomplete"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/commands" for="@codemirror/commands"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/lang-html" for="@codemirror/lang-html"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/lang-markdown" for="@codemirror/lang-markdown"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/language" for="@codemirror/language"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/legacy-modes" for="@codemirror/legacy-modes"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/lint" for="@codemirror/lint"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/merge" for="@codemirror/merge"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/search" for="@codemirror/search"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/state" for="@codemirror/state"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/streamparser" for="@codemirror/streamparser"/>
+        <repository url="https://code.haverbeke.berlin/codemirror/view" for="@codemirror/view"/>
+        <repository url="https://code.haverbeke.berlin/lezer/common" for="@lezer/common"/>
+        <repository url="https://code.haverbeke.berlin/lezer/css" for="@lezer/css"/>
+        <repository url="https://code.haverbeke.berlin/lezer/highlight" for="@lezer/highlight"/>
+        <repository url="https://code.haverbeke.berlin/lezer/javascript" for="@lezer/javascript"/>
+        <repository url="https://code.haverbeke.berlin/lezer/lr" for="@lezer/lr"/>
+        <repository url="https://code.haverbeke.berlin/lezer/markdown" for="@lezer/markdown"/>
+        <repository url="https://code.haverbeke.berlin/lezer/rust" for="@lezer/rust"/>
+        <repository url="https://code.haverbeke.berlin/marijn/crelt" for="crelt"/>
+        <repository url="https://code.haverbeke.berlin/marijn/find-cluster-break" for="@marijn/find-cluster-break"/>
+        <repository url="https://code.haverbeke.berlin/marijn/style-mod" for="style-mod"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-changeset" for="prosemirror-changeset"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-commands" for="prosemirror-commands"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-dropcursor" for="prosemirror-dropcursor"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-history" for="prosemirror-history"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-inputrules" for="prosemirror-inputrules"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-model" for="prosemirror-model"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-schema-list" for="prosemirror-schema-list"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-transform" for="prosemirror-transform"/>
+        <repository url="https://code.haverbeke.berlin/prosemirror/prosemirror-view" for="prosemirror-view"/>
+        <repository url="https://github.com/101arrowz/fflate" for="fflate"/>
+        <repository url="https://github.com/7rulnik/source-map-js" for="source-map-js"/>
+        <repository url="https://github.com/aheckmann/sliced" for="sliced"/>
+        <repository url="https://github.com/ai/nanoevents" for="nanoevents"/>
+        <repository url="https://github.com/ai/nanoid" for="nanoid"/>
+        <repository url="https://github.com/alexeyraspopov/picocolors" for="picocolors"/>
+        <repository url="https://github.com/antfu-collective/install-pkg" for="@antfu/install-pkg"/>
+        <repository url="https://github.com/antfu-collective/package-manager-detector" for="package-manager-detector"/>
+        <repository url="https://github.com/antfu/drauu" for="@drauu/core"/>
+        <repository url="https://github.com/ashtuchkin/iconv-lite" for="iconv-lite"/>
+        <repository url="https://github.com/babel/babel" for="@babel/helper-string-parser,@babel/helper-validator-identifier,@babel/parser,@babel/runtime,@babel/types"/>
+        <repository url="https://github.com/braintree/sanitize-url" for="@braintree/sanitize-url"/>
+        <repository url="https://github.com/Brooooooklyn/canvas" for="@napi-rs/canvas,@napi-rs/canvas-android-arm64,@napi-rs/canvas-darwin-arm64,@napi-rs/canvas-darwin-x64,@napi-rs/canvas-linux-arm-gnueabihf,@napi-rs/canvas-linux-arm64-gnu,@napi-rs/canvas-linux-arm64-musl,@napi-rs/canvas-linux-riscv64-gnu,@napi-rs/canvas-linux-x64-gnu,@napi-rs/canvas-linux-x64-musl,@napi-rs/canvas-win32-arm64-msvc,@napi-rs/canvas-win32-x64-msvc"/>
+        <repository url="https://github.com/ChALkeR/safer-buffer" for="safer-buffer"/>
+        <repository url="https://github.com/chartjs/Chart.js" for="chart.js"/>
+        <repository url="https://github.com/Chevrotain/chevrotain" for="@chevrotain/cst-dts-gen,@chevrotain/gast,@chevrotain/regexp-to-ast,@chevrotain/types,@chevrotain/utils,chevrotain"/>
+        <repository url="https://github.com/codemirror/lang-css" for="@codemirror/lang-css"/>
+        <repository url="https://github.com/codemirror/lang-javascript" for="@codemirror/lang-javascript"/>
+        <repository url="https://github.com/codemirror/lang-json" for="@codemirror/lang-json"/>
+        <repository url="https://github.com/codemirror/lang-rust" for="@codemirror/lang-rust"/>
+        <repository url="https://github.com/codemirror/lang-sql" for="@codemirror/lang-sql"/>
+        <repository url="https://github.com/codemirror/lang-vue" for="@codemirror/lang-vue"/>
+        <repository url="https://github.com/codemirror/lang-xml" for="@codemirror/lang-xml"/>
+        <repository url="https://github.com/codemirror/lang-yaml" for="@codemirror/lang-yaml"/>
+        <repository url="https://github.com/colinhacks/zod" for="zod"/>
+        <repository url="https://github.com/cure53/DOMPurify" for="dompurify"/>
+        <repository url="https://github.com/cytoscape/cytoscape.js" for="cytoscape"/>
+        <repository url="https://github.com/cytoscape/cytoscape.js-cose-bilkent" for="cytoscape-cose-bilkent"/>
+        <repository url="https://github.com/d3/d3" for="d3"/>
+        <repository url="https://github.com/d3/d3-array" for="d3-array"/>
+        <repository url="https://github.com/d3/d3-axis" for="d3-axis"/>
+        <repository url="https://github.com/d3/d3-brush" for="d3-brush"/>
+        <repository url="https://github.com/d3/d3-chord" for="d3-chord"/>
+        <repository url="https://github.com/d3/d3-color" for="d3-color"/>
+        <repository url="https://github.com/d3/d3-contour" for="d3-contour"/>
+        <repository url="https://github.com/d3/d3-delaunay" for="d3-delaunay"/>
+        <repository url="https://github.com/d3/d3-dispatch" for="d3-dispatch"/>
+        <repository url="https://github.com/d3/d3-drag" for="d3-drag"/>
+        <repository url="https://github.com/d3/d3-dsv" for="d3-dsv"/>
+        <repository url="https://github.com/d3/d3-ease" for="d3-ease"/>
+        <repository url="https://github.com/d3/d3-fetch" for="d3-fetch"/>
+        <repository url="https://github.com/d3/d3-force" for="d3-force"/>
+        <repository url="https://github.com/d3/d3-format" for="d3-format"/>
+        <repository url="https://github.com/d3/d3-geo" for="d3-geo"/>
+        <repository url="https://github.com/d3/d3-hierarchy" for="d3-hierarchy"/>
+        <repository url="https://github.com/d3/d3-interpolate" for="d3-interpolate"/>
+        <repository url="https://github.com/d3/d3-path" for="d3-path"/>
+        <repository url="https://github.com/d3/d3-polygon" for="d3-polygon"/>
+        <repository url="https://github.com/d3/d3-quadtree" for="d3-quadtree"/>
+        <repository url="https://github.com/d3/d3-random" for="d3-random"/>
+        <repository url="https://github.com/d3/d3-sankey" for="d3-sankey"/>
+        <repository url="https://github.com/d3/d3-scale" for="d3-scale"/>
+        <repository url="https://github.com/d3/d3-scale-chromatic" for="d3-scale-chromatic"/>
+        <repository url="https://github.com/d3/d3-selection" for="d3-selection"/>
+        <repository url="https://github.com/d3/d3-shape" for="d3-shape"/>
+        <repository url="https://github.com/d3/d3-time" for="d3-time"/>
+        <repository url="https://github.com/d3/d3-time-format" for="d3-time-format"/>
+        <repository url="https://github.com/d3/d3-timer" for="d3-timer"/>
+        <repository url="https://github.com/d3/d3-transition" for="d3-transition"/>
+        <repository url="https://github.com/d3/d3-zoom" for="d3-zoom"/>
+        <repository url="https://github.com/danestves/markdown-to-text" for="@excalidraw/markdown-to-text"/>
+        <repository url="https://github.com/DanielJDufour/xml-utils" for="xml-utils"/>
+        <repository url="https://github.com/DefinitelyTyped/DefinitelyTyped" for="@types/css-font-loading-module,@types/d3,@types/d3-array,@types/d3-axis,@types/d3-brush,@types/d3-chord,@types/d3-color,@types/d3-contour,@types/d3-delaunay,@types/d3-dispatch,@types/d3-drag,@types/d3-dsv,@types/d3-ease,@types/d3-fetch,@types/d3-force,@types/d3-format,@types/d3-geo,@types/d3-hierarchy,@types/d3-interpolate,@types/d3-path,@types/d3-polygon,@types/d3-quadtree,@types/d3-random,@types/d3-scale,@types/d3-scale-chromatic,@types/d3-selection,@types/d3-shape,@types/d3-time,@types/d3-time-format,@types/d3-timer,@types/d3-transition,@types/d3-zoom,@types/geojson,@types/rbush,@types/trusted-types"/>
+        <repository url="https://github.com/developit/mitt" for="mitt"/>
+        <repository url="https://github.com/developit/web-worker" for="web-worker"/>
+        <repository url="https://github.com/dmonad/isomorphic.js" for="isomorphic.js"/>
+        <repository url="https://github.com/dmonad/lib0" for="lib0"/>
+        <repository url="https://github.com/donmccurdy/zstddec" for="zstddec"/>
+        <repository url="https://github.com/eclipse-langium/langium" for="langium"/>
+        <repository url="https://github.com/Esri/lerc" for="lerc"/>
+        <repository url="https://github.com/evanw/esbuild" for="@esbuild/aix-ppc64,@esbuild/android-arm,@esbuild/android-arm64,@esbuild/android-x64,@esbuild/darwin-arm64,@esbuild/darwin-x64,@esbuild/freebsd-arm64,@esbuild/freebsd-x64,@esbuild/linux-arm,@esbuild/linux-arm64,@esbuild/linux-ia32,@esbuild/linux-loong64,@esbuild/linux-mips64el,@esbuild/linux-ppc64,@esbuild/linux-riscv64,@esbuild/linux-s390x,@esbuild/linux-x64,@esbuild/netbsd-arm64,@esbuild/netbsd-x64,@esbuild/openbsd-arm64,@esbuild/openbsd-x64,@esbuild/openharmony-arm64,@esbuild/sunos-x64,@esbuild/win32-arm64,@esbuild/win32-ia32,@esbuild/win32-x64,esbuild"/>
+        <repository url="https://github.com/excalidraw/excalidraw" for="@excalidraw/excalidraw"/>
+        <repository url="https://github.com/excalidraw/random-username" for="@excalidraw/random-username"/>
+        <repository url="https://github.com/fabiospampinato/khroma" for="khroma"/>
+        <repository url="https://github.com/facebook/react" for="react,react-dom,scheduler"/>
+        <repository url="https://github.com/fb55/entities" for="entities"/>
+        <repository url="https://github.com/floating-ui/floating-ui" for="@floating-ui/core,@floating-ui/dom,@floating-ui/react-dom,@floating-ui/utils"/>
+        <repository url="https://github.com/fontsource/font-files" for="@fontsource-variable/atkinson-hyperlegible-mono,@fontsource-variable/atkinson-hyperlegible-next,@fontsource-variable/noto-sans,@fontsource-variable/noto-sans-arabic,@fontsource-variable/noto-sans-devanagari,@fontsource-variable/noto-sans-jp,@fontsource-variable/noto-sans-kr,@fontsource-variable/noto-sans-sc,@fontsource-variable/noto-sans-tc,@fontsource-variable/orbitron,@fontsource/arimo,@fontsource/barlow,@fontsource/noto-sans"/>
+        <repository url="https://github.com/FortAwesome/Font-Awesome" for="font-awesome"/>
+        <repository url="https://github.com/frenic/csstype" for="csstype"/>
+        <repository url="https://github.com/fsevents/fsevents" for="fsevents"/>
+        <repository url="https://github.com/geotiffjs/geotiff.js" for="geotiff"/>
+        <repository url="https://github.com/GoogleChrome/pwacompat" for="pwacompat"/>
+        <repository url="https://github.com/GoogleChromeLabs/browser-fs-access" for="browser-fs-access"/>
+        <repository url="https://github.com/greggman/unzipit" for="unzipit"/>
+        <repository url="https://github.com/gulpjs/glob-parent" for="glob-parent"/>
+        <repository url="https://github.com/highlightjs/highlight.js" for="highlight.js"/>
+        <repository url="https://github.com/hughsk/png-chunk-text" for="png-chunk-text"/>
+        <repository url="https://github.com/hughsk/png-chunks-encode" for="png-chunks-encode"/>
+        <repository url="https://github.com/hughsk/png-chunks-extract" for="png-chunks-extract"/>
+        <repository url="https://github.com/iamkun/dayjs" for="dayjs"/>
+        <repository url="https://github.com/iconify/iconify" for="@iconify/types,@iconify/utils"/>
+        <repository url="https://github.com/immutable-js/immutable-js" for="immutable"/>
+        <repository url="https://github.com/isaacs/inherits" for="inherits"/>
+        <repository url="https://github.com/isaacs/isexe" for="isexe"/>
+        <repository url="https://github.com/isaacs/node-which" for="which"/>
+        <repository url="https://github.com/iVis-at-Bilkent/cose-base" for="cose-base"/>
+        <repository url="https://github.com/iVis-at-Bilkent/cytoscape.js-fcose" for="cytoscape-fcose"/>
+        <repository url="https://github.com/iVis-at-Bilkent/layout-base" for="layout-base"/>
+        <repository url="https://github.com/jonschlinkert/fill-range" for="fill-range"/>
+        <repository url="https://github.com/jonschlinkert/is-extglob" for="is-extglob"/>
+        <repository url="https://github.com/jonschlinkert/is-number" for="is-number"/>
+        <repository url="https://github.com/jonschlinkert/normalize-path" for="normalize-path"/>
+        <repository url="https://github.com/jotaijs/jotai-scope" for="jotai-scope"/>
+        <repository url="https://github.com/jridgewell/sourcemaps" for="@jridgewell/sourcemap-codec"/>
+        <repository url="https://github.com/Kaiido/roundRect" for="canvas-roundrect-polyfill"/>
+        <repository url="https://github.com/KaTeX/KaTeX" for="katex"/>
+        <repository url="https://github.com/kentcdodds/cross-env" for="cross-env"/>
+        <repository url="https://github.com/kesla/parse-headers" for="parse-headers"/>
+        <repository url="https://github.com/kevva/shebang-command" for="shebang-command"/>
+        <repository url="https://github.com/kieler/elkjs" for="elkjs"/>
+        <repository url="https://github.com/kurkle/color" for="@kurkle/color"/>
+        <repository url="https://github.com/langium/chevrotain-allstar" for="chevrotain-allstar"/>
+        <repository url="https://github.com/lezer-parser/html" for="@lezer/html"/>
+        <repository url="https://github.com/lezer-parser/json" for="@lezer/json"/>
+        <repository url="https://github.com/lezer-parser/xml" for="@lezer/xml"/>
+        <repository url="https://github.com/lezer-parser/yaml" for="@lezer/yaml"/>
+        <repository url="https://github.com/lodash/lodash" for="lodash-es,lodash.debounce,lodash.throttle"/>
+        <repository url="https://github.com/lukeed/clsx" for="clsx"/>
+        <repository url="https://github.com/lydell/js-tokens" for="js-tokens"/>
+        <repository url="https://github.com/lydell/json-stringify-pretty-compact" for="json-stringify-pretty-compact"/>
+        <repository url="https://github.com/mafintosh/protocol-buffers-schema" for="protocol-buffers-schema"/>
+        <repository url="https://github.com/mafintosh/resolve-protobuf-schema" for="resolve-protobuf-schema"/>
+        <repository url="https://github.com/manzt/numcodecs.js" for="numcodecs"/>
+        <repository url="https://github.com/manzt/zarrita.js" for="@zarrita/storage,zarrita"/>
+        <repository url="https://github.com/mapbox/delaunator" for="delaunator"/>
+        <repository url="https://github.com/mapbox/earcut" for="earcut"/>
+        <repository url="https://github.com/mapbox/jsonlint" for="@mapbox/jsonlint-lines-primitives"/>
+        <repository url="https://github.com/mapbox/pbf" for="pbf"/>
+        <repository url="https://github.com/mapbox/unitbezier" for="@mapbox/unitbezier"/>
+        <repository url="https://github.com/maplibre/maplibre-style-spec" for="@maplibre/maplibre-gl-style-spec"/>
+        <repository url="https://github.com/marella/material-icons" for="material-icons"/>
+        <repository url="https://github.com/marella/material-symbols" for="@material-symbols/font-400"/>
+        <repository url="https://github.com/marijnh/orderedmap" for="orderedmap"/>
+        <repository url="https://github.com/marijnh/rope-sequence" for="rope-sequence"/>
+        <repository url="https://github.com/marijnh/w3c-keyname" for="w3c-keyname"/>
+        <repository url="https://github.com/markedjs/marked" for="marked"/>
+        <repository url="https://github.com/matrix-org/matrix-sdk-crypto-wasm" for="@matrix-org/matrix-sdk-crypto-wasm"/>
+        <repository url="https://github.com/mattyork/fuzzy" for="fuzzy"/>
+        <repository url="https://github.com/mbostock/internmap" for="internmap"/>
+        <repository url="https://github.com/mbostock/rw" for="rw"/>
+        <repository url="https://github.com/mermaid-js/mermaid" for="@mermaid-js/parser,mermaid"/>
+        <repository url="https://github.com/micromatch/anymatch" for="anymatch"/>
+        <repository url="https://github.com/micromatch/braces" for="braces"/>
+        <repository url="https://github.com/micromatch/is-glob" for="is-glob"/>
+        <repository url="https://github.com/micromatch/picomatch" for="picomatch"/>
+        <repository url="https://github.com/micromatch/to-regex-range" for="to-regex-range"/>
+        <repository url="https://github.com/Microsoft/tslib" for="tslib"/>
+        <repository url="https://github.com/microsoft/TypeScript" for="typescript"/>
+        <repository url="https://github.com/Microsoft/vscode-languageserver-node" for="vscode-jsonrpc,vscode-languageserver,vscode-languageserver-protocol,vscode-languageserver-textdocument,vscode-languageserver-types"/>
+        <repository url="https://github.com/microsoft/vscode-uri" for="vscode-uri"/>
+        <repository url="https://github.com/minimistjs/minimist" for="minimist"/>
+        <repository url="https://github.com/mourner/quickselect" for="quickselect"/>
+        <repository url="https://github.com/mourner/rbush" for="rbush"/>
+        <repository url="https://github.com/mourner/robust-predicates" for="robust-predicates"/>
+        <repository url="https://github.com/mourner/tinyqueue" for="tinyqueue"/>
+        <repository url="https://github.com/moxystudio/node-cross-spawn" for="cross-spawn"/>
+        <repository url="https://github.com/mozilla/pdf.js" for="pdfjs-dist"/>
+        <repository url="https://github.com/muan/unicode-emoji-json" for="unicode-emoji-json"/>
+        <repository url="https://github.com/nfrasser/linkifyjs" for="linkifyjs"/>
+        <repository url="https://github.com/niklasvh/base64-arraybuffer" for="base64-arraybuffer"/>
+        <repository url="https://github.com/nodeca/glur" for="glur"/>
+        <repository url="https://github.com/nodeca/image-blob-reduce" for="image-blob-reduce"/>
+        <repository url="https://github.com/nodeca/multimath" for="multimath"/>
+        <repository url="https://github.com/nodeca/pako" for="pako"/>
+        <repository url="https://github.com/nodeca/pica" for="pica"/>
+        <repository url="https://github.com/obsidianmd/pele" for="pele"/>
+        <repository url="https://github.com/openlayers/mapbox-to-css-font" for="mapbox-to-css-font"/>
+        <repository url="https://github.com/openlayers/ol-mapbox-style" for="ol-mapbox-style"/>
+        <repository url="https://github.com/openlayers/openlayers" for="ol"/>
+        <repository url="https://github.com/orchidjs/sifter.js" for="@orchidjs/sifter"/>
+        <repository url="https://github.com/orchidjs/tom-select" for="tom-select"/>
+        <repository url="https://github.com/orchidjs/unicode-variants" for="@orchidjs/unicode-variants"/>
+        <repository url="https://github.com/paulmillr/chokidar" for="chokidar"/>
+        <repository url="https://github.com/paulmillr/readdirp" for="readdirp"/>
+        <repository url="https://github.com/petamoriken/float16" for="@petamoriken/float16"/>
+        <repository url="https://github.com/pmndrs/jotai" for="jotai"/>
+        <repository url="https://github.com/pmndrs/tunnel-rat" for="tunnel-rat"/>
+        <repository url="https://github.com/pmndrs/zustand" for="zustand"/>
+        <repository url="https://github.com/postcss/postcss" for="postcss"/>
+        <repository url="https://github.com/proj4js/mgrs" for="mgrs"/>
+        <repository url="https://github.com/proj4js/proj4js" for="proj4"/>
+        <repository url="https://github.com/proj4js/wkt-parser" for="wkt-parser"/>
+        <repository url="https://github.com/prosemirror/prosemirror-gapcursor" for="prosemirror-gapcursor"/>
+        <repository url="https://github.com/prosemirror/prosemirror-keymap" for="prosemirror-keymap"/>
+        <repository url="https://github.com/prosemirror/prosemirror-state" for="prosemirror-state"/>
+        <repository url="https://github.com/ProseMirror/prosemirror-tables" for="prosemirror-tables"/>
+        <repository url="https://github.com/protomaps/basemaps" for="@protomaps/basemaps"/>
+        <repository url="https://github.com/protomaps/PMTiles" for="ol-pmtiles,pmtiles"/>
+        <repository url="https://github.com/pshihn/bezier-points" for="points-on-curve"/>
+        <repository url="https://github.com/pshihn/hachure-fill" for="hachure-fill"/>
+        <repository url="https://github.com/pshihn/path-data-parser" for="path-data-parser"/>
+        <repository url="https://github.com/pshihn/points-on-path" for="points-on-path"/>
+        <repository url="https://github.com/pshihn/rough" for="roughjs"/>
+        <repository url="https://github.com/quasarframework/quasar" for="quasar"/>
+        <repository url="https://github.com/radix-ui/primitives" for="@radix-ui/primitive,@radix-ui/react-arrow,@radix-ui/react-collection,@radix-ui/react-compose-refs,@radix-ui/react-context,@radix-ui/react-direction,@radix-ui/react-dismissable-layer,@radix-ui/react-focus-guards,@radix-ui/react-focus-scope,@radix-ui/react-id,@radix-ui/react-popover,@radix-ui/react-popper,@radix-ui/react-portal,@radix-ui/react-presence,@radix-ui/react-primitive,@radix-ui/react-roving-focus,@radix-ui/react-slot,@radix-ui/react-tabs,@radix-ui/react-use-callback-ref,@radix-ui/react-use-controllable-state,@radix-ui/react-use-escape-keydown,@radix-ui/react-use-layout-effect,@radix-ui/react-use-rect,@radix-ui/react-use-size,@radix-ui/rect"/>
+        <repository url="https://github.com/react/react" for="use-sync-external-store"/>
+        <repository url="https://github.com/replit/codemirror-indentation-markers" for="@replit/codemirror-indentation-markers"/>
+        <repository url="https://github.com/replit/codemirror-vim" for="@replit/codemirror-vim,@replit/codemirror-vim-core"/>
+        <repository url="https://github.com/Rich-Harris/estree-walker" for="estree-walker"/>
+        <repository url="https://github.com/Rich-Harris/magic-string" for="magic-string"/>
+        <repository url="https://github.com/rocicorp/fractional-indexing" for="fractional-indexing"/>
+        <repository url="https://github.com/rrweb-io/rrweb" for="@rrweb/types,@rrweb/utils,rrdom,rrweb,rrweb-snapshot"/>
+        <repository url="https://github.com/sass/dart-sass" for="sass"/>
+        <repository url="https://github.com/SheetJS/js-crc32" for="crc-32"/>
+        <repository url="https://github.com/sindresorhus/binary-extensions" for="binary-extensions"/>
+        <repository url="https://github.com/sindresorhus/is-binary-path" for="is-binary-path"/>
+        <repository url="https://github.com/sindresorhus/object-assign" for="object-assign"/>
+        <repository url="https://github.com/sindresorhus/path-key" for="path-key"/>
+        <repository url="https://github.com/sindresorhus/quick-lru" for="quick-lru"/>
+        <repository url="https://github.com/sindresorhus/shebang-regex" for="shebang-regex"/>
+        <repository url="https://github.com/SortableJS/Sortable" for="sortablejs"/>
+        <repository url="https://github.com/statelyai/xstate" for="@xstate/fsm"/>
+        <repository url="https://github.com/steveruizok/perfect-freehand" for="perfect-freehand"/>
+        <repository url="https://github.com/substack/webworkify" for="webworkify"/>
+        <repository url="https://github.com/tabulator-tables/tabulator" for="tabulator-tables"/>
+        <repository url="https://github.com/tamino-martinius/node-ts-dedent" for="ts-dedent"/>
+        <repository url="https://github.com/tbo47/dagre-es" for="dagre-d3-es"/>
+        <repository url="https://github.com/theKashey/aria-hidden" for="aria-hidden"/>
+        <repository url="https://github.com/thekashey/detect-node" for="detect-node-es"/>
+        <repository url="https://github.com/theKashey/get-nonce" for="get-nonce"/>
+        <repository url="https://github.com/theKashey/react-remove-scroll" for="react-remove-scroll"/>
+        <repository url="https://github.com/theKashey/react-remove-scroll-bar" for="react-remove-scroll-bar"/>
+        <repository url="https://github.com/theKashey/react-style-singleton" for="react-style-singleton"/>
+        <repository url="https://github.com/theKashey/use-callback-ref" for="use-callback-ref"/>
+        <repository url="https://github.com/theKashey/use-sidecar" for="use-sidecar"/>
+        <repository url="https://github.com/thesysdev/openui" for="@openuidev/lang-core"/>
+        <repository url="https://github.com/thysultan/stylis.js" for="stylis"/>
+        <repository url="https://github.com/timdp/es6-promise-pool" for="es6-promise-pool"/>
+        <repository url="https://github.com/tinylibs/tinyexec" for="tinyexec"/>
+        <repository url="https://github.com/tj/commander.js" for="commander"/>
+        <repository url="https://github.com/topojson/world-atlas" for="world-atlas"/>
+        <repository url="https://github.com/toss/es-toolkit" for="es-toolkit"/>
+        <repository url="https://github.com/ueberdosis/tiptap" for="@tiptap/core,@tiptap/extension-blockquote,@tiptap/extension-bold,@tiptap/extension-bullet-list,@tiptap/extension-code,@tiptap/extension-code-block,@tiptap/extension-collaboration,@tiptap/extension-collaboration-caret,@tiptap/extension-document,@tiptap/extension-dropcursor,@tiptap/extension-gapcursor,@tiptap/extension-hard-break,@tiptap/extension-heading,@tiptap/extension-horizontal-rule,@tiptap/extension-image,@tiptap/extension-italic,@tiptap/extension-link,@tiptap/extension-list,@tiptap/extension-list-item,@tiptap/extension-list-keymap,@tiptap/extension-mention,@tiptap/extension-ordered-list,@tiptap/extension-paragraph,@tiptap/extension-placeholder,@tiptap/extension-strike,@tiptap/extension-table,@tiptap/extension-table-cell,@tiptap/extension-table-header,@tiptap/extension-table-row,@tiptap/extension-text,@tiptap/extension-underline,@tiptap/extensions,@tiptap/pm,@tiptap/starter-kit,@tiptap/suggestion,@tiptap/y-tiptap"/>
+        <repository url="https://github.com/upsetjs/venn.js" for="@upsetjs/venn.js"/>
+        <repository url="https://github.com/uuidjs/uuid" for="uuid"/>
+        <repository url="https://github.com/vuejs/core" for="@vue/compiler-core,@vue/compiler-dom,@vue/compiler-sfc,@vue/compiler-ssr,@vue/reactivity,@vue/runtime-core,@vue/runtime-dom,@vue/server-renderer,@vue/shared,vue"/>
+        <repository url="https://github.com/watson/ci-info" for="ci-info"/>
+        <repository url="https://github.com/wilsonpage/fastdom" for="fastdom"/>
+        <repository url="https://github.com/wilsonpage/strictdom" for="strictdom"/>
+        <repository url="https://github.com/wooorm/import-meta-resolve" for="import-meta-resolve"/>
+        <repository url="https://github.com/xtermjs/xterm.js" for="@xterm/addon-fit,@xterm/addon-search,@xterm/addon-unicode11,@xterm/addon-web-links,@xterm/xterm"/>
+        <repository url="https://github.com/yeun/open-color" for="open-color"/>
+        <repository url="https://github.com/yjs/y-codemirror.next" for="y-codemirror.next"/>
+        <repository url="https://github.com/yjs/y-protocols" for="y-protocols"/>
+        <repository url="https://github.com/yjs/yjs" for="yjs"/>
+        <repository url="https://github.com/zertosh/loose-envify" for="loose-envify"/>
+    </mirror-set>
+
+    <mirror-set name="postgres" title="PostgreSQL" fetch-interval-minutes="10080"
+            description="The database, its vector extension, and the builds of it that the server embeds.">
+        <repository url="https://github.com/postgres/postgres"/>
+        <repository url="https://github.com/pgvector/pgvector"/>
+        <repository url="https://github.com/theseus-rs/postgresql-binaries"/>
+    </mirror-set>
+
+    <mirror-set name="chromium" title="Chromium" depth="1" refs="main" fetch-interval-minutes="10080"
+            description="The newest commit of the browser engine's main branch. The full history is about 68 GB. The repositories its DEPS file names, which a build needs too, are not in the set.">
+        <repository url="https://chromium.googlesource.com/chromium/src"/>
+    </mirror-set>
+
+    <mirror-set name="rust-toolchain" title="Rust toolchain" fetch-interval-minutes="10080"
+            description="The compiler with the standard library, cargo and rustup. The compiler's LLVM is in the LLVM set.">
+        <repository url="https://github.com/rust-lang/rust"/>
+        <repository url="https://github.com/rust-lang/cargo"/>
+        <repository url="https://github.com/rust-lang/rustup"/>
+    </mirror-set>
+
+    <mirror-set name="node" title="Node.js" fetch-interval-minutes="10080"
+            description="Node.js and npm, which build the browser libraries.">
+        <repository url="https://github.com/nodejs/node"/>
+        <repository url="https://github.com/npm/cli"/>
+    </mirror-set>
+
+    <mirror-set name="media" title="Media libraries" fetch-interval-minutes="10080"
+            description="FFmpeg and the video codecs that the GPL helper is built with.">
+        <repository url="https://github.com/FFmpeg/FFmpeg"/>
+        <repository url="https://code.videolan.org/videolan/x264.git"/>
+        <repository url="https://gitlab.com/AOMediaCodec/SVT-AV1.git"/>
+        <repository url="https://github.com/webmproject/libvpx"/>
+        <repository url="https://code.videolan.org/videolan/dav1d.git"/>
+    </mirror-set>
+
+    <mirror-set name="desktop" title="Desktop app browser" fetch-interval-minutes="10080"
+            description="The Chromium Embedded Framework, which the desktop app shows its pages with.">
+        <repository url="https://github.com/chromiumembedded/cef"/>
+    </mirror-set>
+
+    <mirror-set name="opensearch" title="OpenSearch" fetch-interval-minutes="10080"
+            description="The search server that some instances run beside the database.">
+        <repository url="https://github.com/opensearch-project/OpenSearch"/>
+    </mirror-set>
+
+    <mirror-set name="build-tools" title="Build tools" fetch-interval-minutes="10080"
+            description="The programs that build the C, C++ and assembly code, the compile cache, and the compiler for the browser build.">
+        <repository url="https://github.com/Kitware/CMake"/>
+        <repository url="https://github.com/ninja-build/ninja"/>
+        <repository url="https://github.com/mesonbuild/meson"/>
+        <repository url="https://github.com/netwide-assembler/nasm"/>
+        <repository url="https://github.com/mozilla/sccache"/>
+        <repository url="https://github.com/emscripten-core/emscripten"/>
+    </mirror-set>
+
+    <mirror-set name="llvm" title="LLVM" fetch-interval-minutes="10080"
+            description="LLVM as the Rust compiler is built with it, about 3.4 GB.">
+        <repository url="https://github.com/rust-lang/llvm-project"/>
+    </mirror-set>
+</git-mirrors>

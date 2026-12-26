@@ -725,6 +725,28 @@ cargo job, 84 minutes in all; its browser proofs need the Chromium named in
 [Remaining-Work](../plans/Remaining-Work.md#tests).
 Set `MOQUI_BUILD_IMAGE` to use another locally installed build image.
 
+### Mirror sets
+
+`runtime/components/base/framework/git-mirrors.xml` lists the git repositories MR Moqui is built from, in sets the
+System application adds as read-only mirrors ([Git-Hosting](interfaces/Git-Hosting.md)). Any component can have such a
+file at its root (`framework/xsd/mr-git-mirrors.xsd`). Most sets are written by hand. One with a `generated` element
+(`rust-crates`, `javascript`) comes from the lock files that element names, and `./moq mirror-sets [component...]`
+writes its `repository` lines:
+
+- Run it after a dependency is added or removed, and commit the file with the lock. It looks up only the packages no
+  line names yet: a crate's repository by `cargo metadata`, offline, an npm package's in the npm registry, and the
+  address each new repository is served at from its own git server, since a mirror's fetch follows no redirect. No
+  hosting service's API is used.
+- A line whose package is still locked stays as it is, so to correct one, edit its `url`. To give a package with no
+  repository one (the `generated` element's `none` names them), add a line with the package in `for`. To have a line
+  looked up again, delete it and run the task.
+- `--check` compares by package name, offline: the locked packages in no line, and the lines no locked package needs.
+  `./moq release-audit` reports the same as a warning. No test does, so adding a crate fails nothing.
+- `--check-urls` tries every address, four at a time, and names those that fail or redirect.
+
+A package or address that fails is named and the others are done. A lock that is not there (the GPL helper's, with no
+clone) is named too, and then no line is dropped.
+
 ### Instance archive
 
 `./moq archive [file]` (with the package flags and `--nobuild`) zips what one instance needs to run into `file`
@@ -1195,9 +1217,10 @@ its own version:
   against both lists of its `AUTHORS.md` ([Contributions, At a release](dev/Contributions.md#at-a-release)); the
   versions (the framework, the app crates, each `component.xml` and its `depends-on`, `addons.xml`); the licenses
   (each repository's, cargo deny's licenses, bans and sources, and every crate of the locks and library of the
-  components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); and each
-  repository's `ReleaseNotes.md` section for its version, then the entity compatibility of step 3 below as the
-  report's last section. Needs cargo-deny.
+  components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); each
+  repository's `ReleaseNotes.md` section for its version; the lists of the [mirror sets](#mirror-sets) against the locks
+  (a warning when they are out of date); then the entity compatibility of step 3 below as the report's last section.
+  Needs cargo-deny.
 - `./moq advisories --release` fails when any advisory is left; without `--release`, as CI's nightly pipeline runs it, it
   lists each vulnerability with the day that is the goal for its fix (critical 14 days, high 30, from its publication) and
   fails, as a reminder, on one past it (`crates/moqui-release/src/advisories.rs`). The times are goals of a volunteer

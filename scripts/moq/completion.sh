@@ -221,6 +221,16 @@ client_test_components() {
     spec_components test/client "${COMPONENT_SETS[@]}"
 }
 
+# Components with sets of git repositories to mirror (git-mirrors.xml), in any set.
+mirror_set_components() {
+    local set d
+    for set in "${COMPONENT_SETS[@]}"; do
+        for d in "$RUNTIME_DIR/$set"/*; do
+            [ ! -f "$d/git-mirrors.xml" ] || component_name_of "$d"
+        done
+    done
+}
+
 # Candidate lists below come from $(...) and are split on purpose: names hold no spaces or glob characters.
 # shellcheck disable=SC2046
 complete_run_like() {
@@ -412,6 +422,7 @@ complete_task() {
             ;;
         release-version) filter_prefix "$cur" --check $(component_names_local) ;;
         release-tag) filter_prefix "$cur" --version --push --sign ;;
+        mirror-sets) filter_prefix "$cur" --check --check-urls $(mirror_set_components) ;;
         autodoc)
             case $prev in
                 --out | --templates | --project | --java) echo @dirs; return ;;

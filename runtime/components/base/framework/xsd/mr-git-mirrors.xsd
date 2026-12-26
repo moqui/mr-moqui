@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Mirror sets: the git-mirrors.xml file at the root of a component, lists of git repositories that the System
+    application adds as read-only mirrors. No Java counterpart (MR Moqui). Guide: docs/interfaces/Git-Hosting.md. The
+    lists of a set with a generated element are written by ./moq mirror-sets (docs/Build-Test.md). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+    <xs:element name="git-mirrors">
+        <xs:annotation><xs:documentation>The mirror sets of a component.</xs:documentation></xs:annotation>
+        <xs:complexType><xs:sequence><xs:element maxOccurs="unbounded" ref="mirror-set"/></xs:sequence></xs:complexType>
+    </xs:element>
+
+    <xs:element name="mirror-set">
+        <xs:annotation><xs:documentation>Repositories mirrored together. Its depth, refs, wait-seconds and
+            fetch-interval-minutes are what the dialog that adds the set starts with; whoever adds it can change
+            them.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="generated"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="repository"/>
+            </xs:sequence>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Letters, digits,
+                dot, dash and underscore; unique in the file. With the component's name it is what an added set is known
+                by, so a set that is renamed is another set.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="title" type="xs:string" use="required"><xs:annotation><xs:documentation>The set's name
+                on the screen.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="description" type="xs:string"><xs:annotation><xs:documentation>What the set holds, with
+                what to know before adding it, such as its size.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="depth" type="xs:positiveInteger"><xs:annotation><xs:documentation>The commits of each
+                ref to keep, from its newest. The full history when empty.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="refs" type="xs:string"><xs:annotation><xs:documentation>The branches and tags to fetch,
+                as patterns separated by commas (main, refs/tags/v*; HEAD is the default branch). Every branch and tag
+                when empty.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="wait-seconds" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The wait
+                before each fetch of the set, so a long list does not press the servers it is
+                from.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="fetch-interval-minutes" type="xs:positiveInteger"><xs:annotation><xs:documentation>How
+                often each repository is refreshed (1440 is daily, 10080 weekly). Cloned once and never refreshed when
+                empty.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="generated">
+        <xs:annotation><xs:documentation>The set's repositories come from lock files: ./moq mirror-sets writes them. An
+            entry whose package is still locked is left as it is, so one corrected by hand stays, and so does one with
+            no for.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="from" use="required">
+                <xs:annotation><xs:documentation>cargo: the third-party crates of the Cargo.lock beside each of
+                    manifests. npm: the packages of each of locks.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="cargo"/><xs:enumeration value="npm"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="manifests" type="xs:string"><xs:annotation><xs:documentation>For cargo: the Cargo.toml
+                files, separated by commas, each a path from the top of the git repository the component is
+                in.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="locks" type="xs:string"><xs:annotation><xs:documentation>For npm: the package-lock.json
+                files, separated by commas, each a path from the top of the git repository the component is
+                in.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="none" type="xs:string"><xs:annotation><xs:documentation>Written by ./moq mirror-sets:
+                the locked packages, separated by commas, that name no repository or only one that is not there. To give
+                one a repository, add its entry by hand with the package in for.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="repository">
+        <xs:annotation><xs:documentation>A repository to mirror, one to a line.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="url" type="xs:string" use="required"><xs:annotation><xs:documentation>Its https address.
+                A fetch follows no redirect, so this is the address the server answers at itself: with .git on a GitLab,
+                without on GitHub. ./moq mirror-sets --check-urls tries it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="for" type="xs:string"><xs:annotation><xs:documentation>In a generated set: the names of
+                the locked packages it is the source of, separated by commas. The entry is dropped when none of them is
+                locked any more.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+</xs:schema>

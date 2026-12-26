@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # moq's release tasks (docs/Build-Test.md, Releasing; the Governance proposal's Addendum 2): release-audit,
-# release-test, release-version and release-tag. The work is crates/moqui-release's; these build and run it, and
-# release-test runs the suites of scripts/moq/test.sh with their output kept for its report.
+# release-test, release-version and release-tag, with mirror-sets. The work is crates/moqui-release's; these build and
+# run it, and release-test runs the suites of scripts/moq/test.sh with their output kept for its report.
 
 # The steps release-test can leave out, by --skip.
 RELEASE_TEST_STEPS='lints regression limits compatibility old-writers acceptance clients android build source'
@@ -290,6 +290,28 @@ task_release_version() {
     release_tool version --root "$ROOT" "$@"
 }
 
+# The generated lists of the components' git-mirrors.xml. The desktop app's lock is not committed: it is made as
+# deny-apps makes it, then brought up to date from the crates cargo has here, so its own crates are in it.
+task_mirror_sets() {
+    local arg urls=
+    for arg in "$@"; do
+        case $arg in
+            --check-urls) urls=1 ;;
+            --check) ;;
+            -*) die "unknown option $arg (mirror-sets takes component names, --check and --check-urls)" ;;
+        esac
+    done
+    need_tool curl
+    need_cargo
+    if [ -z "$urls" ]; then
+        deny_app_ready crates/moqui-desktop
+        run_cmd cargo metadata --format-version 1 --offline --all-features \
+            --manifest-path "$ROOT/crates/moqui-desktop/Cargo.toml" >/dev/null 2>&1 ||
+            warn "the lock of crates/moqui-desktop could not be brought up to date offline: it is read as it is"
+    fi
+    release_tool mirror-sets --root "$ROOT" "$@"
+}
+
 task_release_tag() {
     release_tool tag --root "$ROOT" "$@"
 }
@@ -521,6 +543,8 @@ theirs. The version is the workspace's (Cargo.toml) unless --version names anoth
                        Contribution Policy (permissive or weak copyleft, never GPL or AGPL)
   Release notes        each repository's ReleaseNotes.md section for its version, with the commits
                        since its last tag
+  Mirror sets          the generated lists of each git-mirrors.xml against the locks, a warning
+                       when one is out of date (./moq mirror-sets)
 The exit is 1 when a check failed or could not run; the report is written either way. Needs
 cargo-deny (cargo install --locked cargo-deny); the advisories and npm audit reach the network.
   ./moq release-audit
@@ -566,6 +590,30 @@ runtime/components/base/framework/docs/Upstream.json, before a release is tagged
 audit (docs/ai/Self-Audit.md) that is like one becomes an addition to it. It asks GitHub through the
 gh command, which must be signed in; the repository is moqui/mr-moqui unless one is named.
   ./moq release-known-issues
+EOF
+}
+
+help_mirror_sets() {
+    cat <<EOF
+Brings the generated lists of each component's git-mirrors.xml, or of the named components', up to
+date with their locks: the sets of git repositories the System application adds as mirrors
+(docs/interfaces/Git-Hosting.md). A set with a generated element has one repository line for each
+repository its locked packages come from. The packages no line names are looked up: a crate's
+repository by cargo metadata, offline, an npm package's in the npm registry. Each new address is
+asked for its refs, for the one it is served at, since a mirror follows no redirect. A line whose
+package is still locked stays as it is, so one corrected by hand does too; one with no locked
+package is dropped, and the packages with no repository go in the element's none. The sets without
+a generated element, and the rest of the file, are left alone. Nothing is committed. A package or
+address that fails is named, the others are done, and the exit is 1; run it again for those.
+  --check       Compare by package name, offline, and write nothing: the locked packages in no
+                line and the lines no locked package needs. The exit is 1 when there are any.
+                release-audit does this too, as a warning.
+  --check-urls  Try the address of every set, the hand-written ones too, a few at a time, and
+                name those that fail or redirect
+It needs curl, and the crates of the locks in cargo's registry (a build or cargo fetch).
+  ./moq mirror-sets
+  ./moq mirror-sets --check
+  ./moq mirror-sets framework --check-urls
 EOF
 }
 

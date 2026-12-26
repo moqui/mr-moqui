@@ -8,6 +8,9 @@ The release tools, run by `./moq` (scripts/moq/release.sh), in a binary of their
   steps' `suites.tsv`, logs, JUnit and `proofs.json`).
 - `version`: `./moq release-version` sets a version in every place the audit checks.
 - `tag`: `./moq release-tag` tags `v<version>` and the release branch in each repository of the release.
+- `mirror-sets`: `./moq mirror-sets` writes the generated lists of each component's `git-mirrors.xml`, the repositories
+  to mirror, from the locks, and checks them ([Build-Test, Mirror sets](../../docs/Build-Test.md#mirror-sets)). It asks
+  the npm registry and the git servers, through curl; its tests use no network.
 - `notices`: the third-party notices of one binary of the workspace (`--package`, its `--features` and `--target`):
   the crates `cargo tree -e normal,no-proc-macro` lists for that build (after `cargo fetch --locked`), each one's
   licence and notice files (a git crate's workspace's too, the deeper files of a few crates, and ggml's notice for

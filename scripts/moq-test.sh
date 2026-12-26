@@ -1702,6 +1702,21 @@ check "release-version needs a version" 1 'needs the version' -- dry "$M" releas
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
 check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
+check "mirror-sets passes its arguments" 0 'moqui-release -- mirror-sets --root .* framework --check$' -- \
+    dry "$M" mirror-sets framework --check
+check "mirror-sets makes the desktop app's lock first" 0 'cp .*/Cargo.lock .*/crates/moqui-desktop/Cargo.lock$' -- \
+    dry "$M" mirror-sets --check
+check "mirror-sets --check-urls passes its option" 0 'moqui-release -- mirror-sets --root .* --check-urls$' -- \
+    dry "$M" mirror-sets --check-urls
+lacks "mirror-sets --check-urls needs no lock" 'moqui-desktop' -- dry "$M" mirror-sets --check-urls
+check "mirror-sets refuses an unknown option" 1 'unknown option --force' -- dry "$M" mirror-sets --force
+check "complete mirror-sets options" 0 '^--check-urls$' -- "$M" __complete 2 mirror-sets --check-
+mkdir -p "$R/runtime/components/base/mirrored"
+printf '<component name="mirrored"/>\n' >"$R/runtime/components/base/mirrored/component.xml"
+lacks "complete mirror-sets leaves out a component with no set file" '^mirrored$' -- "$M" __complete 2 mirror-sets mir
+printf '<git-mirrors/>\n' >"$R/runtime/components/base/mirrored/git-mirrors.xml"
+check "complete mirror-sets components" 0 '^mirrored$' -- "$M" __complete 2 mirror-sets mir
+rm -rf "$R/runtime/components/base/mirrored"
 # entity compatibility (plans/archive/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
 check "compat-check passes with no snapshot yet" 0 'no snapshot yet' -- dry "$M" compat-check
 printf '[workspace.package]\nversion = "0.1.0-rc1"\n' >"$R/Cargo.toml"

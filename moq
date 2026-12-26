@@ -210,6 +210,7 @@ clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, kee
 sbom|Release|[--version X] [file]|Write the inventory of the third-party components of a release (CycloneDX JSON)
 advisories|Release|[--release]|List the security advisories of the crates, failing when one is past its patching goal
 release-audit|Release|[--version X]|Audit a release: advisories, AUTHORS signatures, versions, licenses; writes release-audit-<version>.md
+mirror-sets|Release|[component...] [--check or --check-urls]|Bring the generated lists of git-mirrors.xml, the repositories to mirror, up to date with the locks
 release-known-issues|Release|[owner/repository]|Write the titles of the open issues to the file that a self audit compares with (needs gh)
 release-test|Release|[--skip steps] [--dir dir] [--prior-binary file]|Run the release validation and write release-test-<version>.md: lints, every suite, compatibility, clients, builds
 compat-check|Release|[--set framework,apps] [--freeze [version]] [opts]|Compare the entity model with the frozen release snapshots in compatibility/ (moqui lint --entities --compare)
