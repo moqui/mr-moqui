@@ -266,7 +266,7 @@ function activityRows(rows, activity) {
     }
     return {
         rows: kept,
-        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added and pasted with no filter."
+        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added, pasted and dragged with no filter."
     }
 }
 

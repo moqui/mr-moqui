@@ -219,8 +219,9 @@ the screens make of the answers).
   the mark Changed since; a period, a paragraph break or a supporting document is a line across the lanes. The arrows follow
   from the order of the story (`leads` of `get#HempStory`), dotted into and out of an alternate flow, so none is drawn or
   removed by hand. A step moved to another lane gets that actor as its first, in the same change as its new place; its
-  other actors stay, and an actor who was one of them is named once. Add an activity in a lane opens the dialog of a new one
-  with that actor.
+  other actors stay, and an actor who was one of them is named once. Another first actor changes what the activity says, so
+  the links made from it are marked Changed since. A lane keeps its place while the page is open, also with no step left in
+  it. Add an activity in a lane opens the dialog of a new one with that actor, and the lanes stay where they are after it.
 - **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
   stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
   only (`mode=lanes`); Print is the screen in `html-print`.
