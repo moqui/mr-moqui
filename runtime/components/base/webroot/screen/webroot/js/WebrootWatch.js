@@ -50,6 +50,14 @@
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
+    // A dialog, as it is known in the page made again: by its id. The id of a row's dialog that loads a screen ends in the number of the
+    // row, which another row may have then, so that one goes by its address, but for what a change makes new in it.
+    const dialogKey = (vm) => {
+        if (vm.$options.name !== "mDynamicDialog" || !/_\d+$/.test(vm.id || "") || !vm.url) return vm.id;
+        const [path, search] = vm.url.split("?");
+        const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !/(stamp|version|revision|hash|operationKey)$/i.test(name));
+        return vm.id.replace(/_\d+$/, "") + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
+    };
     // Where a form is: the level of the page, or the container or the dialog that loaded its screen. Two screens of a page may each have
     // a form of one name. A list's own containers are numbered as it is made, so they go by the list's id.
     const boxOf = (form) => {
@@ -60,14 +68,37 @@
             if (part) continue;
             if (name === "mSubscreensActive") return "/" + at.pathIndex;
             if (name === "mDynamicContainer" || name === "mDynamicDialog") {
-                if (!/^ml[vl]\d+_/.test(at.id)) return "#" + at.id;
+                if (!/^ml[vl]\d+_/.test(at.id)) return "#" + dialogKey(at);
                 part = at.id.replace(/^ml[vl]\d+/, "");
             }
         }
         return part;
     };
+    // A rich text is typed in an element with no name: the hidden input beside it has the field's. Its caret is the way to the node it is
+    // in and how far in that, since a caret counted in characters would leave an empty line.
+    const editorField = (el) => { const box = el.isContentEditable && el.closest(".m-text-area-editor, .m-rich-text"); return box ? box.querySelector("input[type=hidden][name]") : null; };
+    const caretIn = (el) => {
+        const { focusNode, focusOffset } = root.getSelection();
+        const way = [];
+        if (!el.contains(focusNode)) return { way, at: 0 };
+        for (let node = focusNode; node !== el; node = node.parentNode) way.unshift(Array.from(node.parentNode.childNodes).indexOf(node));
+        return { way, at: focusOffset };
+    };
+    const caretTo = (el, { way, at }) => {
+        let node = el;
+        way.every((step) => { const next = node.childNodes[step]; node = next || node; return !!next; });
+        root.getSelection().collapse(node, Math.min(at, node.nodeType === 3 ? node.length : node.childNodes.length));
+    };
     // the same form of the same place, maybe made again
     const sameForm = (a, b) => a === b || (nameOf(a) === nameOf(b) && a.coEdit === b.coEdit && boxOf(a) === boxOf(b));
+    // The containers a form is in, with what they show. Two of them are the same when they show the same, or are both where the page has
+    // them, whose address may have a version in it: one that was sent to another record is not.
+    const shownIn = (form) => {
+        const all = [];
+        for (let at = form; at; at = at.$parent) if (at.$options && at.$options.name === "mDynamicContainer") all.push({ url: at.shownUrl, sent: !!at.sent_ });
+        return all;
+    };
+    const sameShown = (a, b) => a.length === b.length && a.every((one, at) => one.url === b[at].url || !(one.sent || b[at].sent));
 
     const watch = {
         on: false,
@@ -887,12 +918,12 @@
             const saved = form.watchSaved_ || {};
             const names = watch.typedNames(form);
             if (names.length) {
-                const box = boxOf(form);
+                const [box, shown] = [boxOf(form), shownIn(form)];
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, box, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                    out.push({ form, box, shown, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
                         inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -951,7 +982,8 @@
             const place = watch.place();
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
-            watch.kept = kept.filter(keepable);
+            const here = moqui.stillHere();
+            watch.kept = kept.filter(keepable).map((item) => Object.assign(item, { here }));
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
@@ -991,16 +1023,24 @@
             watch.loads = { still, here: here || still, dialogs: dialogs || [] };
             watch.cursor = null;
         },
-        // What vm (a level of the page, a container) shows is another now. Of that load, what was typed in it by then is put in the forms
-        // made in place of those that go. What has no form to be put in is shown (settle).
-        draws(vm) {
+        // What vm (a level of the page, a container, a dialog) shows is another now. Of that load, or when it is the rows of a list read again
+        // in place (here: whether the page they were asked for is still shown), what was typed in it by then is put in the forms made in place
+        // of those that go. What has no form to be put in is shown (settle).
+        draws(vm, here) {
+            // another place is drawn: that load is over, also when the user comes back
+            if (watch.loads && !watch.loads.here()) watch.loads = watch.cursor = null;
             const { loads } = watch;
-            if (!loads || !loads.still()) return;
-            const drawn = watch.drawn = { vm, here: loads.here };
+            if (!here && !(loads && loads.still())) return;
+            const drawn = watch.drawn = { vm, here: here || loads.here };
             // until it is drawn, which is not asked for yet
-            Promise.resolve().then(() => vm.$nextTick(() => { if (watch.drawn === drawn) watch.drawn = null; }));
-            watch.reopen = new Set(loads.dialogs);
-            watch.errors = [];
+            Promise.resolve().then(() => vm.$nextTick(() => {
+                if (watch.drawn === drawn) watch.drawn = null;
+                if (here) watch.cursorBack();
+            }));
+            if (here) return;
+            // the first of its levels
+            if (loads.dialogs) { watch.reopen = new Set(loads.dialogs); watch.errors = []; }
+            loads.dialogs = null;
             watch.keep(Array.from(watch.loose).filter((el) => el.isConnected && looseText(el) && vm.$el && vm.$el.contains && vm.$el.contains(el))
                 .map((el) => ({ form: null, label: moqui.t("Text"), mineText: looseText(el) })));
         },
@@ -1012,7 +1052,8 @@
             const { here } = watch.drawn;
             watch.keep(watch.typedIn(form).map((item) => Object.assign(item, { here })));
             // what was wrong with a field stays by it while it has that value (m-form)
-            if (form.fieldErrors && Object.keys(form.fieldErrors).length) watch.errors.push({ form, here, errors: Object.assign({}, form.fieldErrors), values: Object.assign({}, form.fieldErrorValues) });
+            const row = /_\d+$/.test(nameOf(form)) ? watch.rowKey(form, "") : null;
+            if (form.fieldErrors && Object.keys(form.fieldErrors).length) watch.errors.push({ form, row, here, errors: Object.assign({}, form.fieldErrors), values: Object.assign({}, form.fieldErrorValues) });
         },
         // the cursor again in the form that is there now, once the load is drawn
         cursorBack() {
@@ -1021,11 +1062,12 @@
             if (cursor) watch.putBack(cursor);
         },
         // The data of a server-static screen is about to be read into it, in place: its forms take their new first values, and what
-        // was typed stays. A form with a text that could not be told from another's keeps what it has.
-        taking(vm) {
-            const typed = watch.forms().filter((form) => watch.within(form, vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
+        // was typed stays. A form with a text that could not be told from another's keeps what it has, and so does one in a container or a
+        // dialog with a screen of its own, which takes nothing.
+        taking(vm, here) {
+            const typed = watch.forms().filter((form) => watch.within(form, vm) && boxOf(form) === boxOf(vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
             watch.spared = new Set(typed.filter((item) => !keepable(item)).map((item) => item.form));
-            watch.keep(typed.filter((item) => !watch.spared.has(item.form)));
+            watch.keep(typed.filter((item) => !watch.spared.has(item.form)).map((item) => Object.assign(item, { here })));
             watch.merging(vm);
         },
         keep(typed) {
@@ -1039,7 +1081,8 @@
             wait();
         },
         // A dialog is made: whether it was open in the page it was made anew with.
-        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(vm.id); },
+        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(dialogKey(vm)); },
+        dialogKey,
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
         carry(form, now) {
             const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
@@ -1049,7 +1092,8 @@
                 watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
             }
             if (watch.now() > watch.keptUntil) return;
-            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form));
+            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form) &&
+                Object.keys(one.row || {}).every((name) => String(form.fieldsOriginal[name]) === one.row[name]));
             if (wrong) {
                 watch.errors = watch.errors.filter((one) => one !== wrong);
                 Object.assign(form.fieldErrorValues, wrong.values);
@@ -1059,7 +1103,7 @@
             const name = nameOf(form);
             const values = form.fieldsOriginal;
             watch.kept = watch.kept.filter((item) => {
-                if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || (item.here && !item.here())) return true;
+                if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
                 const row = item.row && /_\d+$/.test(name);
                 if ((row ? name.replace(/_\d+$/, "") : name) !== item.formName) return true;
                 let at = item.name;
@@ -1149,8 +1193,10 @@
             const doc = root.document;
             const el = doc.activeElement;
             const form = el && el.closest ? watch.formOf(el) : null;
-            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", box: form ? boxOf(form) : "", field: form ? el.getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
+            const editor = form && editorField(el);
+            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
+            if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice, which goes
             if (!at.field && moqui.focusBack && el && el.closest && !el.closest(".m-watch-notice")) moqui.focusBack.keep(el);
             return at;
@@ -1162,7 +1208,8 @@
             let held = 0;
             const focus = (tries) => {
                 const form = watch.forms().find((one) => nameOf(one) === at.form && boxOf(one) === at.box);
-                const el = form && watch.control(form, at.field);
+                const named = form && watch.control(form, at.field);
+                const el = named && at.caret ? named.parentElement.querySelector("[contenteditable=true]") : named;
                 const now = root.document.activeElement;
                 const later = () => { if (tries) setTimeout(() => focus(tries - 1), 50); };
                 if (!el || !el.focus) { later(); return; }
@@ -1170,6 +1217,7 @@
                 const free = !now || now === root.document.body || !now.isConnected || now.closest("[data-float-body]") || (again && el.closest(".q-dialog") === now.closest(".q-dialog"));
                 if (!free) return;
                 el.focus({ preventScroll: true });
+                if (at.caret) caretTo(el, at.caret);
                 if (typeof at.from === "number") try { el.setSelectionRange(at.from, at.to); } catch (_) { /* as above */ }
                 if (again) later();
             };

@@ -12,12 +12,15 @@ browser.runInPage({
 // load(ids, more): the steps in that order, with a new version and other values of the page; load(null) is a list that does not load.
 // asked has what was read: the list's rows, or the page. With vm.merged the list is as the server writes it into a page: its rows are read
 // from the page's address and then the page loads, which has a container with a form of the same name; and as the server does it gives what
-// a refused form posted to the next request, so the form of a page that is that request has the old version again.
+// a refused form posted to the next request, so the form of a page that is that request has the old version again. With vm.only the lanes
+// are the one view of that list, which loads with the page alone. begin("levels") is a page of two levels, a frame and a record in it, and
+// begin("dialog") a dialog with the form and the list in it; both load at once. vm.drawn has the steps in the order the page was drawn
+// with, a dialog of its own for each, named by the row's number.
 // All cases have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
 let shared = null
-const lanesPage = () => {
+const lanesPage = (kind) => {
     shared.setViewport(1100, 700)
-    shared.evaluate(() => begin())
+    shared.evaluate((name) => begin(name), kind || "")
     shared.waitFor(() => !!document.querySelector("[data-lane-step]"))
     return shared
 }
@@ -28,22 +31,31 @@ function openPage() {
         <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
         <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
         const text='<m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>';
-        const template='<div :key="page"><m-form name="Note" action="/apps/x/note" :fields-initial="{version:String(given||version),note:&quot;&quot;}" v-slot="form">'+text+
-            '<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
-            '<m-list-views id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="[&quot;lanes&quot;,&quot;list&quot;]" :rows="rows" :lanes="lanes"'+
-            ' :rows-url="merged?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload" shown="lanes" chosen="lanes"></m-list-views></div>';
+        const form=(name,values)=>'<m-form name="'+name+'" action="/apps/x/'+name.toLowerCase()+'" :fields-initial="'+values+'" v-slot="form">'+text;
+        const note=form('Note','{version:String($root.given||$root.version),note:&quot;&quot;}');
+        const list=(attributes)=>'<m-list-views id="Steps_views" form-name="Steps" form-location="/Items#Steps" :rows="$root.rows" :lanes="$root.lanes" '+attributes+' shown="lanes" chosen="lanes"></m-list-views>';
+        const views=':views="[&quot;lanes&quot;,&quot;list&quot;]" ';
+        const templates={
+            '':'<div :key="page">'+note+'<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
+                '<p class="drawn"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
+                list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
+            levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>'};
+        const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Edit':form('Edit','{version:String($root.version),note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),
+            '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1&_dynamic_container_id=Box"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
+            '/x/Frame/Items':note+form('Other','{note:&quot;&quot;}')+list(views+'rows-url="/x/Frame/Items"')};
         const json={'Content-Type':'application/json'},html={'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'};
         // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
         const columns=['Buyer','Seller','Bank'].map((value)=>({value,label:value==='Bank'?'The bank':value}));
         const answer=(body,status,headers)=>new Response(body,{status,headers});
-        window.fetch=(url,init)=>{if(String(url).startsWith('/listViewColumns'))return Promise.resolve(answer(JSON.stringify({columns}),200,json));
-            const [path,query]=String(url).split('?');
-            if(path==='/x/Box.qvt')return Promise.resolve(answer('<m-form name="Note" action="/apps/x/inner" :fields-initial="{note:&quot;&quot;}" v-slot="form">'+text,200,html));
-            if(path==='/x/Items.qvt'){asked.push('rows');refused='';return new Promise((done)=>loads.push(()=>
+        window.fetch=(url,init)=>{const [path,query]=String(url).split('?');
+            if(path==='/listViewColumns'){if(!query){asked.push('kept');refused='';}return Promise.resolve(answer(JSON.stringify({columns}),200,json));}
+            const part=parts[path.replace('.qvt','')];
+            if(part&&!/moquiListRows/.test(query))return Promise.resolve(answer(part,200,html));
+            if(part||path==='/x/Items.qvt'){asked.push('rows');refused='';return new Promise((done)=>loads.push(()=>
                 done(answer('<m-list-view-rows view="lanes" :rows="$root.rows" :lanes="$root.lanes"></m-list-view-rows>',200,html))));}
             const params=Object.fromEntries(new URLSearchParams(query||init&&init.body||''));sent.push({path,params});
             return new Promise((done)=>held.push((ok)=>{if(!ok&&path==='/apps/x/note')refused=params.version;
-                done(ok?answer('{}',200,json):answer(JSON.stringify({errorCode:400,errors:'Not there'}),400,json));}));};
+                done(ok?answer(JSON.stringify(ok===true?{}:{screenUrl:ok}),200,json):answer(JSON.stringify({errorCode:400,errors:'Not there'}),400,json));}));};
         window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
         window.look=()=>({steps:Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane),
             lanes:Array.from(document.querySelectorAll('.m-lanes-head .m-lanes-title'),(lane)=>lane.textContent),arrows:document.querySelectorAll('.m-lanes-arrow').length,
@@ -52,21 +64,24 @@ function openPage() {
             const fire=(el,type,where)=>el.dispatchEvent(new PointerEvent(type,Object.assign({bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:kind||'mouse'},where)));
             fire(from,'pointerdown',at(from));return {move:(where)=>fire(window,'pointermove',where||at(to)),up:()=>fire(window,'pointerup',at(to))};};
         let app=null,apps=0,refused='';
-        window.begin=()=>{
+        window.begin=(kind)=>{
             if(app)app.unmount();
             Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();
             document.querySelectorAll('.q-notification').forEach((note)=>note.remove());
             // another address for each, so that none has the changes of the one before
             const at='/x/Items'+(++apps);
-            app=Vue.createApp({template,data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
+            app=Vue.createApp({template:templates[kind||''],data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
                     {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:at};},
-                computed:{currentLinkUrl(){return '/qapps'+at;},lanes(){const {version,label,screen,order}=this;return {laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',
+                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,only:false,drawn:[],order:'Buyer,Seller,Bank',currentParameters:kind?{id:'1'}:{},currentPath:kind?'/x/Frame/Items':at,
+                    currentPathList:['Frame','Items'],basePath:'/x',basePathSize:0,navMenuList:[],activeSubscreens:[]};},
+                computed:{currentLinkUrl(){return '/qapps'+at;},currentSearch(){return moqui.objToSearch(this.currentParameters);},lanes(){const {version,label,screen,order}=this;return {laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',
                     parameterName:'lane',transition:'/apps/x/move',linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
                     createTransition:'/apps/x/create',parameters:{version},createParameters:{version}};}},
-                methods:{getCsrfToken(){},addNotify(){},reload(){asked.push('list');return new Promise((done)=>loads.push(done));},addContainer(){},removeContainer(){},
-                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.page++;});}}});
-            app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
+                methods:{getCsrfToken(){},addNotify(){},reload(){asked.push('list');return new Promise((done)=>loads.push(done));},addContainer(id,box){this.activeContainers[id]=box;},removeContainer(id){delete this.activeContainers[id];},
+                    reloadContainer(id){asked.push(id);this.activeContainers[id].reload();},addSubscreen(level){level.pathIndex=this.activeSubscreens.push(level)-1;level.loadActive();},
+                    setUrl(url){this.currentParameters=moqui.searchToObj(url.split('?')[1]);this.activeSubscreens.splice(1);this.activeSubscreens[0].loadActive();},
+                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.drawn=this.drawn.length?this.rows.map((row)=>row.id):[];this.page++;});}}});
+            app.use(Quasar);app.config.globalProperties.moqui=moqui;Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');return true;};
         </script></body></html>`)
     page.waitFor(() => !!window.begin)
@@ -266,6 +281,88 @@ feature("after a change the page does not load under the user; what was typed st
     },
 })
 
+feature("a save that shows a page of two levels again keeps the text of its other forms, and a text typed at one record is not put in another's form", {
+    expect() {
+        const page = lanesPage("levels")
+        const notes = () => page.evaluate(() => moqui.screenForms.filter((form) => form.fields).map((form) => form.$attrs.name + ":" + form.fields.note).sort().join(" "))
+        const fill = (name, text) => page.locator(`form[name=${name}] input`).last().fill(text)
+        const go = (how) => { page.evaluate(() => { window.before = document.querySelector("form[name=Other]"); return true }); how(); page.waitFor(() => { const now = document.querySelector("form[name=Other]"); return !!now && now !== before && !!document.querySelector("[data-lane-step]") }) }
+        const visit = (id) => go(() => page.evaluate((at) => { vm.setUrl("/x/Frame/Items?id=" + at); return true }, id))
+        page.waitFor(() => document.querySelectorAll("form").length === 4)
+        // a container of the page is at another record than the one the page gives it
+        page.evaluate(() => { window.before = document.querySelector("form[name=Note]"); vm.activeContainers.Box.load("/x/Box?id=2"); return true })
+        page.waitFor(() => !before.isConnected && document.querySelectorAll("form").length === 4)
+        page.locator("form[name=Note] input").first().fill("of record 2")
+        fill("Above", "up")
+        fill("Other", "low")
+        page.locator("form[name=Note] input").last().press("Enter")
+        page.waitFor(() => sent.length === 1)
+        go(() => page.evaluate(() => { held[0]("/x/Frame/Items?id=1"); return true }))
+        page.waitFor(() => document.querySelectorAll("form").length === 4)
+        assert.equal(notes(), "Above:up Note: Note: Other:low")
+
+        // the page's own record in that container, by a link to it: its text stays
+        page.evaluate(() => { window.before = document.querySelector("form[name=Note]"); vm.activeContainers.Box.load("/x/Box?id=1"); return true })
+        page.waitFor(() => !before.isConnected && document.querySelectorAll("form").length === 4)
+        page.locator("form[name=Note] input").first().fill("of record 1")
+        page.locator("form[name=Note] input").last().press("Enter")
+        page.waitFor(() => sent.length === 2)
+        go(() => page.evaluate(() => { held[1]("/x/Frame/Items?id=1"); return true }))
+        page.waitFor(() => document.querySelectorAll("form").length === 4)
+        assert.equal(notes(), "Above:up Note: Note:of record 1 Other:low")
+
+        // another record in that container, and another one of the page, then Back
+        page.locator("form[name=Note] input").first().fill("of record 1")
+        page.evaluate(() => { window.before = document.querySelector("form[name=Note]"); vm.activeContainers.Box.load("/x/Box?id=3"); return true })
+        page.waitFor(() => !before.isConnected && document.querySelectorAll("form").length === 4)
+        assert.equal(notes(), "Above:up Note: Note: Other:low")
+        visit("2")
+        fill("Other", "of 2")
+        visit("1")
+        assert.equal(notes(), "Above: Note: Note: Other:")
+    },
+})
+
+feature("a form in one dialog with the lanes that is refused is sent again with its text and the present version", {
+    expect() {
+        const page = lanesPage("dialog")
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.locator("input[name=note]").fill("Call them")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.allowProblems(/Not there/)
+        page.locator("input[name=note]").press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { document.activeElement.blur(); held[1](false); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => asked.length === 3 && moqui.screenForms.some((form) => form.fields && form.fields.note === "Call them" && form.$el.isConnected))
+        assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && "note" in form.fields).map((form) => form.fields.version)]), [["rows", "rows", "Dialog"], ["3"]])
+    },
+})
+
+feature("with the lanes as the only view a refused form has the page load once, and keeps its text", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { merged: true, only: true }); return true })
+        const save = (text, ok) => {
+            page.locator("form[name=Note] input").first().fill(text)
+            page.press("Enter")
+            page.waitFor(() => !!held.length)
+            page.evaluate((good) => { document.activeElement.blur(); held.pop()(good); return true }, ok)
+        }
+        save("", true)
+        page.allowProblems(/Not there/)
+        save("second", false)
+        page.waitFor(() => asked.includes("page"))
+        page.evaluate(() => { load(["a", "b", "c", "d"]); window.since = Date.now(); return true })
+        page.waitFor(() => Date.now() - since > 500)
+        assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && form.fields.version).map((form) => [form.fields.version, form.fields.note])]), [["kept", "page"], [["2", "second"]]])
+    },
+})
+
 feature("a new step waits for all changes, and one refused is sent again from the list as it is; the view of another list is no other record", {
     expect() {
         const page = lanesPage()
@@ -310,5 +407,56 @@ feature("an arrow just drawn has the cursor in its name, and one with a screen i
         page.locator(".m-lanes-linked .m-lanes-edit").click()
         page.waitFor(() => sent.length === 1)
         assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/Arrow.qvt", params: { kind: "1", version: "1", id: "b", nextId: "c", linkAction: "update" } })
+    },
+})
+
+feature("a form in an arrow's screen that is refused has the screen again with the present version, and keeps its text", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { label: "label", screen: "/x/Edit" }); return true })
+        page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
+        page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })
+        page.waitFor(() => document.activeElement.name === "linkLabel")
+        page.locator(".m-lanes-linked .m-lanes-edit").click()
+        page.waitFor(() => !!document.querySelector("form[name=Edit] input"))
+        page.allowProblems(/Not there/)
+        page.locator("form[name=Edit] input").fill("Later")
+        page.press("Enter")
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { held[0](false); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["a", "b", "c", "d"]))
+        const edits = () => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => form.fields.version + " " + form.fields.note)
+        page.waitFor(() => moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit" && form.fields.version === "2"))
+        assert.deepEqual(page.evaluate(edits), ["2 Later"])
+    },
+})
+
+feature("a form in a row's dialog that is refused is in the dialog of the same row again, whatever number the row has then", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { merged: true, drawn: ["a", "b", "c", "d"] }); document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { document.querySelector(".drawn button").click(); return true })
+        page.waitFor(() => !!document.querySelector("form[name=Edit] input"))
+        page.locator("form[name=Edit] input").fill("Of a")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.allowProblems(/Not there/)
+        page.locator("form[name=Edit] input").press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { held[1](false); return true })
+        page.waitFor(() => asked.length === 2)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => asked.includes("page"))
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => vm.page === 1 && moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit"))
+        assert.deepEqual(page.evaluate(() => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => {
+            let at = form
+            while (at.$options.name !== "mDynamicDialog") at = at.$parent
+            return [at.id, at.url.split("id=")[1], form.fields.note]
+        })), [["Edit_1", "a", "Of a"]])
     },
 })

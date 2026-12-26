@@ -1866,8 +1866,9 @@
                 },
                 // the data again in place, for a list of the screen that posts what is in it (the lanes); true once it is there
                 readAgain() {
+                    const here = moqui.stillHere();
                     return moqui.request(key + "/actions", { params: parameters, load: moqui.loadFor(this), watch: moqui.watch ? moqui.watch.part(this, "package") : undefined })
-                        .then((result) => { if (moqui.watch) moqui.watch.taking(this); this.pkg = moqui.isPlainObject(result.json) ? result.json : {}; return true; },
+                        .then((result) => { if (moqui.watch) moqui.watch.taking(this, here); this.pkg = moqui.isPlainObject(result.json) ? result.json : {}; return true; },
                             (err) => { moqui.handleLoadError(err); return false; });
                 },
                 // changes made elsewhere (WebrootWatch.js): the screen stays, and each m-form takes its new first values
@@ -1962,13 +1963,16 @@
             }
         },
         methods: {
-            fetchRows() {
+            // inPlace: the same rows again after a change of the lanes, so what is typed in them stays
+            fetchRows(inPlace) {
                 const screen = this.mqScreen || { path: this.$root.currentPath, parameters: {} };
+                const here = inPlace === true ? moqui.stillHere() : null;
                 this.loading = true;
                 const params = Object.assign({}, screen.parameters, this.searchObj);
                 const watch = moqui.watch ? moqui.watch.part(this, "list") : undefined;
                 return moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this), watch }).then((result) => {
                     this.loading = false;
+                    if (here && moqui.watch) moqui.watch.draws(this, here);
                     this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {};
                     // the rows of another page or order are new: an m-form copies its fields-initial once, so a row is not patched in place
                     this.generation++;
@@ -1978,6 +1982,7 @@
             // changes made elsewhere (WebrootWatch.js): the page and order shown stay
             watchTake(json) { this.pkg = json; this.generation++; },
             watchReload() { this.fetchRows(); },
+            readInPlace() { return this.fetchRows(true); },
             screen() { return this.mqScreen || { path: this.$root.currentPath, parameters: {} }; },
             // The parameters of the current find: the screen's and the list's own, without the ones that only move through the pages.
             findParameters() {
@@ -2275,7 +2280,7 @@
                 viewSlots.tree = (props) => slots.tree(qvt.makeScope(() => Object.assign({}, props.row, { rowIndex: "t" + (props.t ? props.t.key : ""), _formMap: props.row, mqTree: props }), formScope));
             }
             return h(V.resolveComponent("m-list-views"), { id: this.idVal + "_views", formName: this.name, formLocation: this.viewsLocation || this.formLocation,
-                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, lanes: this.lanes, peek: this.peek, reload: this.fetchRows,
+                views: this.views, rows: this.rows, board: this.board, calendar: this.calendar, tree: this.tree, lanes: this.lanes, peek: this.peek, reload: this.lanes ? this.readInPlace : this.fetchRows,
                 reloadScreen: this.mqScreen ? this.mqScreen.readAgain : null }, viewSlots);
         }
     });
@@ -2731,9 +2736,17 @@
             watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
-            // (a GET of it is refused); then its messages are shown and the container's own screen loads again
+            // (a GET of it is refused); then its messages are shown and the container's own screen loads again. method "again": the same
+            // screen with other values in its address, as the present version, so what is typed in its forms stays
             load(url, method) {
-                if (method !== "post") { if (this.curUrl === url) this.reload(); else this.curUrl = url; return; }
+                if (method !== "post") {
+                    // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
+                    const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
+                    this.sent_ = method !== "again" && bare(url) !== bare(this.url);
+                    this.keeps_ = method === "again";
+                    if (this.curUrl === url) this.reload(); else this.curUrl = url;
+                    return;
+                }
                 const at = url.indexOf("?");
                 moqui.request(at > 0 ? url.slice(0, at) : url, { method: "POST", params: at > 0 ? url.slice(at + 1) : "" }).then((result) => {
                     const json = result.json;
@@ -2751,9 +2764,12 @@
                     return;
                 }
                 const load = moqui.loadFor(this);
+                const keeps = this.keeps_;
+                this.keeps_ = false;
+                // another screen or record: what was typed in the one before is not put in its forms (moqui.watch.draws)
                 moqui.loadComponent(newUrl, (comp) => {
                     this.load_ = load;
-                    if (moqui.watch) moqui.watch.draws(this);
+                    if (keeps && moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
                 }, this.id, load, this);
             }
@@ -2779,7 +2795,13 @@
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
-            reload() { if (this.isShown) { this.isShown = false; this.$nextTick(() => { this.isShown = true; }); } },
+            // the content again: what was typed in its forms stays when the page's own load asks for it (moqui.watch.keepWhile)
+            reload() {
+                if (!this.isShown) return;
+                if (moqui.watch) moqui.watch.draws(this);
+                this.isShown = false;
+                this.$nextTick(() => { this.isShown = true; });
+            },
             load(url) { this.curUrl = url; },
             hide() { this.isShown = false; },
             // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
@@ -8308,6 +8330,13 @@
     // The lists with views on the page itself, none of them in a container or a dialog: they share its address
     const pageListViews = new Set();
     // the parameters that say which view of a list is shown ({list}_view), of any list of the page: they are no part of a find
+    // the page that is shown, with its parameters but for the views and pages of its lists: another record of a screen is another
+    moqui.pageAt = () => {
+        const { currentPath, currentParameters } = rootVm() || {};
+        return JSON.stringify([currentPath, moqui.listViews.findParams(currentParameters, viewNames(currentParameters))]);
+    };
+    // whether that is still what is shown and asked for, later: function()
+    moqui.stillHere = () => { const at = moqui.pageAt(); return () => moqui.pageAt() === at; };
     const viewNames = (params) => Object.keys(params || {}).filter((name) => /_view$/.test(name) && ["list", "board", "calendar", "tree", "lanes"].includes(params[name]));
     // The answer to a request for the rows of a view: their values and settings, and a card_{index} or tree_{index} slot for each, as
     // m-list-views has them in the page. It hands them to the m-list-views that asked and draws nothing.
@@ -9077,9 +9106,10 @@
                 let lost = false;
                 return this.post(action, params, (err) => { lost = !!err.aborted || err.status === 0 || err.status === 401; }).then((ok) => ({ ok, lost }));
             },
-            // a read of the rows that is not shown: the server keeps what a refused form posted for the next request, whatever that is
-            // (docs/dev/UI-Review.md), and gives it to the forms of a page, with the version they had
-            readKept() { const url = this.viewRowsUrl(); return moqui.request(url, this.viewRowsOptions(url, "lanes")).then(() => true, () => false); },
+            // Nothing of the list is read: another view shows, or the lanes are its only view and load with the page. The server keeps what a
+            // refused form posted for the next request, whatever that is (docs/dev/UI-Review.md), and gives it to the forms of a page, with the
+            // version they had: this is that request. A server-static screen has its data again, which its forms take.
+            readKept() { return this.reloadScreen ? this.reloadScreen() : this.askInfo({}).then(() => true, () => false); },
             // what loads again with the list: the container it is in, else (or whole) the page
             pageVm(whole) {
                 const { containerId } = this.shownAt();
@@ -9095,13 +9125,12 @@
                 const vm = screen || (this.reload ? null : this.pageVm());
                 return !!vm && !inside(form, vm);
             },
-            // whether what is shown now is still shown and asked for, later: function()
+            // the same of the container the list is in, or (whole) of the page
             pageHere(whole) {
-                const vm = this.$root;
                 const { containerId } = this.shownAt();
+                if (!containerId || whole) return moqui.stillHere();
                 const place = () => {
-                    if (!containerId || whole) return JSON.stringify([vm.currentPath, moqui.listViews.findParams(vm.currentParameters, viewNames(vm.currentParameters))]);
-                    const now = vm.activeContainers[containerId];
+                    const now = this.$root.activeContainers[containerId];
                     return now && now.isShown !== false ? now.curUrl : "";
                 };
                 const at = place();
@@ -10656,11 +10685,13 @@
         };
         const read = () => {
             const by = host;
-            // the page alone then; its forms may get what was posted
-            if (!by.canReadLanes()) { if (free()) { const more = reread; load(); twice = more; } else again(run); return; }
+            const lanes = by.lanesShown() && by.canReadLanes();
+            // they load with the page, once what a form posted is taken
+            if (by.lanesShown() && !lanes && !reread) { if (free()) load(); else again(run); return; }
+            // the page does not load before this has ended well
+            clearTimeout(pause);
             reading = true;
             stale = reread = false;
-            const lanes = by.lanesShown() || !!by.reload;
             (lanes ? by.readLanes() : by.readKept()).then((ok) => {
                 reading = false;
                 if (!ok || !lanes) stale = true;
@@ -10678,8 +10709,8 @@
                 drop();
                 queue.changes = [];
                 queue.then = "";
-                // the page alone is asked for, when the list is shown or a form waits for it
-                if (host.lanesId() === id && due && (wanted || host.current === "list")) { if (reread) read(); else rest(); }
+                // the page alone is asked for, when the list is shown or a form waits for it; of a server-static screen its data
+                if (host.lanesId() === id && due && (wanted || host.reload || host.current === "list")) { if (reread) read(); else rest(); }
                 return;
             }
             // the page is on its way to another record or screen
@@ -10705,7 +10736,14 @@
                 laneQueues.forEach((other) => { if (other !== queue) other.run(); });
                 const waited = waiting();
                 queue.changes = rules.answered(queue.changes, change.number, ok);
-                if (ok) { savedNow(); if (host && host !== by) host.rowsChanged("lanes"); run(); return; }
+                if (ok) {
+                    savedNow();
+                    if (host && host !== by) host.rowsChanged("lanes");
+                    // another view was picked meanwhile, and the lanes do not read the screen's data with the list
+                    if (host && host.reload && !host.lanesShown()) reread = true;
+                    run();
+                    return;
+                }
                 refuse(change);
                 if (waited) say(waited + 1);
                 stale = true;
@@ -10739,7 +10777,7 @@
         // the open dialogs a form is in
         const dialogsOf = (form) => {
             const out = [];
-            for (let at = form; at; at = at.$parent) if (["mContainerDialog", "mDynamicDialog"].includes(at.$options.name) && at.isShown) out.push(at.id);
+            for (let at = form; at; at = at.$parent) if (["mContainerDialog", "mDynamicDialog"].includes(at.$options.name) && at.isShown) out.push(moqui.watch ? moqui.watch.dialogKey(at) : at.id);
             return out;
         };
         const refused = () => (wanted && moqui.watch ? moqui.watch.formNow(wanted) : null);
@@ -10835,9 +10873,10 @@
             // A form of the page is saved, and its answer names a screen. When that is this page again, what was typed in the other forms
             // stays. Told before it is asked for, since a server-static screen is there at once.
             savedHere(form) {
-                if (!host || !moqui.watch || !inPage(form)) return;
+                if (!host || host.lanesId() !== id || !moqui.watch || !inPage(form)) return;
                 const [at, by, here] = [Date.now(), host, host.pageHere(true)];
-                moqui.watch.keepWhile(() => here() && (host === by || !host) && Date.now() - at < formFocus.MS, here);
+                // until the list made again has a queue of its own
+                moqui.watch.keepWhile(() => here() && (host === by || !host) && (laneQueues.get(id) || queue) === queue && Date.now() - at < formFocus.MS, here);
             },
             // the page is loaded for the view the user picked
             loadNow() {
@@ -10862,12 +10901,12 @@
                     queue.changes = rules.loaded(queue.changes);
                     due = behind = reread = more;
                     if (!more) wanted = null;
-                    if (moqui.watch) moqui.watch.cursorBack();
                 } else {
                     behind = false;
                     if (wanted && !(vm.apart(wanted) && around === pageMade())) { wanted = null; reread = false; }
                     if (queue.changes.length) stale = true;
                 }
+                if (moqui.watch) moqui.watch.cursorBack();
                 run();
             },
             leftBy(vm) { if (host === vm) { host = null; since = Date.now(); quiet = 0; watch(); } }
@@ -11231,7 +11270,9 @@
             keep() {
                 const scroll = this.$refs.scroll;
                 const at = root.document.activeElement;
-                const free = !at || at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu");
+                // a form that went had it, and gets it back (moqui.watch.cursorBack)
+                const taken = !!(moqui.watch && moqui.watch.cursor);
+                const free = !taken && (!at || at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu"));
                 keptLanes.forEach((kept, list) => { if (Date.now() - kept.at > formFocus.MS) keptLanes.delete(list); });
                 keptLanes.set(this.queue.id, { at: Date.now(), left: scroll.scrollLeft, top: scroll.scrollTop,
                     key: this.focusedStep() || ((this.again || this.dialog.open) && free ? this.backKey : "") });
@@ -11340,7 +11381,7 @@
                 let comes = true;
                 if (moqui.watch) moqui.watch.keepWhile(() => comes && this.dialog.open && this.dialog.url === url);
                 this.screenShown(url, (there) => { comes = false; if (there && place) moqui.watch.putBack(place); });
-                box.load(url);
+                box.load(url, "again");
             },
             // the dialog of an arrow's screen, of a new step's, or of the form of a new step: {title, url or initial}; none when a step of the
             // arrow is gone
