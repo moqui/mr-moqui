@@ -166,7 +166,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="MermaidText" button-text="Mermaid JS Text" type="default">
                         <label text="${mermaidText}" type="pre"/>
                     </container-dialog>
-                    <section name="AddStatusSection" condition="canChange"><widgets>
+                    <!-- the drawing has this button of its own (create-screen); the terminal's and a plain page's have none -->
+                    <section name="AddStatusSection" condition="canChange &amp;&amp; sri.getRenderMode() !== 'qvt'"><widgets>
                         <dynamic-dialog id="AddStatusDialog" button-text="Add a status" icon="sym_o_add" transition="AddStatus" width="480" title="A status of ${flow.description}"
                                 parameter-map="{statusFlowId:flow.statusFlowId, statusTypeId:statusTypeId}"/>
                     </widgets></section>
@@ -192,7 +193,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <column><field-ref name="isFirst"/><field-ref name="removeStatus"/></column>
                         </columns>
                         <view-lanes card-title-field="description" card-fields="statusId,isFirst,removeStatus" badge-field="sequenceNum" next-field="next" key-fields="statusId"
-                                link-transition="changeTransition" link-parameter-name="toStatusId" link-label-name="transitionName" move-condition="canChange"/>
+                                link-transition="changeTransition" link-screen="Transition" link-parameter-name="toStatusId" link-label-name="transitionName"
+                                create-screen="AddStatus" create-title="Add a status" move-condition="canChange"/>
                     </form-list>
                 </box-body></container-box>
             <container-box><box-header title="Transitions"/>

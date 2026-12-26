@@ -453,6 +453,8 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
         page.output.includes("SfTestCopy · Test record")
         page.output.includes("m-list-views")
         page.output.includes("StatusFlows/changeTransition")
+        page.output.includes("StatusFlows/Transition")
+        // the drawing's own button
         page.output.includes("StatusFlows/AddStatus")
         page.output.includes("Found 4 statuses, 2 transitions")
         page.output.includes("stateDiagram-v2")

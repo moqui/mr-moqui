@@ -51,6 +51,11 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
             {artifact: EXAMPLE, fieldKind: "Picklist", fieldWords: "Priority", fieldValues: "High\nLow"},
             "post"
         )
+        const status = twin.render(
+            "TechnicalDesign/DataModel/EditTui/addField",
+            {artifact: EXAMPLE, fieldKind: "Status", fieldWords: "Review", fieldValues: "Open\nDone"},
+            "post"
+        )
         const described = twin.render(
             "TechnicalDesign/DataModel/EditTui/updateField",
             {artifact: EXAMPLE, fieldName: "exampleName", fieldType: "text-medium", description: "What the example is called"},
@@ -85,6 +90,8 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
         return {
             before,
             picklist,
+            status,
+            seedComponent: view.seedFile.component,
             described,
             files,
             r,
@@ -95,7 +102,7 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
             now: ec.resource.getLocationText(entitiesFile, false)
         }
     },
-    then({before, picklist, described, files, r, out, removed, afterRemove, pending, now}) {
+    then({before, picklist, status, seedComponent, described, files, r, out, removed, afterRemove, pending, now}) {
         picklist.status == 302
         described.status == 302
         // the field and its relationship in the entity's file, the type and values in the seed file, as the browser makes them
@@ -107,6 +114,9 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
         files[1].staged
         files[1].text.includes('<moqui.basic.EnumerationType enumTypeId="ExamplePriority"')
         files[1].text.includes('enumId="ExamplePriorityHigh"')
+        // a Status's flow names the component of the file
+        status.status == 302
+        /<moqui.basic.StatusFlow statusFlowId="ExampleReview"[^>]* managedBy="(.*?)"/.exec(files[1].text)?.[1] == seedComponent
         // the one render: no error, the header with where the edits go and the pending line, the tabs, the staged field, Remove's question
         r.status == 200
         r.errorMessages.length == 0

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A transition of a status flow, the dialog of Add a transition and Edit on Status Flows: from and to (chosen for a new one), its name
+<!-- A transition of a status flow, the dialog of Add a transition and Edit on Status Flows, and of an arrow's Edit (view-lanes link-screen): from and to (chosen for a new one), its name
     (the button's), its place among those from the same status, and the permission it is kept for. Saved by the page's
     changeTransition. -->
 <!-- hemp: tools:outline/ServicesAndApis -->

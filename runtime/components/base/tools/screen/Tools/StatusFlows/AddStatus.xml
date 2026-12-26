@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A status added to a status flow, the dialog of Add a status on Status Flows: one of the flow's type that it has not. Saved by the page's changeStatus. -->
+<!-- A status added to a status flow, the dialog of Add a status on Status Flows (view-lanes create-screen): one of the flow's type that it has not. Saved by the page's changeStatus. -->
 <!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Status" default-menu-include="false">
