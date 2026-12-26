@@ -174,7 +174,8 @@ do better, in two ways that go together or alone. Signatures are ES256 (P-256) o
   that cannot be read again is not used.
 
 A proof and an assertion are each good once, on every member of a cluster (`moqui.security.SignatureReplay`), so a client
-makes a new one for each request, a retry included. The grants and their keys are in System › LLM › MCP OAuth.
+makes a new one for each request, a retry included. Each is for `<base>` alone, so it needs `public-url`: without it `<base>` is the `Host` the
+request names, and another server the client signs for could send here what it was given. The grants and their keys are in System › LLM › MCP OAuth.
 
 **Revocation.** A person ends a connection in their account's devices (`revoke#UserDeviceKey`): the grant the listed
 key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh

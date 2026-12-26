@@ -1,7 +1,10 @@
 # Security proofs
 
 The framework's standing against the OWASP Application Security Verification Standard (ASVS) 5.0.0, requirement by
-requirement, and the proofs that show it. The plan is [Proofs-Initial](../../../plans/Proofs-Initial.md).
+requirement, and the proofs that show it. The plans they were built
+by are archived ([Proofs-Initial](../../../plans/archive/Proofs-Initial.md),
+[Proofs-Complete](../../../plans/archive/Proofs-Complete.md)); what stays open is in
+[Future-Plans](../../../plans/Future-Plans.md#security-proofs).
 
 The matrix holds levels 1 to 3. A row that can take a proof has one: client features in a spec file per chapter, and
 in-process proofs (Rust tests and framework specs) where a client cannot see the claim. BOSS and PASS have matrices and
@@ -61,10 +64,10 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
 | [V13 Configuration](V13-Configuration.md) | 21 | 14 | 4 | 0 | 3 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 7 | 2 | 3 | 1 | 0 |
-| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 13 | 3 | 4 | 1 | 0 |
+| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 14 | 3 | 4 | 0 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 4 | 0 | 0 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
-| **All** | 345 | 235 | 47 | 32 | 16 | 15 |
+| **All** | 345 | 236 | 47 | 32 | 15 | 15 |
 
 ## Running the proofs
 
