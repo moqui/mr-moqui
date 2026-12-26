@@ -68,6 +68,8 @@ const allowedPermissions = [
     "ADMIN_OPERATION_VIEW", "ADMIN_OVERVIEW_VIEW", "ADMIN_SETTINGS_VIEW", "ADMIN_TRANSFER_VIEW", "AIDE_READ", "AgentUse",
     // a demo server has no language model, so no agent of a visitor's runs that could watch a record
     "AgentWatchAll",
+    // read only: the process stories are the components' own files as they ship, with no record or setting of the instance
+    "HEMP_STORY_VIEW",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
 // the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
