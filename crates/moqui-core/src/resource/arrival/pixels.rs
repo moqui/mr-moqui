@@ -32,6 +32,10 @@ pub(super) enum Pixels {
 /// The most segments of a jpeg, directories of a tiff and boxes of a heic or avif that are looked through.
 const MOST_PARTS: usize = 4096;
 
+/// The sizes a bmp's second header may have: what tells one from a text that begins with BM. The bytes between them that are
+/// kept for programs may hold anything.
+const BMP_HEADERS: [u64; 8] = [12, 16, 40, 52, 56, 64, 108, 124];
+
 /// The pixels of the picture `content` is, by its first bytes (`head`) and never its name.
 pub(super) fn of(head: &[u8], content: &dyn ByteSource) -> Pixels {
     let sides = if head.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -42,7 +46,7 @@ pub(super) fn of(head: &[u8], content: &dyn ByteSource) -> Pixels {
         both(little(head, 6, 2), little(head, 8, 2))
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
         webp(head)
-    } else if head.starts_with(b"BM") && head.get(6..10) == Some(&[0; 4]) {
+    } else if head.starts_with(b"BM") && is_bmp(head) {
         bmp(head)
     } else if [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
         .iter()
@@ -130,6 +134,11 @@ fn webp(head: &[u8]) -> Option<(u64, u64)> {
     }
 }
 
+/// A file that ends before its second header is one when the bytes for programs are 0, as they nearly always are.
+fn is_bmp(head: &[u8]) -> bool {
+    little(head, 14, 4).map_or(head.get(6..10) == Some(&[0; 4]), |size| BMP_HEADERS.contains(&size))
+}
+
 /// A height below 0 is a picture kept from the top down.
 fn bmp(head: &[u8]) -> Option<(u64, u64)> {
     let side = |at| {
@@ -183,12 +192,19 @@ fn tiff(head: &[u8], content: &dyn ByteSource) -> Option<(u64, u64)> {
     None
 }
 
-/// A heic, heif or avif by its brands: the others of this container are video and sound.
+/// A heic, heif or avif by its brand or one of those it says it is compatible with, as its readers take it: the others of this
+/// container are video and sound.
 fn is_heif(head: &[u8]) -> bool {
-    const BRANDS: [&[u8]; 12] = [
+    const BRANDS: [&[u8]; 15] = [
         b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1", b"msf1", b"avif", b"avis",
+        b"miaf", b"MA1A", b"MA1B",
     ];
-    head.get(8..12).is_some_and(|brand| BRANDS.contains(&brand))
+    let end = big(head, 0, 4).map_or(0, |size| usize::try_from(size).unwrap_or(usize::MAX));
+    let others = head.get(16..end.min(head.len())).unwrap_or_default();
+    head.get(8..12)
+        .into_iter()
+        .chain(others.chunks_exact(4))
+        .any(|brand| BRANDS.contains(&brand))
 }
 
 /// The largest size its pictures are said to have (`meta/iprp/ipco/ispe`), or a sequence's tracks (`moov/trak/tkhd`).

@@ -90,6 +90,21 @@ fn a_picture_of_too_many_pixels_is_refused_from_its_header() {
     }
 }
 
+/// A picture is one by what its readers go by: any brand it is compatible with, and a bmp whatever its spare bytes hold.
+#[test]
+fn a_picture_that_does_not_look_like_one_at_first_is_measured() {
+    assert_eq!(of_bytes(&heif_of(b"MA1A", &[(4000, 3000)])), Pixels::Count(12_000_000));
+    assert_eq!(of_bytes(&heif_of(b"zzzz", &[(4000, 3000)])), Pixels::Count(12_000_000));
+    let bmp = [
+        &b"BM"[..],
+        &[0x36, 0, 0, 0, 1, 2, 3, 4, 0x36, 0, 0, 0, 40, 0, 0, 0],
+        &4000_u32.to_le_bytes(),
+        &3000_u32.to_le_bytes(),
+    ]
+    .concat();
+    assert_eq!(of_bytes(&bmp), Pixels::Count(12_000_000));
+}
+
 /// The size is the one the decoders of the image module find, in each kind they write.
 #[cfg(feature = "image")]
 #[test]
