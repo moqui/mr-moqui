@@ -238,15 +238,15 @@ projects and milestones:
         entities are Mantle's; nothing was made for these statements, so they have no implements links.</description>
     <statement id="dj43d">
         <text>Project is a high-level work effort. (WorkEffort with workEffortTypeEnumId = Project)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dsjkv">
         <text>Project has one or more Milestones. (WorkEffortAssoc with workEffortAssocTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dltqi">
         <text>Milestone is a work effort. (WorkEffort with workEffortTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
 </data-concept>
 ```
@@ -386,7 +386,7 @@ and each field of an element holds its line of the screen data mapping below. Th
 ```xml
 <section id="s96zc" title="Top Section">
     <element id="e14wi" kind="form" label="Milestone and Group Form">
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
         <field id="f7m3k" label="Project drop-down">
             <description>includes all projects associated with current user; order by project start date; defaults to
                 first project in the list. Options: join of WorkEffort and WorkEffortParty on workEffortId where
@@ -409,7 +409,7 @@ and each field of an element holds its line of the screen data mapping below. Th
     <element id="e73by" kind="button" label="Select">
         <interaction>submits the Milestone and Group Form</interaction>
         <response>the Main Section displays</response>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </element>
 </section>
 ```
@@ -470,9 +470,9 @@ to drop-down:
         default to the currently assigned Contributor or Contributor Group</shows>
     <interaction>change of selection</interaction>
     <response>submit automatically in background</response>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn"/>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q" pin="8687fca3"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn" pin="e97df25e"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc" pin="bae18fd1"/>
     <field id="ftt5o" label="Assigned to drop-down options">
         <description>Groups: join of WorkEffortParty and Organization on partyId where WEP.workEffortId = project
             workEffortId (inner join so will only get Organizations back); show ORG.organizationName, key on
