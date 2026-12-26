@@ -457,6 +457,64 @@ fn a_callers_link_is_not_expanded() {
     assert_eq!(topic.link_text(), Some("go/L1"));
 }
 
+/// A topic's links are its `linkTemplate` and then those added, by their order, each once and without the empty ones; one
+/// that does not expand is left out alone. A link the message gives is its only one. With one link nobody's groups or
+/// account are read for it.
+#[test]
+fn a_topics_links_are_its_own_and_then_those_added() {
+    use super::links::{given, of_topic};
+    let (ctx, facade, tape) = open_taped();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    topic_row(&facade, "Many", &[("linkTemplate", "/a/${id}")]);
+    topic_row(&facade, "Single", &[("linkTemplate", "/a/${id}")]);
+    for (link_id, sequence, template) in [
+        ("LAST", 30, "/c/${id}"),
+        ("AGAIN", 20, "/a/${id}"),
+        ("OTHER_KIND", 10, "${kind === 'bill' ? '/b/' + id : ''}"),
+        ("BROKEN", 25, "/x/${id.nothing.here}"),
+        ("NOT_FOLLOWED", 26, "file:///x"),
+    ] {
+        let mut row = facade.make_value("moqui.security.user.NotificationTopicLink").unwrap();
+        row.set("topic", Value::string("Many"));
+        row.set("topicLinkId", Value::string(link_id));
+        row.set("sequenceNum", Value::I64(sequence));
+        row.set("linkTemplate", Value::string(template));
+        row.create(&facade).unwrap();
+    }
+    let topic = facade
+        .find(TOPIC)
+        .unwrap()
+        .eq("topic", Value::string("Many"))
+        .one()
+        .unwrap();
+    let of_kind = |kind: &str| {
+        let mut message = IndexMap::default();
+        message.insert("id".to_string(), Value::string("7"));
+        message.insert("kind".to_string(), Value::string(kind));
+        of_topic(&facade, "Many", topic.as_ref(), &message).unwrap()
+    };
+    assert_eq!(of_kind("order"), ["/a/7", "/c/7"]);
+    assert_eq!(of_kind("bill"), ["/a/7", "/b/7", "/c/7"]);
+    assert_eq!(given("Many", "/mine"), ["/mine"]);
+
+    account(&facade, "alice", None, None);
+    let before = lock(&tape).len();
+    let mut note = NotificationMessage::new();
+    let mut message = IndexMap::default();
+    message.insert("id".to_string(), Value::string("7"));
+    note.topic("Single")
+        .user_id("alice")
+        .message_map(message)
+        .persist(false)
+        .send()
+        .unwrap();
+    assert_eq!(note.link_text(), Some("/a/7"));
+    let sqls = lock(&tape)[before..].to_vec();
+    assert_eq!(select_count(&sqls, "user_group_member"), 0, "{sqls:?}");
+    assert_eq!(select_count(&sqls, "user_account"), 1, "{sqls:?}");
+}
+
 /// A notification's link is a path or a web, mail or phone address, by the browser's rule; the message goes without
 /// another.
 #[test]

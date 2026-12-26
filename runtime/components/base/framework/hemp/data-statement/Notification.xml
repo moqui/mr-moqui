@@ -15,10 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <data-concept title="Notification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dxp65">
-        <text>Notification Topic has its wording, whom it reaches by default and what can be decided in it.</text>
+        <text>Notification Topic has its wording, whom it reaches by default, what can be decided in it and the pages its
+            link can open, one or more in an order.</text>
         <link type="designs" ref="story/Notify#ae6m3"/>
         <link type="designs" ref="story/Notify#a3t7f"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopic"/>
+        <link type="implements" artifact="entity:moqui.security.user.NotificationTopicLink"/>
     </statement>
     <statement id="de3wn">
         <text>User can choose for a topic whether they are told here, on devices and by mail.</text>
@@ -27,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopicUser"/>
     </statement>
     <statement id="dlj8l">
-        <text>Notification is of one topic, can be about a record, and has for each user whether they have seen
-            it.</text>
+        <text>Notification is of one topic, can be about a record, and has for each user whether they have seen it, and
+            their link where it is not everybody's.</text>
         <link type="designs" ref="story/Notify#aoepi"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationMessage"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationMessageUser"/>

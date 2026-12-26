@@ -29,6 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.store#WebPushSubscription"/>
     <trigger>Something happens on a topic.</trigger>
     <step id="t66uo"><text>Take the users and groups of the topic, less those who turned it off.</text></step>
+    <step id="tq7wd"><text>Where the topic has more than one link, give each the first whose page they may
+        open.</text></step>
     <step id="t1dgr"><text>Keep the notification for each, with when they saw it.</text></step>
     <step id="tpb16"><text>Bring it to their open pages, their registered devices and by mail, as each
         chose.</text></step>

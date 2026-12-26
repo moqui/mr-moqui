@@ -44,8 +44,8 @@ pub(crate) use system::{in_own_scope, system_scope_allowed};
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};
 pub(crate) use authz::{
-    denied, denied_by_record, grant_not_ended, grant_open, is_authz_entity, is_permitted, note_entity_write,
-    permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
+    authz_service_decides_screens, denied, denied_by_record, grant_not_ended, grant_open, is_authz_entity,
+    is_permitted, note_entity_write, permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]

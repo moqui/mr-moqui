@@ -15,6 +15,7 @@
 //! In-process notifications. The host WebSocket subscribes; cluster fan-out is [`crate::cluster::publish`].
 
 pub mod capture;
+mod links;
 mod message;
 #[cfg(feature = "web-push")]
 pub(crate) mod push_crypto;

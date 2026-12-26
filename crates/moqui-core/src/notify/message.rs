@@ -21,6 +21,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::{basic_convert, to_plain_string, Value};
 use moqui_lib::sync::lock;
 
+use super::links::{self, Addressed};
 use super::topic::{self, TopicMessage, NOTIFICATION_MESSAGE};
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::entity::{Condition, EntityFacade, EntityValue};
@@ -32,7 +33,7 @@ const MESSAGE: &str = "moqui.security.user.NotificationMessage";
 const MESSAGE_USER: &str = "moqui.security.user.NotificationMessageUser";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const TOPIC_REGISTRATION: &str = "moqui.server.TopicRegistration";
-const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
+pub(super) const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
 const EMAIL_SERVICE: &str = "org.moqui.mail.EmailServices.send#EmailTemplate";
 
 /// The fields of a notification that say why it came, what it is about, who did it and from which app (IronStone
@@ -101,6 +102,7 @@ pub struct NotificationMessage {
     given_title: Option<GivenTitle>,
     link_template: Option<String>,
     title_text: Option<String>,
+    /// The first link, everyone's but the recipients' who may open only a later one of the topic.
     link_text: Option<String>,
     type_name: Option<String>,
     show_alert: Option<bool>,
@@ -309,7 +311,8 @@ impl NotificationMessage {
         self.title_text.as_deref()
     }
 
-    /// Expanded link from the last [`Self::send`]. Not expanded again.
+    /// The expanded link from the last [`Self::send`], the first when the topic has more: a recipient who may open only a
+    /// later one has that one on their `NotificationMessageUser` row. Not expanded again.
     pub fn link_text(&self) -> Option<&str> {
         self.link_text.as_deref()
     }
@@ -369,7 +372,6 @@ impl NotificationMessage {
                 .filter(|id| !id.is_empty());
         }
         let given_link = self.link_template.clone().filter(|text| !text.is_empty());
-        let link_template = topic.as_ref().and_then(|row| field_str(row, "linkTemplate"));
         self.title_text = Some(match &self.given_title {
             Some(GivenTitle::Text(text)) if !text.is_empty() => text.clone(),
             Some(GivenTitle::Template(template)) if !template.is_empty() => expand_template(template, &message)?,
@@ -378,18 +380,11 @@ impl NotificationMessage {
                 expand_template(template.as_deref().unwrap_or(""), &message)?
             }
         });
-        let link = match given_link {
-            Some(link) => link,
-            None => expand_template(link_template.as_deref().unwrap_or(""), &message)?,
+        let links = match given_link {
+            Some(link) => links::given(&self.topic, &link),
+            None => links::of_topic(&facade, &self.topic, topic.as_ref(), &message)?,
         };
-        let followable = followable_link(&link);
-        if followable.is_none() && !link.trim().is_empty() {
-            tracing::warn!(
-                "a notification of topic {} goes without its link: it is no path, http, https, mailto or tel address",
-                self.topic
-            );
-        }
-        self.link_text = Some(followable.unwrap_or_default());
+        self.link_text = Some(links.first().cloned().unwrap_or_default());
         let resolved = resolve_users(
             &facade,
             &self.topic,
@@ -399,6 +394,7 @@ impl NotificationMessage {
             self.direct_only,
         )?;
         self.notify_user_ids = resolved.users;
+        let addressed = links::for_recipients(&facade, links, &self.notify_user_ids);
         let caller_tx = open_transaction(&facade);
         let (stored, sent) = if persist {
             let sent = now_value();
@@ -422,13 +418,7 @@ impl NotificationMessage {
             // that fails is this call's error, and a later find in the transaction sees them. Else they go out with
             // the rest, below.
             let stored = if caller_tx.is_some() {
-                persist_rows(
-                    &facade,
-                    &row,
-                    &id,
-                    &self.notify_user_ids,
-                    TransactionAttribute::UseOrBegin,
-                )?;
+                persist_rows(&facade, &row, &id, &addressed, TransactionAttribute::UseOrBegin)?;
                 None
             } else {
                 Some(row)
@@ -474,12 +464,11 @@ impl NotificationMessage {
             topic,
             topic_users: resolved.topic_users,
             emails: resolved.emails,
-            users: self.notify_user_ids.clone(),
+            addressed,
             email_template_id: self.email_template_id.clone(),
             email_message_save: self.email_message_save,
             push_users,
             title: self.title_text.clone().unwrap_or_default(),
-            link: self.link_text.clone().unwrap_or_default(),
         };
         self.email_message_id_by_user_id = match caller_tx {
             Some(tx) => {
@@ -656,7 +645,7 @@ fn topic_user<'a>(topic_users: &'a [EntityValue], user_id: &str) -> Option<&'a E
         .find(|row| field_str(row, "userId").as_deref() == Some(user_id))
 }
 
-fn member_active(row: &EntityValue, now: jiff::Timestamp) -> bool {
+pub(super) fn member_active(row: &EntityValue, now: jiff::Timestamp) -> bool {
     if let Some(from) = row.get("fromDate").filter(|value| !value.is_null()) {
         match as_timestamp(from) {
             Some(stamp) if stamp <= now => {}
@@ -734,24 +723,30 @@ fn message_row(
     Ok(row)
 }
 
-/// Write the message and its users: in the sender's transaction (`UseOrBegin`), so they are kept only if it commits,
-/// or with none in place in one of their own, force-cache, so they go to the database in one batch at its commit
-/// (plans/archive/TX-Cache.md F1).
+/// Write the message and its users, a user who gets another link than the message's with that link: in the sender's
+/// transaction (`UseOrBegin`), so they are kept only if it commits, or with none in place in one of their own,
+/// force-cache, so they go to the database in one batch at its commit (plans/archive/TX-Cache.md F1).
 fn persist_rows(
     facade: &EntityFacade,
     row: &EntityValue,
     id: &str,
-    users: &[String],
+    addressed: &[Addressed],
     attribute: TransactionAttribute,
 ) -> Result<(), Error> {
     let tx = facade.transactions_for(MESSAGE)?;
+    let message_link = field_str(row, "linkText").unwrap_or_default();
     tx.run(attribute, None, || {
         row.create(facade)?;
-        for user_id in users {
-            let mut user = facade.make_value(MESSAGE_USER)?;
-            user.set("notificationMessageId", Value::string(id));
-            user.set("userId", Value::string(user_id));
-            user.create(facade)?;
+        for group in addressed {
+            for user_id in &group.users {
+                let mut user = facade.make_value(MESSAGE_USER)?;
+                user.set("notificationMessageId", Value::string(id));
+                user.set("userId", Value::string(user_id));
+                if group.link != message_link {
+                    user.set("linkText", Value::string(&group.link));
+                }
+                user.create(facade)?;
+            }
         }
         Ok(())
     })
@@ -779,12 +774,12 @@ struct Delivery {
     topic: Option<EntityValue>,
     topic_users: Vec<EntityValue>,
     emails: HashMap<String, String>,
-    users: Vec<String>,
+    /// The recipients by the link they get: one group but for a topic with more links.
+    addressed: Vec<Addressed>,
     email_template_id: Option<String>,
     email_message_save: Option<bool>,
     push_users: Vec<String>,
     title: String,
-    link: String,
 }
 
 impl Delivery {
@@ -794,50 +789,68 @@ impl Delivery {
     fn deliver(self, facade: &EntityFacade) -> Result<Delivered, Error> {
         let notification_message_id = self.notification_message_id;
         if let (Some(row), Some(id)) = (&self.stored, &notification_message_id) {
-            persist_rows(facade, row, id, &self.users, TransactionAttribute::ForceCache)?;
+            persist_rows(facade, row, id, &self.addressed, TransactionAttribute::ForceCache)?;
         }
-        // The topic carries who the message is for, beside Java's wrapped message, so a socket (here or on a cluster
-        // peer) can pick its users. The socket sends the client the wrapped message without it.
-        let mut routed = self.wrapped.clone();
-        routed.insert(
-            ROUTE_USER_IDS.to_string(),
-            Value::List(self.users.iter().map(Value::string).collect()),
-        );
-        let publish_error = crate::cluster::publish(
-            facade,
-            NOTIFICATION_MESSAGE,
-            &TopicMessage {
-                origin_id: topic::origin_id().to_string(),
-                message_id: self.message_id.clone(),
-                body: moqui_lib::json::to_json(&Value::Map(routed)),
-            },
-        )
-        .err();
-        let email_message_ids = send_emails(
-            facade,
-            self.topic.as_ref(),
-            &self.topic_users,
-            &self.emails,
-            &self.users,
-            self.email_template_id.as_deref(),
-            self.email_message_save,
-            &self.wrapped,
-            notification_message_id.as_deref(),
-        );
-        crate::service::web_push::queue(
-            facade,
-            &self.push_users,
-            &crate::service::web_push::PushNotice {
-                title: &self.title,
-                link: &self.link,
-                topic: &self.topic_name,
-                tag: notification_message_id.as_deref().unwrap_or(""),
-            },
-        );
-        Ok(Delivered {
-            email_message_ids,
-            publish_error,
-        })
+        let mut delivered = Delivered {
+            email_message_ids: HashMap::new(),
+            publish_error: None,
+        };
+        let mut wrapped = self.wrapped;
+        // the recipients of each link get the message with it, on its own: nobody's names another's
+        for (index, group) in self.addressed.iter().enumerate() {
+            wrapped.insert("link".to_string(), Value::string(&group.link));
+            // The topic carries who the message is for, beside Java's wrapped message, so a socket (here or on a cluster
+            // peer) can pick its users. The socket sends the client the wrapped message without it.
+            let mut routed = wrapped.clone();
+            routed.insert(
+                ROUTE_USER_IDS.to_string(),
+                Value::List(group.users.iter().map(Value::string).collect()),
+            );
+            let publish_error = crate::cluster::publish(
+                facade,
+                NOTIFICATION_MESSAGE,
+                &TopicMessage {
+                    origin_id: topic::origin_id().to_string(),
+                    // the bus delivers an id once
+                    message_id: match index {
+                        0 => self.message_id.clone(),
+                        _ => format!("{}-{index}", self.message_id),
+                    },
+                    body: moqui_lib::json::to_json(&Value::Map(routed)),
+                },
+            )
+            .err();
+            delivered.publish_error = delivered.publish_error.or(publish_error);
+            delivered.email_message_ids.extend(send_emails(
+                facade,
+                self.topic.as_ref(),
+                &self.topic_users,
+                &self.emails,
+                &group.users,
+                self.email_template_id.as_deref(),
+                self.email_message_save,
+                &wrapped,
+                notification_message_id.as_deref(),
+            ));
+            let push_users: Vec<String> = match self.addressed.len() {
+                1 => self.push_users.clone(),
+                _ => {
+                    let in_group = |user_id: &&String| group.users.contains(user_id);
+                    self.push_users.iter().filter(in_group).cloned().collect()
+                }
+            };
+            crate::service::web_push::queue(
+                facade,
+                &push_users,
+                &crate::service::web_push::PushNotice {
+                    title: &self.title,
+                    link: &group.link,
+                    topic: &self.topic_name,
+                    tag: notification_message_id.as_deref().unwrap_or(""),
+                },
+            );
+        }
+        Ok(delivered)
     }
 }
 
@@ -1181,7 +1194,7 @@ fn restore_messages(saved: SavedMessages) {
     });
 }
 
-fn expand_template(template: &str, message: &moqui_lib::object::ValueMap) -> Result<String, Error> {
+pub(super) fn expand_template(template: &str, message: &moqui_lib::object::ValueMap) -> Result<String, Error> {
     if !template.contains('$') || template.ends_with('$') {
         return Ok(template.to_string());
     }
@@ -1243,7 +1256,7 @@ fn stored_json(message: &moqui_lib::object::ValueMap, raw: Option<&str>) -> Opti
     Some(moqui_lib::json::to_json(&Value::Map(message.clone())).to_string())
 }
 
-fn field_str(row: &EntityValue, name: &str) -> Option<String> {
+pub(super) fn field_str(row: &EntityValue, name: &str) -> Option<String> {
     let value = row.get(name)?;
     if value.is_null() {
         return None;

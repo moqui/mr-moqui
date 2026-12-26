@@ -1393,7 +1393,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `directOnly(flag)` | Only the named users and group receive it: a user subscribed to every message of the topic (`NotificationTopicUser.allNotifications`, set in Tools) does not. For a notice whose content is its recipients' alone, such as a confidential record's; no argument is `true` |
 | `message(message)` | The message, a map or its JSON text |
 | `title(title)` | The title, a template expanded with the message map when sent: `${...}` in it runs as script, so put values in the message and name them (`"Order ${orderId} approved"`), never concatenate a value into the text |
-| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values |
+| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values. It is then the only one; without it each recipient gets one of the topic's, below |
 | `type(type)` | `info`, `success`, `warning` or `danger` |
 | `showAlert(flag)`, `alertNoAutoHide(flag)` | Whether the client shows an alert, and one that stays |
 | `persistOnSend(flag)` | Whether the send saves the notification |
@@ -1405,7 +1405,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `send(persist)` | Sends it; returns the builder. Inside a transaction the saved notification is written in that transaction (a find there sees it, a rollback takes it away, and a write that fails marks it rollback-only), and the socket message, email and push go out only when it commits, none if it rolls back |
 | `getTopic()` | The topic |
 | `getNotificationTopic()` | The `NotificationTopic` value of the topic, or null |
-| `getTitle()`, `getLink()` | As expanded by the last send; null before |
+| `getTitle()`, `getLink()` | As expanded by the last send (the first link, where the topic has more); null before |
 | `getNotificationMessageId()` | The id of the saved notification, or null |
 | `getNotifyUserIds()` | The users it goes to |
 
@@ -1414,6 +1414,14 @@ ec.makeNotificationMessage().topic("OrderApproved").userIds([salesRepUserId])
     .message({ orderId, customerName }).title("Order ${orderId} approved").link("/apps/order/OrderDetail?orderId=" + encodeURIComponent(orderId))
     .type("success").send()
 ```
+
+**The links of a topic.** A topic's `linkTemplate` is the link of its messages. Where two apps have a page for the record, the second
+adds a `moqui.security.user.NotificationTopicLink` row to the topic (`topic`, a `topicLinkId` of its own name, `sequenceNum`,
+`linkTemplate`) and leaves the topic's own template as it is. Each recipient then gets the first link whose page they may open, or
+the first of all when they may open none. The toast, the email, the push, the digest and the lists have the same one. It is
+decided when the message is sent, as the recipient; recipients in the same user groups are asked for once, and a topic with one
+link asks nothing. A template that comes out empty is left out, so a link can be for some of the topic's records only. A list
+reads the link from `NotificationMessageByUser` (`linkText`), which gives each user their own; `getLink()` is the first.
 
 ## `ec.llm`
 

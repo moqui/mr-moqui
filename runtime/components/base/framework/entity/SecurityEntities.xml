@@ -1143,7 +1143,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"/>
         <field name="titleTemplate" type="text-long"/>
         <field name="errorTitleTemplate" type="text-long"><description>If populated used when type=danger</description></field>
-        <field name="linkTemplate" type="text-long"/>
+        <field name="linkTemplate" type="text-long"><description>The first link of a message that is sent without one of its
+            own. A topic may have more (NotificationTopicLink): each recipient gets the first they may open.</description></field>
         <field name="typeString" type="text-short"><description>One of: info, success, warning, danger</description></field>
         <field name="showAlert" type="text-indicator"/>
         <field name="alertNoAutoHide" type="text-indicator"/>
@@ -1188,6 +1189,21 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="NotificationInbox" enumId="NinUpdates" enumCode="updates" sequenceNum="2" description="Updates"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Notification#dxp65 -->
+    <entity entity-name="NotificationTopicLink" package="moqui.security.user" use="configuration" cache="true">
+        <description>One more link of a topic, for the recipients who may not open the ones before it: after the topic's
+            linkTemplate, in the order of sequenceNum, each recipient of a message gets the first link they may open, in the
+            toast, the email, the push, the digest and the lists, and the first of all when they may open none. A component
+            adds its own page of the record by a row of its own, with a topicLinkId of its name, and leaves the topic's
+            linkTemplate to the component that has the topic. A link given with the message is the only one it
+            has.</description>
+        <field name="topic" type="text-medium" is-pk="true"/>
+        <field name="topicLinkId" type="id" is-pk="true"/>
+        <field name="sequenceNum" type="number-integer"/>
+        <field name="linkTemplate" type="text-long"><description>As NotificationTopic.linkTemplate, expanded with the message.
+            One that comes out empty is left out, so a link can be for some of a topic's records only.</description></field>
+        <relationship type="one-nofk" related="moqui.security.user.NotificationTopic" short-alias="notificationTopic"/>
+    </entity>
     <!-- hemp: framework:data-statement/Notification#de3wn -->
     <entity entity-name="NotificationTopicUser" package="moqui.security.user" use="configuration" cache="true">
         <field name="topic" type="text-medium" is-pk="true"/>
@@ -1212,7 +1228,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sentDate" type="date-time"/>
         <field name="messageJson" type="text-very-long"/>
         <field name="titleText" type="text-long"/>
-        <field name="linkText" type="text-long"/>
+        <field name="linkText" type="text-long"><description>The message's link. A recipient who gets another has it on their
+            NotificationMessageUser row; NotificationMessageByUser gives each their own.</description></field>
         <field name="typeString" type="text-short"/>
         <field name="showAlert" type="text-indicator"/>
         <field name="reasonEnumId" type="id"><description>Why the recipients get it (NotificationReason): the filter chips and
@@ -1252,6 +1269,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sentDate" type="date-time"/>
         <field name="viewedDate" type="date-time"/>
         <field name="emailMessageId" type="id"/>
+        <field name="linkText" type="text-long"><description>The user's link, when it is not the message's: a later link of
+            the topic (NotificationTopicLink), the first they could open when the message was sent</description></field>
         <field name="digestDate" type="date-time"><description>When the notification went out in the user's daily digest
             email (send#NotificationDigests); a notification goes in one digest at most</description></field>
         <relationship type="one" related="moqui.security.user.NotificationMessage" short-alias="notification"/>
@@ -1262,7 +1281,11 @@ along with this software (see the LICENSE.md file). If not, see
     <view-entity entity-name="NotificationMessageByUser" package="moqui.security.user" cache="never">
         <member-entity entity-alias="NMSG" entity-name="moqui.security.user.NotificationMessage"/>
         <member-relationship entity-alias="NMU" join-from-alias="NMSG" relationship="users"/>
-        <alias-all entity-alias="NMSG"/>
+        <alias-all entity-alias="NMSG"><exclude field="linkText"/></alias-all>
+        <alias name="linkText" type="text-long"><description>The user's own link, else the message's</description>
+            <complex-alias function="COALESCE">
+                <complex-alias-field entity-alias="NMU" field="linkText"/>
+                <complex-alias-field entity-alias="NMSG" field="linkText"/></complex-alias></alias>
         <alias entity-alias="NMU" name="userId"/>
         <alias entity-alias="NMU" name="userSentDate" field="sentDate"/>
         <alias entity-alias="NMU" name="viewedDate"/>
