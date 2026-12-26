@@ -182,8 +182,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:element name="action" maxOccurs="unbounded"><xs:complexType>
                         <xs:sequence>
                             <xs:element name="dialog" minOccurs="0"><xs:complexType>
-                                <xs:annotation><xs:documentation>Put the action widget (form-single) in a dialog, supports standalone widgets displayed in dialog above the action widget</xs:documentation></xs:annotation>
-                                <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="StandaloneFields"/></xs:sequence>
+                                <xs:annotation><xs:documentation>Put the action widget (form-single) in a dialog. It holds no widgets of
+                                    its own: a text the dialog shows is a label in a field of the form</xs:documentation></xs:annotation>
                                 <xs:attribute name="button-text" type="xs:string" use="required"/>
                                 <xs:attribute name="button-type" type="color-context" default="primary"/>
                                 <xs:attribute name="button-icon" type="xs:string"/>
