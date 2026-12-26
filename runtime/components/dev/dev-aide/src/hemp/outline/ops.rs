@@ -102,7 +102,7 @@ fn set_attr(text: &str, path: &[usize], name: &str, value: &str) -> Result<Strin
 }
 
 /// `text` with the element at `path`'s child `name` (one of `order`) set to `value`, put in after the children of
-/// `order` before it when it is not there, removed for an empty value.
+/// `order` before it when it is not there, removed for an empty value; what it says already is left as it is written.
 fn set_ordered_text(text: &str, path: &[usize], name: &str, value: &str, order: &[&str]) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = node_at(&outline, path)?;
@@ -112,15 +112,11 @@ fn set_ordered_text(text: &str, path: &[usize], name: &str, value: &str, order: 
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
-        (Some(element), false) => {
-            if element.text.as_deref() == Some(value) {
-                return Ok(text.to_string());
-            }
-            Op::SetText {
-                at: Locator::Path(element.path.clone()),
-                text: value.to_string(),
-            }
-        }
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
+        (Some(element), false) => Op::SetText {
+            at: Locator::Path(element.path.clone()),
+            text: value.to_string(),
+        },
         (None, false) => {
             let xml = format!("<{name}>{}</{name}>", esc(value));
             let preceding = &order[..order.iter().position(|item| *item == name).unwrap_or(0)];

@@ -1149,7 +1149,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="unlink" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::unlink_built" allow-remote="false">
         <description>A built-for link taken out with its tag (the tag left when its file is gone or this user may not
-            write it), in one change set.</description>
+            write it), in one change set. A tag left behind with no link to go with it is taken out alone.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>

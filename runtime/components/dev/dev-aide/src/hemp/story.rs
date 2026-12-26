@@ -272,7 +272,7 @@ fn live_activity<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a OutlineNo
 }
 
 /// `text` with the activity `id`'s fields set: an attribute set or removed, a condition or action set, added or
-/// removed. One operation, applied a step at a time.
+/// removed; what it says already is left as it is written. One operation, applied a step at a time.
 pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Result<String, LibError> {
     live_activity(&outline_of(text)?, id)?;
     let mut current = text.to_string();
@@ -288,6 +288,11 @@ pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Res
                 at: Locator::Path(node.path.clone()),
                 name: name.to_string(),
             }
+        } else if node
+            .attr(name)
+            .is_some_and(|now| now.split_whitespace().eq(value.split_whitespace()))
+        {
+            continue;
         } else {
             Op::SetAttribute {
                 at: Locator::Path(node.path.clone()),
@@ -306,6 +311,7 @@ pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Res
                 at: Locator::Path(element.path.clone()),
             },
             (None, true) => continue,
+            (Some(_), false) if says_already(node, name, value) => continue,
             (Some(element), false) => Op::SetText {
                 at: Locator::Path(element.path.clone()),
                 text: value.clone(),
