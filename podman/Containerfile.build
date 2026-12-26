@@ -40,11 +40,8 @@ RUN apt-get update \
         jq \
         libgcc-s1 \
         libclang-dev \
-        libgssapi-krb5-2 \
         liblz4-1 \
-        libpq5 \
         libssl3t64 \
-        libxml2 \
         libzstd1 \
         meson \
         nasm \

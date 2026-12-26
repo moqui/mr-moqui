@@ -3,9 +3,9 @@
 # plans/archive/EmbeddedPostgres.md, docs/Build-Test.md).
 #   scripts/pg-payload.sh strip [target]    download the archive into ~/.theseus/postgresql when it is not there (its
 #                                           sha256 checked against the published one and the pin in
-#                                           scripts/pg-payload.sha256), and repack it without bin/psql (the original
-#                                           stays as .orig)
-#   scripts/pg-payload.sh check [archive...] fail on bin/psql, a readline library, or an ELF that NEEDs readline
+#                                           scripts/pg-payload.sha256), and repack it without psql, readline, Python, LLVM
+#                                           and Berkeley DB (unwanted, below; the original stays as .orig)
+#   scripts/pg-payload.sh check [archive...] fail on what strip takes out, or an ELF that NEEDs it
 #   scripts/pg-payload.sh path [target]     print where the archive is kept
 #   scripts/pg-payload.sh pgvector [archive] build pgvector (the version .cargo/config.toml pins, at the commit pinned
 #                                           below) against the archive for this machine's platform and keep it beside the
@@ -16,7 +16,7 @@
 #   scripts/pg-payload.sh pgvector-path [target]   print where that file is kept
 #   scripts/pg-payload.sh pgvector-source <dir>    write the pinned pgvector source there as a tar.gz (a source release)
 # crates/moqui-drivers/build.rs embeds ~/.theseus/postgresql/postgresql-<version>-<target>.tar.gz (or MOQUI_PG_ARCHIVE) and
-# downloads nothing; it refuses an archive that still holds psql or readline, so strip runs before the first build
+# downloads nothing; it refuses an archive that still holds psql, readline or Berkeley DB, so strip runs before the first build
 # (./moq build runs it when the archive is missing). check with no arguments reads that archive and every archive
 # staged under target/. Run both on every POSTGRESQL_VERSION bump.
 #
@@ -96,6 +96,21 @@ verify_pinned() {
     fi
 }
 
+# find, with the action $2, what the payload in $1 does not carry: psql and readline (GPL); and what theseus bundles since
+# 18.7.0 for parts the server does not use: PL/Python with a whole Python, its libraries and Berkeley DB (AGPL), and the
+# LLVM of the JIT, which is not used without its library. Each comes with its notices, which go too. The libraries the
+# programs and the other extensions need stay: OpenSSL, ICU, lz4, zstd, libxml2, libxslt, OSSP uuid, Kerberos.
+unwanted() {
+    find "$1" -mindepth 2 \( -path '*/bin/psql' -o -path '*/bin/psql.exe' \
+        -o -name 'libreadline*' -o -name 'libhistory*' -o -path '*/dependency-notices/readline*' \
+        -o -name '*plpython*' -o -path '*/lib/python3*' -o -path '*/lib/Python' -o -name 'libpython*' -o -path '*/dependency-notices/python*' \
+        -o -path '*/lib/bitcode' -o -name 'llvmjit*' -o -name 'libLLVM*' -o -name 'libunwind*' -o -path '*/dependency-notices/llvm*' \
+        -o -name 'libdb-*' -o -name 'libdb5*' -o -name 'libsqlite3*' -o -path '*/dependency-notices/sqlite*' \
+        -o -name 'libmpdec*' -o -path '*/dependency-notices/mpdecimal*' -o -name 'libexpat*' -o -name 'libffi*' -o -name 'libbz2*' \
+        -o -name 'libcrypt.so*' -o -name 'libcrypt1*' -o -name 'libnsl*' -o -name 'libtirpc*' -o -name 'libuuid.so*' -o -name 'libuuid1*' \
+        -o -name 'libncurses*' -o -name 'libtinfo*' -o -name 'libpanel*' \) -prune "$2"
+}
+
 strip_archive() {
     local target=${1:-$host_target}
     local archive name url
@@ -128,14 +143,15 @@ strip_archive() {
     local removed=0
     while IFS= read -r -d '' file; do
         echo "removing ${file#"$work/unpack/"}"
-        rm -f "$file"
+        rm -rf "$file"
         removed=1
-    done < <(find "$work/unpack" \( -path '*/bin/psql' -o -path '*/bin/psql.exe' -o -name 'libreadline*' -o -name 'libhistory*' \) -print0)
+    done < <(unwanted "$work/unpack" -print0)
     if [ "$removed" = 0 ]; then
-        echo "$archive has no psql or readline; nothing to strip"
+        echo "$archive has nothing to strip"
     else
         # Entries keep the archive's own top directory; theseus drops that first component on extract.
-        (cd "$work/unpack" && tar -czf "$work/stripped.tar.gz" -- *)
+        # macOS's tar otherwise adds AppleDouble files (._pgcrypto.control), which the build refuses.
+        (cd "$work/unpack" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "$work/stripped.tar.gz" -- *)
         [ -f "$archive.orig" ] || cp -p "$archive" "$archive.orig"
         mv "$work/stripped.tar.gz" "$archive"
         echo "wrote $archive ($(du -h "$archive" | cut -f1))"
@@ -148,12 +164,8 @@ check_archive() {
     local archive=$1 dir status=0
     dir=$(mktemp -d -p "$work")
     tar -xzf "$archive" -C "$dir"
-    if find "$dir" \( -path '*/bin/psql' -o -path '*/bin/psql.exe' \) | grep -q .; then
-        echo "FAIL $archive: bin/psql is in the payload" >&2
-        status=1
-    fi
-    if find "$dir" \( -name 'libreadline*' -o -name 'libhistory*' \) | grep -q .; then
-        echo "FAIL $archive: a readline library is in the payload" >&2
+    if unwanted "$dir" -print | sed "s|^$dir/[^/]*/|  |" | grep . >&2; then
+        echo "FAIL $archive: the files above are in the payload; run scripts/pg-payload.sh strip" >&2
         status=1
     fi
     local needed
@@ -163,8 +175,8 @@ check_archive() {
             readelf -d "$file" 2>/dev/null | sed -n "s|.*(NEEDED).*\[\(.*\)\]|${file#"$dir/"*/} \1|p"
         fi
     done)
-    if printf '%s\n' "$needed" | grep -E ' lib(readline|history)\.' >&2; then
-        echo "FAIL $archive: the files above NEED readline (GPL-3.0-or-later)" >&2
+    if printf '%s\n' "$needed" | grep -E ' lib(readline|history|python|LLVM|db-)' >&2; then
+        echo "FAIL $archive: the files above NEED readline, Python, LLVM or Berkeley DB, which the payload does not carry" >&2
         status=1
     fi
     echo "$archive NEEDED:"

@@ -81,9 +81,6 @@ On the server:
    sudo chown -R root:root /opt/moqui/moqui* /opt/moqui/MoquiConf.xml /opt/moqui/conf   # read-only to the server
    ```
 
-   The embedded Postgres loads `libgssapi_krb5.so.2` and libxml2, which a minimal system may lack: on Debian and Ubuntu,
-   `sudo apt install libgssapi-krb5-2 libxml2` (on Ubuntu 26.04 `libxml2-16`).
-
 2. Put the certificate for your host in `/opt/moqui/cert/`, for example certbot's `cert/erp.example.com/fullchain.pem`
    and `privkey.pem` ([certificates](#certificates)), or set a name up with ACME once the server runs. A key file
    there works and is named in a warning; once unsealed, `moqui operator secret put tls-key/<name> --file <key>` keeps

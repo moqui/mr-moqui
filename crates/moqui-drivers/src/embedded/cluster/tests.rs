@@ -47,6 +47,9 @@ fn the_archive_unpacks_once_without_its_top_directory() {
         );
     }
     assert!(!install_dir.join("bin/psql").exists(), "psql is not shipped");
+    // a hard link of the archive: another name of a time zone
+    let zone = |name: &str| std::fs::read(install_dir.join("share/timezone").join(name)).unwrap();
+    assert_eq!(zone("GMT-0"), zone("Greenwich"));
     install(&install_dir).unwrap();
     let left: Vec<_> = std::fs::read_dir(dir.join("install"))
         .unwrap()
@@ -135,16 +138,10 @@ fn a_datasource_with_pg_stat_statements_has_the_extension_loaded() {
 fn embedded_cluster_queries_stream_cache_and_drops() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
-    // theseus 18.6.0 NEEDED libxml2.so.2. A host that only ships .so.16 runs initdb through the shim in the
-    // install's lib, and this process's environment is left alone.
+    // its libraries are in the install's lib, which its programs search: this process's environment is left alone
     let library_path = std::env::var_os("LD_LIBRARY_PATH");
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     assert_eq!(std::env::var_os("LD_LIBRARY_PATH"), library_path);
-    if crate::xmlshim::needed() {
-        let shim = dir.join("install").join(SHIPPED_VERSION).join("lib/libxml2.so.2");
-        assert!(shim.is_file(), "{} missing", shim.display());
-        assert!(!dir.join("unpack").exists());
-    }
     let data_dir = cluster.data_dir().to_path_buf();
     assert!(
         data_dir.join(".s.PGSQL.5432").exists(),
@@ -160,7 +157,7 @@ fn embedded_cluster_queries_stream_cache_and_drops() {
     let buffers = show(&mut conn, "shared_buffers");
     assert!(buffers == "128MB" || buffers == "131072kB", "shared_buffers={buffers}");
 
-    // through the libxml2 shim where the host has only libxml2.so.16 (xmlshim): a forwarded function runs
+    // a function of libxml2, which is in the install's lib
     let selected = conn
         .query_once(
             "SELECT cardinality(xpath('/root/item', '<root><item/></root>'::xml))",

@@ -138,7 +138,7 @@ MYADDONS=$ROOT/myaddons.xml
 ADDONS_FILES=("$MYADDONS" "$ADDONS")
 # The OpenSearch version, which an embed-opensearch build embeds too: .cargo/config.toml has it.
 OPENSEARCH_VERSION=$(sed -n 's/^MOQUI_OPENSEARCH_VERSION = { value = "\([0-9.]*\)".*/\1/p' "$ROOT/.cargo/config.toml" 2>/dev/null)
-[ -n "$OPENSEARCH_VERSION" ] || OPENSEARCH_VERSION=3.4.0
+[ -n "$OPENSEARCH_VERSION" ] || OPENSEARCH_VERSION=3.10.1
 CHROMIUM_SNAPSHOTS=https://commondatastorage.googleapis.com/chromium-browser-snapshots
 PRODUCTION_CONF=conf/MoquiProductionConf.xml
 

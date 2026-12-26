@@ -282,7 +282,7 @@ mod cluster {
         /// A live postmaster is adopted when `PG_VERSION` matches this theseus major, and refused
         /// with that pid when it does not. The last of the processes that use a postmaster stops it, whichever started
         /// it, and one whose owner is gone is taken over. A dead pid is not live.
-        /// A stopped data directory whose major differs is an error: this build ships theseus 18.6.0 and does not run
+        /// A stopped data directory whose major differs is an error: this build ships one major and does not run
         /// `pg_upgrade`.
         /// A second start reloads the passwords' files (those not given in the options) and makes only the roles and
         /// databases that are missing.
@@ -1306,7 +1306,6 @@ mod cluster {
             replication_password: String::new(),
         };
         let server = &mut *cluster.server;
-        provide_libxml2(server.settings())?;
         let set_up = server.setup();
         drop(initdb_guard);
         set_up.map_err(|err| embedded("setup embedded postgres", data_dir, err))?;
@@ -1335,15 +1334,6 @@ mod cluster {
             cluster.named = true;
         }
         Ok(cluster)
-    }
-
-    /// `postgres` needs `libxml2.so.2`. When the host lacks it, [`crate::xmlshim`] puts a shim in the install's
-    /// `lib`, which [`install`] has unpacked before `setup` runs initdb.
-    fn provide_libxml2(settings: &Settings) -> Result<(), Error> {
-        if !crate::xmlshim::needed() {
-            return Ok(());
-        }
-        crate::xmlshim::provide(&settings.installation_dir.join("lib"))
     }
 
     /// Unpack [`ARCHIVE`] into `install_dir` (`<install>/<version>`) when it is not there yet. The archive's top
@@ -1391,22 +1381,34 @@ mod cluster {
         for entry in archive.entries().map_err(failed)? {
             let mut entry = entry.map_err(failed)?;
             // theseus archives hold one top directory, postgresql-<version>-<target>/, which is dropped.
-            let inner: PathBuf = entry.path().map_err(failed)?.components().skip(1).collect();
-            if inner.as_os_str().is_empty() {
-                continue;
-            }
-            if !inner
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-            {
-                return Err(Error::new(format!(
+            let inner = |path: std::borrow::Cow<'_, Path>| -> Result<PathBuf, Error> {
+                let inner: PathBuf = path.components().skip(1).collect();
+                if inner
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                {
+                    return Ok(dir.join(inner));
+                }
+                Err(Error::new(format!(
                     "the embedded Postgres archive has an entry outside its directory: {}",
                     inner.display()
-                )));
+                )))
+            };
+            let target = inner(entry.path().map_err(failed)?)?;
+            if target == dir {
+                continue;
             }
-            let target = dir.join(&inner);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            // a hard link names its file by the path in the archive, top directory included (the time zones' other names)
+            if entry.header().entry_type().is_hard_link() {
+                let link = entry.link_name().map_err(failed)?.unwrap_or_default();
+                let file = inner(link)?;
+                std::fs::hard_link(&file, &target)
+                    .or_else(|_| std::fs::copy(&file, &target).map(|_| ()))
+                    .map_err(failed)?;
+                continue;
             }
             entry.unpack(&target).map_err(failed)?;
         }

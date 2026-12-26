@@ -40,12 +40,6 @@ package_name() {
 # The README.txt's part on starting: a first start, which makes the seal, the database and the first administrator, or
 # with a database in the archive ($1 not empty) the unsealing of the one it has.
 archive_readme_start() {
-    if [ "$(uname -s)" = Linux ]; then
-        cat <<'EOF'
-  It needs two libraries a minimal system may lack, libgssapi_krb5 and libxml2. On Debian and Ubuntu:
-    sudo apt install libgssapi-krb5-2 libxml2      (on Ubuntu 26.04 libxml2-16, not libxml2)
-EOF
-    fi
     if [ -n "$1" ]; then
         cat <<'EOF'
 

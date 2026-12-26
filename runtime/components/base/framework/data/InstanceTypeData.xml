@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.instance.InstanceImage instanceImageId="MoquiLocal" instanceKindId="mr-moqui" imageName="localhost/moqui:latest"/>
     <moqui.server.instance.InstanceImage instanceImageId="Postgres18" instanceKindId="postgres" imageName="docker.io/library/postgres:18"/>
     <moqui.server.instance.InstanceImage instanceImageId="MySQL84" instanceKindId="mysql" imageName="docker.io/library/mysql:8.4"/>
-    <moqui.server.instance.InstanceImage instanceImageId="OpenSearch3" instanceKindId="opensearch" imageName="docker.io/opensearchproject/opensearch:3.4.0"/>
+    <moqui.server.instance.InstanceImage instanceImageId="OpenSearch3" instanceKindId="opensearch" imageName="docker.io/opensearchproject/opensearch:3.10.1"/>
 
     <!-- Observes each instance that has a container and writes what its host says; changes nothing (§4.1) -->
     <!-- A managed instance's link from a new address was refused (the manager link): told to the administrators -->

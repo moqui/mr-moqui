@@ -466,9 +466,6 @@ postgresql_embedded = { version = "0.22", default-features = false, features = [
 # Unpacking the staged Postgres archive (crates/moqui-drivers/build.rs, crates/moqui-drivers/src/embedded.rs). Already
 # in the graph under postgresql_embedded. xattr stays off.
 tar = { version = "0.4", default-features = false }
-# Links the libxml2 forwarding library of embedded-postgres at build time (crates/moqui-drivers/build/xmlshim.rs), so
-# an install needs no C compiler. Already in the graph as a build dependency of ring and others.
-cc = "1"
 # The Postgres wire protocol (message encoding and parsing, SCRAM) and its type oids, for moqui-drivers' blocking
 # client. Values are encoded and decoded by moqui-drivers, so no type features.
 postgres-protocol = "0.6"

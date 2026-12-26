@@ -3,7 +3,7 @@
 FROM docker.io/library/debian:13-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates chromium curl fonts-liberation libgcc-s1 \
-        libgssapi-krb5-2 liblz4-1 libpq5 libssl3t64 libxml2 libzstd1 openssl tzdata tzdata-legacy zlib1g \
+        liblz4-1 libssl3t64 libzstd1 openssl tzdata tzdata-legacy zlib1g \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 1000 moqui \
     && useradd --uid 1000 --gid 1000 --home-dir /opt/moqui --no-create-home --shell /usr/sbin/nologin moqui
