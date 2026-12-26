@@ -450,7 +450,7 @@ fn live_activities(context: &Context, set: &Set, path: &str) -> Result<HashSet<S
         super::read::story_rows(&outline, &set.component, &|token| token.to_string())
             .into_iter()
             .filter(|row| row.kind == "activity" && !row.removed && !row.id.is_empty())
-            .map(|row| row.id)
+            .map(|row| row.read.id)
             .collect(),
     )
 }

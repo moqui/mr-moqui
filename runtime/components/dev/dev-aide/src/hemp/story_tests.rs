@@ -22,7 +22,7 @@ const STORY: &str = r#"<process-story title="Fulfil Order">
 fn ids(text: &str) -> Vec<String> {
     story_rows(&outline_of(text).unwrap(), "my-site", &|token| token.to_string())
         .into_iter()
-        .map(|row| if row.id.is_empty() { row.kind } else { row.id })
+        .map(|row| if row.id.is_empty() { row.read.kind } else { row.read.id })
         .collect()
 }
 
@@ -34,27 +34,6 @@ fn changed_lines(before: &str, after: &str) -> Vec<String> {
         .filter(|line| !old.contains(line))
         .map(str::to_string)
         .collect()
-}
-
-#[test]
-fn a_story_reads_as_rows_with_coarchys_sentence() {
-    let rows = story_rows(&outline_of(STORY).unwrap(), "my-site", &|token| match token {
-        "Packer" => "Warehouse Packer".to_string(),
-        other => other.to_string(),
-    });
-    let packs = rows.iter().find(|row| row.id == "a7k2").unwrap();
-    assert_eq!(
-        packs.sentence,
-        "*When all items of the order are picked,* **Warehouse Packer** packs the shipment."
-    );
-    assert_eq!(packs.detail_reference, "my-site:story/PackShipment");
-    let damaged = rows.iter().find(|row| row.id == "a8wn").unwrap();
-    assert_eq!((damaged.after.as_str(), damaged.depth), ("a7k2", 1));
-    assert_eq!(rows.iter().find(|row| row.kind == "break").unwrap().key, "@5");
-    assert_eq!(
-        crate::hemp::read::sentence("", &["A".into(), "B".into(), "C".into()], "meet.").1,
-        "A, B and C meet."
-    );
 }
 
 #[test]

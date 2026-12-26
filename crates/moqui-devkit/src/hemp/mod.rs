@@ -18,7 +18,8 @@
 //! and the one form of reference ([`Reference`], §3.1, H27). The schema is `mr-hemp.xsd`. The trace over the index's
 //! HEMP links is [`trace`] (§3.5), and the check of links, tags, ids and loops [`check`] (§3.5, §8). What an activity
 //! says and its pin on the links made from it are [`pin`], the pins of a file's text [`pinned`], and those of the files
-//! of the sets loaded, for the command line, [`pin_files`]. What looks like a secret in a deployment plan is [`secret`].
+//! of the sets loaded, for the command line, [`pin_files`]. The reader of process stories is [`story`]. What looks like a
+//! secret in a deployment plan is [`secret`].
 
 pub mod check;
 pub mod owner;
@@ -27,6 +28,7 @@ pub mod pin_files;
 pub mod pinned;
 pub mod registry;
 pub mod secret;
+pub mod story;
 pub mod trace;
 pub mod trace_text;
 
