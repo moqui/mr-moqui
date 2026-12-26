@@ -311,16 +311,11 @@ pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Res
             },
             (None, false) => {
                 let xml = format!("<{name}>{}</{name}>", esc(value));
-                // a condition first, an action after its condition
+                // a condition first, an action after its condition or first, its links after them
                 match (name, child(node, "condition")) {
                     ("action", Some(condition)) => Op::Insert {
                         at: Locator::Path(condition.path.clone()),
                         position: Position::After,
-                        xml,
-                    },
-                    ("action", None) => Op::Insert {
-                        at: Locator::Path(node.path.clone()),
-                        position: Position::Last,
                         xml,
                     },
                     _ => Op::Insert {

@@ -31,7 +31,7 @@ use super::items::{live_item, opt, set_attribute};
 use super::process::{self, Kind};
 use super::read::{link_rows, Catalog};
 use super::statements::file_path;
-use super::{apply, at_path, attr, child, child_text, esc, find_id, outline_of, Set};
+use super::{apply, at_path, attr, child, child_text, esc, find_id, outline_of, says_already, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -90,7 +90,7 @@ fn place_of(node: &OutlineNode, order: &[&str], name: &str) -> (Locator, Positio
 }
 
 /// `text` with the child `name` of the item at `path` set to `value`, where the schema orders it (the item's texts,
-/// then its links), or removed for an empty value.
+/// then its links), or removed for an empty value. What it says already is left as it is written.
 fn set_item_text(section: &Section, text: &str, path: &[usize], name: &str, value: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = at_path(&outline, path).ok_or_else(|| LibError::new(format!("no element at {path:?}")))?;
@@ -100,6 +100,7 @@ fn set_item_text(section: &Section, text: &str, path: &[usize], name: &str, valu
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
         (Some(element), false) => Op::SetText {
             at: Locator::Path(element.path.clone()),
             text: value.to_string(),

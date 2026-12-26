@@ -106,6 +106,20 @@ fn a_row_is_edited_in_place_and_an_empty_field_is_cleared() {
     )
     .unwrap();
     assert!(!cleared.contains("When all items"));
+    // an action given again goes before the activity's links, as the schema orders them
+    let linked = r#"<process-story title="Pack">
+    <activity id="a1aa"><link type="documents" file="docs/Packing.md"/></activity>
+</process-story>
+"#;
+    let action = Fields {
+        action: Some("packs".into()),
+        ..Fields::default()
+    };
+    let given = update_activity_text(linked, "a1aa", &action).unwrap();
+    assert!(
+        given.find("<action>").unwrap() < given.find("<link ").unwrap(),
+        "{given}"
+    );
     assert_eq!(changed_lines(STORY, &cleared).len(), 0, "only a line went: {cleared}");
 }
 

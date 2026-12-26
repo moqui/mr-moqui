@@ -31,7 +31,7 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::read::{activities_naming, actors_of, Catalog};
-use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, set_of, Set};
+use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, says_already, set_of, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -91,7 +91,7 @@ pub(crate) fn new_file_text(root: &str, attributes: &[(&str, &str)]) -> String {
 }
 
 /// `text` with the element at `path`'s child `name` set to `value`: its text set, added (first, or last with
-/// `first` false) or removed for an empty value.
+/// `first` false) or removed for an empty value. What it says already is left as it is written ([`says_already`]).
 pub(crate) fn set_child_text(
     text: &str,
     path: &[usize],
@@ -107,6 +107,7 @@ pub(crate) fn set_child_text(
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
         (Some(element), false) => Op::SetText {
             at: Locator::Path(element.path.clone()),
             text: value.to_string(),

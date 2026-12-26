@@ -114,3 +114,32 @@ fn an_item_with_a_title_is_named_by_it() {
     let named: Vec<String> = outline.children.iter().map(crate::hemp::read::item_text).collect();
     assert_eq!(named, ["Test", "Open orders", "ships the last order"]);
 }
+
+/// A screen shows a text with single spaces and sends all of an item's texts back: one it did not change stays as the file
+/// has it, wrapped or in CDATA, and one it did is written.
+#[test]
+fn a_text_that_says_the_same_stays_as_it_is_written() {
+    let text = r#"<deployment-plan title="Go live">
+    <description>The first
+        shop.</description>
+    <environment id="e1" title="Production"><text>where the shop's
+        staff work</text><notes><![CDATA[reads & writes]]></notes></environment>
+</deployment-plan>
+"#;
+    let same = [("text", "where the shop's staff work"), ("notes", "reads & writes")];
+    assert_eq!(
+        update_text(&ENVIRONMENTS, text, "e1", &given("Production", &same)).unwrap(),
+        text
+    );
+    let described = crate::hemp::items::set_child_text(text, &[], "description", "The first shop.", true);
+    assert_eq!(described.unwrap(), text);
+    let changed = [("text", "where the shop's staff work"), ("notes", "reads only")];
+    let changed = update_text(&ENVIRONMENTS, text, "e1", &given("Production", &changed)).unwrap();
+    assert_eq!(changed, text.replace("reads & writes", "reads only"));
+    // line breaks of the value's own are a change
+    let broken = [("text", "where the shop's\nstaff work")];
+    assert_ne!(
+        update_text(&ENVIRONMENTS, text, "e1", &given("Production", &broken)).unwrap(),
+        text
+    );
+}

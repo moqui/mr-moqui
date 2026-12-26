@@ -496,6 +496,14 @@ pub(crate) fn child_text(node: &OutlineNode, name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Whether `node`'s child `name` says `value` already, as the file has it or as a screen shows it ([`child_text`]): a save
+/// that sends it back leaves the file's own line breaks and its CDATA as they are. A value with other line breaks than
+/// the file's is a change.
+pub(crate) fn says_already(node: &OutlineNode, name: &str, value: &str) -> bool {
+    let value = value.trim();
+    child(node, name).is_some_and(|child| child.text.as_deref() == Some(value)) || child_text(node, name) == value
+}
+
 /// Sentences joined into one line, as `joinSentences` in `HempScreens.js` does: a sentence that ends with its own stop
 /// (`.`, `!`, `?`) is followed by a space, any other text by "; ", and empty ones are skipped, so that a list of
 /// activity sentences never reads "budgets.; Business Analyst ...".
