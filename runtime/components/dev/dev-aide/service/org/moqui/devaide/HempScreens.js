@@ -15,11 +15,12 @@ const MAX_CHOICES = 30
 
 const hemp = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Hemp.js")
 
+// noun is a service of HempServices (get#HempStory), or one of another file by its whole name (HempArtifactServices').
 function call(noun, parameters) {
     return (
         ec.service
             .sync()
-            .name(S + noun)
+            .name(noun.includes(".") ? noun : S + noun)
             .parameters(parameters || {})
             .call() || {}
     )
@@ -578,6 +579,66 @@ function activityChoices(component, rootId, term) {
     return (found.activities || []).map(activity => ({value: activity.value, label: activity.label}))
 }
 
+// The screen outlines a link from a component may name, as {value: the reference with its component, label}: those of the
+// component by their titles, then, for a term of two letters or more, those of the other loaded ones the artifact index
+// finds.
+function outlineChoices(component, rootId, term) {
+    const text = String(term || "").trim()
+    const needle = text.toLowerCase()
+    const out = []
+    for (const row of read("get#HempOutlines", {component, rootId}).outlines || []) {
+        const value = component + ":outline/" + row.name
+        const label = (row.title || row.name) + (row.title && row.title !== row.name ? " (" + row.name + ")" : "")
+        if (needle && value.toLowerCase() !== needle && !label.toLowerCase().includes(needle)) continue
+        out.push({value, label})
+    }
+    if (text.length > 1) {
+        const found = read("org.moqui.devaide.ArtifactServices.search#Artifacts", {text, kinds: "outline", limit: MAX_CHOICES})
+        for (const row of found.artifacts || []) {
+            const value = String(row.id).replace(/^outline:/, "")
+            if (!value.startsWith(component + ":")) out.push({value, label: value.replace(":outline/", ": ")})
+        }
+    }
+    return out.slice(0, MAX_CHOICES)
+}
+
+// What a page of a component may document (link#HempBuilt of the type documents): its stories, then its outlines,
+// then the activities whose sentence has the term.
+function documentChoices(component, rootId, term) {
+    const named = (kind, choices) => choices.map(({value, label}) => ({value, label: kind + ": " + label}))
+    return named("Story", storyChoices(component, rootId, term, true))
+        .concat(named("Outline", outlineChoices(component, rootId, term)))
+        .concat(named("Activity", activityChoices(component, rootId, term)))
+        .slice(0, 2 * MAX_CHOICES)
+}
+
+// A documents link between a page (file, its path in component, whose root is rootId) and the design reference written or
+// taken out with the page's tag (noun link#HempBuilt or unlink#HempBuilt). A design of the page's repository is the one in
+// that root, a worktree's too, and one of another repository is in its own indexed set. Refused from a worktree for the
+// second: the link would be in one tree and the tag in the other.
+function writeDocument(noun, {component, rootId, reference, file}) {
+    const owner = storyOf(reference, component).component
+    const here = (read("get#HempComponents", {}).components || []).filter(item => item.rootId === rootId)
+    const inRoot = !rootId || owner === component || here.some(item => item.component === owner)
+    if (!inRoot && here.some(item => item.component === component && !item.indexed)) {
+        ec.message.addError(owner + " is in another repository: a worktree's page is linked only with the designs of its own repository")
+        return {}
+    }
+    const root = inRoot ? rootId : ""
+    return write(noun, {component, rootId: root, reference, type: "documents", file: "component://" + component + "/" + file})
+}
+
+// The pages of a component's documentation as {value: its path in the component, label}, those with the term.
+function pageChoices(component, rootId, term) {
+    const needle = String(term || "")
+        .trim()
+        .toLowerCase()
+    return (read("org.moqui.devaide.HempArtifactServices.get#HempDocumentation", {component, rootId}).pages || [])
+        .filter(page => !page.missing && (!needle || (page.title + " " + page.file).toLowerCase().includes(needle)))
+        .slice(0, MAX_CHOICES)
+        .map(page => ({value: page.file, label: page.title + " (" + page.file + ")"}))
+}
+
 // The directory of a component's set in its root (the set's hemp/ path without hemp), "" when it has no set here.
 function componentPath(component, rootId) {
     const found = read("get#HempComponents", {})
@@ -591,10 +652,11 @@ function componentPath(component, rootId) {
 // Where a built-for link's target opens (template/HempTechnical.xml): an entity, a field, a relationship or an
 // extend-entity in the entity modeler on its entity, a service in the service writer, another artifact in the Artifact
 // Browser; a code file in the Workspace at its path in the component (componentPath, the component's directory in
-// rootId), "" when that is not known, and one of the framework's crates in the Artifact Browser.
+// rootId), "" when that is not known, and one of the framework's crates, or a page of another component, in the Artifact
+// Browser.
 function builtUrl(attribute, target, rootId, componentPath) {
     const value = String(target || "")
-    if (attribute === "file" && value.startsWith("crate://")) return DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("file:" + value)
+    if (attribute === "file" && value.includes("://")) return DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("file:" + value)
     if (attribute === "file") return componentPath ? workspaceUrl(rootId, componentPath + "/" + value) : ""
     const cut = value.indexOf(":")
     const kind = cut > 0 ? value.slice(0, cut) : ""
@@ -616,6 +678,8 @@ const ITEM_SCREENS = {
     process: ["TechnicalDesign/ProcessOutlines", "outline"],
     interface: ["TechnicalDesign/SystemInterfaces", "interface"],
     "data-statement": ["TechnicalDesign/DataStatements", "view=concept&concept"],
+    "graphic-design": ["UiDesign/GraphicDesign", "design"],
+    deployment: ["Implementation/Deployment", "plan"],
     analysis: ["ExistingSystem/Analysis", "story"],
     review: ["Review/Implementation", "story"],
     scenario: ["Review/TestScenarios", "scenario"]
@@ -632,6 +696,13 @@ function itemUrl(reference, component, rootId) {
     if (!screen || !name) return ""
     const root = owner === component && rootId ? "&rootId=" + encodeURIComponent(rootId) : ""
     return DEV + screen[0] + "?component=" + encodeURIComponent(owner) + root + "&" + screen[1] + "=" + encodeURIComponent(name)
+}
+
+// Where a reference opens, a story's or an activity's in the story editor (storyUrl), another file's or item's on its
+// screen (itemUrl).
+function referenceUrl(reference, component, rootId) {
+    const story = /(^|:)story\//.test(String(reference || ""))
+    return story ? storyUrl(reference, component, "Edit", rootId) : itemUrl(reference, component, rootId)
 }
 
 // The changed links of an activity, or of an item or file made from activities (get#HempChangedLinks), as the dialog
@@ -742,6 +813,7 @@ function after(value) {
     head,
     read,
     write,
+    writeDocument,
     ids,
     brief,
     activityIds,
@@ -762,6 +834,10 @@ function after(value) {
     businessCaseMarkdown,
     experienceMarkdown,
     activityChoices,
+    outlineChoices,
+    documentChoices,
+    pageChoices,
+    referenceUrl,
     builtUrl,
     itemUrl,
     changedLinks,

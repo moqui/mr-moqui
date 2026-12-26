@@ -71,6 +71,8 @@ const HEMP_KINDS = new Set([
     "interface",
     "scenario",
     "review",
+    "graphic-design",
+    "deployment-plan",
     "board",
     "objective",
     "actor",
@@ -87,7 +89,11 @@ const HEMP_KINDS = new Set([
     "process-step",
     "interface-field",
     "scenario-step",
-    "review-item"
+    "review-item",
+    "style-rule",
+    "environment",
+    "migration-item",
+    "cutover-step"
 ])
 const MAX_LINKS_SHOWN = 6
 // the longest label of a linked item the list shows, its index summary cut at a word

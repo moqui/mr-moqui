@@ -51,9 +51,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#ash91"/>
         </element>
         <element id="eu8hz" kind="link" label="User Interface Design">
-            <shows>its Summary, Screen Outline and Screen Flow Diagram</shows>
+            <shows>its Summary, Screen Outline, Screen Flow Diagram and Graphic Design</shows>
             <interaction>the entry or one of its screens clicked</interaction>
-            <response>the phase's page, the Screen Outlines or the Screen Flow</response>
+            <response>the phase's page, or the screen of that artifact</response>
             <link type="designs" ref="story/HempProcess#as0if"/>
             <link type="designs" ref="story/DesignUserInterface#a8c3m"/>
         </element>
@@ -65,8 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#aor5q"/>
         </element>
         <element id="eb6mj" kind="link" label="Implementation">
-            <shows>its Summary, Screen (the screen builder), Service &amp; API (the service writer), ECA Rule and
-                Customization</shows>
+            <shows>its Summary, Screen (the screen builder), Service &amp; API (the service writer), ECA Rule,
+                Customization, End User Documentation and Deployment and Migration Plan</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the tool for that artifact</response>
             <link type="designs" ref="story/HempProcess#a5pzm"/>

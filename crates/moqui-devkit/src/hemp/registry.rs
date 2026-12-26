@@ -59,6 +59,9 @@ pub const FILES: &[FileKind] = &[
     file("interface", "system-interface", Place::Dir("interface"), None),
     file("scenario", "test-scenario", Place::Dir("scenario"), Some("story")),
     file("review", "implementation-review", Place::Dir("review"), Some("story")),
+    file("graphic-design", "graphic-design", Place::Dir("graphic-design"), None),
+    file("deployment-plan", "deployment-plan", Place::Dir("deployment"), None),
+    // the board is last: [`file_of_path`] takes the last row for an `.excalidraw`
     FileKind {
         kind: "board",
         root: "",
@@ -112,6 +115,10 @@ pub const ITEMS: &[ItemKind] = &[
     item("interface-field", "system-interface", "field", Some('f')),
     item("scenario-step", "test-scenario", "step", Some('c')),
     item("review-item", "implementation-review", "item", Some('v')),
+    item("style-rule", "graphic-design", "rule", Some('g')),
+    item("environment", "deployment-plan", "environment", Some('e')),
+    item("migration-item", "deployment-plan", "migration", Some('m')),
+    item("cutover-step", "deployment-plan", "step", Some('c')),
 ];
 
 const fn item(kind: &'static str, root: &'static str, element: &'static str, prefix: Option<char>) -> ItemKind {
@@ -143,8 +150,11 @@ pub enum Target {
     Hemp(&'static [&'static str]),
     /// Implementation artifacts of these index kinds, by their index id (`artifact`).
     Artifact(&'static [&'static str]),
-    /// A file of the component that the index does not otherwise read (`file`): Rust, `.qvue`, client JavaScript.
+    /// A file of the component that the index does not otherwise read (`file`): Rust, `.qvue`, client JavaScript, CSS.
     File,
+    /// A documentation page (`file`): a Markdown file of a component's `docs/`, the design's own component's by its path
+    /// there (`docs/screen/Packing.md`), another's with it (`component://my-site/docs/Packing.md`).
+    Page,
     /// Anything: a HEMP item or an implementation artifact (a board's element).
     Any,
 }
@@ -184,8 +194,8 @@ pub struct LinkType {
     /// `spec` does.
     pub covers_items: bool,
     /// The link carries a pin (`pin="1a2b3c4d"`, [`super::pin`]): what its activity said when it was made or last
-    /// confirmed. The links that something was made or judged by: a design, an analysis, a test and a review. What feeds
-    /// a story (an objective, a requirement, an experience) takes none.
+    /// confirmed. The links that something was made or judged by: a design, an analysis, a test, a review and a step of
+    /// a deployment. What feeds a story (an objective, a requirement, an experience) takes none.
     pub pinned: bool,
 }
 
@@ -198,7 +208,7 @@ pub const LINKS: &[LinkType] = &[
     link(
         "actors",
         "hemp-actor",
-        &["activity"],
+        &["activity", "cutover-step"],
         Target::Hemp(&["actor"]),
         Flow::None,
         Tag::NotApplicable,
@@ -283,6 +293,27 @@ pub const LINKS: &[LinkType] = &[
         )
     },
     link(
+        "styles",
+        "hemp-styles",
+        &["graphic-design"],
+        Target::Hemp(&["outline"]),
+        Flow::Requirements,
+        Tag::NotApplicable,
+        "the outline's graphic design",
+    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "serves",
+            "hemp-serves",
+            &["cutover-step"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "",
+        )
+    },
+    link(
         "target",
         "hemp-target",
         &["outline-element"],
@@ -296,6 +327,15 @@ pub const LINKS: &[LinkType] = &[
         "hemp-maps",
         &["outline-field", "interface-field"],
         Target::Artifact(&["field"]),
+        Flow::Implementation,
+        Tag::No,
+        "",
+    ),
+    link(
+        "maps",
+        "hemp-maps",
+        &["migration-item"],
+        Target::Artifact(&["entity", "field"]),
         Flow::Implementation,
         Tag::No,
         "",
@@ -345,6 +385,24 @@ pub const LINKS: &[LinkType] = &[
         Tag::Yes,
         "the statement's coverage",
     ),
+    link(
+        "implements",
+        "hemp-implements",
+        &["graphic-design"],
+        Target::Artifact(&["data"]),
+        Flow::Implementation,
+        Tag::Yes,
+        "",
+    ),
+    link(
+        "implements",
+        "hemp-implements",
+        &["migration-item"],
+        Target::Artifact(&["service", "data"]),
+        Flow::Implementation,
+        Tag::Yes,
+        "the migration item's coverage",
+    ),
     LinkType {
         optional: true,
         ..link(
@@ -372,6 +430,8 @@ pub const LINKS: &[LinkType] = &[
                 "interface",
                 "scenario",
                 "scenario-step",
+                "graphic-design",
+                "style-rule",
             ],
             Target::File,
             Flow::Implementation,
@@ -379,6 +439,15 @@ pub const LINKS: &[LinkType] = &[
             "",
         )
     },
+    link(
+        "documents",
+        "hemp-documents",
+        &["story", "activity", "outline"],
+        Target::Page,
+        Flow::Implementation,
+        Tag::Yes,
+        "the story's and the outline's documentation",
+    ),
     LinkType {
         covers_items: true,
         ..link(

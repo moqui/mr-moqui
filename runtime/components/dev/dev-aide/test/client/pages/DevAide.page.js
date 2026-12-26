@@ -146,21 +146,20 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.ok(problems.includes("Business Case and Process Story overlap"), problems.join("; "));
     assert.ok(problems.includes("Requirement Statement to Process Story does not end on Process Story"), problems.join("; "));
     assert.ok(problems.includes("the legend does not name Screen's role SD"), problems.join("; "));
-    // the counts join the cards by name; a card with no screen opens its book section
+    // the counts join the cards by name
     const cards = pure.hempCards(map, [
-        { name: "Process Story", url: "", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
+        { name: "Process Story", url: "/qapps/dev/Requirements/Stories", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
             countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition",
             changedText: "1 activity changed since" },
-        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" },
-        { name: "Graphic Design", dimmed: true, bookUrl: "/qapps/dev/Book/User-Interface-Design.md#graphic-design" }
+        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" }
     ]);
     const story = cards.find((card) => card.name === "Process Story");
-    assert.equal(story.url, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
+    assert.equal(story.url, "/qapps/dev/Requirements/Stories");
+    assert.equal(story.bookUrl, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
     assert.equal(story.roleName, "Business Analyst");
     assert.equal(story.countText, "2 stories, 11 activities");
     assert.equal(story.changedText, "1 activity changed since");
     assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
-    assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
 });
 
 // The Overview's views (Overview.qvue, plans/Dev-HEMP.md 6): Relationships follows the book's arrows one hop, through

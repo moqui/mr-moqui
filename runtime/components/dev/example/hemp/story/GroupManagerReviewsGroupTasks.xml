@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <description>The business process story of the HEMP book's appendix, a sentence an activity and a paragraph between
         breaks (dev-aide/book/Examples.md#business-process-story). The Group Tasks by Milestone Screen designs the third
         paragraph.</description>
+    <link type="documents" file="docs/Group-Tasks.md"/>
     <activity id="amn0l" actors="GroupManager"><action>reviews tasks assigned to a group they manage including information
         such as task name, task type, description, priority, estimated work time, actual work time (work time so far),
         status, and due date</action></activity>

@@ -734,6 +734,64 @@ fn a_crates_file_is_linked_and_tagged_both_ways() {
     );
 }
 
+/// A page of the documentation and the story it documents name each other: a link with no tag in the page is untagged, a tag
+/// with no link unlinked, and a page that is not there broken.
+#[test]
+fn a_page_is_linked_and_tagged_both_ways() {
+    let story = |link: &str| {
+        format!(
+            r#"<process-story title="Fulfil Order">{link}
+    <activity id="a7k2" actors="Packer"><action>packs the shipment</action></activity></process-story>"#
+        )
+    };
+    let page = |text: &'static str| (ArtifactKind::Doc, "my-site", "docs/Packing.md", text);
+    let tagged = page("# Packing\n<!-- hemp: my-site:story/FulfilOrder -->\n");
+    let found = |link: &str, page: (ArtifactKind, &str, &str, &str)| {
+        let text = story(link);
+        let index = index_of(&[
+            ACTORS,
+            (ArtifactKind::Hemp, "my-site", "hemp/story/FulfilOrder.xml", &text),
+            page,
+        ]);
+        let problems = problems_of(&index);
+        rules(&problems)
+            .into_iter()
+            .map(|(rule, file, _)| (rule.to_string(), file.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let link = r#"<link type="documents" file="docs/Packing.md"/>"#;
+    let of = |rule: &str, file: &str| vec![(rule.to_string(), file.to_string())];
+    assert_eq!(found(link, tagged), []);
+    assert_eq!(found("", tagged), of(UNLINKED, "Packing.md"));
+    // a page with no tag is no artifact, so the test's index does not know it is there
+    assert_eq!(found(link, page("# Packing\n")), of(BROKEN, "FulfilOrder.xml"));
+    // a page tagged for another design only
+    let other = page("# Packing\n<!-- hemp: my-site:story/FulfilOrder#a7k2 -->\n");
+    assert_eq!(
+        found(link, other),
+        [
+            (UNLINKED.to_string(), "Packing.md".to_string()),
+            (UNTAGGED.to_string(), "FulfilOrder.xml".to_string())
+        ]
+    );
+    let text = story(r#"<link type="documents" file="docs/plans/Next.md"/>"#);
+    let problems = file_problems("s.xml", "component://my-site/hemp/story/S.xml", "my-site", &text);
+    assert!(message(&problems, BROKEN).contains("is not a page"), "{problems:?}");
+}
+
+#[test]
+fn what_looks_like_a_secret_in_a_deployment_plan_is_told_without_its_text() {
+    let text = r#"<deployment-plan title="Go live">
+    <environment id="e1aa" title="Production"><text>the shop's work</text>
+        <notes>https://deploy:example1@erp.example.com</notes></environment>
+    <environment id="e2aa" removed="true"><notes>password=example1</notes></environment>
+    <step id="c1aa" actors="Packer"><text>signs in with the password the administrator gives them</text></step>
+</deployment-plan>"#;
+    let problems = file_problems("p.xml", "component://my-site/hemp/deployment/P.xml", "my-site", text);
+    assert_eq!(rules(&problems), [(SECRET, "p.xml", 3)]);
+    assert!(!problems[0].message.contains("example1"), "{}", problems[0].message);
+}
+
 /// Without the crates' source, as in a package, a link to one of its files is not verifiable, and said once for a crate.
 #[test]
 fn a_link_to_a_crates_file_is_not_verifiable_without_the_source() {

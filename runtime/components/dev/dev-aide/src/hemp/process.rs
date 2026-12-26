@@ -483,7 +483,7 @@ fn get_files(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Res
 }
 
 /// The file of the kind's parameter, read, with its hash checked (`hash`).
-fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<Edit, LibError> {
+pub(crate) fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<Edit, LibError> {
     let path = file_path(kind.dir, &text(parameters, kind.param), kind.what)?;
     let edit = Edit::of(context, parameters, &path)?;
     edit.require()?;
@@ -491,7 +491,7 @@ fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<
 }
 
 /// A new file of `kind`, named from its `title` when no `name` is given, with its heads, description and activities.
-fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let set = set_of(&context, parameters)?;
@@ -536,7 +536,7 @@ fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> R
 }
 
 /// A file's title, description and heads, those given.
-fn update_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn update_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = file_edit(kind, &context, parameters)?;
@@ -607,7 +607,7 @@ fn update_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> R
 }
 
 /// An item one place up or down.
-fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = file_edit(kind, &context, parameters)?;

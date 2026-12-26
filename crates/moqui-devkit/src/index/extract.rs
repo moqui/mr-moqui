@@ -407,7 +407,8 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
 }
 
 /// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
-/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript).
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript and
+/// CSS, a documentation page).
 #[must_use]
 pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
     if super::hemp::is_tag_scanned(kind, location) {
@@ -1664,7 +1665,7 @@ impl Reader<'_> {
         self.artifact(id.clone(), "script", &location, None, String::new(), None);
         self.script_refs(&id, text, 1, self.origin, true);
         // a spec's tags above its features name the scenario steps they cover (plans/Dev-HEMP.md §3.4)
-        for (line, refs) in super::hemp::tag_lines(text) {
+        for (line, refs) in super::hemp::tag_lines(self.info.location, text) {
             for reference in &refs {
                 self.tag(&id, reference, line, 1);
             }

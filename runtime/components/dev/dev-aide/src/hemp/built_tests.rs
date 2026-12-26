@@ -190,6 +190,68 @@ fn a_link_and_its_tag_are_one_change_set() {
 }
 
 #[test]
+fn a_pages_tag_goes_below_its_title_and_a_style_sheets_in_its_own_comment() {
+    let tag = |text: &str, name: &str| tag_code(text, name, "site:story/Pack", None);
+    let page = tag("---\ntags: x\n---\n\n# Packing\n\nText.\n", "Packing.md");
+    assert_eq!(
+        page,
+        format!("---\ntags: x\n---\n\n# Packing\n<!-- {TAG} site:story/Pack -->\n\nText.\n")
+    );
+    // a second design joins the tag that is there, and each goes by itself
+    let both = tag_code(&page, "Packing.md", "site:outline/Pack", None);
+    assert!(
+        both.contains(&format!("<!-- {TAG} site:story/Pack site:outline/Pack -->")),
+        "{both}"
+    );
+    assert_eq!(untag_code(&both, "Packing.md", "site:outline/Pack"), page);
+    // a sample of a tag in the page's code is no tag
+    let sample = format!("# Tags\n\n```\n<!-- {TAG} site:story/Pack -->\n```\n");
+    let tagged = tag(&sample, "Tags.md");
+    assert!(
+        tagged.starts_with(&format!("# Tags\n<!-- {TAG} site:story/Pack -->\n\n```\n")),
+        "{tagged}"
+    );
+    assert_eq!(untag_code(&tagged, "Tags.md", "site:story/Pack"), sample);
+    // below the title a comment stands above, and at the top of a page with no title
+    let tagged = tag("<!--\nA license.\n-->\n\n# Packing\n\nText.\n", "Packing.md");
+    assert_eq!(
+        tagged,
+        format!("<!--\nA license.\n-->\n\n# Packing\n<!-- {TAG} site:story/Pack -->\n\nText.\n")
+    );
+    let untitled = "<!-- A license. -->\nText.\n";
+    assert_eq!(
+        tag(untitled, "Packing.md"),
+        format!("<!-- {TAG} site:story/Pack -->\n{untitled}")
+    );
+    let sheet = "@charset \"utf-8\";\n/* License. */\n.late { color: red; }\n";
+    let tagged = tag(sheet, "site.css");
+    assert_eq!(
+        tagged,
+        format!("@charset \"utf-8\";\n/* License. */\n/* {TAG} site:story/Pack */\n.late {{ color: red; }}\n")
+    );
+    assert_eq!(untag_code(&tagged, "site.css", "site:story/Pack"), sheet);
+}
+
+/// Only the tag's line is written: every other line keeps its own end, and a last line with none stays without.
+#[test]
+fn a_tag_leaves_the_ends_of_the_other_lines() {
+    for page in [
+        "# Packing\r\n\nOne.\nTwo.\r\n",
+        "# Packing\n\nOne.\r\nTwo.",
+        "# Packing",
+        "",
+    ] {
+        let tagged = tag_code(page, "Packing.md", "site:story/Pack", None);
+        let both = tag_code(&tagged, "Packing.md", "site:outline/Pack", None);
+        for line in page.split_inclusive('\n').skip(1) {
+            assert!(both.contains(line), "{line:?} in {both:?}");
+        }
+        assert_eq!(untag_code(&both, "Packing.md", "site:outline/Pack"), tagged);
+        assert_eq!(untag_code(&tagged, "Packing.md", "site:story/Pack"), page);
+    }
+}
+
+#[test]
 fn a_failed_tag_write_puts_the_link_back() {
     let mut disk = Memory::with(&[
         ("site/hemp/process/Reserve.xml", PROCESS),
@@ -464,8 +526,8 @@ fn a_code_tag_is_a_line_of_its_own() {
         "{both}"
     );
     assert_eq!(tag_code(&both, "pack.rs", "site:process/Pick", None), both);
-    assert_eq!(untag_code(&both, "site:process/Pick"), tagged);
-    assert_eq!(untag_code(&tagged, "site:process/Reserve"), rust);
+    assert_eq!(untag_code(&both, "pack.rs", "site:process/Pick"), tagged);
+    assert_eq!(untag_code(&tagged, "pack.rs", "site:process/Reserve"), rust);
     // a .qvue writes an HTML comment
     let qvue = tag_code(
         "<template>\n    <div/>\n</template>\n",
@@ -486,8 +548,11 @@ fn a_code_tag_is_a_line_of_its_own() {
         both,
         format!("<#-- {TAG} site:outline/Papers site:process/Send -->\n{fancy}")
     );
-    assert_eq!(untag_code(&both, "site:process/Send"), tagged);
-    assert_eq!(untag_code(&tagged, "site:outline/Papers"), fancy);
+    assert_eq!(untag_code(&both, "Note.print.html.fancy", "site:process/Send"), tagged);
+    assert_eq!(
+        untag_code(&tagged, "Note.print.html.fancy", "site:outline/Papers"),
+        fancy
+    );
     let include = tag_code(
         "<?xml version=\"1.0\"?>\n<!--\nLicense.\n-->\n<widgets/>\n",
         "Lines.xml",
@@ -520,6 +585,46 @@ fn a_link_taken_out_takes_its_tag() {
     run(&mut disk, &removal).unwrap();
     assert_eq!(disk.files["site/hemp/process/Reserve.xml"], PROCESS);
     assert_eq!(disk.files["site/service/site/OrderServices.xml"], SERVICES);
+}
+
+/// A tag left behind is taken out alone: when nothing links to its page, and when its story, or its item there, is gone.
+#[test]
+fn a_tag_with_no_link_is_taken_out_alone() {
+    let story = r#"<process-story title="Pack"><activity id="a1aaa"><action>packs</action></activity></process-story>"#;
+    let built = Built::File("docs/Packing.md".into());
+    let target = at("site/docs/Packing.md");
+    let plain = "# Packing\n\nText.\n";
+    for (path, id) in [
+        ("story/Pack.xml", None),
+        ("story/Pack.xml", Some("a9zzz")),
+        ("story/Gone.xml", None),
+        ("outline/Gone.xml", Some("e1aaa")),
+    ] {
+        let set = set();
+        let design = Design {
+            set: &set,
+            path: path.into(),
+            id: id.map(str::to_string),
+        };
+        let tagged = tag_code(plain, "Packing.md", &design.reference().to_string(), None);
+        let mut disk = Memory::with(&[("site/hemp/story/Pack.xml", story), ("site/docs/Packing.md", &tagged)]);
+        let removal = prepare_removal(&disk, &design, "documents", &built, Some(&target), "").unwrap();
+        run(&mut disk, &removal).unwrap();
+        assert_eq!(disk.files["site/docs/Packing.md"], plain, "{path}");
+        assert_eq!(disk.files["site/hemp/story/Pack.xml"], story);
+        // with no tag either there is nothing to take out
+        assert!(prepare_removal(&disk, &design, "documents", &built, Some(&target), "").is_err());
+    }
+    // the HEMP file that is there is still to be the one that was read
+    let disk = Memory::with(&[("site/hemp/story/Pack.xml", story), ("site/docs/Packing.md", plain)]);
+    let set = set();
+    let design = Design {
+        set: &set,
+        path: "story/Pack.xml".into(),
+        id: None,
+    };
+    let err = prepare_removal(&disk, &design, "documents", &built, Some(&target), "0000").unwrap_err();
+    assert!(err.to_string().contains("changed since it was read"), "{err}");
 }
 
 #[test]

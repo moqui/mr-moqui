@@ -140,6 +140,49 @@ fn a_tag_or_a_boards_link_to_a_moved_file_is_rewritten() {
     assert_eq!(rewrite_tokens("// hemp: other:outline/Pack\n", &remap), None);
 }
 
+/// The tags of a component's own files are what the index reads: a page's, not a plan's, a README's, a code sample's or a
+/// generated style sheet's. A rename rewrites those alone.
+#[test]
+fn the_tags_of_a_page_are_those_the_index_reads() {
+    let tag = "<!-- hemp: site:story/Fulfil -->";
+    let page = format!("# Packing\r\n{tag}\n\n```\n{tag}\n```\n\n    {tag}\n\nhemp: site:story/Fulfil\n");
+    let base = std::env::temp_dir().join(format!("dev-aide-tags-{}", std::process::id()));
+    for (file, text) in [
+        ("docs/screen/Packing.md", page.as_str()),
+        ("docs/plans/Next.md", tag),
+        ("README.md", tag),
+        ("css/site.css", "/* hemp: site:story/Fulfil */\n"),
+        ("css/site.min.css", "/* hemp: site:story/Fulfil */\n"),
+        ("docs/None.md", "# None\n"),
+    ] {
+        let path = base.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut found: Vec<String> = scan_tags(&base, &base.join("hemp"))
+        .iter()
+        .map(|path| path.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/"))
+        .collect();
+    std::fs::remove_dir_all(&base).unwrap();
+    found.sort();
+    assert_eq!(found, ["css/site.css", "docs/screen/Packing.md"]);
+    let tags = crate::hemp::read::file_tags("docs/screen/Packing.md", &page);
+    assert_eq!(tags, [(2, "site:story/Fulfil".to_string())]);
+    let mut remap = Remap::default();
+    remap.add(
+        Reference::parse("site:story/Fulfil").unwrap(),
+        Reference::parse("site:story/Pack").unwrap(),
+    );
+    assert_eq!(
+        rewrite_tags("docs/screen/Packing.md", &page, &remap).unwrap(),
+        page.replacen("site:story/Fulfil", "site:story/Pack", 1)
+    );
+    assert_eq!(
+        rewrite_tags("docs/Tags.md", &format!("```\n{tag}\n```\n"), &remap),
+        None
+    );
+}
+
 #[test]
 fn an_overlap_names_only_an_upstream_components_artifact() {
     let sites = vec!["my-site".to_string()];

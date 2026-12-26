@@ -239,7 +239,7 @@ fn has_tag(path: &Path) -> bool {
         }
     }
     let tagged = match std::fs::read_to_string(path) {
-        Ok(text) => !hemp::tag_lines(&text).is_empty(),
+        Ok(text) => !hemp::tag_lines(&path.to_string_lossy(), &text).is_empty(),
         Err(err) => {
             tracing::error!("Artifact index: {} not read for its HEMP tags: {err}", path.display());
             return false;
@@ -270,7 +270,7 @@ fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Lo
     let kind = super::reload::kind_of(name, relative);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let location = format!("component://{name}/{relative}");
-    // a file read only for its HEMP tags (Rust, a `.qvue`, a `.fancy`, client JavaScript), else a data directory's other
+    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript, a page), else a data directory's other
     // files (images, documents) are no data files, and of a template directory only the XML files are read
     let scanned = hemp::is_tag_scanned(kind, &location);
     if scanned && !code {
@@ -342,8 +342,9 @@ fn canonical(path: &Path) -> PathBuf {
 /// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
 /// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
 /// activity's summary cut to the column. 13 a screen's tools for agents and their includes. 14 a `code` link to a file of
-/// the framework's crates. 15 the pins of HEMP links and of what each activity says ([`crate::hemp::pin`]).
-pub const EXTRACT_VERSION: u32 = 15;
+/// the framework's crates. 15 the pins of HEMP links and of what each activity says ([`crate::hemp::pin`]). 16 graphic
+/// designs, deployment plans and documentation: their files and links, and the tags in CSS and in the pages of `docs/`.
+pub const EXTRACT_VERSION: u32 = 16;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]

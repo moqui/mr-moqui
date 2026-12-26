@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Add page dialog of a story or an outline (reference): a page made from it, its steps or sections as headings
+    (create#HempPage), or a page that is there linked to it; the link and its tag in the page are written together. -->
+<!-- hemp: dev-aide:outline/Documentation -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+
+    <transition name="pageChoices" method="get" read-only="true">
+        <actions><script><![CDATA[
+            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .pageChoices(String(component || ''), String(rootId || ''), String(term || '')))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Documentation#ehebs -->
+    <transition name="createPage" method="post">
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempPage', {component, rootId, reference, title: title || '', file: file || ''})
+            if (!ec.message.hasError()) ec.message.addMessage('Made ' + out.file + ', with its link and tag', 'success')
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <transition name="linkPage" method="post">
+        <actions><script><![CDATA[
+            if (!page) ec.message.addError('Pick the page')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('link#HempBuilt', {component, rootId, reference, type: 'documents', file: page})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .read('get#HempLinks', {component, rootId, reference})
+            pageError = found.error
+            pageSummary = found.summary || reference
+            pageMayWrite = !found.error && !found.readOnly
+            defaultFile = 'docs/' + String(reference || '').replace(/^.*\//, '') + '.md'
+            ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" text="${pageSummary}" style="text-subtitle1"/>
+        <label type="p" text="${pageError}" style="text-negative" condition="pageError"/>
+        <section name="AddPage" condition="pageMayWrite"><widgets>
+            <label type="h6" text="A new page"/>
+            <label type="p" text="Its steps or sections are the headings, to write the text under." style="m-muted"/>
+            <!-- hemp: dev-aide:outline/Documentation#ehebs -->
+            <form-single name="NewPage" transition="createPage">
+                <field name="component"><default-field><hidden/></default-field></field>
+                <field name="rootId"><default-field><hidden/></default-field></field>
+                <field name="reference"><default-field><hidden/></default-field></field>
+                <field name="title" from="pageSummary"><default-field title="Title"><text-line size="50"/></default-field></field>
+                <field name="file" from="defaultFile"><default-field title="File" tooltip="A Markdown file of the component's docs directory"><text-line size="40"/></default-field></field>
+                <field name="submitButton"><default-field title="Make the page"><submit/></default-field></field>
+            </form-single>
+            <label type="h6" text="A page that is there"/>
+            <!-- hemp: dev-aide:outline/Documentation#ehebs -->
+            <form-single name="LinkPage" transition="linkPage">
+                <field name="component"><default-field><hidden/></default-field></field>
+                <field name="rootId"><default-field><hidden/></default-field></field>
+                <field name="reference"><default-field><hidden/></default-field></field>
+                <field name="page"><default-field title="Page"><drop-down allow-empty="true">
+                    <dynamic-options transition="pageChoices" server-search="true" min-length="0"
+                        parameter-map="{component: component, rootId: rootId}"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Link with its tag"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

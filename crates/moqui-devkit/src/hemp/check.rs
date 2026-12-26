@@ -17,7 +17,8 @@
 //!
 //! - [`file_problems`], what one file's text says alone: a duplicate id, a link of a type not allowed there or with its
 //!   target in the wrong attribute, an idea marked incorporated with no `incorporates` link, and the story sentence
-//!   checks (an activity with no actor, "System" as an actor, an action starting with a verb the book replaces).
+//!   checks (an activity with no actor, "System" as an actor, an action starting with a verb the book replaces), and what
+//!   looks like a secret in a deployment plan.
 //! - [`link_problems`] and [`loop_problems`], over an index ([`DocIndex`]: the memory index of `moqui check`, the rows
 //!   of a server): a link or tag to nothing or to something removed, into a component not loaded, through an alias, to
 //!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a link whose activity
@@ -36,6 +37,7 @@ use moqui_lib::node::MNode;
 
 use super::pin::is_changed;
 use super::registry::{self, Tag, Target};
+use super::secret::looks_secret;
 use super::{owner, Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::{DocIndex, MemorySource};
 use crate::index::extract::{short_of, ArtifactRow, FileInfo};
@@ -73,6 +75,8 @@ pub const NO_ACTOR: &str = "hemp.story.no-actor";
 pub const SYSTEM_ACTOR: &str = "hemp.story.system-actor";
 /// An action that starts with a verb the book replaces.
 pub const VERB: &str = "hemp.story.verb";
+/// What looks like a secret in a deployment plan ([`super::secret`]).
+pub const SECRET: &str = "hemp.secret";
 /// A board that does not read as JSON.
 pub const BOARD: &str = "hemp.board";
 
@@ -125,6 +129,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     (NO_ACTOR, Severity::Warning, "an activity has no actor"),
     (SYSTEM_ACTOR, Severity::Warning, "System is not an actor"),
     (VERB, Severity::Warning, "an action starts with a system-specific verb"),
+    (
+        SECRET,
+        Severity::Warning,
+        "a deployment plan has what looks like a password, a key or a token",
+    ),
     (BOARD, Severity::Warning, "a board does not read"),
 ];
 
@@ -225,9 +234,13 @@ fn board_problems(path: &str, text: &str) -> Vec<Problem> {
 }
 
 /// The checks of §8 that read one item: an idea marked incorporated with no `incorporates` link; an activity with no
-/// actor, with System as one, or whose action starts with a verb the book replaces. A removed item is not checked, nor
-/// anything in it.
+/// actor, with System as one, or whose action starts with a verb the book replaces; what looks like a secret in a
+/// deployment plan. A removed item is not checked, nor anything in it.
 fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
+    let plan = root.has_name("deployment-plan");
+    if plan {
+        secret_problem(path, root, problems);
+    }
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
         for child in node.child_iter() {
@@ -235,6 +248,9 @@ fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
                 continue;
             }
             stack.push(child.clone());
+            if plan {
+                secret_problem(path, &child, problems);
+            }
             let id = child.attribute("id").unwrap_or_default();
             let at = (child.line(), child.column());
             match (root.name().as_str(), child.name().as_str()) {
@@ -260,6 +276,28 @@ fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
                 _ => {}
             }
         }
+    }
+}
+
+/// The problem of an element of a deployment plan whose own text or title looks like it has a secret in it: what it
+/// looks like, never the text itself.
+fn secret_problem(path: &str, node: &MNode, problems: &mut Vec<Problem>) {
+    let looks = [node.text(), node.attribute("title")]
+        .into_iter()
+        .flatten()
+        .find_map(|text| looks_secret(&text));
+    if let Some(looks) = looks {
+        problems.push(problem(
+            path,
+            node.line(),
+            node.column(),
+            SECRET,
+            format!(
+                "the {} has what looks like {}: a deployment plan names no password, key or token, only where it is kept",
+                node.name(),
+                looks.text()
+            ),
+        ));
     }
 }
 
@@ -344,6 +382,10 @@ fn kinds_and_short(to_kind: &str, to_name: &str) -> Option<(Vec<&'static str>, S
         });
     }
     let (kind, name) = to_name.split_once(':')?;
+    if kind == FILE_KIND {
+        let name = name.rsplit('/').next().unwrap_or(name);
+        return Some((vec![FILE_KIND], name.to_string()));
+    }
     let kind = registry::LINKS.iter().find_map(|link| match link.to {
         Target::Artifact(kinds) => kinds.iter().find(|known| **known == kind).copied(),
         _ => None,
@@ -479,6 +521,7 @@ impl Links<'_> {
                 Target::Hemp(kinds) | Target::Artifact(kinds) => kinds,
                 // a script is a file the index reads as an artifact of its own
                 Target::File => &[FILE_KIND, "script"],
+                Target::Page => &[FILE_KIND],
                 Target::Any => &[],
             };
             if !allowed.is_empty() && !allowed.contains(&target.kind.as_str()) {
@@ -531,13 +574,18 @@ impl Links<'_> {
             return None;
         }
         let shown = target.map_or(entry.to_name.as_str(), |target| target.id.as_str());
+        let place = if row.to == Target::Page {
+            "a comment on a line of its own"
+        } else {
+            "a comment before it"
+        };
         Some(problem(
             &entry.path,
             entry.line,
             entry.column,
             UNTAGGED,
             format!(
-                "{} {} {shown}, which has no tag naming it: add `hemp: {}` in a comment before it",
+                "{} {} {shown}, which has no tag naming it: add `hemp: {}` in {place}",
                 item.name, row.name, item.name
             ),
         ))
@@ -656,8 +704,8 @@ fn article(word: &str) -> &'static str {
 /// The problems of the HEMP links and tags from `from` (HEMP items and files, and artifacts carrying tags) in `source`:
 /// broken, not verifiable (one warning per owner and file, [`collapse`]), through an alias, of a kind the type does not
 /// point to, changed since its pin, a built-for link with no tag in a writable component ([`Scope::writable`]), and a
-/// tag with no link (on an artifact of a file the index reads or a crate's file, not a component's `file:` one read only
-/// for its tags, whose functions' tags name what links to their services). An index that cannot be read gives what was
+/// tag with no link (on an artifact of a file the index reads, a crate's file or a documentation page, not a component's
+/// other `file:` ones read only for their tags, whose functions' tags name what links to their services). An index that cannot be read gives what was
 /// found before.
 #[must_use]
 pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<'_>) -> Vec<Problem> {
@@ -716,7 +764,7 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
         let problem = if entry.ref_type == TAG_REF_TYPE {
             target
                 .as_ref()
-                .filter(|_| item.kind != FILE_KIND || is_crate_file(item))
+                .filter(|_| item.kind != FILE_KIND || is_crate_file(item) || is_page(item))
                 .and_then(|target| links.unlinked(entry, item, target))
         } else {
             links.untagged(entry, item, target.as_ref())
@@ -1025,6 +1073,11 @@ pub fn unlocked_components(factory: &ExecutionContextFactory) -> HashSet<String>
 /// Whether `artifact` is a tagged Rust file of the framework's crates.
 fn is_crate_file(artifact: &ArtifactRow) -> bool {
     artifact.kind == FILE_KIND && artifact.name.starts_with(CRATE_SCHEME)
+}
+
+/// Whether `artifact` is a tagged documentation page.
+fn is_page(artifact: &ArtifactRow) -> bool {
+    artifact.kind == FILE_KIND && indexed::page_location("", &artifact.name).is_some_and(|page| page == artifact.name)
 }
 
 /// The problems of `index`'s HEMP links and tags in `components`, with `crates` of the tags in the framework's crates

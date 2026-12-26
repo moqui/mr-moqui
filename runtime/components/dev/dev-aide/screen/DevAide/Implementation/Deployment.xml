@@ -1,0 +1,441 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Deployment and Migration Plan (plans/Dev-HEMP.md H38): how the system goes into use, hemp/deployment/(Name).xml
+    (get#HempDeploymentPlans): the list with each plan's environments, migration items and steps counted; New plan; and a
+    plan's environments (what each is for, never a password or a key: the check warns on what looks like one), its
+    migration items (what comes from the old source, how, and how it is checked; the entities and fields it goes to,
+    Deployment/Maps.xml, and the service or data file that moves it, Deployment/Built.xml, the link and the tag
+    together), and the steps of the cut-over in order (who does each, and the activity it serves, Deployment/Links.xml,
+    marked when that says something else since, Deployment/Changed.xml). Each item is edited in its row, added, moved up
+    or down in its own list, deleted (a tombstone) and restored. Every write is one operation given the plan's hash as
+    read. XML form-lists and dialogs, so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/DeploymentPlans -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Deployment and Migration Plan" default-menu-index="7">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="plan"/>
+
+    <transition name="createFile" method="post">
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempDeploymentPlan', {component, rootId, title: title || '', name: name || '', description: description || ''})
+            madeName = ec.message.hasError() ? '' : (made.plan || '')
+            ]]></script></actions>
+        <conditional-response url="." condition="madeName"><parameter name="plan" from="madeName"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateFile" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.update#HempDeploymentPlan', {component, rootId, hash: hash || '', plan, title: title || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="rename" method="post">
+        <actions><script><![CDATA[
+            const moved = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('move#HempFile', {component, rootId, hash: hash || '', path: 'deployment/' + plan, name: name || ''})
+            renamed = ec.message.hasError() ? plan : String(moved.reference || '').replace(/^.*\//, '')
+            ]]></script></actions>
+        <conditional-response url="." condition="renamed"><parameter name="plan" from="renamed"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createEnvironment" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempEnvironment', {component, rootId, hash: hash || '', plan, title: title || '', text: text || '', notes: notes || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/DeploymentPlans#ewt6w -->
+    <transition name="updateEnvironment" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.update#HempEnvironment', {component, rootId, hash: hash || '', plan, environmentId, title: title || '', text: text || '', notes: notes || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveEnvironment" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.move#HempEnvironment', {component, rootId, hash: hash || '', plan, environmentId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createMigrationItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.create#HempMigrationItem', {component, rootId, hash: hash || '', plan, title: title || '', text: text || '', check: check || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/DeploymentPlans#ejrxf -->
+    <transition name="updateMigrationItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.update#HempMigrationItem', {component, rootId, hash: hash || '', plan, migrationId, title: title || '', text: text || '', check: check || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveMigrationItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.move#HempMigrationItem', {component, rootId, hash: hash || '', plan, migrationId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createCutoverStep" method="post">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            lib.write('org.moqui.devaide.HempArtifactServices.create#HempCutoverStep', {component, rootId, hash: hash || '', plan, text: text || '', actors: lib.actorsText(actorIds)})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/DeploymentPlans#exgy0 -->
+    <transition name="updateCutoverStep" method="post">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            lib.write('org.moqui.devaide.HempArtifactServices.update#HempCutoverStep', {component, rootId, hash: hash || '', plan, stepId, text: text || '', actors: lib.actorsText(actorIds)})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveCutoverStep" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('org.moqui.devaide.HempArtifactServices.move#HempCutoverStep', {component, rootId, hash: hash || '', plan, stepId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('delete#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            fileName = String(plan || '')
+            found = lib.read('org.moqui.devaide.HempArtifactServices.get#HempDeploymentPlans', {component: pick.component, rootId: pick.rootId, plan: fileName})
+            shown = found.file || {}
+            hasFile = !!fileName && !found.error && !!shown.name
+            hempHead = lib.head(pick, Object.assign({}, found, {path: hasFile ? shown.path : found.path}), '', 'Deployment and Migration Plan')
+            mayWrite = !found.error && !found.readOnly
+            fileRows = (found.files || []).map(row => Object.assign({}, row, {
+                descriptionText: row.error || row.description || '',
+                migrationText: row.migrationCount ? row.migrationMade + ' of ' + row.migrationCount + ' built' : 'none yet'}))
+            anyChanged = fileRows.some(row => row.changed)
+            fileHash = shown.hash || ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, plan: fileName}
+            // the entity or Entity.field, the service or the data file by its short name, as the rows have little room
+            const shortName = target => String(target).startsWith('data:') ? String(target).split('/').pop() :
+                (/[A-Z][^.]*(\.[^.]+)?$/.exec(String(target).replace(/^\w+:/, '')) || [target])[0]
+            const targets = (item, type) => (item.links || []).filter(link => link.type == type).map(link => shortName(link.target)).join(', ')
+            const itemRow = item => Object.assign({}, item, {briefText: lib.brief(item.title || item.text), domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_'),
+                mapsText: targets(item, 'maps'), builtText: targets(item, 'implements'), activityText: lib.linksText(item.links, 'serves')})
+            environmentRows = (found.environments || []).map(item => Object.assign(itemRow(item), {environmentId: item.id}))
+            migrationRows = (found.migrations || []).map(item => Object.assign(itemRow(item), {migrationId: item.id}))
+            stepRows = (found.steps || []).map(item => Object.assign(itemRow(item), {stepId: item.id, actorIds: lib.ids(item.actors).join(',')}))
+            anyStepChanged = stepRows.some(row => row.changed)
+            actorChoices = found.actors || []
+            removedItems = (found.removedItems || []).map(item => Object.assign({}, item, {name: item.title || item.text}))
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <section name="FileList" condition="!hasFile"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="DeploymentPlansHead">
+                <label text="Deployment and Migration Plans of ${hempHead.component}" type="h5" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewDialog" button-text="New plan" type="primary" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewFile" transition="createFile" focus-field="title">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Plan" tooltip="What goes into use: Go live at the first warehouse"><text-line size="50"/></default-field></field>
+                        <field name="description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="name"><default-field title="File name" tooltip="deployment/(name).xml; from the title when empty"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="The plan ${fileName} is not in ${hempHead.component}." condition="fileName &amp;&amp; !hempHead.error" style="text-warning"/>
+            <label type="p" style="m-muted" condition="!fileRows.length &amp;&amp; !hempHead.error" id="DeploymentPlansEmpty"
+                    text="No Deployment and Migration Plan yet. A plan says where the system runs, which data comes from the systems it replaces, and the steps of the day it goes into use."/>
+            <!-- hemp: dev-aide:outline/DeploymentPlans#e9ck8 -->
+            <form-list name="FileRows" list="fileRows" skip-form="true" paginate="false">
+                <field name="title"><default-field title="Plan"><link url="." text="${title}" link-type="anchor"
+                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: name}"/></default-field></field>
+                <field name="descriptionText"><default-field title="Description"><display/></default-field></field>
+                <field name="environmentCount"><default-field title="Environments"><display/></default-field></field>
+                <field name="migrationText"><default-field title="Migration items"><display/></default-field></field>
+                <field name="stepCount"><default-field title="Steps"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity a step serves was reworded since" transition="Changed"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="descriptionText"/><field-ref name="changedMark"/></column>
+                    <column><field-ref name="environmentCount"/><field-ref name="migrationText"/><field-ref name="stepCount"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+
+        <section name="FileShown" condition="hasFile"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="DeploymentPlanHeader">
+                <container style="col-xs-12 col-sm">
+                    <label text="${shown.title}" type="h5" style="q-my-none"/>
+                    <label text="Deployment and Migration Plan · ${shown.reference}" style="text-caption m-muted"/>
+                </container>
+                <dynamic-dialog id="PlanChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
+                        title="Changed since" tooltip="An activity a step serves was reworded since" transition="Changed"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
+                <container-dialog id="EditDialog" button-text="Edit" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="EditFile" transition="updateFile">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="title" from="shown.title"><default-field title="Plan"><text-line size="50"/></default-field></field>
+                        <field name="description" from="shown.description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <container-dialog id="RenameDialog" button-text="Rename" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="RenameFile" transition="rename">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="name" from="fileName"><default-field title="File name" tooltip="Letters, digits, - and _; the title stays"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Rename"><submit confirmation="Rename the file and rewrite every link and tag to it?"/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <link url="." text="All plans" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: ''}"/>
+            </container>
+            <label type="p" text="${shown.description}" condition="shown.description"/>
+
+            <container style="row items-center q-mx-sm q-mt-md" id="EnvironmentsHead">
+                <label type="h6" text="Environments" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewEnvironmentDialog" button-text="New environment" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewEnvironment" transition="createEnvironment">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Environment" tooltip="Its name: Production, Test"><text-line size="30"/></default-field></field>
+                        <field name="text"><default-field title="What for"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="notes"><default-field title="Notes" tooltip="Never a password, a key or an address with one: say where it is kept"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No environment yet." style="m-muted" condition="!environmentRows.length"/>
+            <!-- hemp: dev-aide:outline/DeploymentPlans#ewt6w -->
+            <form-list name="EnvironmentRows" list="environmentRows" transition="updateEnvironment" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <parameter name="plan" from="fileName"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <field name="environmentId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="title">
+                    <conditional-field condition="mayWrite" title="Environment"><text-line size="15"/></conditional-field>
+                    <default-field title="Environment"><display/></default-field></field>
+                <field name="text">
+                    <conditional-field condition="mayWrite" title="What for"><text-area rows="2" cols="40" autogrow="true"/></conditional-field>
+                    <default-field title="What for"><display/></default-field></field>
+                <field name="notes">
+                    <conditional-field condition="mayWrite" title="Notes"><text-area rows="2" cols="40" autogrow="true"/></conditional-field>
+                    <default-field title="Notes"><display/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <link url="moveEnvironment" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, environmentId: id, direction: 'up'}"/>
+                        <link url="moveEnvironment" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, environmentId: id, direction: 'down'}"/>
+                        <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Delete the environment “${briefText}”? It is kept, marked deleted, and can be restored."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, reference: reference}"/>
+                    </container>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="title"/><field-ref name="text"/><field-ref name="notes"/></column>
+                    <column><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+
+            <container style="row items-center q-mx-sm q-mt-md" id="MigrationHead">
+                <label type="h6" text="Migration items" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewMigrationItemDialog" button-text="New migration item" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewMigrationItem" transition="createMigrationItem">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="From" tooltip="What comes from the old source: open orders of the old warehouse system"><text-line size="50"/></default-field></field>
+                        <field name="text"><default-field title="How" tooltip="Exported and loaded once, or entered by hand, and by whom"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="check"><default-field title="Checked how" tooltip="How someone knows it arrived whole: the count and the total of each"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No migration item yet." style="m-muted" condition="!migrationRows.length"/>
+            <!-- hemp: dev-aide:outline/DeploymentPlans#ejrxf -->
+            <form-list name="MigrationRows" list="migrationRows" transition="updateMigrationItem" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <parameter name="plan" from="fileName"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <field name="migrationId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="title">
+                    <conditional-field condition="mayWrite" title="From"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
+                    <default-field title="From"><display/></default-field></field>
+                <field name="text">
+                    <conditional-field condition="mayWrite" title="How"><text-area rows="2" cols="26" autogrow="true"/></conditional-field>
+                    <default-field title="How"><display/></default-field></field>
+                <field name="check">
+                    <conditional-field condition="mayWrite" title="Checked how"><text-area rows="2" cols="26" autogrow="true"/></conditional-field>
+                    <default-field title="Checked how"><display/></default-field></field>
+                <field name="mapsText"><default-field title="To">
+                    <label text="${mapsText}" type="div"/>
+                    <label text="Built as ${builtText}" type="div" style="text-caption m-muted" condition="builtText"/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <dynamic-dialog id="Maps_${domId}" button-text="Maps to" title="The entities and fields it goes to" transition="Maps"
+                                parameter-map="Object.assign({reference: reference, mapsHash: fileHash}, pageParams)"/>
+                        <dynamic-dialog id="Built_${domId}" button-text="Built as" title="The service or data file that moves it" transition="Built"
+                                parameter-map="Object.assign({reference: reference, builtHash: fileHash}, pageParams)"/>
+                        <link url="moveMigrationItem" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, migrationId: id, direction: 'up'}"/>
+                        <link url="moveMigrationItem" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, migrationId: id, direction: 'down'}"/>
+                        <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Delete the migration item “${briefText}”? It is kept, marked deleted, and can be restored."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, reference: reference}"/>
+                    </container>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="title"/><field-ref name="text"/><field-ref name="check"/></column>
+                    <column><field-ref name="mapsText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+
+            <container style="row items-center q-mx-sm q-mt-md" id="StepsHead">
+                <label type="h6" text="Cut-over steps" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewStepDialog" button-text="New step" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="NewStep" transition="createCutoverStep">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                        <field name="text"><default-field title="Step" tooltip="What happens on the day: the last order is shipped from the old system"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="actorIds"><default-field title="Who does it"><drop-down allow-multiple="true" allow-empty="true">
+                            <list-options list="actorChoices" key="${id}" text="${name}"/></drop-down></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No step yet." style="m-muted" condition="!stepRows.length"/>
+            <!-- hemp: dev-aide:outline/DeploymentPlans#exgy0 -->
+            <form-list name="StepRows" list="stepRows" transition="updateCutoverStep" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <parameter name="plan" from="fileName"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <field name="stepId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="text">
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="45" autogrow="true"/></conditional-field>
+                    <default-field title="Step"><display/></default-field></field>
+                <field name="actorIds">
+                    <conditional-field condition="mayWrite" title="Who does it"><drop-down allow-multiple="true" allow-empty="true">
+                        <list-options list="actorChoices" key="${id}" text="${name}"/></drop-down></conditional-field>
+                    <default-field title="Who does it"><display text="${actorNames || ''}"/></default-field></field>
+                <field name="activityText"><default-field title="Serves"><display/></default-field></field>
+                <field name="changedMark" hide="!anyStepChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="The activity it serves was reworded since" transition="Changed"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <dynamic-dialog id="Links_${domId}" button-text="Activity" title="The activity this step serves" transition="Links"
+                                parameter-map="Object.assign({reference: reference, linkType: 'serves'}, pageParams)"/>
+                        <link url="moveCutoverStep" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, stepId: id, direction: 'up'}"/>
+                        <link url="moveCutoverStep" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, stepId: id, direction: 'down'}"/>
+                        <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Delete the step “${briefText}”? It is kept, marked deleted, and can be restored."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, reference: reference}"/>
+                    </container>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="actorIds"/></column>
+                    <column><field-ref name="activityText"/><field-ref name="changedMark"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+            <section name="RemovedItems" condition="removedItems.length"><widgets>
+                <container-box id="RemovedItemsBox"><box-header title="Deleted"/><box-body>
+                    <form-list name="RemovedRows" list="removedItems" skip-form="true" paginate="false">
+                        <field name="what"><default-field title="Kind"><display/></default-field></field>
+                        <field name="name"><default-field title="Item"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: fileName, hash: fileHash, reference: reference}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="what"/><field-ref name="name"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

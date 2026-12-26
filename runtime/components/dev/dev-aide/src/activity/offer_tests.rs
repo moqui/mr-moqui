@@ -275,6 +275,12 @@ fn from_the_text_of_a_file_the_index_has_not_read() {
     );
     assert_eq!(references(&tagged), [PACK, "my-site:story/Other#a1aa"], "{tagged:?}");
     assert_eq!(tagged.activities[0].why[0].artifact, "hemp: my-site:outline/Pack#e3m9");
+    // of the Markdown files only a page has tags, as in the index
+    let page = "# Packing\n<!-- hemp: my-site:story/Other#a1aa -->\n";
+    for (path, offers) in [("docs/Packing.md", 1), ("README.md", 0), ("docs/plans/Next.md", 0)] {
+        let found = offered(&[input(path, &[])], &[(path, page)]);
+        assert_eq!(found.activities.len(), offers, "{path}: {found:?}");
+    }
 }
 
 /// Two hunks at one artifact are one reason; two artifacts leading to one activity are two; past the cap of files no

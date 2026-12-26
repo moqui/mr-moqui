@@ -14,7 +14,7 @@ selected artifact between its inputs and outputs. Select a neighbour to follow a
 opens this chapter's complete diagram with the component's counts and a link to the grouped list used in the terminal.
 **Coverage** shows how far each phase has progressed and links to the work behind each measure. For a site component,
 the counts include the upstream stories reached from its summary story. A component with no HEMP set offers a link to
-start a Process Story. The three artifacts under **In the book** open their sections here.
+start a Process Story.
 
 Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
 Interface Design, Technical Design, Implementation and Review. Each opens on a short page that quotes its high-level
