@@ -26,9 +26,9 @@
 //! then. There a worktree's code runs as the server's user, and nobody judged its edits, so one that changes a file
 //! is asked for first, bound to the very files.
 //!
-//! On this machine the child process is this server's own executable with its environment but the `moqui_conf__` settings,
-//! which are the server's and not a test's. A run that ended is kept with the hash of the tree it tested and what came of each
-//! feature (`moqui.dev.DevAideSpecRun`).
+//! On this machine the child process is this server's own executable with its environment but the `moqui_conf__` settings
+//! and the defaults of its start (`moqui_conf_default__`), which are the server's and not a test's. A run that ended is kept
+//! with the hash of the tree it tested and what came of each feature (`moqui.dev.DevAideSpecRun`).
 
 // hemp: dev-aide:process/AgentContainer
 use std::io::{BufRead, BufReader, Read};
@@ -38,7 +38,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use moqui_core::context::conf_env::HOST_DEFAULT;
 use moqui_core::context::ExecutionContext;
+use moqui_lib::node::path::ENV_PREFIX;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use moqui_llm::approval::{self, ActPlace, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
@@ -1058,13 +1060,20 @@ fn command_of(words: &[String], tree: Option<&TreeCopy>) -> Result<Command, Tool
             .env_remove("MOQUI_FRAMEWORK")
             .env_remove("MOQUI_INSTALLED_RUNTIME");
     }
-    // the server's own settings are not a test's: a run starts from the conf, as ./moq test does
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().to_ascii_lowercase().starts_with("moqui_conf__") {
+        if server_setting(&key.to_string_lossy()) {
             command.env_remove(&key);
         }
     }
     Ok(command)
+}
+
+/// Whether the environment name `key` is a conf setting of this server's, or a default of its start (`./moq run
+/// --https-port`). They are not a test's: a run starts from the conf, as `./moq test` does.
+fn server_setting(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.split_once("__")
+        .is_some_and(|(first, _)| first == ENV_PREFIX || first == HOST_DEFAULT)
 }
 
 /// Where a client run writes its files, gone with them once they are read.
