@@ -94,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </div>
                             <div class="text-caption m-muted">{{ hemp.statesText }}</div>
                         </div>
+                        <div v-if="phase.key === 'Review' && hemp.resultsText" class="q-py-xs text-caption m-muted" id="OverviewResults">{{ t('Last runs:') }} {{ hemp.resultsText }}</div>
                     </q-card-section>
                     <q-separator></q-separator>
                     <q-card-section class="q-py-sm text-caption m-muted">{{ phaseNote(phase.key) }}</q-card-section>

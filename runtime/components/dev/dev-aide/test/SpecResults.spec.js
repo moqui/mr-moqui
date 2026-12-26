@@ -47,9 +47,9 @@ feature("a step has what the last run of its features came to, and the worst of 
             [EXTEND]: {outcome: "passed"}
         })
         const seen = overview()
-        return {found: steps(), card: seen.cards.find(card => card.name == "High Level Test Scenario")}
+        return {found: steps(), seen, card: seen.cards.find(card => card.name == "High Level Test Scenario")}
     },
-    then({found, card}) {
+    then({found, seen, card}) {
         found.ctcz7.outcome == "passed"
         found.ctcz7.about == "olderSpec"
         found.ctcz7.note == "older than the spec"
@@ -60,6 +60,7 @@ feature("a step has what the last run of its features came to, and the worst of 
         found.czxut.outcomeText == "not run"
         found.all == "7 steps: 1 failed, 1 passed, 5 not run; 1 older than the spec"
         card.coverageText.includes("steps: 1 failed, 1 passed")
+        seen.resultsText.startsWith("1 failed, 1 passed")
     }
 })
 
@@ -103,6 +104,7 @@ feature("a result changes no activity's state", {
     then({failed, without, step}) {
         failed.step.outcomeText == "failed"
         step.outcomeText == "not run"
+        without.resultsText == ""
         without.states.length > 1
         without.states == failed.overview.states
         without.activities == failed.overview.activities

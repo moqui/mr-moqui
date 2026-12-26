@@ -836,6 +836,8 @@ pub(crate) struct Overview {
     /// states some activity has; and the same in words ("5 gap, 2 overlap").
     pub states: Vec<StateCount>,
     pub states_text: String,
+    /// What the last runs of the counted scenarios' steps came to, the worst first ("1 failed, 5 passed"), "" when there is none.
+    pub results_text: String,
     /// How many links to activities are changed since of every design, analysis, scenario and review counted, and that in
     /// words, "" for none.
     pub changed: usize,
@@ -1666,6 +1668,7 @@ pub(crate) fn count(
         cards,
         changed: changed.total(),
         changed_text: changed_text(changed.total()),
+        results_text: steps_ran.ran_text(),
         states_text: by_state
             .iter()
             .map(|(state, count)| format!("{count} {}", state.text()))

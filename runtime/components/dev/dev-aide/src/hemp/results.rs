@@ -334,6 +334,8 @@ pub(crate) struct StepCounts {
     counts: [usize; 5],
     /// Those by the files that their result is about.
     about: [usize; 3],
+    /// Those with a run that says something of them.
+    ran: usize,
 }
 
 impl StepCounts {
@@ -342,6 +344,7 @@ impl StepCounts {
         for result in results {
             counts.counts[result.outcome as usize] += 1;
             counts.about[result.about as usize] += 1;
+            counts.ran += usize::from(result.date.is_some());
         }
         counts
     }
@@ -350,6 +353,15 @@ impl StepCounts {
         let mine = self.counts.iter_mut().chain(&mut self.about);
         for (count, more) in mine.zip(other.counts.iter().chain(&other.about)) {
             *count += more;
+        }
+        self.ran += other.ran;
+    }
+
+    /// [`Self::text`] when a run says something of any of them, else nothing.
+    pub(crate) fn ran_text(&self) -> String {
+        match self.ran {
+            0 => String::new(),
+            _ => self.text(),
         }
     }
 

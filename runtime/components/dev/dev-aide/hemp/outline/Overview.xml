@@ -101,7 +101,8 @@ along with this software (see the LICENSE.md file). If not, see
             Relationships), and the links every view keeps</description>
         <element id="e9p32" kind="link" label="Phases">
             <shows>the default view: six phase panels in the menu's order, each with its roles' badges, its artifacts
-                with their counts, and its measure; on a phone the headings only, one panel opening at a time</shows>
+                with their counts, and its measure; Review's also what the last runs of the test scenarios' steps came to, when
+                there is one; on a phone the headings only, one panel opening at a time</shows>
             <interaction>a phase's title, an artifact, or on a phone a heading and then Phase summary or an artifact,
                 clicked</interaction>
             <response>the phase's page or the artifact's screen opens for the component picked; on a phone the heading

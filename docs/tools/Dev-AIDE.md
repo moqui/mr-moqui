@@ -116,7 +116,8 @@ actors who come first in an activity and 100 activities; tell more in detailed s
 ### The Overview
 
 **Phases** opens with six panels in menu order. Each links to the phase summary and its working screens, including
-Implementation Review. A panel expands in place on a phone. **Relationships** (`?view=relationships`) opens on Screen
+Implementation Review. Review's says what the last runs of the test scenarios' steps came to, when there is one ([The
+results of the specs](#the-results-of-the-specs)). A panel expands in place on a phone. **Relationships** (`?view=relationships`) opens on Screen
 Outline. Select an input or output to follow a connection, or use Focus to jump to any artifact. The view reads the
 same arrows, dashes and joint inputs as the full diagram. **Coverage** (`?view=coverage`) shows the component totals,
 activity states and one measure for each phase, with links to their owning screens. Progress bars show a proportion
@@ -503,8 +504,8 @@ the note and a step's text shown read only.
 
 A scenario's step shows what the last run of its features came to: **passed**, **failed** with the first line of the
 failure, **ignored** or **not run** with the reason, in words beside an icon and a color. The scenario counts its steps by
-result. An item of the Implementation Review lists the steps that test its activity, and the Overview's High Level Test
-Scenario card has the count of all. The same is in the terminal.
+result. An item of the Implementation Review lists the steps that test its activity, and the Overview has the count of all,
+in its Review panel and on the High Level Test Scenario card. The same is in the terminal (the Overview's in its list).
 
 **A result never changes a state.** An activity's derived state comes from its analysis, its designs, what is built and the
 marks of its review. A result is shown beside them and is written in no HEMP file. It is another mark than

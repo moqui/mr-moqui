@@ -362,7 +362,7 @@ fn the_counts_name_the_worst_first_and_the_results_on_other_files() {
         about,
         ..StepResult::default()
     };
-    let counts = StepCounts::of(&[
+    let mut counts = StepCounts::of(&[
         of(Outcome::Passed, About::These),
         of(Outcome::Passed, About::OlderSpec),
         of(Outcome::Failed, About::These),
@@ -370,6 +370,17 @@ fn the_counts_name_the_worst_first_and_the_results_on_other_files() {
     ]);
     let text = "1 failed, 2 passed, 1 with no feature; 1 older than the spec";
     assert_eq!(counts.text(), text);
+    // the Overview's line of the runs is not there until there is one
+    assert_eq!(counts.ran_text(), "");
+    let ran = StepResult {
+        date: Some(1),
+        ..of(Outcome::Passed, About::These)
+    };
+    counts.join(&StepCounts::of(&[ran]));
+    assert_eq!(
+        counts.ran_text(),
+        "1 failed, 3 passed, 1 with no feature; 1 older than the spec"
+    );
     assert_eq!(StepCounts::of(&[of(Outcome::None, About::These)]).text(), "");
 }
 
