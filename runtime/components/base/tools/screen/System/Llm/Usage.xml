@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     rollup_LlmUsage), with the totals by model and source of the same find, and the quota of a user. -->
 <!-- hemp: tools:outline/AgentOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Usage" default-menu-index="3">
+        default-menu-title="Usage"
+        description="Tokens and cost by day, user, model and source" default-menu-index="3">
 
     <transition name="rollupUsage" method="post"><service-call name="org.moqui.agent.AgentAdminServices.rollup#LlmUsage"/>
         <default-response url="."/></transition>

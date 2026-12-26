@@ -200,7 +200,7 @@ fn bad(path: &Path, message: impl std::fmt::Display) -> StoreError {
 
 /// Whether `name` is a table the framework's scripts hold at the file's dtype with `quantize`: a token or codec
 /// embedding's weight (`embed_tokens`, `…_embedding`, `…_embedding.<n>`).
-fn is_table(name: &str) -> bool {
+pub fn is_table(name: &str) -> bool {
     let Some(module) = name.strip_suffix(".weight") else {
         return false;
     };

@@ -124,9 +124,11 @@ impl NemoChonk {
         let Some(draft) = self.mtp.as_ref().filter(|_| count > 0 && ctx.draft.last.is_some()) else {
             let logits = self.prefill(ctx, &[anchor], || false)?.expect("uninterrupted step");
             let logits = crate::tensor::Tensor::from_candle(logits).map_err(|e| Error::invalid(OP, e))?;
+            ctx.draft_count.saw(0, 0);
             return rng.sample(&logits, opts, &[history]);
         };
-        let result = self.verify(ctx, draft, anchor, count.min(draft.count), |row, accepted| {
+        let count = count.min(draft.count);
+        let result = self.verify(ctx, draft, anchor, count, |row, accepted| {
             let mut previous = history.to_vec();
             previous.extend_from_slice(accepted);
             let logits = crate::tensor::Tensor::from_candle(row).map_err(|e| candle_core::Error::Msg(e.to_string()))?;
@@ -134,8 +136,9 @@ impl NemoChonk {
                 .map(|ids| ids[0])
                 .map_err(|e| candle_core::Error::Msg(e.to_string()))
         });
-        if result.is_err() {
-            ctx.states.clear();
+        match &result {
+            Ok(ids) => ctx.draft_count.saw(count, ids.len() - 1),
+            Err(_) => ctx.states.clear(),
         }
         result.map_err(|e| Error::invalid(OP, e))
     }

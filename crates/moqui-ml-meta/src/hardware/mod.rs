@@ -17,8 +17,9 @@
 //!
 //! - The CPU: its model, physical and logical cores, and the SIMD features candle's kernels use (AVX2, AVX-512, NEON
 //!   and the rest), by `std::arch`'s runtime detection.
-//! - Memory, total and available: the `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` on Linux held to a
-//!   cgroup v2 limit when the process runs under one. Other systems report none (`None`, never zero).
+//! - Memory, total and available: the `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` on Linux and Android
+//!   held to a cgroup v2 limit when the process runs under one, `GlobalMemoryStatusEx` on Windows. Other systems report
+//!   none (`None`, never zero).
 //! - GPUs: the Metal device in a metal build (through candle, which `moqui_ml::hardware::detect` opens and passes
 //!   in), Apple's GPU otherwise on Apple silicon, NVIDIA cards by `nvidia-smi` when it is on the `PATH`, and the DRM
 //!   cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
@@ -28,11 +29,13 @@
 //!
 //! Nothing here fails: a reading the platform does not give is `None` or left out.
 
-// Its parsers are tested on every system; only Linux reads the files.
+// Its parsers are tested on every system; only Linux and Android read the files (Android not the DRM cards').
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -159,13 +162,23 @@ pub fn memory() -> Memory {
 /// taken out: all of them from Linux's `MemAvailable`, which counts them free resident or not, and from a cgroup v2
 /// limit's room the part not resident (`linux::with_cgroup`; `memory.current` counts the resident pages already).
 /// From macOS's figure (free, inactive and speculative pages) comes out what those may hold of them: all but as many as
-/// there are active file pages (`macos::parse_vm_stat`).
+/// there are active file pages (`macos::parse_vm_stat`). On Windows no weights are mapped, and nothing comes out.
 pub fn memory_less_mapped(mapped: u64) -> Memory {
     #[cfg(target_os = "macos")]
     let memory = macos::memory(mapped);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     let memory = linux::memory(mapped);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    let memory = {
+        let _ = mapped;
+        windows::memory()
+    };
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows"
+    )))]
     let memory = {
         let _ = mapped;
         Memory::default()
@@ -176,9 +189,9 @@ pub fn memory_less_mapped(mapped: u64) -> Memory {
 fn cpu_model_and_cores() -> (Option<String>, Option<usize>) {
     #[cfg(target_os = "macos")]
     return macos::cpu();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     return linux::cpu();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     return (None, None);
 }
 

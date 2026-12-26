@@ -71,7 +71,7 @@ pub fn chat_working_bytes(path: &Path, context: u64) -> Option<u64> {
 }
 
 /// The most dimensions a tensor has (ggml's `GGML_MAX_DIMS`).
-const MAX_DIMS: u32 = 4;
+const MAX_DIMS: usize = 4;
 
 /// The fewest bytes a tensor's entry in the table takes: its name's length, its dims' count, its type and offset.
 const MIN_TENSOR_ENTRY: u64 = 8 + 4 + 4 + 8;
@@ -93,20 +93,31 @@ pub fn quantized_bytes(path: &Path) -> Option<u64> {
 /// than maps).
 pub fn quantized_bytes_except(path: &Path, except: &[&str]) -> Option<u64> {
     let mut total = 0u64;
-    let size = visit_tensors(path, |name, _, _, quantized| {
-        if !except.contains(&name) {
-            total = total.saturating_add(quantized);
+    let size = visit_tensors(path, |tensor| {
+        if !except.contains(&tensor.name) {
+            total = total.saturating_add(tensor.bytes);
         }
         Some(())
     })?;
     Some(total.min(size))
 }
 
-/// Visit a GGUF's tensor table without loading tensor data or the tokenizer. Reports the name, ggml type,
-/// element count and compressed bytes (zero for dense types). Returns the file size or `None` when the
-/// header cannot be read or the visitor rejects a tensor. As for [`quantized_bytes`], a crafted table
+/// A tensor of a GGUF's table ([`visit_tensors`]).
+pub struct TensorEntry<'a> {
+    pub name: &'a str,
+    /// Its ggml type's number.
+    pub kind: u32,
+    /// Its dimensions as ggml writes them, the row's length first.
+    pub dims: &'a [u64],
+    pub elements: u64,
+    /// The bytes of its blocks; 0 for a dense type (f32, f16, bf16).
+    pub bytes: u64,
+}
+
+/// Visit a GGUF's tensor table without loading tensor data or the tokenizer. Returns the file size or `None` when
+/// the header cannot be read or the visitor rejects a tensor. As for [`quantized_bytes`], a crafted table
 /// can describe more data than the file holds, so callers must bound their totals.
-pub fn visit_tensors(path: &Path, mut visit: impl FnMut(&str, u32, u64, u64) -> Option<()>) -> Option<u64> {
+pub fn visit_tensors(path: &Path, mut visit: impl FnMut(TensorEntry<'_>) -> Option<()>) -> Option<u64> {
     let (mut reader, tensors, entries) = open(path)?;
     let size = reader.left;
     for _ in 0..entries {
@@ -126,13 +137,12 @@ pub fn visit_tensors(path: &Path, mut visit: impl FnMut(&str, u32, u64, u64) -> 
         let name = buf.get_mut(..usize::try_from(len).ok()?)?;
         reader.input.read_exact(name).ok()?;
         let name = std::str::from_utf8(name).ok()?;
-        let dims = u32::from_le_bytes(reader.bytes()?);
-        if dims > MAX_DIMS {
-            return None;
-        }
+        let mut shape = [0u64; MAX_DIMS];
+        let dims = shape.get_mut(..usize::try_from(u32::from_le_bytes(reader.bytes()?)).ok()?)?;
         let mut elements = 1u64;
-        for _ in 0..dims {
-            elements = elements.checked_mul(reader.u64()?)?;
+        for dim in dims.iter_mut() {
+            *dim = reader.u64()?;
+            elements = elements.checked_mul(*dim)?;
         }
         let kind = u32::from_le_bytes(reader.bytes()?);
         let _offset = reader.u64()?;
@@ -140,7 +150,13 @@ pub fn visit_tensors(path: &Path, mut visit: impl FnMut(&str, u32, u64, u64) -> 
         if !elements.is_multiple_of(block) {
             return None;
         }
-        visit(name, kind, elements, (elements / block).checked_mul(bytes)?)?;
+        visit(TensorEntry {
+            name,
+            kind,
+            dims,
+            elements,
+            bytes: (elements / block).checked_mul(bytes)?,
+        })?;
     }
     Some(size)
 }

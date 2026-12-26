@@ -126,7 +126,8 @@ fn measure(path: &Path, part: Part, memory: Memory) -> Option<Measurement> {
     let mut allocation = Allocation::default();
     let mut embed = false;
     let mut head = false;
-    let size = moqui_ml_meta::store::gguf::visit_tensors(path, |name, kind, count, packed| {
+    let size = moqui_ml_meta::store::gguf::visit_tensors(path, |tensor| {
+        let name = tensor.name;
         let at = match (part, name) {
             (Part::Target, "token_embd.weight") => {
                 embed = true;
@@ -140,7 +141,7 @@ fn measure(path: &Path, part: Part, memory: Memory) -> Option<Measurement> {
             (Part::Target, _) => name.strip_prefix("blk.")?.split_once('.')?.0.parse::<usize>().ok()?,
             _ => 0,
         };
-        let (bytes, mapped) = memory.resident(name, kind, count, packed)?;
+        let (bytes, mapped) = memory.resident(name, tensor.kind, tensor.elements, tensor.bytes)?;
         let layer = layers.get_mut(at)?;
         *layer = layer.checked_add(bytes)?;
         allocation.bytes = allocation.bytes.checked_add(bytes)?;

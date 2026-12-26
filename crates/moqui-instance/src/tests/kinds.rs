@@ -102,6 +102,19 @@ fn helper_devices_are_explicit_grants_and_bootstrap_stays_in_secret_files() {
         .env
         .contains(&("NVIDIA_VISIBLE_DEVICES".to_string(), "void".to_string())));
     assert!(!cpu.allow_host_access);
+    // the server's local helper reads the server's store, which it cannot change
+    let own = |models: Option<&str>| {
+        let mut input = helper("");
+        input.host_config.insert("ModelStore".into(), "server".into());
+        input.models = models.map(str::to_string);
+        kinds::container_spec(input)
+    };
+    assert!(own(None).is_err());
+    let own = own(Some("/srv/moqui/runtime/models")).unwrap();
+    own.check().unwrap();
+    assert_eq!(own.mounts.len(), 1);
+    assert_eq!(own.mounts[0].source, "/srv/moqui/runtime/models");
+    assert!(own.mounts[0].read_only);
     let gpu = kinds::container_spec(helper("nvidia:0,2")).unwrap();
     assert!(gpu
         .env

@@ -58,6 +58,13 @@ use crate::{image, ProtoError, PROTOCOL};
 /// 115 MB (half an hour), and all 121 frames of a video of 1280 by 704 at once are 327 MB. More frames go in parts.
 pub const MAX_FILE_PAYLOAD: u64 = 512 * 1024 * 1024;
 
+/// The chunks of a call a helper sends beyond those its caller has taken ([`Body::Taken`]): about 5 s of speech.
+pub const CHUNKS_AHEAD: u64 = 64;
+
+/// The bytes of samples in the chunks sent beyond those taken, past which no other is sent: a few of a video's
+/// frames. A chunk larger than this goes alone.
+pub const CHUNK_BYTES_AHEAD: u64 = 16 * 1024 * 1024;
+
 /// A message: its body, the call it belongs to and the session it is about.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Envelope {
@@ -98,6 +105,9 @@ pub enum Body {
     },
     /// Helper: a chunk of a call's response.
     Chunk(Chunk),
+    /// Server: the caller of a call has taken `chunks` of its chunks so far, or wants no more of them held back
+    /// (`u64::MAX`: it let the call go). To a helper of [`crate::PACES_CHUNKS`] or later.
+    Taken { chunks: u64 },
     /// Helper: a call's response.
     Done(Response),
     /// Helper: an open or a call failed.
@@ -299,6 +309,12 @@ pub fn makes_images(protocol: u32) -> bool {
 /// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
 pub fn says_ready_status(protocol: u32) -> bool {
     protocol >= crate::READY_STATUS
+}
+
+/// Whether a helper welcomed to `protocol` sends a call's chunks as its caller takes them
+/// ([`crate::PACES_CHUNKS`]).
+pub fn paces_chunks(protocol: u32) -> bool {
+    protocol >= crate::PACES_CHUNKS
 }
 
 fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {

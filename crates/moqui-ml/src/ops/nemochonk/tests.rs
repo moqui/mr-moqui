@@ -73,6 +73,7 @@ fn stream_mixing_keeps_the_gguf_output_axis() {
 #[test]
 #[ignore = "acceptance: NEMOCHONK_GGUF, optional NEMOCHONK_SECOND and MOQUI_ML_TEST_DEVICE"]
 fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use sha2::Digest;
     use std::{env, time::Instant};
     let path = env::var("NEMOCHONK_GGUF")?;
     let second = path.replace("-00001-of-00002.", "-00002-of-00002.");
@@ -115,9 +116,13 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
             4
         ]
     );
+    let digest = std::cell::RefCell::new(sha2::Sha256::new());
     let next = |ctx: &mut Context, input: &[u32]| -> std::result::Result<u32, Box<dyn std::error::Error>> {
         let logits = m.prefill(ctx, input, || false)?.unwrap();
         let scores = logits.flatten_all()?.to_vec1::<f32>()?;
+        for x in &scores {
+            digest.borrow_mut().update(x.to_le_bytes());
+        }
         assert_eq!(scores.len(), 262144);
         assert!(scores.iter().all(|x| x.is_finite()));
         Ok(scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0 as u32)
@@ -127,7 +132,16 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
     for _ in 1..8 {
         output.push(next(&mut ctx, &output[output.len() - 1..])?);
     }
-    eprintln!("greedy {output:?}");
+    let logits: String = {
+        digest
+            .borrow()
+            .clone()
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    eprintln!("greedy {output:?}, logits {logits}");
     assert_eq!(&output[..3], [34, 1073, if single { 9420 } else { 2731 }]);
     if !drafts.is_empty() {
         use crate::ops::{SampleOptions, Sampler};

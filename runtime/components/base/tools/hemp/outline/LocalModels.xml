@@ -46,6 +46,14 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#TryModel_${localModelId}"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#BindModel_${localModelId}"/>
         </element>
+        <element id="ectnr" kind="form" label="Run in a container">
+            <shows>whether the local helper runs in a container, and whether it answers</shows>
+            <interaction>an image, an environment, a GPU and a port given, then Run in a container; later Switch back</interaction>
+            <response>the container answers the chat models; after Switch back the server's own helper does</response>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#ContainerHelper"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/BuiltIn.xml#switchHelper:post"/>
+        </element>
         <element id="em2gw" kind="form" label="Add from disk">
             <interaction>the directory of the model's files given</interaction>
             <response>it is listed with the installed ones</response>

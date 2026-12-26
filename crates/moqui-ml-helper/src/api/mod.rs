@@ -81,6 +81,8 @@ pub struct Limits {
     /// How long past an engine call's `call_timeout` (from when the call is sent) it waits to hand its answer's pieces
     /// to a client reading slowly before it is stopped.
     pub answer_grace: Duration,
+    /// How long a streamed chat says nothing before a comment tells its client that the model is at work.
+    pub keep_alive: Duration,
 }
 
 /// The bytes of a transcription form past its audio: its text fields and the parts' headers.
@@ -108,6 +110,7 @@ impl Default for Limits {
             handshake_timeout: Duration::from_secs(10),
             write_stall: Duration::from_secs(60),
             answer_grace: Duration::from_secs(5),
+            keep_alive: Duration::from_secs(15),
         }
     }
 }
@@ -201,7 +204,7 @@ fn confined(
     Ok(())
 }
 
-/// Serves `setup` until `shutdown` completes (the binary's never does: a signal ends it); the exit code.
+/// Serves `setup` until `shutdown` completes (the binary's does on a stop signal); the exit code.
 pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) -> i32 {
     let Setup {
         admin,
@@ -244,7 +247,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         );
     }
     moqui_ml::device::set_build_revision(crate::REVISION);
-    let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
+    let engine = Engine::new(moqui_ml::wire::engine_config(&config.configure), EngineHooks::default());
     let mut reasoning = config.reasoning;
     let models: Vec<Arc<Offered>> = config
         .models
@@ -283,6 +286,8 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     let code = runtime.block_on(server::serve(listener, Arc::clone(&state), tls, shutdown));
     drop(runtime);
     state.engine.shutdown();
+    // the kernels built since the last write, for the next start
+    moqui_ml::device::save_kernel_caches();
     code
 }
 

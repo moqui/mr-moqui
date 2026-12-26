@@ -1201,6 +1201,8 @@ pub struct ScreenDef {
     pub track_artifact_hit: bool,
     pub login_path: Option<String>,
     pub default_menu_title: String,
+    /// `description`: what the screen is for, which an agent's search shows beside its title.
+    pub description: Option<String>,
     pub default_menu_index: Option<i64>,
     pub menu_image: Option<String>,
     pub menu_image_type: String,
@@ -1748,6 +1750,10 @@ impl ScreenDef {
             track_artifact_hit: !node.attribute_is("track-artifact-hit", "false"),
             login_path: node.attribute("login-path").filter(|text| !text.is_empty()),
             default_menu_title,
+            description: node
+                .attribute("description")
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|text| !text.is_empty()),
             default_menu_index: int_attr("default-menu-index"),
             menu_image: node.attribute("menu-image").filter(|text| !text.is_empty()),
             menu_image_type: node

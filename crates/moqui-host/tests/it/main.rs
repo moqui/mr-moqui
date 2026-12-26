@@ -114,6 +114,7 @@ mod landing;
 mod listener_control;
 mod llm;
 mod load_feed;
+mod local_helper_container;
 mod lock_then_insert;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod lsp;

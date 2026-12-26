@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     Active Users screen this one replaced did, shown in place of the sessions with visits=Y; read only. -->
 <!-- hemp: tools:outline/SessionsAndVisits -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Sessions" default-menu-index="4" menu-image="sym_o_devices" menu-image-type="icon">
+        default-menu-title="Sessions"
+        description="Who is signed in now or was in the last days, and ending a session" default-menu-index="4" menu-image="sym_o_devices" menu-image-type="icon">
     <parameter name="text"/>
     <parameter name="recent"/>
     <parameter name="visits"/>

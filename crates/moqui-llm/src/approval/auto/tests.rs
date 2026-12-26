@@ -83,6 +83,7 @@ fn some_acts_always_ask() {
             true,
         ),
         ("make_video", Tool, "make_video", json!({"prompt": "A fox"}), false),
+        ("cancel_video", Tool, "cancel_video", json!({"llmVideoId": "1"}), false),
         ("some_new_tool", Tool, "x", json!({}), false),
         (
             "some_new_tool",

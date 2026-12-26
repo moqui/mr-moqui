@@ -246,12 +246,17 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             if let Some(n) = seed {
                 st.rng = step_rng(n as u64);
             }
+            st.ctx.draft_count = Default::default();
             st.parked = false;
             Ok(Value::Undefined)
         })
     })?;
     func(context, ml, &c, "prefill", 2, prefill)?;
 
+    func(context, ml, &c, "drafts", 1, |s, _| {
+        let most = arg_usize(s, 0, "NemoChonkContext.drafts most")?;
+        sequence(s)?.with(false, |_, st| Ok(Value::from(st.ctx.draft_count.next(most) as f64)))
+    })?;
     func(context, ml, &c, "step", 3, |s, _| {
         let anchor = arg_usize(s, 0, "NemoChonkContext.step token")?;
         let anchor = u32::try_from(anchor).map_err(|_| Fail::Range("token out of range".into()))?;

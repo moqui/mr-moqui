@@ -3,7 +3,8 @@
 <!-- Real-user monitoring (telemetry/browser): page loads and their web vitals, in-app navigations, the browser's requests and
     its JavaScript errors, from signed-in qvt pages. -->
 <!-- hemp: tools:outline/MonitorOverview -->
-<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Browser" default-menu-index="9" default-menu-group="Clients and AI" menu-image="sym_o_web" menu-image-type="icon">
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Browser"
+        description="Dashboard of the browser side: page loads, web vitals, slow pages and JavaScript errors" default-menu-index="9" default-menu-group="Clients and AI" menu-image="sym_o_web" menu-image-type="icon">
     <!-- Dashboard's links, forms and panel requests resolve against this screen's URL, so its transitions run here, under this app's authorization. -->
     <transition-include name="edit" location="component://tools/screen/Dashboards/Dashboard.xml"/>
     <transition-include name="setVariable" location="component://tools/screen/Dashboards/Dashboard.xml"/>

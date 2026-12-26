@@ -24,7 +24,8 @@
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto` for another CUDA or discrete Vulkan GPU,
 //   `none`, `cuda:N` or `vulkan:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
 //   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
-//   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
+//   `mtp_drafts` (the most tokens the block drafts a step, 3, as many as pay by what the model kept of the reply's drafts
+//   so far; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
 //   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among.
 // - **Room for other models.** `held(model)` says what the model holds now: `mapped_bytes`, its body's mapped pages (the
@@ -112,7 +113,7 @@ function load(weights, conf) {
     const body = file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
     const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
-    const drafts = pick("mtp_drafts", {}, c, 2)
+    const drafts = pick("mtp_drafts", {}, c, 3)
     const asked = pick("contexts", {}, c, null)
     const mmproj = c.vision === false ? undefined : Object.keys(weights.files || {}).find(n => MMPROJ.test(n))
     const q = new ec.ml.Qwen4(body, engram, {
@@ -713,6 +714,13 @@ function step(model, jobs) {
 // Whether a call is taken a token at a time: a grammar holds its reply, or will once its thought ends.
 const one_by_one = j => !!j.r.grammar || j.r.schema_waits
 
+// The drafts of a call's next step: as many as pay, within the setting and the room left (a helper from before the count
+// followed them has no `drafts`: the setting itself).
+function drafts_of(j) {
+    const most = Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))
+    return j.ctx.drafts ? j.ctx.drafts(most) : most
+}
+
 function stepped(model, jobs) {
     if (jobs.length > 1) for (const j of jobs) j.together = true
     const outs = new Map()
@@ -744,7 +752,7 @@ function stepped(model, jobs) {
     if (free_ones.length) {
         const got = model.q.step(
             free_ones.map(j => j.ctx),
-            free_ones.map(j => Object.assign({drafts: Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))}, j.sampling))
+            free_ones.map(j => Object.assign({drafts: drafts_of(j)}, j.sampling))
         )
         free_ones.forEach((j, i) => outs.set(j, got[i]))
     }

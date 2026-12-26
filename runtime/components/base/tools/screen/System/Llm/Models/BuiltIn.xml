@@ -26,6 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Built-in" default-menu-index="2">
 
     <transition name="builtInModel" method="get"><default-response url="../BuiltInModel"/></transition>
+    <transition name="switchHelper" method="post" begin-transaction="false">
+        <service-call name="org.moqui.agent.MlHelperServices.switch#LocalHelper" out-map="switchOut"
+                in-map="{container: container, instanceImageId: instanceImageId, environmentId: environmentId, hostPort: hostPort, helperGpu: helperGpu}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${switchOut.resultText}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
     <transition name="download" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId, vision: vision}" out-map="downloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
@@ -122,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <service-call name="org.moqui.agent.MlHelperServices.get#MlHelpers" in-map="{}" out-map="helperChoices"/>
         <service-call name="org.moqui.agent.LocalModelServices.get#BuiltInModels" out-map="context"/>
+        <service-call name="org.moqui.agent.MlHelperServices.get#LocalHelper" out-map="localHelper"/>
         <script><![CDATA[
             const hw = hardware || {}
             hardwareRows = hardware ? [
@@ -178,6 +185,31 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <label type="p" style="m-muted" text="${engineText}"/>
         <label type="p" style="m-muted" text="The helper's process is ${heldText}." condition="heldText"/>
+        <section name="LocalHelperSection" condition="builtIn &amp;&amp; localHelper.maySwitch"><widgets>
+            <container id="LocalHelperRow" style="row items-center q-mb-md q-gutter-sm">
+                <label condition="localHelper.answers" text="The local helper runs in a container, which answers the chat models. Load, Set up and Try on this page use the server's own helper."/>
+                <label condition="localHelper.container &amp;&amp; !localHelper.answers" style="text-warning" text="The local helper's container is ${localHelper.state}. The server's own helper answers."/>
+                <link url="switchHelper" text="Switch back" icon="sym_o_undo" link-type="hidden-form-link" condition="localHelper.container"
+                        confirmation="Stop the container and answer from the server's own helper?" parameter-map="{container:'N'}"/>
+                <link url="switchHelper" text="Run in the container" icon="sym_o_deployed_code" link-type="hidden-form-link"
+                        condition="localHelper.made &amp;&amp; !localHelper.container" parameter-map="{container:'Y'}"/>
+                <container-dialog id="ContainerDialog" button-text="Run in a container" icon="sym_o_deployed_code" title="Run the local helper in a container"
+                        condition="!localHelper.made">
+                    <label type="p" text="Makes an instance on this machine's Docker (the host LocalDocker) that reads this server's models and answers its chat models. The server's own helper keeps the other models, and answers when the container does not."/>
+                    <!-- hemp: tools:outline/LocalModels#ectnr -->
+                    <form-single name="ContainerHelper" transition="switchHelper" map="{}">
+                        <field name="container"><default-field><hidden default-value="Y"/></default-field></field>
+                        <field name="instanceImageId"><default-field title="Image"><drop-down>
+                            <list-options list="localHelper.images" key="${id}" text="${label}"/></drop-down></default-field></field>
+                        <field name="environmentId"><default-field title="Environment" tooltip="Its operational vault keeps the container's keys"><drop-down>
+                            <list-options list="localHelper.environments" key="${id}" text="${label}"/></drop-down></default-field></field>
+                        <field name="helperGpu"><default-field title="GPU" tooltip="nvidia:all, nvidia:0 or render:128:105 (a render node and its group). Empty for the CPU"><text-line size="24"/></default-field></field>
+                        <field name="hostPort"><default-field title="Port" tooltip="On this machine only"><text-line size="8" default-value="8490"/></default-field></field>
+                        <field name="submitButton"><default-field title="Run in a container"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+        </widgets></section>
 
         <section name="HardwareSection" condition="hardware"><widgets>
         <container-box id="HardwareBox"><box-header title="Hardware"/><box-body>

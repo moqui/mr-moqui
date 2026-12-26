@@ -295,6 +295,10 @@ fn piece_events(pieces: Vec<Piece>, ids: &mut CallIds, replay: bool) -> Vec<u8> 
     bytes
 }
 
+/// How often the reader is told that the engine is at work. A long prompt gives no token for minutes, and the reader
+/// takes a silence of its endpoint's `idle-timeout` for a lost call; the call's own deadline is what ends it.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
 /// Runs the engine's chat, sending its events until it ends or the reader goes.
 fn run(
     engine: &'static dyn LocalEngine,
@@ -321,10 +325,16 @@ fn run(
     let result = std::thread::scope(|scope| {
         // the caller's abort (a cancel, or no longer reading) cancels the engine's call
         scope.spawn(|| {
+            let mut told = Instant::now();
             while !done.load(std::sync::atomic::Ordering::SeqCst) {
                 if abort.is_aborted() {
                     cancel.cancel();
                     return;
+                }
+                if told.elapsed() >= KEEP_ALIVE {
+                    told = Instant::now();
+                    // a full channel has events the reader has yet to take
+                    let _ = sender.try_send(b": working\n\n".to_vec());
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }

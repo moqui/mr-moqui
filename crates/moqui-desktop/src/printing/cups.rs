@@ -43,7 +43,19 @@ fn command(queue: &str, role: &str, format: &Format, copies: u8) -> Command {
                 "print-scaling=fit",
             ]);
         } else {
-            lp.args(["-o", "print-color-mode=monochrome", "-o", "print-scaling=none"]);
+            // A PNG's media is its own size. With print-scaling=none cups-filters ignores ppi, takes 200 and resamples
+            // the bars of a barcode; with ppi alone, a pixel over the stock splits the label into pages. Fit does neither.
+            let scaling = if matches!(format, Format::Png { .. }) {
+                "fit"
+            } else {
+                "none"
+            };
+            lp.args([
+                "-o",
+                "print-color-mode=monochrome",
+                "-o",
+                &format!("print-scaling={scaling}"),
+            ]);
         }
         if let Format::Pdf(Some((width, height))) = format {
             lp.args(["-o", &format!("media=Custom.{width}x{height}mm")]);

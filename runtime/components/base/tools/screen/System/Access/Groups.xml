@@ -23,7 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
     an app that shows this screen takes in only createGroup. -->
 <!-- hemp: tools:outline/AccessGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Groups" default-menu-index="1" menu-image="sym_o_group" menu-image-type="icon">
+        default-menu-title="Groups"
+        description="User groups: their members, permissions and apps" default-menu-index="1" menu-image="sym_o_group" menu-image-type="icon">
     <parameter name="text"/>
     <parameter name="appName"/>
     <parameter name="kind"/>

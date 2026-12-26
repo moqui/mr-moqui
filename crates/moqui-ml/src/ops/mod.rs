@@ -26,6 +26,7 @@ pub mod attention;
 pub mod batch_norm;
 pub mod conv;
 pub mod decoder;
+pub mod draft_count;
 pub mod einsum;
 pub mod glimmer;
 pub mod interpolate;

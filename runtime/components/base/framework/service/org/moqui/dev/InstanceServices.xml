@@ -290,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hostPort"><description>The host's port its service is published on, on the host's loopback
                 only</description></parameter>
             <parameter name="helperGpu"><description>ML helpers only. nvidia:all, nvidia:0,1 or render:128:105 for a DRM render node and group.</description></parameter>
-            <parameter name="helperModelStore"><description>ML helpers only. A named volume by default, or host for /mnt/moqui-models/INSTANCE.</description></parameter>
+            <parameter name="helperModelStore"><description>ML helpers only. A named volume by default, host for /mnt/moqui-models/INSTANCE, or server for this server's own store, read only (LocalDocker with a host port).</description></parameter>
             <parameter name="databaseInstanceId"/>
             <parameter name="databaseHostId"/>
             <parameter name="searchInstanceId"/>

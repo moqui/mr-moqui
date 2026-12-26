@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: tools:outline/UserAccounts -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Users" default-menu-index="1">
+        default-menu-title="Users"
+        description="User accounts: find, create and edit the people who sign in" default-menu-index="1">
     <subscreens default-item="UserAccountList"/>
     <widgets>
         <subscreens-active/>

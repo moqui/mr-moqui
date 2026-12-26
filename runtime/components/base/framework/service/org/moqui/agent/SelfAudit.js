@@ -28,7 +28,7 @@ const KIND_TEXT = {SafkMissing: "Missing function", SafkDesign: "Design that mis
 const WEIGHTS = {high: "SafwHigh", medium: "SafwMedium", low: "SafwLow"}
 const WEIGHT_TEXT = {SafwHigh: "High", SafwMedium: "Medium", SafwLow: "Low"}
 const WEIGHT_ORDER = ["SafwHigh", "SafwMedium", "SafwLow"]
-const SIGN_SCORE = {refused: 3, takenBack: 3, thumbsDown: 3, failed: 2, repeated: 2, lesson: 2, toolFailed: 1, stopped: 1}
+const SIGN_SCORE = {refused: 3, takenBack: 3, thumbsDown: 3, failed: 2, repeated: 2, lesson: 2, pageError: 2, toolFailed: 1, stopped: 1}
 const GATHER_PAGE = 200
 const GROUP_BATCH = 50
 const FINDING_BATCH = 10
@@ -36,6 +36,12 @@ const MAX_UPSTREAM = 10
 const FEW = 3
 const FAILURES_IN_A_ROW = 5
 const WORK_MS = 600000
+// how near a person's message a failed request of their page is taken as what it was about
+const ERROR_BEFORE = 600000
+const ERROR_AFTER = 120000
+const ERROR_PAGE = 1000
+const ERROR_PAGES = 10
+const ERROR_LINES = 10
 
 const rows = (entity, cond, order) => Array.from((order ? find(entity, cond).orderBy(order) : find(entity, cond)).list())
 const num = value => (value == null || value === "" ? 0 : Number(String(value)))
@@ -135,7 +141,7 @@ function conversationsOf(period, offset, limit) {
         .condition(factory.makeCondition("lastMessageDate", "greater-equals", period.fromDate))
         .condition(factory.makeCondition("lastMessageDate", "less-than", period.thruDate))
         .condition("parentRunId", null)
-        .selectFields("conversationId,userId,chatRoomId,startServiceName,localOnly,isPrivate,lastMessageDate,lastMessageSeq,createdDate")
+        .selectFields("conversationId,userId,chatRoomId,startServiceName,localOnly,isPrivate,lastMessageDate,lastMessageSeq,createdDate,pageStateJson")
         .orderBy("conversationId").offset(offset).limit(limit).list())
 }
 // Whether its runs keep to local models: by its own mark, or by its agent's or its feature's setting, as the server has it
@@ -160,6 +166,57 @@ const among = (name, field, ids, fields) => {
     }
     return out
 }
+// The screen its user's page last showed
+function screenIn(pageStateJson) {
+    try {
+        const page = JSON.parse(pageStateJson || "null")
+        const path = String(page?.path || page?.url || page?.screenPath || "")
+        return /^\/[\w\-/.]*/.exec(path)?.[0] || null
+    } catch (error) { return null }
+}
+// The requests that failed under a person's page near what they said there, by conversation: the same user, the time of one of
+// their messages, and the path of their screen or below it (/qapps is the page of what /apps answers). Of the failed requests'
+// spans, which are kept telemetry@span-retention-days whatever the sampling: before that there are none to match.
+const appPath = path => String(path || "").replace(/^\/qapps(?=\/|$)/, "/apps").replace(/\/+$/, "")
+function errorsNear(conversations, asked) {
+    const near = new Map()
+    const spoken = new Map()
+    for (const message of asked) {
+        const at = ms(message.createdDate)
+        if (at != null) spoken.set(message.conversationId, [...(spoken.get(message.conversationId) || []), at])
+    }
+    const ofUser = new Map()
+    let from = Infinity, thru = -Infinity
+    for (const {conversationId, userId, pageStateJson} of conversations) {
+        const screen = appPath(screenIn(pageStateJson)), times = spoken.get(conversationId)
+        // the root of the apps is no screen: everything is below it
+        if (!userId || !times || !screen || screen === "/apps") continue
+        for (const at of times) { from = Math.min(from, at - ERROR_BEFORE); thru = Math.max(thru, at + ERROR_AFTER) }
+        ofUser.set(userId, [...(ofUser.get(userId) || []), {conversationId, screen, times}])
+    }
+    if (!ofUser.size) return near
+    const equal = (name, value) => ({field: {name, op: "eq", value}})
+    const query = {datasetId: "otel_spans", from: String(from), thru: String(thru + 1), sort: ["-time"], pageSize: ERROR_PAGE,
+        filters: [equal("kind", "SERVER"), equal("status_code", "ERROR"), {field: {name: "user.id", op: "in", values: [...ofUser.keys()]}}]}
+    try {
+        for (let pageIndex = 0; pageIndex < ERROR_PAGES; pageIndex++) {
+            const hits = Array.from(call("org.moqui.report.ReportServices.query#Documents", {...query, pageIndex}).hits || [])
+            for (const body of hits.map(hit => hit.body || {})) {
+                const at = ms(body.start), path = appPath(body["url.path"])
+                for (const its of ofUser.get(body["user.id"]) || []) {
+                    if (path !== its.screen && !path.startsWith(its.screen + "/")) continue
+                    if (!its.times.some(time => at >= time - ERROR_BEFORE && at <= time + ERROR_AFTER)) continue
+                    near.set(its.conversationId, [...(near.get(its.conversationId) || []), {at, text: line([body["exception.type"], body["exception.message"]].filter(Boolean).join(": "), 300)}])
+                }
+            }
+            if (hits.length < ERROR_PAGE) break
+        }
+    } catch (error) {
+        ec.message.clearErrors()
+        ec.logger.warn("Self audit: the failed requests of people's pages were not read: " + error)
+    }
+    return near
+}
 const wordsOf = value => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 function signsOf(conversations, sources) {
     const ids = conversations.map(row => row.conversationId)
@@ -183,7 +240,7 @@ function signsOf(conversations, sources) {
         if (score.scorerId === "USER_FEEDBACK" && score.score != null && num(score.score) === 0) mark(ofRun.get(score.agentRunId), "thumbsDown")
     if (sources.includes("lessons")) for (const lesson of among("AgentLesson", "conversationId", ids, "lessonId,conversationId")) mark(lesson.conversationId, "lesson")
     // the same question again in one conversation
-    const asked = among("AgentMessage", "conversationId", ids, "agentMessageId,conversationId,role").filter(message => message.role === "user")
+    const asked = among("AgentMessage", "conversationId", ids, "agentMessageId,conversationId,role,createdDate").filter(message => message.role === "user")
     const ofMessage = new Map(asked.map(message => [message.agentMessageId, message.conversationId]))
     const seen = new Set()
     for (const part of among("AgentMessagePart", "agentMessageId", [...ofMessage.keys()], "agentMessageId,partSeq,partKindEnumId,textValue")) {
@@ -194,6 +251,7 @@ function signsOf(conversations, sources) {
         if (seen.has(key)) mark(ofMessage.get(part.agentMessageId), "repeated")
         seen.add(key)
     }
+    if (sources.includes("errors")) for (const conversationId of errorsNear(conversations, asked).keys()) mark(conversationId, "pageError")
     return signs
 }
 function gather(audit) {
@@ -227,7 +285,8 @@ function gather(audit) {
 
 // ---- facets: one conversation, as a few fields
 // Its text as the model gets it: what was said, and what its tools did and people refused, in order
-function conversationText(conversationId, whole, limit) {
+function conversationText(conversation, whole, limit, withErrors) {
+    const conversationId = conversation.conversationId
     const messages = rows(P + "AgentMessage", {conversationId}, "messageSeq").filter(message => ["user", "assistant"].includes(message.role))
     const shown = whole ? messages : messages.slice(0, 2)
     const parts = new Map()
@@ -252,18 +311,12 @@ function conversationText(conversationId, whole, limit) {
         if (run.statusId === "AgrFailed") lines.push({at: ms(run.endedDate) || 0, text: "[the run failed: " + line(run.errorText || run.statusReason, 300) + "]"})
         if (run.statusId === "AgrCanceled") lines.push({at: ms(run.endedDate) || 0, text: "[the person stopped it]"})
     }
+    if (whole && withErrors) for (const error of (errorsNear([conversation], messages.filter(message => message.role === "user")).get(conversationId) || []).slice(0, ERROR_LINES))
+        lines.push({at: error.at, text: "[a request of the page failed" + (error.text ? ": " + error.text : "") + "]"})
     lines.sort((a, b) => a.at - b.at)
     const all = lines.map(entry => entry.text).join("\n")
     // its start says what was wanted and its end how it went
     return all.length <= limit ? all : all.slice(0, Math.floor(limit / 3)) + "\n[…]\n" + all.slice(-Math.floor(limit * 2 / 3))
-}
-function screenOf(conversationId) {
-    const state = one(P + "AgentConversation", {conversationId})?.pageStateJson
-    try {
-        const page = JSON.parse(state || "null")
-        const path = String(page?.path || page?.url || page?.screenPath || "")
-        return /^\/[\w\-/.]*/.exec(path)?.[0] || null
-    } catch (error) { return null }
 }
 const FACET = object({
     wanted: text("What the person wanted, in one sentence"),
@@ -289,8 +342,8 @@ function readOne(audit, item) {
             reason: "Self audit " + audit.selfAuditId, auditDate: now()})
     }
     const window = num(ec.llm.estimate({model: audit.modelId, feature: FEATURE, localOnly: audit.isLocal === "Y"}).contextWindow) || 32768
-    const said = conversationText(item.conversationId, whole, Math.max(4000, Math.min(60000, Math.floor(window * 1.2))))
-    const screen = screenOf(item.conversationId)
+    const said = conversationText(conversation, whole, Math.max(4000, Math.min(60000, Math.floor(window * 1.2))), String(item.signs || "").split(",").includes("pageError"))
+    const screen = screenIn(conversation.pageStateJson)
     const got = ask(audit, "facets", "Signs found: " + (item.signs || "none") + "\nScreen: " + (screen || "not known") + "\n" + ec.llm.untrusted("conversation", said), FACET, 1000, logRead)
     together(() => {
         // made private while the model read it: nothing of it is kept
@@ -538,7 +591,7 @@ function internalReport(audit, list) {
         num(audit.conversationCount) + " conversations of " + people(num(audit.userCount)) + " people were read with " + audit.modelId + "." +
         (left ? " Left out: " + left + "." : "") + (num(audit.failedCount) ? " " + num(audit.failedCount) + " could not be read." : "")]
     if (num(audit.conversationCount) < 30) lines.push("", "These are few conversations: take what follows as hints and not as a pattern.")
-    if (String(audit.sources || "").includes("errors")) lines.push("", "Monitoring's errors are of the system as a whole: they are kept with no user, so they are not tied to a conversation.")
+    if (String(audit.sources || "").includes("errors")) lines.push("", "Requests that failed on a person's screen near what they asked were read with their conversation, as far back as Monitoring keeps them (" + (ec.factory.getConfValue("telemetry@span-retention-days") || 7) + " days). Its other errors are of the system as a whole.")
     if (audit.summary) lines.push("", audit.summary)
     const shown = list.filter(row => row.statusId !== "SafWrong").sort(byWeight)
     lines.push("", "## Findings", "")
@@ -782,4 +835,4 @@ function clean() {
 
 const OPS = {getInstructions, storeInstructions, resetInstructions, estimate, start, cancel, goOn, advance, wake, updateFinding, storeReport, makeUpstream, clean}
 function execute(op, parameters) { return OPS[op](parameters) }
-;({execute, publicProblem, withoutLinks, atMonthEnd, knownIssue, componentAt})
+;({execute, publicProblem, withoutLinks, atMonthEnd, knownIssue, componentAt, signsOf, conversationText})

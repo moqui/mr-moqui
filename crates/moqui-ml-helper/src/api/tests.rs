@@ -30,7 +30,7 @@ use super::{run, Config, Keys, Limits, Setup};
 use crate::serve::tests::{scratch, spec, EMBED, TTS};
 
 /// A chat model: `info` says its context and Hermes' tool format; `generate` answers by the last message: `call` a
-/// tool call (in two tokens), `overflow` a context overflow, `slow` tokens until it is stopped, `effort` the reasoning
+/// tool call (in two tokens), `overflow` a context overflow, `read` three tokens after 0.7 s of silence, `slow` tokens until it is stopped, `effort` the reasoning
 /// options it was given, else three tokens.
 const CHAT: &str = r#"
 ;({
@@ -44,6 +44,7 @@ const CHAT: &str = r#"
       while (onToken('tick ') !== false) n++;
       return {text: '', finish: 'stop', usage: {input: 1, output: n}};
     }
+    if (last === 'read') { const until = Date.now() + 700; while (Date.now() < until) {} }
     if (last === 'effort') {
       const said = JSON.stringify({effort: options.reasoning_effort || null, thinking: options.enable_thinking});
       onToken(said);
@@ -1068,6 +1069,30 @@ fn a_slow_reader_holds_no_session_past_the_calls_time() {
     assert!(raw.starts_with(b"HTTP/1.1 200"));
     assert!(!raw.ends_with(b"\r\n0\r\n\r\n"), "the stream was ended as whole");
     drop(reader);
+}
+
+#[test]
+fn a_silent_stream_is_kept_alive() {
+    let served = serve(
+        "alive",
+        None,
+        None,
+        |_| {},
+        |limits| limits.keep_alive = Duration::from_millis(200),
+    );
+    let ask = |stream: bool| {
+        served.post(
+            "/v1/chat/completions",
+            &json!({"model": "chat", "stream": stream, "messages": [{"role": "user", "content": "read"}]}),
+        )
+    };
+    let stream = ask(true);
+    assert_eq!(stream.status, 200);
+    let text = stream.text();
+    assert!(text.starts_with(": working\n\n"), "{text}");
+    assert!(text.contains("world") && text.ends_with("data: [DONE]\n\n"), "{text}");
+    // a whole answer has no such lines
+    assert_eq!(ask(false).json()["choices"][0]["message"]["content"], "Hello, world");
 }
 
 #[test]

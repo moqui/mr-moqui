@@ -34,6 +34,7 @@ pub mod apps;
 pub mod ask;
 pub mod browser;
 pub mod call_screen;
+pub mod cancel_video;
 pub mod catalog;
 pub mod data;
 pub mod dates;

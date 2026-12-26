@@ -9,7 +9,7 @@ What is not ported on purpose (JSON-RPC, the Groovy and Java runners, the databa
 ## Agents, Assist, A2A, MCP and the gateway
 
 Archived plans [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md) (AS1 to AS32, built Nov 28 to Dec 2, 2026) and, for the
-design, [LLM-A2A-Assist](archive/LLM-A2A-Assist.md). Of the first release the self audit and the checks are left; A2A, MCP,
+design, [LLM-A2A-Assist](archive/LLM-A2A-Assist.md). Of the first release the checks are left; A2A, MCP,
 remote clients and the gateway are in [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
 Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md), [Gateway](../docs/ai/Gateway.md),
 [Constitution](../docs/ai/Constitution.md). Live checks and missing tests are in
@@ -22,7 +22,7 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 | Learning and chat | Nothing left of the first release: lessons from fail-then-succeed and a repeated Adjust, reactions as feedback, and manager and worker agents built Dec 2 (AS28 to AS30) | [Assist2 §2](archive/LLM-A2A-Assist2.md#2-phases) |
 | Constitution | The sales notes from the app's screens and a compact Constitution for small windows built Dec 2 (AS31, AS32); the live-model evaluation (Testing-Needed) | [Assist2 §3](archive/LLM-A2A-Assist2.md#3-the-constitution) |
 | Protocols | After the first release: A2A, MCP, remote clients and the gateway | [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) |
-| Self audit | Built 2026-12-23. After 0.1.0: a schedule, and matching Monitoring's errors to a conversation by its user, time and page (an audit reads the error groups of the period alone). The label `self-audit` is to be created on GitHub, which the issue template names | [Self-Audit](archive/Self-Audit.md) |
+| Self audit | Built 2026-12-23. After 0.1.0: a schedule, a job that makes the internal report and tells the administrator | [Self-Audit](archive/Self-Audit.md) |
 | Assist-Upgrades2's ends | Built and archived 2026-12-18 ([Assist-Upgrades2](archive/Assist-Upgrades2.md)). Left: the clean build has no button in the terminal client, is refused when the landing card names no specs, and notes "did not run" for browser specs where the image has no Chromium; a file changed and changed back between the clean build and a run is not caught (a run is matched by its content hash, as on the agent's own `moqui`); an untrusted AGENTS.md shown through the terminal is not marked (its output is a stream with nothing that says which bytes came from which file); the desktop app's own `Cargo.lock` takes a new IronCalc pin only when the desktop is built (it needs `target/moqui-app`) | `dev-aide/src/clean_build.rs`, `card.rs`; [Attack-Surface-Dev](../docs/security/Attack-Surface-Dev.md) |
 
 ### Mistral 5 Nano and Assist
@@ -455,7 +455,7 @@ nothing shares and the use stamps of credentials and checks stay as they are (de
   "ld: ignoring file ... QTKit.tbd: missing required architecture arm64" (harmless: nothing uses QTKit). Fixed upstream
   on 2026-12-10 (zmwangx/rust-ffmpeg-sys PR #141, QTKit on x86_64 only), not yet released: take 9.1.2 when it is
   (`cargo update -p ffmpeg-sys-next` in `helpers/mr-gpl-helper`) and see the warning gone.
-- **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
+- **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review
 

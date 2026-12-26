@@ -143,6 +143,11 @@ uses Windows PowerShell, the system PDF renderer, GDI and the RAW spooler. Check
 driver before printing. Test Label uses 4 × 6 inches. Enable ZPL II only for a compatible raw queue.
 A carrier label that uses unsupported printer commands must be downloaded.
 
+Documents name no paper size: they are fitted to the default paper of the Main queue, so a Letter
+document on a queue set to A4 prints on A4. Set the queue's default to the paper that is loaded. A
+label prints at the size its label type names, such as `PDF_4x6`. `scripts/check-windows-print.ps1`
+checks the Windows adapter with queues that print to files.
+
 The node and a signed-in remote app window get `moquiDesktop.printing` with `settings`, `configure`,
 `setDestination` and `submit`. Only the active account can authorize a queue or automatic printing.
 The host fetches each allowed shipment file with the account's credentials. PNG needs the physical

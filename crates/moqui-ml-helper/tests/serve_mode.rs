@@ -374,6 +374,26 @@ fn the_binary_serves_off_loopback_only_confined() {
     assert_eq!(status, 405, "{answer}");
 }
 
+/// A stop signal is handled, not left to its default, which the first process of a container does not have.
+#[cfg(unix)]
+#[test]
+fn the_binary_ends_by_itself_when_told_to_stop() {
+    let dir = Scratch::new("stop");
+    let (mut child, port, _lines, _log) = start(&dir, "127.0.0.1:0", &[]);
+    assert_eq!(post(connect(port), "/v1/models", &json!({})).0, 405);
+    let told = Command::new("kill").arg(child.0.id().to_string()).status().unwrap();
+    assert!(told.success());
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let ended = loop {
+        if let Some(ended) = child.0.try_wait().unwrap() {
+            break ended;
+        }
+        assert!(std::time::Instant::now() < until, "it did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
+}
+
 #[test]
 fn the_binary_will_not_serve_off_loopback_without_keys() {
     let dir = Scratch::new("open");

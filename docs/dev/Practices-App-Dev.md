@@ -774,6 +774,16 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   left out of the menu, and its page says what it is not yet, in the user's terms.
 - Group related fields with `field-layout`, `field-row` and `field-row-big`; a wide dialog uses two columns.
 
+### Screens an agent can tell apart
+
+An agent finds a screen by its title. Where several titles are easily taken for each other, such as Metrics and
+Artifacts, give each screen a `description`: what it is for, in a phrase of at most 120 characters. The agent's search
+shows it beside the title when it finds more than one screen. People do not see it, and it is not localized.
+
+```xml
+<screen default-menu-title="Metrics" description="Pick one metric by name and chart it over time">
+```
+
 ### Text that AI may not read
 
 Assist reads and works the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
