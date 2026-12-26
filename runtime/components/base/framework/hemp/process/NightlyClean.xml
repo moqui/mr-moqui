@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/FilesAndPages#ac9og"/>
     <link type="implements" artifact="service:org.moqui.impl.ServerServices.purge#Visit"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#EntityAuditLog"/>
+    <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#AccessRecords"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#EventRecords"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#OldContent"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#SecretAccessLog"/>

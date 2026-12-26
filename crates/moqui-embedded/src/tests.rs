@@ -200,7 +200,7 @@ fn each_level_packs_its_components_less_tests_plans_and_the_archive_excludes() {
     );
     for name in &framework {
         assert!(
-            !name.contains("/test/") && !name.contains(".git") && !name.ends_with('~'),
+            !name.contains("/test/") && !name.contains("/hemp/") && !name.contains(".git") && !name.ends_with('~'),
             "{name}"
         );
         assert!(!name.starts_with("framework/target/"), "{name}");
@@ -213,6 +213,8 @@ fn each_level_packs_its_components_less_tests_plans_and_the_archive_excludes() {
         "components/base/basic-comms/service/Comms.xml",
         "components/addon/shop/screen/Shop.xml",
         "components/addon/shop/src/target/kept.rs",
+        "components/addon/shop/hemp/actors.xml",
+        "framework/hemp/actors.xml",
         "components/addon/README.md",
     ] {
         assert!(production.contains(&name.to_string()), "{name} in {production:?}");
@@ -220,7 +222,7 @@ fn each_level_packs_its_components_less_tests_plans_and_the_archive_excludes() {
     assert!(!production.contains(&super::select::PLACEHOLDER.to_string()));
     for name in &production {
         assert!(
-            !name.contains("/test/") && !name.contains("/plan/") && !name.contains("/hemp/") && !name.contains(".git"),
+            !name.contains("/test/") && !name.contains("/plan/") && !name.contains(".git"),
             "{name}"
         );
         assert!(!name.contains("/shop/target/") && !name.ends_with('~'), "{name}");
