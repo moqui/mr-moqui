@@ -5998,6 +5998,7 @@ dependencies = [
  "bytes",
  "hyper",
  "hyper-util",
+ "landlock",
  "moqui-audio",
  "moqui-helper",
  "moqui-ml",

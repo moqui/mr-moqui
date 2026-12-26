@@ -64,6 +64,10 @@ base64 = { workspace = true }
 # Clients bound to other loopback addresses, for the serve mode's test of an attacker of several.
 socket2 = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The transfer worker's own rules (src/api/admin/transfer.rs), which name TCP ports; the engine's are moqui-helper's.
+landlock = { workspace = true }
+
 [target.'cfg(unix)'.dependencies]
 # No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
 # print cannot break a frame; the standalone scripts' file system kind (statfs: no cleanup on a network one).
