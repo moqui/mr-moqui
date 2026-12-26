@@ -287,6 +287,17 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 body.m-layout-open:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
     margin-top:var(--m-layout-top); height:var(--m-layout-height) !important; min-height:0 !important; overflow:auto;
 }
+/* A page framed over what a component draws behind the shell, which sets body.m-page-framed: clear of the window's edges and
+   scrolling in its own frame, below the room floats reserve. No transform or filter here: either would trap a fixed child. */
+body.m-page-framed:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
+    margin:calc(var(--m-layout-top, 0px) + var(--m-frame-top, 16px)) var(--m-frame-side, 48px) 0; overflow:auto;
+    height:calc(var(--m-layout-height, 100vh) - var(--m-frame-top, 16px) - var(--m-frame-bottom, 16px)) !important;
+    min-height:0 !important; background:var(--m-page-bg);
+}
+/* a page of a set height: the wrappers around a screen are as tall as it, so its first heading's margin stays inside them */
+body:is(.m-layout-open, .m-page-framed) .m-layout-page > div:not([class]),
+body:is(.m-layout-open, .m-page-framed) .m-layout-page > div:not([class]) > div:not([class]) { display:flow-root; }
+@media (max-width: 599.98px) { body.m-page-framed { --m-frame-top:0px; --m-frame-side:0px; --m-frame-bottom:0px; } }
 .m-layout-handle { position:absolute; left:50%; transform:translateX(-50%); width:64px; height:12px; display:grid; place-items:center;
     z-index:100002; pointer-events:auto; touch-action:none; cursor:row-resize; }
 .m-layout-handle::after { content:""; width:44px; height:4px; border-radius:4px; background:var(--m-muted, #808080); opacity:.55; }
