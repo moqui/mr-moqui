@@ -99,6 +99,7 @@ const MAX_LINKS_SHOWN = 6
 // the longest label of a linked item the list shows, its index summary cut at a word
 const MAX_LINK_LABEL = 60
 const MAX_TEXTS = 200
+const CONFLICT = "Someone saved this board after you opened it: open it again to see theirs (Download keeps yours first)"
 
 const screens = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
 
@@ -459,7 +460,7 @@ function save(component, rootId, path, scene, preview, baseHash, message) {
         return {
             conflict: true,
             diskHash: saved.diskHash || "",
-            error: "Someone saved this board after you opened it: open it again to see theirs (Download keeps yours first)"
+            error: CONFLICT
         }
     const previewNote = svg ? savePreview(set, where, svg, saved.hash) : ""
     return {hash: saved.hash, problems: saved.problems || [], saved: true, previewNote}
@@ -667,6 +668,172 @@ function linkChoices(term) {
         const summary = String(row.summary || "").trim()
         return {value, label: id + (summary && summary !== id ? " · " + summary : "")}
     })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Make activity (§7.6, H35): notes of a board as activities of a story of its component.
+
+// What a note's text begins with when its first part says when the action happens ("If an item is damaged, ...").
+const WHEN = /^(when|whenever|if|once|after|before|while|until|unless|as soon as|as long as|for each|for every|every|each time|at the end of|in case)\b/i
+
+// The notes among the elements ids of a scene: the shapes with a text, and texts on their own, in the order they are
+// read on the board, from top to bottom and those side by side from left to right. Each is {id, text, link} with the
+// link of the shape or of its text. An arrow's label, a frame and an image are no notes.
+function notesOf(elements, ids) {
+    const live = elements.filter(e => !e.isDeleted)
+    const byId = new Map(live.map(e => [e.id, e]))
+    const chosen = new Set()
+    for (const id of ids) {
+        const picked = byId.get(id)
+        const element = (picked && picked.containerId && byId.get(picked.containerId)) || picked
+        if (element && ["rectangle", "diamond", "ellipse", "text"].includes(element.type)) chosen.add(element)
+    }
+    const notes = []
+    for (const element of chosen) {
+        const label = element.type === "text" ? element : live.find(e => e.type === "text" && e.containerId === element.id)
+        const text = label ? oneLine(label.originalText || label.text) : ""
+        if (text) notes.push({element, id: element.id, text, link: element.link || label.link || ""})
+    }
+    notes.sort((a, b) => a.element.y - b.element.y || a.element.x - b.element.x)
+    // a note that begins in the upper half of the one the row starts with is beside it
+    const rows = []
+    for (const note of notes) {
+        const first = rows.length ? rows[rows.length - 1][0].element : null
+        if (first && note.element.y < first.y + Math.abs(first.height || 0) / 2) rows[rows.length - 1].push(note)
+        else rows.push([note])
+    }
+    return rows.flatMap(row => row.sort((a, b) => a.element.x - b.element.x)).map(({id, text, link}) => ({id, text, link}))
+}
+
+function oneLine(text) {
+    return String(text || "")
+        .trim()
+        .replace(/\s+/g, " ")
+}
+
+// A note's words as an activity: the condition it begins with, up to the first comma ("When all items are picked,"); the
+// actors it names next, among actors ({id, name}); and the rest, what they do. A part the note does not have is empty.
+function wordsOf(text, actors) {
+    let rest = oneLine(text).replace(/\.$/, "")
+    let condition = ""
+    const comma = rest.indexOf(", ")
+    if (comma > 0 && WHEN.test(rest)) {
+        condition = rest.slice(0, comma)
+        rest = rest.slice(comma + 2)
+    }
+    const named = []
+    const next = from => {
+        const begins = actors.filter(
+            ({name}) => name && from.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(from.slice(name.length))
+        )
+        return begins.sort((a, b) => b.name.length - a.name.length)[0]
+    }
+    for (let actor = next(rest); actor; ) {
+        if (!named.includes(actor.id)) named.push(actor.id)
+        rest = rest.slice(actor.name.length)
+        const and = /^\s*(?:,\s*and\b|,|&|\/|and\b)\s*/i.exec(rest)
+        actor = and ? next(rest.slice(and[0].length)) : null
+        if (actor) rest = rest.slice(and[0].length)
+    }
+    return {condition, actors: named, action: named.length ? rest.replace(/^\s*[:,-]?\s*/, "") : rest}
+}
+
+// What Make activity asks about the selected elements ids of a scene: the notes with their words, those that are linked
+// already, which it leaves, and, when a story is picked, its hash, its actors and the rows an activity can go below.
+function noteActivities(component, rootId, story, scene, ids) {
+    const set = setOf(component, rootId)
+    if (set.error) return fail(set.error)
+    const problem = sceneProblem(scene)
+    if (problem) return fail(problem)
+    const all = notesOf(JSON.parse(scene).elements, ids || [])
+    const linked = all.filter(note => note.link)
+    let answer = {}
+    if (story) {
+        answer = screens().read("get#HempStory", {component: set.component, rootId: set.rootId, story})
+        if (answer.error) return fail(answer.error)
+    }
+    const actors = answer.actors || []
+    return {
+        notes: all.filter(note => !note.link).map(({id, text}) => Object.assign({id, text}, wordsOf(text, actors))),
+        linked: linked.map(({id, text, link}) => ({id, text, link})),
+        story: story ? {reference: answer.reference, title: answer.title, hash: answer.hash} : null,
+        actors: actors.map(actor => ({value: actor.id, label: actor.name})),
+        rows: screens()
+            .editorRows(answer, false, true, null)
+            .filter(row => row.rowKind !== "supporting")
+            .map(row => ({
+                value: row.key,
+                label:
+                    row.rowKind === "break"
+                        ? "(paragraph break)"
+                        : row.rowKind === "period"
+                          ? "Period: " + row.period
+                          : row.number + ". " + row.text
+            }))
+    }
+}
+
+// Notes made activities of a story of the board's component, below the row previousSiblingId (first for none), in the
+// order of notes ({id, actors, condition, action}), each linked to its activity: the scene and the story are one change
+// set (add#HempActivities). As the whiteboard's Save, the scene goes over the board read at baseHash alone: a board
+// that someone else saved since is answered as a conflict, and nothing is written. A note that is linked already, or is
+// not on the board, is left out and named in skipped. Answers the board's new hash and the elements that changed, for the
+// editor to take over.
+function makeActivities(component, rootId, path, {scene, preview, baseHash, story, storyHash, previousSiblingId, notes}) {
+    const set = setOf(component, rootId)
+    const where = boardPath(path)
+    if (set.error) return fail(set.error)
+    if (!where) return fail("Not a board's path")
+    if (set.readOnly) return fail(set.readOnlyReason || "This board is read only for you")
+    if (!story) return fail("Pick the story the activities go in")
+    const problem = sceneProblem(scene)
+    if (problem) return fail(problem)
+    const file = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file, missingOk: true})
+    if (file.error) return fail(file.error)
+    if ((file.hash || "") !== (baseHash || "")) return {conflict: true, diskHash: file.hash || "", error: CONFLICT}
+    const data = JSON.parse(scene)
+    const given = notes || []
+    const there = new Map(notesOf(data.elements, given.map(note => note.id)).map(note => [note.id, note]))
+    const skipped = given.filter(note => !there.has(note.id) || there.get(note.id).link).map(note => note.text || note.id)
+    const making = given.filter(note => there.has(note.id) && !there.get(note.id).link)
+    if (!making.length) return fail("Select the notes to make activities of: a note that is linked already stays as it is")
+    // in a transaction of its own (below), so that a story someone changed since is an answer the dialog can show;
+    // a link of its own for each until the ids of the activities are known
+    const mark = "hemp:new:" + Math.random().toString(36).slice(2) + ":"
+    const linkOf = new Map(making.map((note, index) => [note.id, mark + index]))
+    const draw = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardDraw.js")
+    const changed = data.elements.filter(e => linkOf.has(e.id)).map(e => Object.assign({}, e, {link: linkOf.get(e.id)}))
+    const made = read("org.moqui.devaide.HempServices.add#HempActivities", {
+        component: set.component,
+        rootId: set.rootId,
+        story,
+        hash: storyHash || "",
+        previousSiblingId: previousSiblingId || "",
+        activities: making.map(note => ({
+            actors: [].concat(note.actors || []).join(" "),
+            condition: note.condition || "",
+            action: note.action || "",
+            link: linkOf.get(note.id)
+        })),
+        boardPath: where.file,
+        boardText: draw.fileText(data, changed),
+        boardHash: baseHash || ""
+    }, true)
+    if (made.error) return fail(made.error)
+    const board = (made.saved || []).find(saved => String(saved.path || "").endsWith("/" + where.file)) || {}
+    const written = board.hash ? elementsOf(read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file}).text) : []
+    return {
+        hash: board.hash,
+        problems: made.problems || [],
+        previewNote: preview && board.hash ? savePreview(set, where, String(preview), board.hash) : "",
+        elements: written
+            .filter(e => linkOf.has(e.id))
+            .map(({id, link, version, versionNonce, updated}) => ({id, link, version, versionNonce, updated})),
+        ids: made.ids || [],
+        reference: made.reference,
+        storyUrl: hempUrl(referenceOf(made.reference), []),
+        skipped
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1009,6 +1176,10 @@ function storyBoardPath(story) {
     linkInfo,
     linkInfos,
     linkChoices,
+    notesOf,
+    wordsOf,
+    noteActivities,
+    makeActivities,
     outlineOf,
     sketchSkeleton,
     sketch,

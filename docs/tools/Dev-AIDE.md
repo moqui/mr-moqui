@@ -521,7 +521,13 @@ next Save.
   element's link is `hemp:<component>:<path>#<id>` or `artifact:<index id>`; selecting a linked shape shows what it
   names with Open (a story or activity in the story editor, an outline in UI Design or the Workspace, an artifact in
   the Artifact Browser), and Link to sets the selected shape's link from the artifact index's search, a HEMP item's
-  row as `hemp:` and any other as `artifact:`. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its
+  row as `hemp:` and any other as `artifact:`. **Make activity** (`make#HempActivities`) turns the selected notes, shapes
+  with a text or texts on their own, into activities of a story of the board's component, below a row that is picked. They
+  go in the order of the board, from top to bottom and those side by side from left to right, each with what its words
+  say: the condition they begin with up to the first comma ("If an item is damaged,"), the actors they name next and the
+  action, all to change in the dialog. Each note is linked to its activity, and a note with a link already is named and left
+  as it is. The board, as it is in the editor, and the story are one change set (`add#HempActivities`): when someone saved
+  either of them since, neither is written, and the board's conflict is shown as a Save's. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its
   texts and its links with what each names, and its link for the browser.
 - **Draw sketch** (`draw#HempSketch`, `draw=sketch` on the editor): a skeleton from the outline, a frame per section in
   order and a wireframe-library shape per element (button, field, form with its fields, table with its fields as

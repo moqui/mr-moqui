@@ -645,7 +645,7 @@ pub(crate) fn details_in(catalog: &Catalog<'_>, story: &Reference) -> Vec<Refere
 // The services.
 
 /// The story of the parameters: its set, its path under `hemp/` and its file as read.
-fn story_of(context: &Context, parameters: &Parameters) -> Result<(Set, String, super::Loaded), LibError> {
+pub(super) fn story_of(context: &Context, parameters: &Parameters) -> Result<(Set, String, super::Loaded), LibError> {
     let set = set_of(context, parameters)?;
     let path = story_path(&text(parameters, "story"))?;
     let loaded = require_file(context, &set, &path)?;

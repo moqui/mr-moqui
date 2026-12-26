@@ -133,6 +133,34 @@ along with this software (see the LICENSE.md file). If not, see
         ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkChoices(term))
     ]]></script></actions><default-response type="none"/></transition>
 
+    <!-- Make activity: what it asks about the notes selected (their words, those linked already, and with a story its actors and
+        rows), and the notes made activities, with the scene as it is in the editor. Both are posted as JSON, the board and
+        the hash it was read at the extra path as saveBoard's -->
+    <!-- hemp: dev-aide:outline/BoardEditor#ena7k -->
+    <transition name="noteActivities" method="post">
+        <actions><script><![CDATA[
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .noteActivities(component || '', rootId || '', story || '', scene || '', ids || [])
+        ec.message.clearErrors()
+        ec.web.sendJsonResponse(out.error ? {error: out.error} : out)
+    ]]></script></actions><default-response type="none"/></transition>
+    <!-- hemp: dev-aide:outline/BoardEditor#ena7k -->
+    <transition name="makeActivities" method="post">
+        <path-parameter name="boardComponent"/><path-parameter name="boardRoot"/><path-parameter name="boardDir"/>
+        <path-parameter name="boardName"/><path-parameter name="boardHash"/>
+        <actions><script><![CDATA[
+        const given = value => value && value !== '-' ? String(value) : ''
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .makeActivities(given(boardComponent), given(boardRoot), given(boardDir) + '/' + given(boardName) + '.excalidraw',
+                {scene: scene || '', preview: preview || null, baseHash: given(boardHash), story, storyHash, previousSiblingId, notes})
+        ec.message.clearErrors()
+        ec.web.sendJsonResponse(out.conflict ? {conflict: true, diskHash: out.diskHash, error: out.error} : out.error ? {error: out.error} : out)
+    ]]></script></actions><default-response type="none"/></transition>
+    <transition name="storyChoices" method="get" read-only="true"><actions><script><![CDATA[
+        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            .storyChoices(component || '', rootId || '', term, false))
+    ]]></script></actions><default-response type="none"/></transition>
+
     <!-- Draw sketch: the skeleton of the outline's sketch, only what it lacks when present names the links it has -->
     <!-- hemp: dev-aide:outline/BoardEditor#e4wqd -->
     <transition name="sketch" method="get" read-only="true"><actions><script><![CDATA[

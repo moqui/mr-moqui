@@ -315,6 +315,28 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
         </out-parameters>
     </service>
+    <service verb="add" noun="HempActivities" type="rust" location="dev_aide::hemp::notes::add_activities" allow-remote="false">
+        <description>Several new activities in their order below a row of a story, as the story's lanes show it, and in the
+            same change set the board they come from, each of its notes linked to its activity (make#HempActivities of
+            BoardServices, which makes the parameters from the notes).</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
+            <parameter name="hash" required="true"><description>The story's hash as read.</description></parameter>
+            <parameter name="previousSiblingId"><description>The row they go below, as place#HempItem puts one there with no
+                parentId. Empty: first.</description></parameter>
+            <parameter name="activities" type="List" required="true" allow-html="any"><description>Maps: actors (ids separated by
+                spaces), condition, action, phase, and link: the text that stands in boardText for the link to the
+                activity.</description></parameter>
+            <parameter name="boardPath"><description>The board under hemp/ (board/Talk.excalidraw), for its notes' links.</description></parameter>
+            <parameter name="boardText" allow-html="any"/>
+            <parameter name="boardHash"><description>The board's hash as read; empty for a new one.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="ids" type="List"><description>The new activities' ids, in their order.</description></parameter>
+            <parameter name="reference"><description>The story, with its component.</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="update" noun="HempActivity" type="rust" location="dev_aide::hemp::story::update_activity" allow-remote="false">
         <description>The row's own edit: the activity's actors, condition, action and phase that were given; an empty
             one is cleared.</description>

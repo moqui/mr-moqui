@@ -472,7 +472,8 @@ point by the person or people with this responsibility. Then it’s time for des
 them, and the screens of Requirements are designed from its activities. The order of the work is the screens': the
 [Business Case](/qapps/dev/Requirements/BusinessCase) first when there is one; the high-level story in the story
 editor, written as the expert users talk, with a part that grows split into a detailed story (select its activities,
-then **Make a detailed story**, which leaves the high-level activity in its place); ideas parked as they come up in
+then **Make a detailed story**, which leaves the high-level activity in its place); notes drawn on a board in the
+interview made activities with **Make activity** in [Boards](/qapps/dev/Boards/List), each linked to its activity; ideas parked as they come up in
 [Requirement Statement](/qapps/dev/Requirements/Statements) and incorporated later; the time flow made in
 [Process Story › Find](/qapps/dev/Requirements/Stories) with **New story**; then the
 [actor definitions](/qapps/dev/Requirements/Actors), renaming and merging actors as they settle, and the
