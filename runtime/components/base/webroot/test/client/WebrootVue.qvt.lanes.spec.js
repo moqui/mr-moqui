@@ -311,6 +311,26 @@ feature("a save that shows a page of two levels again keeps the text of its othe
     },
 })
 
+feature("a form in one dialog with the lanes that is refused is sent again with its text and the present version", {
+    expect() {
+        const page = lanesPage("dialog")
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.locator("input[name=note]").fill("Call them")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.allowProblems(/Not there/)
+        page.locator("input[name=note]").press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { document.activeElement.blur(); held[1](false); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => asked.length === 3 && moqui.screenForms.some((form) => form.fields && form.fields.note === "Call them" && form.$el.isConnected))
+        assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && "note" in form.fields).map((form) => form.fields.version)]), [["rows", "rows", "Dialog"], ["3"]])
+    },
+})
+
 feature("a new step waits for all changes, and one refused is sent again from the list as it is; the view of another list is no other record", {
     expect() {
         const page = lanesPage()

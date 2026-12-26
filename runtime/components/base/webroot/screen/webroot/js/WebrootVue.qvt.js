@@ -2789,7 +2789,13 @@
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
-            reload() { if (this.isShown) { this.isShown = false; this.$nextTick(() => { this.isShown = true; }); } },
+            // the content again: what was typed in its forms stays when the page's own load asks for it (moqui.watch.keepWhile)
+            reload() {
+                if (!this.isShown) return;
+                if (moqui.watch) moqui.watch.draws(this);
+                this.isShown = false;
+                this.$nextTick(() => { this.isShown = true; });
+            },
             load(url) { this.curUrl = url; },
             hide() { this.isShown = false; },
             // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
