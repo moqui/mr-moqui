@@ -2,27 +2,23 @@
 
 Found while the HEMP sets of mr-mantle, mr-marble, mr-boss and mr-pass were written and reviewed (December 22, 2026), by
 reading. The first two sections were rechecked against the code on December 26, 2026: of their 25 entries, 5 had been
-fixed since, 14 are fixed, and what is left of the other 6 is below, each waiting for the owner's answer. The sections after them are not
-rechecked yet.
+fixed since, 14 are fixed, and the owner answered what was left of the other 6 and the five entries that waited for a
+decision. What is to be built from those answers is below. The sections after it are not rechecked yet.
 
-## Open questions
+## Decided on December 26, 2026, to be built
 
-| Subject | What holds today | Recommended |
+| Subject | What holds today | Decided |
 | --- | --- | --- |
-| An event called off (`cancel#EventOccurrence`) | Its registrations and payments stay as they are. Cancelling several registrations at once now takes the part paid back, so it can be done by hand. Not settled: how much is paid back when the organizer cancels, who may do it, and what a restored event does with refunds already made. | A separate step of an events manager after the cancel, everything paid back by default, with a reason |
-| A stock planner's own request (`InventoryRequests.js`) | A stock planner may approve their own request. No stock and no money moves by it. | Leave it |
-| A separation in People and what the person owned (`Lifecycle.js`) | Nothing is handed on until the account is disabled too. The guide says so and names the way around. The HR editor may not read other applications' records, and once the person is separated their account is out of an identity operator's scope. | Look up what they own when the separation is recorded, run by the system and showing names only, then one waiting step for each thing |
-| Mailing lists: people added by staff, the two notices, "The person confirms each request" (`MarketingAudiences.js`, `ContactListPolicy.confirmationRequired`) | The texts now say what happens: no message goes to people whom staff add, the notices are kept but not sent, and the confirmation setting is read by no check. | One piece of work: the confirmation message, the two notices, and the setting enforced. The last takes a task from consent editors |
+| An event called off (`cancel#EventOccurrence`) | Its registrations and payments stay as they are. Cancelling several registrations at once takes the part paid back, so it can be done by hand. | A separate step after the cancel for an events manager: its registrations are cancelled, everything paid is refunded by default, with a reason. Who only edits calendar events starts no refund |
+| A separation in People and what the person owned (`Lifecycle.js`) | Nothing is handed on until the account is disabled too. The guide says so and names the way around. | What they own is looked up when the separation is recorded, run by the system and showing HR names only, with one waiting step for each thing for an identity operator |
+| Mailing lists: people added by staff, the two notices, "The person confirms each request" (`MarketingAudiences.js`, `ContactListPolicy.confirmationRequired`) | The texts say what happens: no message goes to people whom staff add, the notices are kept but not sent, and the confirmation setting is read by no check. | All three: the confirmation message, the two notices, and the setting enforced, so that staff no longer accept for a person on a list with the default setting |
+| A granted forum appeal (`ForumModeration.js`) | It closes the review item and leaves the post rejected; Restore is a second step with rules of its own. | It also restores the post, under Restore's rules; where they refuse, the approval is refused with that reason |
+| A calendar published by a link (`share#Calendar`) | The public page that opens it exists. No BOSS page makes, shows or ends a link. | The owner's form in BOSS Settings, Calendars: make one (view or free/busy, a password, an end date), a new link, end it |
+| Marble: purchase approvals and counts | Marble has no page to decide on a purchase approval, and never posts a reviewed count. BOSS does both. | Both in Marble, the count first |
+| Held messages in BOSS | Only Channel routing lists them, which case workers with the right to decide cannot open. | A "Held for review" list under Cases for whoever holds `SUPPORT_CASE_EDIT` |
 
-## For a decision
-
-| Subject | What holds today | Recommended |
-| --- | --- | --- |
-| A granted forum appeal (`ForumModeration.js`) | It closes the review item and leaves the post rejected; Restore is a second step with rules of its own. | An approved appeal also restores the post, under Restore's rules |
-| A calendar published by a link (`share#Calendar`) | The public page that opens it exists. No BOSS page makes, shows or ends a link. | Add the owner's form in BOSS Settings, Calendars |
-| A first salary by import (`PeopleImport.js`) | An importer who also does payroll writes it without a second person, audited. The code calls it the owner's decision of 2026-11-12. | Leave it |
-| Marble: purchase approvals and counts | Marble has no page to decide on a purchase approval, and never posts a reviewed count. BOSS does both. | Add both to Marble, the count first |
-| Held messages in BOSS | Only Channel routing lists them, which case workers with the right to decide cannot open. | A list under Cases for whoever holds `SUPPORT_CASE_EDIT` |
+Decided to stay as they are: a stock planner may approve their own request (`InventoryRequests.js`), and an importer who
+also does payroll writes a first salary without a second person (`PeopleImport.js`, the decision of November 12, 2026).
 
 ## Broken links and missing pieces
 
