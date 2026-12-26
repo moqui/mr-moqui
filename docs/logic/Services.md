@@ -259,7 +259,7 @@ statuses of every type, so it is shown for one type at a time. Who may change re
 - **Copy** a flow, a component's or the instance's own, under a name and an ID of its own. The copy has the statuses, the transitions
   and the type. What a component keeps beside its flow (the roles of a project's moves, what a case's move needs) is not copied.
 - Change the instance's own flow: rename it, add a status, mark it as a first one, and take one out; draw an arrow from a status to
-  another, choose an arrow to name or remove it, and set a transition's order and permission in the list.
+  another, choose an arrow to name or remove it, and set a transition's order and permission with its **Edit**, at the arrow or in the list.
 - Delete the instance's own flow, once no record names it.
 
 A component's flow does not change there, and the refusal names the component. Where the component has settings for it, it is changed in

@@ -87,8 +87,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ew7hd" kind="form" label="Transitions and statuses">
             <shows>only for a flow of the instance's own, in the drawing and in the lists</shows>
-            <interaction>an arrow drawn, named or removed; a transition's name, order and permission; a status added,
-                removed, or marked as a first one</interaction>
+            <interaction>an arrow drawn, named or removed; a transition's name, order and permission, from its arrow or its
+                row; a status added, removed, or marked as a first one</interaction>
             <response>refused for a status of another type, and for a transition that another flow keeps for a
                 permission; a record in a status the flow no longer leaves stays in it</response>
             <link type="designs" ref="story/ConfigureInstance#apz7w"/>
