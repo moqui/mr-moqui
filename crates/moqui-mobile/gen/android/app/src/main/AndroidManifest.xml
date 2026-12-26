@@ -30,6 +30,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The LAN path's DNS-SD browse (LanMulticast, plans/archive/Chat-Mesh.md §4.8): a normal permission, granted at install -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- The local network, which Android 17 closes to an app built for it without this (LocalNetwork.kt): a server at a local
+        address, the LAN path to the account's server, and a Wi-Fi mesh radio; asked when one of them is first needed,
+        after the app's dialog that says why. Earlier versions do not know it and ask nothing. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />

@@ -1338,6 +1338,40 @@ pub(crate) fn mesh_prepare(kind: &str, address: &str) -> Result<(), String> {
     })?)
 }
 
+/// Whether the app may use the local network, which Android 17 lets it do only once the person allowed it, asked first as
+/// `need` says (`LocalNetwork.ask`, [`moqui_client::local_network`]). May wait for the person's answer, so never on the
+/// main thread. A failure to ask is no refusal: the connection is tried, and fails by itself where it is not allowed.
+pub(crate) fn local_network_ask(need: moqui_client::local_network::Need) -> bool {
+    use moqui_client::local_network::Need;
+    static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // Android ends the app's process when the permission is taken away, so once given it holds for the run
+    if ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let need = match need {
+        Need::Person => "person",
+        Need::Server => "server",
+        Need::Search => "search",
+    };
+    let allowed = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.LocalNetwork"))?;
+        let need = env.new_string(need)?;
+        env.call_static_method(
+            &class,
+            jni_str!("ask"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+            &[JValue::Object(app), JValue::Object(&need)],
+        )?
+        .z()
+    })
+    .unwrap_or_else(|err| {
+        log::warn!("The local network's permission was not asked for: {err}");
+        true
+    });
+    ALLOWED.store(allowed, std::sync::atomic::Ordering::Relaxed);
+    allowed
+}
+
 /// Multicast held open for the LAN path's DNS-SD browse (`LanMulticast.hold`, plans/archive/Chat-Mesh.md §4.8): Android
 /// drops multicast to an app that holds no `WifiManager.MulticastLock`. The hold gives the lock back when dropped; none
 /// when it was not taken (logged), and the browse then likely finds nothing, as before.

@@ -53,6 +53,8 @@ fn frames_pass_both_ways_and_a_revoked_key_ends_the_socket() {
         let (tcp, _) = listener.accept().unwrap();
         let mut key = String::new();
         let mut socket = tungstenite::accept_hdr(tcp, |request: &tungstenite::handshake::server::Request, response| {
+            // the app's version, by which a server refuses one too old (crate::outdated)
+            assert_eq!(request.headers()["user-agent"], crate::outdated::USER_AGENT);
             key = request
                 .headers()
                 .get("login_key")

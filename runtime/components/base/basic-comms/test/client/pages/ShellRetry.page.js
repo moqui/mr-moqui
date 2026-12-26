@@ -13,7 +13,8 @@ const until = async (check, what, ms) => {
 };
 
 // ---- the server, as the host passes it on: down answers each settings request with that status ----
-const server = { down: 0, asks: 0, lan: false };
+// oldest: the oldest version of the app it takes, once this one is older, as the host says it beside the settings
+const server = { down: 0, asks: 0, lan: false, oldest: "", wrongKey: false };
 const config = () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
     calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws" });
 const answers = {
@@ -21,14 +22,15 @@ const answers = {
     "/shellData": () => ({ apps: [{ name: "Kept", path: "/apps/kept", label: "Kept app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({})
 };
-const plainHeaders = { get: (name) => (name === "X-Moqui-Path" && server.lan ? "lan" : null) };
+const plainHeaders = { get: (name) => (name === "X-Moqui-Path" && server.lan ? "lan" : name === "X-Moqui-Outdated" && server.oldest ? server.oldest
+    : name === "X-Moqui-Wrong-Key" && server.wrongKey ? "1" : null) };
 // the shell's first retry after 20 ms (1 s in the app), then 40, 80, ...
 window.moquiShellRetryMs = 20;
 moqui.request = (url) => {
     const path = String(url).split("?")[0];
     if (server.down && (path === "/qapps/clientConfig" || path === "/shellData")) {
         if (path === "/qapps/clientConfig") server.asks++;
-        return Promise.reject({ status: server.down, text: "" });
+        return Promise.reject({ status: server.down, text: "", headers: plainHeaders });
     }
     const answer = answers[path];
     moqui.noteAnswer(200, plainHeaders);
@@ -171,6 +173,54 @@ test("the server refuses the key (401 or 403): the sign-in, with why", async () 
         await until(signInShown, "the sign-in for " + status);
         assert.ok(/sign in again/i.test(document.getElementById("shell").textContent), "why: " + status);
     }
+});
+
+// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-2 (docs/security/proofs/clients/README.md), what the person sees.
+test("a server that takes no app this old: the page to update, whether it refuses or answers; an open shell stays, and says so", async () => {
+    server.down = 0;
+    window.moquiShellSettingsWaitMs = 0;
+    try {
+        await start();
+        const root = await until(rootShown, "the shell");
+        // while the shell is open: what is typed in it is not lost
+        server.oldest = "9.0.0";
+        for (const state of ["open", "closed", "open"]) { root.socketState = state; await Vue.nextTick(); }
+        await until(() => document.querySelector("#shell .m-shell-outdated-chip"), "the chip", 2000);
+        assert.equal(rootShown(), root, "the same shell");
+        const settings = localStorage.getItem(keptKey);
+        assert.ok(settings, "settings are kept");
+        for (const down of [502, 0]) {
+            server.down = down;
+            await start();
+            const page = await until(() => document.querySelector("#shell .m-shell-outdated"), "the page to update, server " + down, 2000);
+            assert.ok(/9\.0\.0/.test(page.textContent) && /Update/.test(page.textContent), page.textContent);
+            assert.ok(!signInShown() && !connectingShown(), "neither the sign-in nor Connecting");
+            assert.equal(localStorage.getItem(keptKey), settings, "what is kept stays");
+        }
+        // another account's server may take this app
+        document.querySelector("#shell .m-shell-other-account").click();
+        await until(signInShown, "the accounts", 2000);
+        await start();
+        await until(() => document.querySelector("#shell .m-shell-check-again"), "Check again", 2000);
+        server.oldest = "";
+        document.querySelector("#shell .m-shell-check-again").click();
+        await until(rootShown, "the shell, once the server takes this app again", 2000);
+    } finally { delete window.moquiShellSettingsWaitMs; server.oldest = ""; server.down = 0; }
+});
+
+// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-2 (docs/security/proofs/clients/README.md), what the person sees.
+test("a server whose key the app was not built for: the shell opens with what it keeps and says why it does not connect", async () => {
+    server.down = 502;
+    server.wrongKey = true;
+    try {
+        await start();
+        const root = await until(rootShown, "the shell from the kept settings", 2000);
+        await until(() => document.querySelector("#shell .m-shell-wrong-key"), "the chip", 2000);
+        assert.equal(root.offline, true, "offline");
+        server.wrongKey = false;
+        server.down = 0;
+        await until(() => !document.querySelector("#shell .m-shell-wrong-key"), "no chip, once the server has the right key", 4000);
+    } finally { server.wrongKey = false; server.down = 0; }
 });
 
 test("Sign in again on Connecting opens the sign-in, and the shell stops asking", async () => {

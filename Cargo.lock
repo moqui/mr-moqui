@@ -5762,6 +5762,7 @@ dependencies = [
  "rustls",
  "rustls-webpki",
  "sasl",
+ "semver",
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",

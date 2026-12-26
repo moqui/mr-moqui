@@ -48,7 +48,8 @@ fn the_attributes_are_read() {
             prefetch_mail: 25,
             store_max_mb: 64,
             start_path: None,
-            packages_max_mb: 1024
+            packages_max_mb: 1024,
+            pins: None
         }
     );
     assert_eq!(

@@ -165,12 +165,13 @@ process run; there is no resume and no cancel.
   would not come along anyway.
 - **The store** of each account is under the app's data directory (`client/data/`), as on the desktop.
 - **`<client-conf>`** is the build's `client-conf.xml`, read at build time; a build for a company's shared phones sets
-  `device-mode="shared"`.
+  `device-mode="shared"`, and one for a company's own server may pin its key
+  ([Desktop-Client](Desktop-Client.md#a-pin-of-the-servers-key)).
 - **Sign-in** by password as on the desktop. **SSO** opens the system browser (an Android `VIEW` intent) and comes back
   as `org.moqui.mobile:/sso`, an intent filter of the activity, which the server allows by default
   (`webapp-list/webapp[webroot]@app-redirect-uris`).
 - **Requests** are moqui-client's, in Rust, with TLS checked by Android's trust manager (rustls-platform-verifier). They
-  do not go through Android's network security config: plain `http://` is refused but to this device
+  do not go through Android's network security config (nor would a pin there reach them): plain `http://` is refused but to this device
   (`account::base_url`), so the debug app reaches `http://localhost:8080` through `adb reverse tcp:8080 tcp:8080`. Start the server with the loopback HTTP settings in [Build-Test](../Build-Test.md#android-app). When the verifier cannot start the app makes no request, answers from the store, and the
   commands that need the server say so.
 
@@ -184,6 +185,23 @@ ones. The connection is moqui-client's own, so Android's network security config
 which Android filters while no app holds a `WifiManager.MulticastLock`: the app takes one (`LanMulticast.kt`, through
 `moqui_client::lan::set_multicast_hold`) for each browse of a second and a half and gives it back after, as holding it
 costs battery (`CHANGE_WIFI_MULTICAST_STATE`, granted at install). Not yet tried on a phone.
+
+**Android 17's permission.** Android 17 closes the local network to an app built for it (`targetSdk` 37) until the
+person allows it (`ACCESS_LOCAL_NETWORK`, [Android's guide](https://developer.android.com/privacy-and-security/local-network-permission)):
+a connection to a local address then runs into its timeout, and DNS-SD finds nothing. The app asks when it first needs
+it, never at its start, with its own dialog that says why before Android's (`LocalNetwork.kt`; Rust says when,
+`moqui_client::local_network`):
+
+- a sign-in to a server on the local network (a local address or name, or a name that gives a local address), and a Wi-Fi
+  mesh radio when it is added: each time, and "Not now" ends it with what to allow in Android's settings;
+- an account's server on the local network: once while the app runs;
+- the search above, for a server whose name is out of reach: once, without holding up the requests, so a later search has
+  the answer. Without the permission nothing is searched.
+
+It is of the Nearby devices group, so Android does not ask again once Bluetooth was allowed for a mesh radio. The
+WebView has the app's permission too: without it a call's media does not go directly between two devices on one
+network, and takes the server's relay where there is one; a call does not ask for it. Written against Android's guide,
+not yet compiled or run on an Android 17 phone.
 
 ## The mesh radio
 

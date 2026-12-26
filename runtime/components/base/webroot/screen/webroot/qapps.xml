@@ -66,7 +66,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The settings of the qvt client for the desktop client's bundled shell (plans/archive/Mobile-Desktop.md, MD3), which signs
         in by key and has no /qapps page to carry them: what this page writes (QvtConfig.js), under this screen's theme
         type, with no session token or page trace, for the runtime build of Vue, and server: {name, moquiVersion,
-        clientApi}. clientApi is the version of what the desktop client reads here and of the endpoints it calls (2 added
+        clientApi, oldestClient}. oldestClient is the oldest version of the apps this server takes (client-pages@oldest-client),
+        absent when it takes every one: an older app says to update and does not sync, and the server refuses it
+        (moqui-host src/oldest_client.rs). clientApi is the version of what the desktop client reads here and of the endpoints it calls (2 added
         renewClientDevice, 3 the clientRef of Compose's saveDraft, upload and send, 4: chatChanges (afterSeq, limit, heads,
         headsSince) → {changes, lastSeq, more, reset, heads, headsSince}: the user's feed (membership as state, room, settings,
         read, retention); roomChanges (chatRoomId, afterSeq, limit): a room's message changes; changeSeq on chatUser: room/read
@@ -128,6 +130,8 @@ along with this software (see the LICENSE.md file). If not, see
                 features.windowLayouts = true
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                const oldestClient = String(ec.factory.getConfValue('client-pages@oldest-client') || '').trim()
+                if (oldestClient) config.server.oldestClient = oldestClient
                 // the server's speech for the apps' moqui.speech (plans/archive/Machine-Learning.md §2.10), after the device's own model:
                 // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
                 const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'

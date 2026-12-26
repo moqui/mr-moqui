@@ -182,9 +182,7 @@ pub async fn client_sign_in(
                 return Ok((signed, None));
             };
             // who the key signs in, and the server's name, from its client config
-            let config = moqui_client::login::client_config(&base, &key)
-                .map_err(|err| err.to_string())?
-                .ok_or("The server did not take the new key")?;
+            let config = moqui_client::login::new_key_config(&base, &key).map_err(|err| err.to_string())?;
             Ok((SignIn::Key(key), Some(config)))
         })
         .await?
@@ -399,9 +397,8 @@ pub fn sso_returned(app: &AppHandle, link: &tauri::Url) {
             moqui_client::sso::exchange(&pending, &code, &device)
                 .map_err(|err| err.to_string())
                 .and_then(|key| {
-                    let config = moqui_client::login::client_config(&pending.server, &key)
-                        .map_err(|err| err.to_string())?
-                        .ok_or("The server did not take the new key")?;
+                    let config =
+                        moqui_client::login::new_key_config(&pending.server, &key).map_err(|err| err.to_string())?;
                     signed_in(&app, &pending.server, "", &key, &config, wanted)
                 })
         }))
@@ -488,7 +485,7 @@ async fn revoke(state: &ClientState, account: &Account, key: String) {
 /// Sign the current account out: its key revoked on the server (when it answers) and forgotten here; the shell then
 /// shows the sign-in. A personal account stays in the list with its data, to sign in to again, unless the user asks
 /// for its data to go too (`forget`, plans/archive/Security-Review.md SEC-CLI-08); a shared one is removed with its data
-/// ([`signed_out`]).
+/// ([`signed_out_in`]).
 #[tauri::command]
 pub async fn client_sign_out(
     app: AppHandle,
@@ -636,16 +633,8 @@ pub fn client_open_remote(app: AppHandle, webview: Webview, nonce: Option<String
 
 /// An account signed out here (by the user, or the server no longer takes its key): its key forgotten, its pages and
 /// sockets closed, and the shell shows the sign-in when it was the current one. A shared account's data and the account
-/// itself are deleted ([`modes::forgets_on_sign_out`]); a personal one keeps all, to sign in to again.
-pub fn signed_out(app: &AppHandle, id: &str) {
-    let Ok(state) = state(app) else {
-        return;
-    };
-    signed_out_in(&state, id, false);
-}
-
-/// [`signed_out`] on the client's state; with `forget`, a personal account's data and the account go too, as a shared
-/// one's do (the user's choice at sign-out, SEC-CLI-08).
+/// itself are deleted ([`modes::forgets_on_sign_out`]); a personal one keeps all, to sign in to again, unless `forget`:
+/// its data and the account then go too, as a shared one's do (the user's choice at sign-out, SEC-CLI-08).
 pub(crate) fn signed_out_in(state: &ClientState, id: &str, forget: bool) {
     if let Err(err) = state.core.keys().delete(id) {
         tracing::error!("The key of {id} was not removed from the key store: {err}");

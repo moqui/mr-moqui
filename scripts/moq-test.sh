@@ -629,6 +629,18 @@ check "a signature that does not verify stops the build" 1 'does not verify' -- 
 MAC_ENV=
 check "a build that left no app stops" 1 'no app bundle' -- mac_fn check_desktop_signature "$FIX/mac-bin"
 rm -rf "$FIX/mac-bin" "$FIX/mac-bundle"
+# the security proof of OWASP MASVS v2.1.0 MASVS-CRYPTO-1 (docs/security/proofs/clients/README.md): an update must be
+# signed with its version, so an older release signed with the same key is not served as a newer one (SEC-CLI-98)
+updater_fn() {
+    env MOQUI_DESKTOP_UPDATER_PUBKEY="$1" MOQUI_DESKTOP_UPDATER_ENDPOINT="$2" TAURI_SIGNING_PRIVATE_KEY="$3" \
+        bash "$FIX/moq-fn.sh" "$R" desktop_updater_config
+}
+check "an update feed takes only updates signed with their version" 0 \
+    '^\{"bundle":\{"createUpdaterArtifacts":true\},"plugins":\{"updater":\{"pubkey":"cHVi","endpoints":\["https://updates\.example\.com/a\.json"\],"requireSignedVersion":true\}\}\}$' -- \
+    updater_fn cHVi https://updates.example.com/a.json key
+check "an update feed is https" 1 'is not an https:// URL' -- updater_fn cHVi http://updates.example.com/a.json key
+check "an update feed needs its public key" 1 'set both MOQUI_DESKTOP_UPDATER_PUBKEY' -- updater_fn '' https://updates.example.com/a.json key
+check "an update feed needs the signing key" 1 'need TAURI_SIGNING_PRIVATE_KEY' -- updater_fn cHVi https://updates.example.com/a.json ''
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \

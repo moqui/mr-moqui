@@ -865,6 +865,8 @@ Prerequisites, beyond those of the server build:
   `./moq desktop` downloads CMake 4.4.4 and Ninja 1.13.2 into `%USERPROFILE%\.moqui` when they are not on
   `PATH` (`MOQUI_CMAKE` or `MOQUI_NINJA` is a directory that contains the executable, or the executable itself, and
   nothing is downloaded). The C++ compiler stays the Visual Studio Build Tools workload ([Windows](#windows)).
+- **macOS:** the app runs on macOS 13.0 and later (`bundle.macOS.minimumSystemVersion`), which the CEF framework in it
+  needs ([README](../crates/moqui-desktop/README.md)).
 - **Linux:** the GTK 4 development packages and pkg-config (gtk4-sys); `patchelf` for the AppImage; and `cc`, which
   quick-sharun uses while bundling.
 - **Network on the first build and for each AppImage:** the first build downloads the CEF binary distribution, about
@@ -1039,23 +1041,40 @@ In the Play Console, once:
   location](ui/Mobile-Client.md#live-location)).
 - **Privacy policy:** [docs/Privacy.md](Privacy.md), at its GitHub address, which the app's account menu and sign-in
   open (plans/archive/Security-Review.md SEC-CLI-122).
-- **Data safety**, from the merged manifest's permissions (`app/build/intermediates/merged_manifest/release/`, which has
-  the libraries' too): the app keeps on the device, not shared with anyone but the user's own server, chat messages and
-  mail (each account's store, for offline use), contacts' names in them, files attached, and a device key (a
-  credential, sealed by the Android Keystore); it records audio (and video) in calls only, sent to the user's server;
-  photos and videos the user takes or picks to send, and the precise or approximate location of a place the user
-  shares, go to the user's server; location is collected while a live share the user started is on, also with the app
-  in the background under its notification, and sent to the user's server, which shows it to the people the user chose
-  for that share until its end (shared: with them, by the user's act; not kept by the server past the share unless the
+- **Data safety**, from the merged manifest's permissions (`app/build/intermediates/merged_manifest/release/`, which
+  has the libraries' too): the app keeps on the device, not shared with anyone but the user's own server, chat
+  messages and mail (each account's store, for offline use), contacts' names in them, files attached, and a device key
+  (a credential, sealed by the Android Keystore); the microphone (`RECORD_AUDIO`) records calls and voice notes, sent
+  to the user's server, and dictation, turned into text on the phone where the user downloaded a model for it and
+  otherwise sent to the user's server for that; the camera (`CAMERA`) is for video calls and the photos and videos the
+  user takes; photos and videos the user takes or picks to send, and the precise or approximate location of a place
+  the user shares, go to the user's server; location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`,
+  `ACCESS_BACKGROUND_LOCATION`) is collected while a live share the user started is on, also with the app in the
+  background under its notification, and sent to the user's server, which shows it to the people the user chose for
+  that share until its end (shared: with them, by the user's act; not kept by the server past the share unless the
   user keeps its trail): precise location for an exact share, approximate for an approximate share (the app asks for
   approximate location only for it; where the user allowed precise location, for an exact share or a chat place, the
   phone's fix is precise, and the server rounds it to about 1 km before it is stored or shown, so declare precise
-  location as collected whenever precise is asked for at all); the device's name in the user's device list and as a chat encryption device, which
-  room members see, is the phone's model; the phone's contacts are read on the phone to search the dialer and never
-  sent; it shows notifications; with Firebase, the FCM token goes to the user's server and Google; with a UnifiedPush
-  distributor, that app gets an endpoint for each account under a random name; pushes are sealed to the account's keys.
-  The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is encrypted
-  (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made
+  location as collected whenever precise is asked for at all); the device's name in the user's device list and as a
+  chat encryption device, which room members see, is the phone's model; the phone's contacts (`READ_CONTACTS`) are
+  read on the phone to search the dialer and to name and picture who texts or calls, and are not sent for that (a
+  number the user picks to text or call is); only when the user turns the contacts sync on, the app writes the contact
+  books of the user's server to the phone under an account of its own (`WRITE_CONTACTS`) and sends what is added,
+  changed or deleted under that account back to the user's server (names, numbers, addresses, photos: declare contacts
+  as collected, optional), never the phone's other contacts; `READ_PHONE_NUMBERS`, on Android 12 to 14 alone, tells
+  the app whether its calling account is turned on: it reads no phone number with it and sends nothing; a mesh radio
+  of the user's own (`BLUETOOTH_SCAN`, declared `neverForLocation`, and `BLUETOOTH_CONNECT`; before Android 12 a scan
+  needs `ACCESS_FINE_LOCATION`) is looked for and connected to when the user adds one: what the scan finds stays on
+  the phone, and with no network the text of chat messages goes by the radio to the server's radio, or to the other
+  person's in a chat of two, encrypted by the radios and not by TLS; with Send my position as this radio's advert on
+  (off by default), the position of a live share goes out by the radio too, to every radio in reach; it shows
+  notifications (`POST_NOTIFICATIONS`); from Android 17 it asks to use the local network (`ACCESS_LOCAL_NETWORK`, of the
+  Nearby devices group) when the user signs in to a server there, adds a Wi-Fi mesh radio, or the server's internet name
+  cannot be reached and the app looks for it on the network: what it finds there stays on the phone but for the
+  connection to the user's own server or radio; with Firebase, the FCM token goes to the user's server and Google; with a
+  UnifiedPush distributor, that app gets an endpoint for each account under a random name; pushes are sealed to the
+  account's keys. The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is
+  encrypted (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made
   (`allowBackup` off).
 - **Remote code:** the app shows the user's server's screens in its WebView; whether that is fine under Play's device
   and network abuse policy is a decision for the release ([Mobile-Desktop §9](../plans/archive/Mobile-Desktop.md), Android,

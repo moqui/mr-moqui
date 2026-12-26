@@ -32,27 +32,37 @@ nothing of you.
   The app tells you each time, and you can turn it off for what you share, which holds for the rest of the call. The
   picture, and the note of whose screen it was, who asked and when, are kept with the conversation of the person who
   asked: for 365 days after its last message, unless your organization sets another time.
-- **Location.** Only when you share a place in a chat (the place you choose, sent to your server as a message), and
-  while a live share you started is on (in Maps, in a chat room, or on a record such as a work order's Share my
-  location with the customer): its position, at most every few seconds (every minute for an approximate one, rounded
-  on the server to about 1 km), sent to your server for that share, which shows it only to the people you chose for it
-  (people, a group's members as they were when you chose the group, a chat room's members, XMPP contacts, a guest
-  link) until its end, and only what it received after each of them was added. A browser, or the desktop app, sends it
-  while the page that sends it is open; closing the page stops sending, and the share shows its last position, with
-  its age, until its end or until you stop it. The mobile app sends it from the phone while the share lasts, also with
-  the app in the background, after you say Send in its own dialog (whom with, until when), and then only with its
-  notification showing ("Sharing your location with ... until ...", with Stop; dismissed, it comes back, and with the
-  app's notifications turned off the share stops). It stops at the share's end, when you stop it (the notification,
-  Maps, another device taking it over: the notification's Stop also tells your server, again until it hears or the
-  share's end has passed), and when you sign out (the app tells your server while it still can; with no network your
-  server stops the share when it hears of the sign-out, and otherwise at its end). Taking the location permission away
-  ends the app's process: nothing more is sent, and the share goes stale (its audience sees how old the last position
-  is) until its end or until you stop it. For an approximate share the app asks only for approximate location; if you
-  allowed precise location, the Android service rounds an approximate fix to about 1 km and a minute before
-  queuing it. Your phone keeps only the latest unsent point unless you choose a trail. With a trail it can queue
-  up to 100,000 points for up to seven days. The queue is encrypted on disk. Stop, sign-out and expiry clear it.
-  Reports may include the phone's battery percentage. A share is sent from one device at a time, and your server knows which (the
-  device's key, as in your device list). The whole of it, for your server's operator, is
+- **Voice notes and dictation.** A voice note you record goes to your server with its message. What you dictate is
+  turned into text on this device where you downloaded a model for it; otherwise its sound is sent to your server for
+  that, or, only where your server's operator turned the browser's own dictation on (it is off by default), to the
+  browser's maker.
+- **A mesh radio of your own**, if you add one: when your server cannot be reached over the network, the text of a chat
+  message you send goes by the radio to your server's radio, or to the other person's radio in a chat of two. The radios
+  encrypt those messages between them, and other radios may pass them on. A radio's identity (its public key) is in
+  what it broadcasts, and your server keeps whose radio it is once you link it. With "Send my position as this radio's
+  advert" on (off until you turn it on), the radio broadcasts a position that every radio in reach can read, pass on and
+  keep: on the phone your live location while you share it, on the desktop the position you entered.
+- **Location.** But for that advert, only when you share a place in a chat (the place you choose, sent to your server
+  as a message), and while a live share you started is on (in Maps, in a chat room, or on a record such as a work
+  order's Share my location with the customer): its position, at most every few seconds (every minute for an
+  approximate one, rounded on the server to about 1 km), sent to your server for that share, which shows it only to
+  the people you chose for it (people, a group's members as they were when you chose the group, a chat room's members,
+  XMPP contacts, a guest link) until its end, and only what it received after each of them was added. A browser, or
+  the desktop app, sends it while the page that sends it is open; closing the page stops sending, and the share shows
+  its last position, with its age, until its end or until you stop it. The mobile app sends it from the phone while
+  the share lasts, also with the app in the background, after you say Send in its own dialog (whom with, until when),
+  and then only with its notification showing ("Sharing your location with ... until ...", with Stop; dismissed, it
+  comes back, and with the app's notifications turned off the share stops). It stops at the share's end, when you stop
+  it (the notification, Maps, another device taking it over: the notification's Stop also tells your server, again
+  until it hears or the share's end has passed), and when you sign out (the app tells your server while it still can;
+  with no network your server stops the share when it hears of the sign-out, and otherwise at its end). Taking the
+  location permission away ends the app's process: nothing more is sent, and the share goes stale (its audience sees
+  how old the last position is) until its end or until you stop it. For an approximate share the app asks only for
+  approximate location; if you allowed precise location, the Android service rounds an approximate fix to about 1 km
+  and a minute before queuing it. Your phone keeps only the latest unsent point unless you choose a trail. With a
+  trail it can queue up to 100,000 points for up to seven days. The queue is encrypted on disk. Stop, sign-out and
+  expiry clear it. Reports may include the phone's battery percentage. A share is sent from one device at a time, and
+  your server knows which (the device's key, as in your device list). The whole of it, for your server's operator, is
   [Maps, Live location](tools/Maps.md#live-location).
 - **Live location on the server.** While your share lasts (including a renewable share you chose to keep on until stopped), your server
   keeps only its latest position, read by no one once the share ends and deleted then (when you stop it) or up to an
@@ -84,13 +94,24 @@ nothing of you.
 ## The mobile app (Android)
 
 - **Permissions**, each with a reason: the microphone and notifications at the first start after you sign in (to ring
-  and answer a call on a locked phone), the camera when you first take a photo or a video, your contacts when you first
-  search them in the dialer (read on the phone, never sent), and your location when you first share a place or before
-  your first live location share (with the reason: it is sent to the people you choose until the time you choose, with
-  a notification while it is). After you start sharing, Android may ask you to allow location
-  all the time and to exempt the app from battery optimization. Background location lets a confirmed share
-  resume after a restart with its notification. Without it, open the app to resume after a phone restart. Calls use Android's own calling support; the app
-  may ask to run unrestricted in the background so an incoming call rings.
+  and answer a call on a locked phone), the camera when you first take a photo or a video, your contacts when you
+  first search them in the dialer (read on the phone to find and name people, and not sent), and your location when
+  you first share a place or before your first live location share (with the reason: it is sent to the people you
+  choose until the time you choose, with a notification while it is). Adding a Bluetooth mesh radio asks for nearby
+  devices, to find and connect to the radio and never for where you are; before Android 12 the system asks for precise
+  location for that search instead. From Android 17 the app asks to use your local network the first time it needs it
+  (nearby devices, in Android's words): when you sign in to a server that is on it, add a Wi-Fi mesh radio, or your
+  server's internet name cannot be reached and the app looks for the server there. It connects to nothing else on your
+  network. On Android 12 to 14 the notification check may ask for the phone numbers
+  permission, only to see whether the app's calling account is on: it reads no number. After you start sharing,
+  Android may ask you to allow location all the time and to exempt the app from battery optimization. Background
+  location lets a confirmed share resume after a restart with its notification. Without it, open the app to resume
+  after a phone restart. Calls use Android's own calling support; the app may ask to run unrestricted in the
+  background so an incoming call rings.
+- **The contacts sync**, off until you turn it on, on a server with contact books: it asks to read and write your
+  contacts, puts the contacts of your server's books on the phone under your MR Moqui account, and sends what you, or
+  an app you let write contacts, add, change or delete under that account back to your server. Your other contacts stay
+  on the phone. Turning it off, or signing out, takes that account's contacts off the phone.
 - **Push.** A build with Firebase gets a token from Google's Firebase Cloud Messaging once an account is signed in, and
   sends it to your server; with a UnifiedPush distributor app (such as ntfy), that app gets an endpoint for each
   account under a random name. Either way the messages are sealed to the account's own keys on this phone, so neither

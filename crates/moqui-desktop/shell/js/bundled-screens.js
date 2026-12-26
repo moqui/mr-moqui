@@ -1290,6 +1290,10 @@ module.exports = {
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
             userId: this.config.userId, username: this.config.username,
             notificationClient: null, socketState: null, socketDropped: false,
+            // the oldest version of this app the server takes, once it takes this one no more (js/shell.js noteRefusal)
+            outdated: '',
+            // the server's key is not one the app was built for (js/shell.js noteRefusal)
+            wrongKey: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
             shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
             chatPanel: moqui.bundledComponent(this.chatPath),
@@ -2887,41 +2891,77 @@ module.exports = {
                                       _: 1
                                     }))
                                   : _createCommentVNode("", true),
-                              (_ctx.updateNeeded)
+                              (_ctx.outdated)
                                 ? (_openBlock(), _createBlock(_component_q_chip, {
                                     key: 4,
                                     dense: "",
                                     square: "",
-                                    color: "warning",
-                                    "text-color": "black",
-                                    icon: "sym_o_system_update"
+                                    color: "negative",
+                                    "text-color": "white",
+                                    icon: "sym_o_system_update",
+                                    class: "m-shell-outdated-chip"
                                   }, {
                                     default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(_ctx.t('The server is newer than this app: update the app')), 1)
+                                      _createTextVNode(_toDisplayString(_ctx.t('This server needs a newer app: update the app')), 1)
                                     ]),
                                     _: 1
                                   }))
-                                : (_ctx.socketState === 'closed')
+                                : (_ctx.wrongKey)
                                   ? (_openBlock(), _createBlock(_component_q_chip, {
                                       key: 5,
                                       dense: "",
                                       square: "",
-                                      color: "grey-7",
+                                      color: "negative",
                                       "text-color": "white",
-                                      icon: "sym_o_sync_problem"
+                                      icon: "sym_o_gpp_bad",
+                                      class: "m-shell-wrong-key"
                                     }, {
                                       default: _withCtx(() => [
-                                        _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Reconnecting')), 1),
+                                        _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Server not trusted')), 1),
                                         _createVNode(_component_q_tooltip, null, {
                                           default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('Reconnecting')), 1)
+                                            _createTextVNode(_toDisplayString(_ctx.t('The server\'s key is not one this app was built for, so the app does not connect to it: something may be between this device and the server. Try another network; if it stays so, ask who gave you the app for a newer one.')), 1)
                                           ]),
                                           _: 1
                                         })
                                       ]),
                                       _: 1
                                     }))
-                                  : _createCommentVNode("", true),
+                                  : (_ctx.updateNeeded)
+                                    ? (_openBlock(), _createBlock(_component_q_chip, {
+                                        key: 6,
+                                        dense: "",
+                                        square: "",
+                                        color: "warning",
+                                        "text-color": "black",
+                                        icon: "sym_o_system_update"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('The server is newer than this app: update the app')), 1)
+                                        ]),
+                                        _: 1
+                                      }))
+                                    : (_ctx.socketState === 'closed')
+                                      ? (_openBlock(), _createBlock(_component_q_chip, {
+                                          key: 7,
+                                          dense: "",
+                                          square: "",
+                                          color: "grey-7",
+                                          "text-color": "white",
+                                          icon: "sym_o_sync_problem"
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Reconnecting')), 1),
+                                            _createVNode(_component_q_tooltip, null, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(_ctx.t('Reconnecting')), 1)
+                                              ]),
+                                              _: 1
+                                            })
+                                          ]),
+                                          _: 1
+                                        }))
+                                      : _createCommentVNode("", true),
                               _createVNode(_component_q_btn, {
                                 flat: "",
                                 dense: "",
@@ -2978,7 +3018,7 @@ module.exports = {
                                 }, 1032, ["icon", "aria-label", "onClick"]))
                               }), 128)),
                               (_ctx.assistOn)
-                                ? (_openBlock(), _createBlock(_component_m_assist_button, { key: 6 }))
+                                ? (_openBlock(), _createBlock(_component_m_assist_button, { key: 8 }))
                                 : _createCommentVNode("", true),
                               _createVNode(_component_q_btn, {
                                 flat: "",

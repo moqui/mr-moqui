@@ -69,6 +69,7 @@ mod files;
 mod http;
 pub mod keys;
 pub mod lan;
+pub mod local_network;
 pub mod location;
 pub mod login;
 #[cfg(feature = "mesh")]
@@ -78,7 +79,9 @@ pub mod mesh;
 pub mod mesh;
 pub mod modes;
 pub mod offline;
+pub mod outdated;
 pub mod packages;
+pub mod pins;
 pub mod proxy;
 pub mod release_check;
 pub mod renewal;

@@ -259,6 +259,8 @@ mod listeners;
 mod llm;
 #[cfg(feature = "axum")]
 mod notws;
+#[cfg(feature = "axum")]
+mod oldest_client;
 // the listener list and its busy ports; the check itself runs only where a server boots
 mod port_check;
 #[cfg(feature = "rtc")]

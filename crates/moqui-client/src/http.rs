@@ -43,12 +43,9 @@ pub(crate) fn client() -> Result<reqwest::blocking::Client, Error> {
 
 /// [`client`] with another timeout for the whole request, its body read included.
 pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
-    #[cfg(debug_assertions)]
-    let builder = moqui_lib::dev_ca::builder(false)?;
-    #[cfg(not(debug_assertions))]
-    let builder = reqwest::blocking::Client::builder();
     // no outbound address guard (moqui_lib::http): the app on the user's device, to the server they signed in to
-    builder
+    reqwest::blocking::Client::builder()
+        .tls_backend_preconfigured(crate::pins::tls_config(&[b"h2", b"http/1.1"])?)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(CONNECT_SECONDS))
@@ -59,7 +56,7 @@ pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client
         .http2_keep_alive_interval(Duration::from_secs(PING_SECONDS))
         .http2_keep_alive_timeout(Duration::from_secs(PING_SECONDS))
         .http2_keep_alive_while_idle(true)
-        .user_agent(concat!("moqui-client/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::outdated::USER_AGENT)
         .build()
         .map_err(|err| Error::new(format!("HTTP client: {err}")))
 }

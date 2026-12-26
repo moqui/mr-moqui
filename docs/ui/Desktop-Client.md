@@ -87,6 +87,29 @@ Chromium's. An event stream is answered 503.
   app's; the page sends only the action and the minutes, as
   a server page's script can call the IPC itself ([Vaults](../security/Vaults.md#the-desktop-and-mobile-apps)).
 
+### An app too old for the server
+
+A server may name the oldest version of the apps it takes, `client-pages@oldest-client`
+([Run-Deploy](../Run-Deploy.md), empty as shipped: every version). The desktop and the mobile app follow it alike
+(`moqui_client::outdated`):
+
+- **The server refuses.** Each request and socket of an app says its version (`User-Agent: moqui-client/<version>`). An
+  older one is answered 426 with the oldest version in `X-Moqui-Oldest-Client`, before any route
+  (`crates/moqui-host/src/oldest_client.rs`), its sign-in included. Only `/rest/logout` is served, so a sign-out still
+  revokes the key.
+- **The app keeps to it too.** `/qapps/clientConfig` names the version as `server.oldestClient`. An older app sends no
+  outbox, reads no feeds and no mirror, and a sign-in ends with the message to update and its new key revoked, also where
+  something between the two dropped the `User-Agent`.
+- **Nothing is deleted.** A refused request counts as one to a server out of reach: queued operations stay queued, and
+  drafts, the offline store, the account and its key stay. They go on once the app is updated or the server takes this
+  version again.
+- **What the person sees.** At a start the page "Update this app", with "Check again" and "Use another account" in place of
+  the shell; a shell already open stays, with a chip in its header; a sign-in shows the message. The app does not update
+  itself here: the desktop's updater, where a build has one, and the store or APK do.
+
+The version is the app's own word, so this makes people update and is no access check. Someone who changes the app, or
+calls the server with the key and another `User-Agent`, is served what the key allows.
+
 ## Device modes and client-conf
 
 Whose device this is decides how much is kept and for how long. A build sets it in its runtime conf, read by the host
@@ -95,7 +118,7 @@ conf, merged as the framework would); the server does not read it.
 
 ```xml
 <client-conf device-mode="choose" mirror-days="90" prefetch-rooms="20" prefetch-mail="100" store-max-mb="512"
-    packages-max-mb="4096"/>
+    packages-max-mb="4096" start-path="" pin-host="" pin-keys=""/>
 ```
 
 | Attribute | Default | What |
@@ -107,8 +130,9 @@ conf, merged as the framework would); the server does not read it.
 | `store-max-mb` | 512 | the size cap of an account's store; past it the least recently read cached data goes, never unsent items or drafts |
 | `start-path` | empty | the mobile app only: the screen the shell opens after the sign-in, as the app's home (a server path such as `/apps/feed`); empty for none |
 | `packages-max-mb` | 4096 | the size cap of an account's [offline map packages](#offline-map-packages), outside the store's; a download past it is refused |
+| `pin-host`, `pin-keys` | empty | the server whose public key the build knows, and the keys it may have ([below](#a-pin-of-the-servers-key)); empty for no pin |
 
-A bad value is logged and its default used; a runtime with no framework conf, or one that does not parse, gives the
+A bad value is logged and its default used (but for a pin, which then refuses the server); a runtime with no framework conf, or one that does not parse, gives the
 defaults. The element is in `mr-moqui-conf.xsd`; the parsing is `moqui_client::conf`.
 
 `start-path` is the mobile app's: one build of it opens one app as its home, and the mobile app can build a second
@@ -131,6 +155,49 @@ Chat link the shell shows (a notification's room too) keeps the mode.
   again with whatever mode is chosen then.
 - **Personal:** sign-out and revocation keep everything; removing the account deletes it.
 - **Removing an account** always deletes its data, going on past a failed save (`moqui_client::modes`).
+
+### A pin of the server's key
+
+An app takes a server's certificate when an authority the device trusts signed it for the server's name. A build made for
+one server can ask for more: that the certificate's public key is one the build knows, so that a certificate signed for
+that name to someone else, by any of those authorities or one a company or an attacker added to the device, is refused.
+Without a pin, as shipped, nothing changes.
+
+```xml
+<client-conf pin-host="erp.example.com" pin-keys="sha256/AbC...= sha256/XyZ...="/>
+```
+
+In the desktop build's runtime conf, or the mobile app's `client-conf.xml`. `pin-host` is the server's name, with no
+`https://` and no port. `pin-keys` has the SHA-256 of each public key (SubjectPublicKeyInfo) the certificate may have, in
+base64 or hex: **at least two**, the one in use and a backup whose private key is made now and kept offline. For a
+certificate, and for a key:
+
+```shell
+openssl x509 -in server.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+openssl pkey -in backup.key -pubout -outform der | openssl dgst -sha256 -binary | base64
+```
+
+- **Before a pin, see to the renewals.** A certificate renewed with the same key goes on; one with a new key, which many
+  ACME clients make at each renewal, cuts the build's apps off unless that key is among the pins. A new key goes into a
+  new build first, and into the server once that build is in use ([an oldest version](#an-app-too-old-for-the-server) can
+  see to that).
+- **What is checked.** The key of the server's own certificate, not of an authority's, after the usual check and never in
+  place of it. A pin that is not set right (one key, a key that is no SHA-256, a host that is a URL, one of the two
+  attributes, a `pin...` attribute of another name) refuses the server, or every server when it names no host, and is
+  logged at the start. A server of another name is taken as without a pin.
+- **What it covers.** Every connection the app itself makes to that server by its name, on one TLS configuration
+  (`moqui_client::pins::tls_config`): the sign-in and the exchange of a single sign-on's code, the pages' requests and
+  sockets, the outbox, the mirror, the downloads, the vault, the contacts sync, the printers' documents and the phone's
+  push registration. On a [local address](#reaching-the-server-on-the-lan) the server's link key is pinned instead, which
+  the app learned over the name and so under this pin.
+- **The web view.** What a page loads from its own server goes through the app's scheme and so through those
+  connections, under the pin. What a page loads by an absolute address (another site's image or frame, or the server's
+  own name written out) the web view fetches itself, without it, and so does a call's media, which has its own keys.
+  Those loads carry no device key. The single sign-on's page in the system browser is the browser's to check. On the
+  phone the pictures a notification or a media player names by a link are fetched by Android, also with no key.
+- **When it refuses.** Nothing is sent. A sign-in says that the server's key is not one the app was built for, and to try
+  another network or to ask who gave them the app for a newer one. A signed-in app goes on offline with what it keeps,
+  with "Server not trusted" in its header, and its unsent work stays.
 
 ## The store and offline answers
 
