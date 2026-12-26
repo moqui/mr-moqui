@@ -122,19 +122,33 @@ pub fn missing(index: &MemoryIndex, components: &[String]) -> PinPlan {
 }
 
 /// The new pins of the links to the activities of the actor `actor` that only its rename changed: each link whose pin is
-/// that of the activity's sentence as it is with one of the actor's earlier ids (its `was`). A rename in Dev AIDE renews
-/// them itself; this is for one that came with a pull or a merge.
+/// that of the activity's sentence as it is with one of the actor's earlier ids (its `was`). An earlier id that another
+/// actor has now is not one of them: the activity may have been given from that actor to this one. A rename in Dev AIDE
+/// renews them itself; this is for one that came with a pull or a merge.
 ///
 /// # Errors
 ///
-/// Returns an error when the actor has no earlier id, or a story does not read.
+/// Returns an error when the actor has no earlier id that is its own, or a story does not read.
 fn renamed_actor(index: &MemoryIndex, actor: &ArtifactRow) -> Result<PinPlan, Error> {
     let id_of = |reference: &str| Reference::parse(reference).and_then(|reference| reference.id);
-    let was: Vec<String> = aliases_of(actor).into_iter().filter_map(id_of).collect();
-    let (Some(id), false) = (id_of(&actor.name), was.is_empty()) else {
-        return Err(Error::new(format!("{} was not renamed: it has no was", actor.name)));
-    };
     let artifacts = by_id(index);
+    let there = |reference: &str| {
+        exact_ids(reference)
+            .iter()
+            .any(|id| artifacts.contains_key(id.as_str()))
+    };
+    let (taken, own): (Vec<&str>, Vec<&str>) = aliases_of(actor).into_iter().partition(|was| there(was));
+    let was: Vec<String> = own.into_iter().filter_map(id_of).collect();
+    let (Some(id), false) = (id_of(&actor.name), was.is_empty()) else {
+        return Err(Error::new(if taken.is_empty() {
+            format!("{} was not renamed: it has no was", actor.name)
+        } else {
+            format!(
+                "{} is another actor now: confirm the activities or the designs instead",
+                taken.join(", ")
+            )
+        }));
+    };
     let mut stories = HashMap::new();
     // the pins each of its activities had with an earlier id
     let mut before: HashMap<&str, Vec<String>> = HashMap::new();
@@ -195,7 +209,7 @@ fn activity_node<'a>(node: &'a OutlineNode, id: &str) -> Option<&'a OutlineNode>
 /// # Errors
 ///
 /// Returns an error when `reference` names nothing in the index, a story, whose activities are confirmed each, or an
-/// actor that was not renamed.
+/// actor that was not renamed or whose earlier id is another's now.
 pub fn changed_of(index: &MemoryIndex, reference: &str) -> Result<PinPlan, Error> {
     let artifacts = by_id(index);
     let start = exact_ids(reference)

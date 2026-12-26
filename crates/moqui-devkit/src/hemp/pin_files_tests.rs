@@ -144,6 +144,17 @@ fn an_actors_reference_renews_what_its_rename_alone_changed() {
         outline.replace(&packs, &pin("PackingClerk Checker", "packs the shipment"))
     );
     assert!(changed_of(&index, "my-site:actors#Checker").is_err());
+    // with another actor of the earlier id, an activity may have been given from that one to this
+    let two = actors.replace("</actors>", "<actor name=\"Packer\"/></actors>");
+    let index = set_in(dir, &[("my-site", "actors.xml", two.as_str()), files[1], files[2]]);
+    let refused = changed_of(&index, "my-site:actors#PackingClerk")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        refused.contains("my-site:actors#Packer is another actor now"),
+        "{refused}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
