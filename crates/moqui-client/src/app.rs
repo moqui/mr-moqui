@@ -65,6 +65,18 @@ pub trait ClientHost: Send + Sync {
     fn check_key(&self, account: &Account);
 }
 
+/// The client's settings, read the first time they are asked for, and how the host reads them.
+struct Settings {
+    conf: OnceLock<ClientConf>,
+    read: Box<dyn Fn() -> ClientConf + Send + Sync>,
+}
+
+impl Settings {
+    fn get(&self) -> &ClientConf {
+        self.conf.get_or_init(|| (self.read)())
+    }
+}
+
 /// The client's state, shared by the host and the client's threads.
 pub struct Client {
     /// Shared with the proxy's paths, which remember the local addresses that answered ([`crate::lan`]).
@@ -74,9 +86,8 @@ pub struct Client {
     pub(crate) stores: Stores,
     /// The accounts' offline map packages, beside their stores (plans/archive/Maps-Offline.md §2.4).
     packages: Packages,
-    /// The client's settings once read, and how the host reads them.
-    conf: OnceLock<ClientConf>,
-    read_conf: Box<dyn Fn() -> ClientConf + Send + Sync>,
+    /// The client's settings, which each connection asks for the build's key pin too ([`crate::pins`]).
+    conf: Arc<Settings>,
     /// Each account's comms app (`calls.appRoot` of its client config), once known.
     comms: Mutex<HashMap<String, String>>,
     pub(crate) mirror: Mirror,
@@ -105,13 +116,18 @@ impl Client {
     pub fn new(dir: &Path, keys: Keys, read_conf: Box<dyn Fn() -> ClientConf + Send + Sync>) -> Result<Self, String> {
         let accounts = Arc::new(Mutex::new(Accounts::load(dir)));
         let routes = Arc::new(Routes::new(Some(Arc::clone(&accounts))));
+        let conf = Arc::new(Settings {
+            conf: OnceLock::new(),
+            read: read_conf,
+        });
+        let pinned = Arc::clone(&conf);
+        crate::pins::set_source(Box::new(move || pinned.get().pins.clone()));
         Ok(Self {
             accounts,
             keys,
             stores: Stores::new(dir),
             packages: Packages::new(dir),
-            conf: OnceLock::new(),
-            read_conf,
+            conf,
             comms: Mutex::new(HashMap::new()),
             mirror: Mirror::default(),
             feeds: Feeds::default(),
@@ -258,7 +274,7 @@ impl Client {
 
     /// The client's settings, read the first time they are asked for.
     pub fn conf(&self) -> &ClientConf {
-        self.conf.get_or_init(|| (self.read_conf)())
+        self.conf.get()
     }
 
     /// Run `work` on the store of the account `id`, opened if it is not yet; none for an account no longer kept here
@@ -304,6 +320,15 @@ impl Client {
         self.proxy
             .refused_as_older(&server)
             .or_else(|| self.server_sync_of(id).outdated)
+    }
+
+    /// Whether the account's server was refused at its last request because its key is not one this app was built for
+    /// ([`crate::pins`]).
+    pub fn wrong_key(&self, id: &str) -> bool {
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        server.is_some_and(|server| self.proxy.wrong_key(&server))
     }
 
     /// The comms app of an account as noted in memory, never read from the store or the conf (for the main thread).

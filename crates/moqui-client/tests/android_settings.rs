@@ -526,7 +526,9 @@ fn the_android_app_trusts_no_user_authority_and_permits_no_clear_text_by_its_net
 /// no `SslErrorHandler` and no trust manager or host name verifier of its own; in the Rust of the client crates, the
 /// app and its plugins (`moqui-client`, `moqui-client-tauri`, `moqui-mobile`, `tauri-plugin-*`; tests left out) no
 /// reqwest `danger_*` option and no rustls `dangerous()` verifier, so every request and socket keeps
-/// rustls-platform-verifier's check.
+/// rustls-platform-verifier's check. One verifier is the crate's own, the key pin's (`moqui-client/src/pins.rs`,
+/// MASVS-NETWORK-2), which rustls takes in no other way: it may only add to the platform's check, so it asks that first,
+/// gives up on its refusal, and says yes to nothing by itself (`tests/key_pin.rs` shows it over TLS).
 #[test]
 fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
     let mobile = root().join("crates/moqui-mobile");
@@ -569,12 +571,33 @@ fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
         }));
     }
     assert!(rust.len() > 30, "the Rust was found: {rust:?}");
+    let mut pins = 0;
     for path in &rust {
         let within = path.strip_prefix(root()).unwrap_or(path);
         if within.components().any(|part| part.as_os_str() == "tests") {
             continue;
         }
         let code = lex(&read(path)).code;
+        let pin = within == Path::new("crates/moqui-client/src/pins.rs");
+        if pin {
+            pins += 1;
+            let count = |text: &str| code.matches(text).count();
+            assert_eq!(count("impl ServerCertVerifier for "), 1, "one verifier");
+            assert_eq!(count(".dangerous()"), 1, "used in one place");
+            assert_eq!(
+                count("self.usual.verify_server_cert(certificate, chain, name, ocsp, now)?;"),
+                1,
+                "the platform's check comes first, and its refusal is the end"
+            );
+            assert_eq!(count("rustls_platform_verifier::Verifier::new("), 1);
+            for signature in [
+                "self.usual.verify_tls12_signature(",
+                "self.usual.verify_tls13_signature(",
+            ] {
+                assert_eq!(count(signature), 1, "{signature}");
+            }
+            assert!(!code.contains("::assertion()"), "it says yes to nothing by itself");
+        }
         for refused in [
             "danger_accept_invalid",
             "tls_danger",
@@ -582,9 +605,11 @@ fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
             "danger::",
             "NoVerifier",
         ] {
-            assert!(!code.contains(refused), "{} has {refused}", path.display());
+            let taken = pin && matches!(refused, ".dangerous()" | "danger::");
+            assert!(taken || !code.contains(refused), "{} has {refused}", path.display());
         }
     }
+    assert_eq!(pins, 1, "the pin's verifier was read");
 }
 
 /// What the app's code asks for by name of one of its classes at run time.

@@ -81,6 +81,7 @@ pub mod modes;
 pub mod offline;
 pub mod outdated;
 pub mod packages;
+pub mod pins;
 pub mod proxy;
 pub mod release_check;
 pub mod renewal;

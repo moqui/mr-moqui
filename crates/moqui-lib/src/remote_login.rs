@@ -69,6 +69,16 @@ pub const UNREACHABLE: &str =
 pub const UNTRUSTED: &str =
     "The server's certificate is not trusted by this device: check the server's address, or ask its administrator";
 
+/// A server whose certificate an authority signed, but whose key is not one the app was built for (moqui-client's
+/// `pins`): something between the two may read the connection, or the server changed its key without the app's knowing.
+pub const WRONG_KEY: &str =
+    "The server's key is not one this app was built for, so nothing was sent: something may be \
+    between this device and the server. Try another network; if it stays so, ask who gave you the app for a newer one";
+
+/// An app whose pin of its server's key does not hold together, so it connects to no server the pin may be for.
+pub const BAD_PIN: &str =
+    "This app's pin of its server's key is not set right, so it does not connect: ask who gave you the app for another";
+
 /// A sign-in's request whose secure connection failed for another reason than the certificate (no common protocol, a
 /// server that does not speak TLS on that port).
 pub const NOT_SECURE: &str = "The secure connection to the server failed: check the server's address";
@@ -165,16 +175,15 @@ mod requests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    use super::{send_refusal, signed_in, SignIn, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED};
+    use super::{send_refusal, signed_in, SignIn, BAD_PIN, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED, WRONG_KEY};
     use crate::error::Error;
 
-    /// A request that got no answer as an error, with the URL: [`UNTRUSTED`] or [`NOT_SECURE`] for a TLS failure
+    /// A request that got no answer as an error, with the URL: [`tls_failure`]'s text for a TLS failure
     /// (reqwest counts a handshake as connecting), [`UNREACHABLE`] when no connection was made (in time),
     /// [`NO_ANSWER`] when one was and the answer did not come in time, else the transport's own text.
     fn not_answered(url: &str, err: &reqwest::Error) -> Error {
         let what = match tls_failure(err) {
-            Some(true) => UNTRUSTED,
-            Some(false) => NOT_SECURE,
+            Some(what) => what,
             None if err.is_connect() => UNREACHABLE,
             None if err.is_timeout() => NO_ANSWER,
             None => return Error::new(format!("{url}: {err}")),
@@ -182,9 +191,10 @@ mod requests {
         Error::new(format!("{what} ({url})"))
     }
 
-    /// Whether `err`'s cause chain has a TLS failure: `Some(true)` for the peer's certificate, `Some(false)` for
-    /// another, none for no TLS failure. rustls's error, alone or inside an I/O error, else the chain's words.
-    fn tls_failure(err: &reqwest::Error) -> Option<bool> {
+    /// What to say of a TLS failure in `err`'s cause chain: [`WRONG_KEY`] or [`BAD_PIN`] for a key pin's refusal,
+    /// [`UNTRUSTED`] for another refusal of the peer's certificate, [`NOT_SECURE`] for another failure, none for no TLS
+    /// failure. rustls's error, alone or inside an I/O error, else the chain's words.
+    fn tls_failure(err: &reqwest::Error) -> Option<&'static str> {
         let mut found = None;
         let mut source = std::error::Error::source(err);
         while let Some(cause) = source {
@@ -195,17 +205,30 @@ mod requests {
                     .and_then(|inner| inner.downcast_ref::<rustls::Error>())
             });
             if let Some(rustls) = rustls {
-                return Some(matches!(rustls, rustls::Error::InvalidCertificate(_)));
+                return Some(match rustls {
+                    rustls::Error::InvalidCertificate(_) => pin_refusal(&rustls.to_string()).unwrap_or(UNTRUSTED),
+                    _ => NOT_SECURE,
+                });
             }
-            let text = cause.to_string().to_ascii_lowercase();
+            let text = cause.to_string();
+            if let Some(refusal) = pin_refusal(&text) {
+                return Some(refusal);
+            }
+            let text = text.to_ascii_lowercase();
             if text.contains("certificate") {
-                found = Some(true);
+                found = Some(UNTRUSTED);
             } else if found.is_none() && (text.contains("tls") || text.contains("handshake")) {
-                found = Some(false);
+                found = Some(NOT_SECURE);
             }
             source = cause.source();
         }
         found
+    }
+
+    /// The text of a key pin's refusal that an error's text has in it (rustls gives another crate's reason as it was
+    /// written).
+    fn pin_refusal(text: &str) -> Option<&'static str> {
+        [WRONG_KEY, BAD_PIN].into_iter().find(|refusal| text.contains(refusal))
     }
 
     /// Sign in to `base` (`https://host:port[/path]`, no trailing slash) as `username`. With `device` the key is that
@@ -314,7 +337,10 @@ mod requests {
             http,
             &format!("{base}/rest/sendOtp"),
             &[("factorId", factor)],
-            &[("Cookie", login.cookies.as_str()), ("X-CSRF-Token", login.token.as_str())],
+            &[
+                ("Cookie", login.cookies.as_str()),
+                ("X-CSRF-Token", login.token.as_str()),
+            ],
         )?;
         match send_refusal(status, &value) {
             Some(text) => Err(Error::new(text)),

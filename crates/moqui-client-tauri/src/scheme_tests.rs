@@ -478,3 +478,14 @@ fn the_shell_hears_that_its_server_takes_no_app_this_old() {
     assert!(moqui_lib::sync::lock(&host.signed_out).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MASVS-NETWORK-2: the shell hears that the server's key is not one the app was built for, and nothing when it is. (The
+/// refusal itself: moqui-client's tests/key_pin.rs.)
+#[test]
+fn the_shell_hears_that_its_servers_key_is_refused() {
+    let mut answer = super::unreachable("the key");
+    super::say_refused(&mut answer, None, false);
+    assert!(answer.headers().get("X-Moqui-Wrong-Key").is_none() && answer.headers().get("X-Moqui-Outdated").is_none());
+    super::say_refused(&mut answer, None, true);
+    assert_eq!(answer.headers().get("X-Moqui-Wrong-Key").unwrap(), "1");
+}

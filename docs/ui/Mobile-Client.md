@@ -165,12 +165,13 @@ process run; there is no resume and no cancel.
   would not come along anyway.
 - **The store** of each account is under the app's data directory (`client/data/`), as on the desktop.
 - **`<client-conf>`** is the build's `client-conf.xml`, read at build time; a build for a company's shared phones sets
-  `device-mode="shared"`.
+  `device-mode="shared"`, and one for a company's own server may pin its key
+  ([Desktop-Client](Desktop-Client.md#a-pin-of-the-servers-key)).
 - **Sign-in** by password as on the desktop. **SSO** opens the system browser (an Android `VIEW` intent) and comes back
   as `org.moqui.mobile:/sso`, an intent filter of the activity, which the server allows by default
   (`webapp-list/webapp[webroot]@app-redirect-uris`).
 - **Requests** are moqui-client's, in Rust, with TLS checked by Android's trust manager (rustls-platform-verifier). They
-  do not go through Android's network security config: plain `http://` is refused but to this device
+  do not go through Android's network security config (nor would a pin there reach them): plain `http://` is refused but to this device
   (`account::base_url`), so the debug app reaches `http://localhost:8080` through `adb reverse tcp:8080 tcp:8080`. Start the server with the loopback HTTP settings in [Build-Test](../Build-Test.md#android-app). When the verifier cannot start the app makes no request, answers from the store, and the
   commands that need the server say so.
 

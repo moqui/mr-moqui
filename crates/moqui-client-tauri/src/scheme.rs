@@ -271,7 +271,8 @@ pub fn answered(
 
 /// The answer to a request of the page `label` on `origin` (the shell's or the server's pages'). The shell's for the
 /// account's settings says in `X-Moqui-Outdated` the oldest version of this app the server takes, when this one is older
-/// ([`moqui_client::outdated`]), whether the server refused the request or answered it.
+/// ([`moqui_client::outdated`]), whether the server refused the request or answered it, and in
+/// `X-Moqui-Wrong-Key` that the server's key is not one this app was built for ([`moqui_client::pins`]).
 pub fn answer(
     state: &ClientState,
     label: &str,
@@ -281,15 +282,22 @@ pub fn answer(
 ) -> Response<Vec<u8>> {
     let settings = origin == SHELL_ORIGIN && request.uri().path() == "/qapps/clientConfig";
     let mut response = answer_by_path(state, label, request, origin, hooks);
-    if settings {
-        let oldest = state
-            .account_of(label)
-            .and_then(|(account, _)| state.core.outdated(&account.id));
-        if let Some(oldest) = oldest.and_then(|oldest| tauri::http::HeaderValue::from_str(&oldest).ok()) {
-            response.headers_mut().insert("X-Moqui-Outdated", oldest);
-        }
+    if let (true, Some((account, _))) = (settings, state.account_of(label)) {
+        let oldest = state.core.outdated(&account.id);
+        say_refused(&mut response, oldest.as_deref(), state.core.wrong_key(&account.id));
     }
     response
+}
+
+/// Why the account's server is refused or refuses, on the answer the shell gets.
+fn say_refused(response: &mut Response<Vec<u8>>, oldest: Option<&str>, wrong_key: bool) {
+    let headers = response.headers_mut();
+    if let Some(oldest) = oldest.and_then(|oldest| tauri::http::HeaderValue::from_str(oldest).ok()) {
+        headers.insert("X-Moqui-Outdated", oldest);
+    }
+    if wrong_key {
+        headers.insert("X-Moqui-Wrong-Key", tauri::http::HeaderValue::from_static("1"));
+    }
 }
 
 /// [`answer`] by the path.

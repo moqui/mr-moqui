@@ -361,19 +361,8 @@ fn secure(
                 let plain = tcp.try_clone().map_err(|err| Tried::Unreachable(err.to_string()))?;
                 return Ok((tcp, Box::new(plain)));
             }
-            // the OS trust store, as reqwest checks the requests with: a private CA that signs in also opens the socket
-            use rustls_platform_verifier::BuilderVerifierExt;
-            let config =
-                rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                    .with_safe_default_protocol_versions()
-                    .map_err(|err| Tried::Answered(err.to_string()))?
-                    .with_platform_verifier()
-                    .map_err(|err| Tried::Answered(err.to_string()))?
-                    .with_no_client_auth();
-            #[cfg(debug_assertions)]
-            let config = moqui_lib::dev_ca::platform_config()
-                .map_err(|e| Tried::Answered(e.to_string()))?
-                .unwrap_or(config);
+            // checked as the requests are: a private CA that signs in also opens the socket, and a pin holds for both
+            let config = crate::pins::tls_config(&[]).map_err(|err| Tried::Answered(err.to_string()))?;
             let name = rustls::pki_types::ServerName::try_from(host.to_string())
                 .map_err(|err| Tried::Answered(err.to_string()))?;
             (tcp, config, name)

@@ -93,12 +93,14 @@
     // came from the host's cache (the server not reached). outdated: the oldest version of this app the server takes, when
     // this one is older, which the host says beside the settings (moqui_client::outdated).
     const outdatedOf = (answer) => (answer && answer.headers && answer.headers.get && answer.headers.get("X-Moqui-Outdated")) || "";
+    // wrongKey: the server's key is not one this app was built for, so the host did not connect (moqui_client::pins)
+    const wrongKeyOf = (answer) => !!(answer && answer.headers && answer.headers.get && answer.headers.get("X-Moqui-Wrong-Key"));
     const fetchJson = (path) => moqui.request(path).then((result) => ({
-        json: result.json, status: result.status, text: "", outdated: outdatedOf(result),
+        json: result.json, status: result.status, text: "", outdated: outdatedOf(result), wrongKey: wrongKeyOf(result),
         offline: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Offline")),
         lan: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Path") === "lan")
     }), (err) => ({ json: null, status: (err && err.status) || 0, text: (err && moqui.isString(err.text) ? err.text : ""), offline: false,
-        outdated: outdatedOf(err) }));
+        outdated: outdatedOf(err), wrongKey: wrongKeyOf(err) }));
 
     // Why the shell could not open the account: what the server or the host answered.
     const why = (answer) => {
@@ -228,14 +230,15 @@
         if (moqui.isPlainObject(answer.json) && !answer.offline && !answer.lan) settingsHeard = Date.now();
     };
     // An open shell stays open when its server takes no app this old any more: what is typed in it is not lost, and it says
-    // to update; the next start shows the page.
-    const noteOutdated = (answer) => {
+    // to update; the next start shows the page. A server whose key is refused is one out of reach, and the shell says why.
+    const noteRefusal = (answer) => {
+        if (rootVm) rootVm.wrongKey = answer.wrongKey;
         if (rootVm && (answer.outdated || (moqui.isPlainObject(answer.json) && !answer.offline))) rootVm.outdated = answer.outdated;
     };
     const askSettings = () => {
         const mine = attempt;
         fetchJson("/qapps/clientConfig").then((answer) => {
-            if (mine === attempt) noteOutdated(answer);
+            if (mine === attempt) noteRefusal(answer);
             if (mine !== attempt || !moqui.isPlainObject(answer.json) || answer.offline) return;
             heardSettings(answer);
             keep(CONFIG_KEY, answer.json);
@@ -300,7 +303,7 @@
                     // stays as it is, and Root loads the page again when its socket opens (socketState)
                     fetchJson("/qapps/clientConfig").then((answer) => {
                         if (mine !== attempt) return;
-                        noteOutdated(answer);
+                        noteRefusal(answer);
                         if (moqui.isPlainObject(answer.json) && !answer.offline) {
                             keep(CONFIG_KEY, answer.json);
                             if (!rootVm || !rootVm.view) openAccount(state, 0);
@@ -343,6 +346,7 @@
                     commsPath: commsApp(config),
                     onReconnected: askSettingsSoon
                 }, config);
+                noteRefusal(configAnswer);
                 // a link the host kept for the shell (opened while it signed in or loaded), else the start screen
                 takeOpen(true);
             });

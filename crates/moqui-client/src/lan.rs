@@ -798,19 +798,12 @@ fn probe(address: SocketAddr, pins: &[[u8; 32]]) -> bool {
     handshake(address, config, name, HANDSHAKE_LIMIT)
 }
 
-/// Whether the public name `host` answers a TLS handshake that the OS trust store takes, within [`LAN_CONNECT`].
+/// Whether the public name `host` answers a TLS handshake that the requests would take ([`crate::pins::tls_config`]),
+/// within [`LAN_CONNECT`].
 fn public_answers(host: &str, port: u16) -> bool {
-    use rustls_platform_verifier::BuilderVerifierExt;
-    let built = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .ok()
-        .and_then(|builder| builder.with_platform_verifier().ok())
-        .map(|builder| builder.with_no_client_auth());
-    let Some(config) = built else {
+    let Ok(config) = crate::pins::tls_config(&[]) else {
         return false;
     };
-    #[cfg(debug_assertions)]
-    let config = moqui_lib::dev_ca::platform_config().ok().flatten().unwrap_or(config);
     let Ok(name) = rustls::pki_types::ServerName::try_from(host.to_string()) else {
         return false;
     };

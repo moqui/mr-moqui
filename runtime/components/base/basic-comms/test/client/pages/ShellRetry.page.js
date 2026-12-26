@@ -14,7 +14,7 @@ const until = async (check, what, ms) => {
 
 // ---- the server, as the host passes it on: down answers each settings request with that status ----
 // oldest: the oldest version of the app it takes, once this one is older, as the host says it beside the settings
-const server = { down: 0, asks: 0, lan: false, oldest: "" };
+const server = { down: 0, asks: 0, lan: false, oldest: "", wrongKey: false };
 const config = () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
     calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws" });
 const answers = {
@@ -22,7 +22,8 @@ const answers = {
     "/shellData": () => ({ apps: [{ name: "Kept", path: "/apps/kept", label: "Kept app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({})
 };
-const plainHeaders = { get: (name) => (name === "X-Moqui-Path" && server.lan ? "lan" : name === "X-Moqui-Outdated" && server.oldest ? server.oldest : null) };
+const plainHeaders = { get: (name) => (name === "X-Moqui-Path" && server.lan ? "lan" : name === "X-Moqui-Outdated" && server.oldest ? server.oldest
+    : name === "X-Moqui-Wrong-Key" && server.wrongKey ? "1" : null) };
 // the shell's first retry after 20 ms (1 s in the app), then 40, 80, ...
 window.moquiShellRetryMs = 20;
 moqui.request = (url) => {
@@ -205,6 +206,21 @@ test("a server that takes no app this old: the page to update, whether it refuse
         document.querySelector("#shell .m-shell-check-again").click();
         await until(rootShown, "the shell, once the server takes this app again", 2000);
     } finally { delete window.moquiShellSettingsWaitMs; server.oldest = ""; server.down = 0; }
+});
+
+// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-2 (docs/security/proofs/clients/README.md), what the person sees.
+test("a server whose key the app was not built for: the shell opens with what it keeps and says why it does not connect", async () => {
+    server.down = 502;
+    server.wrongKey = true;
+    try {
+        await start();
+        const root = await until(rootShown, "the shell from the kept settings", 2000);
+        await until(() => document.querySelector("#shell .m-shell-wrong-key"), "the chip", 2000);
+        assert.equal(root.offline, true, "offline");
+        server.wrongKey = false;
+        server.down = 0;
+        await until(() => !document.querySelector("#shell .m-shell-wrong-key"), "no chip, once the server has the right key", 4000);
+    } finally { server.wrongKey = false; server.down = 0; }
 });
 
 test("Sign in again on Connecting opens the sign-in, and the shell stops asking", async () => {
