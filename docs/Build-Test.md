@@ -1067,7 +1067,10 @@ In the Play Console, once:
   the phone, and with no network the text of chat messages goes by the radio to the server's radio, or to the other
   person's in a chat of two, encrypted by the radios and not by TLS; with Send my position as this radio's advert on
   (off by default), the position of a live share goes out by the radio too, to every radio in reach; it shows
-  notifications (`POST_NOTIFICATIONS`); with Firebase, the FCM token goes to the user's server and Google; with a
+  notifications (`POST_NOTIFICATIONS`); from Android 17 it asks to use the local network (`ACCESS_LOCAL_NETWORK`, of the
+  Nearby devices group) when the user signs in to a server there, adds a Wi-Fi mesh radio, or the server's internet name
+  cannot be reached and the app looks for it on the network: what it finds there stays on the phone but for the
+  connection to the user's own server or radio; with Firebase, the FCM token goes to the user's server and Google; with a
   UnifiedPush distributor, that app gets an endpoint for each account under a random name; pushes are sealed to the
   account's keys. The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is
   encrypted (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made

@@ -67,6 +67,7 @@ impl Pending {
 ///
 /// Returns the transport's error, or the status of a refusal.
 pub fn providers(base: &str) -> Result<Vec<Provider>, Error> {
+    crate::local_network::person_connects(base)?;
     let url = format!("{base}/sso/appProviders");
     let response = client()?
         .get(&url)

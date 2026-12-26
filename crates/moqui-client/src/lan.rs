@@ -293,8 +293,12 @@ impl Routes {
         base: &str,
         mut attempt: impl FnMut(&Target) -> Result<T, Tried<E>>,
     ) -> Result<T, Tried<E>> {
+        crate::local_network::request_to(base);
         let Some(conf) = self.conf(base) else {
             let result = attempt(&Target::Internet);
+            if matches!(result, Err(Tried::Unreachable(_))) {
+                crate::local_network::not_reached(base);
+            }
             self.note(base, &result);
             return result;
         };
@@ -326,6 +330,9 @@ impl Routes {
                 Ok(value) => return Ok(self.reached(base, &target, value)),
                 Err(Tried::Answered(err)) => return Err(Tried::Answered(err)),
                 Err(unreachable) => {
+                    if target == Target::Internet {
+                        crate::local_network::not_reached(base);
+                    }
                     if target == Target::Internet || first_failure.is_none() {
                         first_failure = Some(unreachable);
                     }
@@ -397,8 +404,12 @@ impl Routes {
         Some(found)
     }
 
-    /// The listed addresses of `conf`, then those DNS-SD finds, raced: the first that answers with a pinned key.
+    /// The listed addresses of `conf`, then those DNS-SD finds, raced: the first that answers with a pinned key. None while
+    /// the person has not let the app use the local network ([`crate::local_network`]).
     fn find(&self, base: &str, conf: &LanConf) -> Option<SocketAddr> {
+        if !crate::local_network::may_search() {
+            return None;
+        }
         let listed = candidates(conf, default_port(base));
         if let Some(found) = self.race(&listed, &conf.pins) {
             return Some(found);

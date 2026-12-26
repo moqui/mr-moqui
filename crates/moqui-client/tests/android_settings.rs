@@ -4118,6 +4118,12 @@ const PERMISSIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "main",
+        "ACCESS_LOCAL_NETWORK",
+        "",
+        "from Android 17, a server or the user's Wi-Fi mesh radio on the local network",
+    ),
+    (
+        "main",
         "HIDE_OVERLAY_WINDOWS",
         "",
         "no other app's window over the live location confirmation",
@@ -4338,4 +4344,49 @@ fn each_permission_the_person_is_asked_for_is_named_in_the_play_declarations() {
         }
     }
     assert!(runtime >= 11, "the runtime permissions were found: {runtime}");
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-1 (docs/security/proofs/clients/README.md), static: the local
+/// network, which Android 17 opens to an app built for it only by `ACCESS_LOCAL_NETWORK`, is asked for in one place, after
+/// the app's dialog that says why, and only where Rust says it is needed: no activity asks for it as the app starts.
+#[test]
+fn the_android_app_asks_for_the_local_network_only_when_it_needs_it_and_says_why_first() {
+    let app = root().join("crates/moqui-mobile/gen/android/app/src/main");
+    let mut asking = Vec::new();
+    for entry in std::fs::read_dir(app.join("java/org/moqui/mobile")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "kt") {
+            let code = read(&path);
+            if code.contains("ACCESS_LOCAL_NETWORK") || code.contains("LocalNetwork.ask") {
+                asking.push((path.file_name().unwrap().to_string_lossy().into_owned(), code));
+            }
+        }
+    }
+    assert_eq!(
+        asking.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        ["LocalNetwork.kt"]
+    );
+    let code = &asking[0].1;
+    assert_eq!(code.matches("requestPermissions(").count(), 1);
+    let at = |text: &str| {
+        code.find(text)
+            .unwrap_or_else(|| panic!("no {text} in LocalNetwork.kt"))
+    };
+    let order = [
+        at("ObscuredTouches.show("),
+        at("R.string.ask_local_network_reason"),
+        at(".setPositiveButton(R.string.ask_continue)"),
+        at("requestPermissions("),
+        at(".setNegativeButton(R.string.ask_not_now"),
+    ];
+    assert!(
+        order.is_sorted(),
+        "the reason, then Continue, then Android's question: {order:?}"
+    );
+    assert!(read(&app.join("res/values/strings.xml")).contains("<string name=\"ask_local_network_reason\">"));
+    let main = read(&app.join("java/org/moqui/mobile/MainActivity.kt"));
+    assert!(main.contains("LocalNetwork.ASK_LOCAL_NETWORK) LocalNetwork.answered()"));
+    // Rust asks where the local network is needed (moqui-client's own tests cover each place)
+    let mobile = read(&root().join("crates/moqui-mobile/src/lib.rs"));
+    assert!(mobile.contains("moqui_client::local_network::set_ask(Box::new(android::local_network_ask))"));
 }

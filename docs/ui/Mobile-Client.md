@@ -185,6 +185,23 @@ which Android filters while no app holds a `WifiManager.MulticastLock`: the app 
 `moqui_client::lan::set_multicast_hold`) for each browse of a second and a half and gives it back after, as holding it
 costs battery (`CHANGE_WIFI_MULTICAST_STATE`, granted at install). Not yet tried on a phone.
 
+**Android 17's permission.** Android 17 closes the local network to an app built for it (`targetSdk` 37) until the
+person allows it (`ACCESS_LOCAL_NETWORK`, [Android's guide](https://developer.android.com/privacy-and-security/local-network-permission)):
+a connection to a local address then runs into its timeout, and DNS-SD finds nothing. The app asks when it first needs
+it, never at its start, with its own dialog that says why before Android's (`LocalNetwork.kt`; Rust says when,
+`moqui_client::local_network`):
+
+- a sign-in to a server on the local network (a local address or name, or a name that gives a local address), and a Wi-Fi
+  mesh radio when it is added: each time, and "Not now" ends it with what to allow in Android's settings;
+- an account's server on the local network: once while the app runs;
+- the search above, for a server whose name is out of reach: once, without holding up the requests, so a later search has
+  the answer. Without the permission nothing is searched.
+
+It is of the Nearby devices group, so Android does not ask again once Bluetooth was allowed for a mesh radio. The
+WebView has the app's permission too: without it a call's media does not go directly between two devices on one
+network, and takes the server's relay where there is one; a call does not ask for it. Written against Android's guide,
+not yet compiled or run on an Android 17 phone.
+
 ## The mesh radio
 
 The phone's own mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10) is the desktop's

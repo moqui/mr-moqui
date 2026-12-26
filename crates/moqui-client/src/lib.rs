@@ -69,6 +69,7 @@ mod files;
 mod http;
 pub mod keys;
 pub mod lan;
+pub mod local_network;
 pub mod location;
 pub mod login;
 #[cfg(feature = "mesh")]

@@ -246,6 +246,7 @@ class MainActivity : TauriActivity() {
     if (requestCode == ContactsSync.ASK_CONTACTS_SYNC) ContactsSync.answered(this)
     if (requestCode == LocationShare.ASK_LOCATION) LocationShare.answered()
     if (requestCode == MeshRadio.ASK_BLUETOOTH) MeshRadio.answered()
+    if (requestCode == LocalNetwork.ASK_LOCAL_NETWORK) LocalNetwork.answered()
   }
 
   private companion object {

@@ -99,7 +99,10 @@ nothing of you.
   you first share a place or before your first live location share (with the reason: it is sent to the people you
   choose until the time you choose, with a notification while it is). Adding a Bluetooth mesh radio asks for nearby
   devices, to find and connect to the radio and never for where you are; before Android 12 the system asks for precise
-  location for that search instead. On Android 12 to 14 the notification check may ask for the phone numbers
+  location for that search instead. From Android 17 the app asks to use your local network the first time it needs it
+  (nearby devices, in Android's words): when you sign in to a server that is on it, add a Wi-Fi mesh radio, or your
+  server's internet name cannot be reached and the app looks for the server there. It connects to nothing else on your
+  network. On Android 12 to 14 the notification check may ask for the phone numbers
   permission, only to see whether the app's calling account is on: it reads no number. After you start sharing,
   Android may ask you to allow location all the time and to exempt the app from battery optimization. Background
   location lets a confirmed share resume after a restart with its notification. Without it, open the app to resume

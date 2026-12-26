@@ -30,6 +30,7 @@ use crate::http::{client, form_body};
 /// Returns the server's reason for a refused sign-in, a refusal for a sign-in with no key, or the transport's error
 /// for a server that did not answer.
 pub fn sign_in(base: &str, username: &str, password: &str, code: &str, device: &str) -> Result<SignIn, Error> {
+    crate::local_network::person_connects(base)?;
     moqui_lib::remote_login::sign_in(&client()?, base, username, password, code, Some(device))
 }
 
