@@ -481,7 +481,8 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
 /// which the model store never does), the two Windows calls that read a model file's id and its volume's file system
 /// (moqui-ml-meta `store/checked.rs`, built only for Windows), the one that reads its free memory
-/// (`hardware/windows.rs`, built only for Windows), the two that read and set the console's mode, for a secret
+/// (`hardware/windows.rs`, built only for Windows), the one that gives a file's reader a closed output
+/// (`process/apart.rs`, built only for Windows), the two that read and set the console's mode, for a secret
 /// typed with no echo (`echo.rs`, built only for Windows), the five that hold a
 /// pipeline step's processes in a job object and end them with it (moqui-git `ci/runner/job_object.rs`, built only for
 /// Windows); and the
