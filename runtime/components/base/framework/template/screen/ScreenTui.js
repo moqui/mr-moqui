@@ -201,9 +201,10 @@ const $addPart = ($parts, $start, $piece) => {
         for (const $part of $piece) $addPart($parts, $start, $part);
         return;
     }
-    // a container that a section of the cell wrote (a line for each row of a section-iterate): its widgets, as those of a
-    // container that stands in the cell by itself
-    if ($piece.t === "container") {
+    // a container that a section of the cell wrote (a line for each row of a section-iterate), or a section in it (a row's
+    // actions, included): its widgets, as those of one that stands in the cell by itself. The client draws no text for the node
+    // and finds no dialog of the row in it.
+    if ($piece.t === "container" || $piece.t === "section") {
         $addPart($parts, $start, $piece.c);
         return;
     }
