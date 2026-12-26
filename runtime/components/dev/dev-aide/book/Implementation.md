@@ -101,13 +101,10 @@ scenario above its `spec({})` and one naming each step above the feature made fo
 (`// hemp: my-site:scenario/FulfilOrder#c5jx`), all written in one change, so `moqui refs` finds the spec from the story and the
 story from the spec, and `moqui check --hemp` reports a spec link without its tag. Saved again, the spec gets a feature
 for each step it has none of yet, and what was written stays. The Overview's High Level Test Scenario card counts the
-scenarios and the stories with one.
-
-Each step then shows what the last run of its feature came to: passed, failed with the first line of the failure,
-ignored or not run, and when. A result is about the files that ran, so one of an earlier text of the spec says "older than
-the spec", and one of an agent's own files "an agent's copy"; the guide of Dev AIDE has the rule for which of several
-results shows. The implementation review shows the same steps beside the activity they test. A passed test is not a
-review: it never changes the state of an activity, which stays with the marks that people make.
+scenarios and the stories with one. Each step then shows what the last run of its feature came to, passed, failed,
+ignored or not run, and when; a result of an earlier text of the spec says "older than the spec", and one of an agent's own
+files "an agent's copy". The implementation review shows the same steps beside the activity they test. A passed test is not
+a review: it never changes the state of an activity, which stays with the marks that people make.
 
 ### Low level (task) test scenario
 
