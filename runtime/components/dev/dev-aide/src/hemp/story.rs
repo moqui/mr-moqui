@@ -1132,24 +1132,17 @@ fn split_activities(
         &fields,
         &reserved,
     )?;
-    let mut changes = vec![
+    let changes = vec![
         FileChange::update(&set.root_id, &set.relative(&path), &loaded.hash, split.source),
         FileChange::create(&set.root_id, &set.relative(&new_path), split.detailed),
     ];
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = super::links::rewrite_everywhere(&context, &set, &split.remap, &split.index_ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    let mut out = changes::commit_moved(&context, &set, changes, &split.remap, &split.index_ids)?;
     out.insert(
         "reference".into(),
         Value::string(format!("{}:{}", set.component, super::file_ref(&new_path))),
     );
     out.insert("story".into(), Value::string(&name));
     out.insert("id".into(), Value::string(split.high_level));
-    out.insert("skipped".into(), crate::workspace::json_value(&rewrites.skipped));
     Ok(out)
 }
 

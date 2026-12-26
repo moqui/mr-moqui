@@ -480,6 +480,15 @@ fn remapped_actor(token: &str, component: &str, remap: &Remap) -> Option<String>
     })
 }
 
+/// The `actors` of an activity in a file of `component`, each token `remap` moves rewritten, separated by one space.
+pub(crate) fn remapped_actors(actors: &str, component: &str, remap: &Remap) -> String {
+    actors
+        .split_whitespace()
+        .map(|token| remapped_actor(token, component, remap).unwrap_or_else(|| token.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `text`, a HEMP XML file of `component`, with every reference `remap` moves rewritten: links' `ref`, activities'
 /// `detail` and `actors`, and the artifact the file is named for (an analysis's story, an experience story's actor).
 /// `None` when nothing in it moved.
@@ -531,11 +540,7 @@ pub(crate) fn rewrite_xml(text: &str, component: &str, remap: &Remap) -> Result<
                     set(node, "detail", to);
                 }
                 if let Some(actors) = node.attr("actors") {
-                    let tokens: Vec<String> = actors
-                        .split_whitespace()
-                        .map(|token| remapped_actor(token, component, remap).unwrap_or_else(|| token.to_string()))
-                        .collect();
-                    let joined = tokens.join(" ");
+                    let joined = remapped_actors(actors, component, remap);
                     if joined != actors.split_whitespace().collect::<Vec<_>>().join(" ") {
                         set(node, "actors", joined);
                     }

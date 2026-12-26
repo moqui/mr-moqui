@@ -18,7 +18,8 @@
 //! leaves an alias: the file's root records where it was (`was`), and the index reads each item as having been there
 //! with its id. A file named for another artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`,
 //! `experience/<Actor>`) is renamed with it. Renaming an actor rewrites every `actors` attribute and every link and tag
-//! that names it, and records its earlier id.
+//! that names it, and records its earlier id. The pin of each link that matched its activity is renewed with it
+//! ([`super::changes::commit_moved`]), so a rename leaves no link "changed since" that was not.
 
 use std::collections::BTreeSet;
 
@@ -30,10 +31,10 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode};
 
 use super::changes::{self, FileChange};
-use super::links::{rewrite_everywhere, rewrite_xml, Remap};
+use super::links::{rewrite_xml, Remap};
 use super::{apply, outline_of, qualified, read_file, set_of, written};
 use crate::tier::Tier;
-use crate::workspace::{json_value, text, Context};
+use crate::workspace::{text, Context};
 
 // hemp: dev-aide:outline/Actors dev-aide:process/ChangeSetCommit
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
@@ -324,19 +325,12 @@ fn move_file(
             changes.push(change);
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = rewrite_everywhere(&context, &from_set, &remap, &ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    let mut out = changes::commit_moved(&context, &from_set, changes, &remap, &ids)?;
     out.insert(
         "reference".into(),
         Value::string(reference(&to_set.component, &moving[0].to_path).to_string()),
     );
     out.insert("rootPath".into(), Value::string(to_set.relative(&moving[0].to_path)));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 
@@ -428,19 +422,9 @@ fn rename_actor(
             ));
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = if new_id == id {
-        super::links::Rewrites::default()
-    } else {
-        rewrite_everywhere(&context, &set, &remap, &ids, &own)?
-    };
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    // the remap has nothing when the id stays
+    let mut out = changes::commit_moved(&context, &set, changes, &remap, &ids)?;
     out.insert("actorId".into(), Value::string(new_id));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 

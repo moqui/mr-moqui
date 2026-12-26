@@ -33,7 +33,7 @@
 
 mod analysis;
 pub(crate) mod built;
-mod changes;
+pub(crate) mod changes;
 mod clipboard;
 pub(crate) mod designed;
 mod ids;
@@ -41,6 +41,7 @@ mod items;
 mod links;
 mod mapping;
 pub(crate) mod outline;
+pub(crate) mod pins;
 mod process;
 mod read;
 mod rename;
