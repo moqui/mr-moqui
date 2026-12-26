@@ -30,7 +30,7 @@ sri.write("\n");
                 sri.write('"');
             }
             sri.write(" link=\"");
-            sri.write(ec.resource.expand("Open ${id}"));
+            sri.write($attr(ec.resource.expand("Open ${id}")));
             sri.write('"');
             sri.write("/>\n");
         } finally {
