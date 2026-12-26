@@ -853,6 +853,7 @@ records drive's folders by their records.
 | `custom-field-screens` | Not a Comms hook: the screens of the app whose custom fields the current user manages, and the groups a field may be limited to (no parameters; answers `screenList`, `groupList` and `recordLabels`: [Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)) |
 | `same-organization` | Not a Comms hook: which users are of the current user's organization (`userIdList`; answers `sameUserIdList`), who then see each other's full names at a record both have open ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)). Mantle answers it from its conf |
 | `shell-indicator` | Not a Comms hook: the status chips of the shell's app bar for the current user (called with no parameters; answers `indicators` and `refreshOn`), asked by the shell's `/shellIndicators` ([Qvt-Client, Shell indicators](../ui/Qvt-Client.md)). Maps answers "Sharing location" while the user shares theirs |
+| `world-source` | Not a Comms hook: a reading of the app's data, or an act on it, for a place outside the app's screens (the village of IronStone THREE, which says what the service takes and answers). Its `screen`, a path in the app that declares it, guards it: one without a screen is refused, one whose screen the user may not view is left out, and the service runs as that screen, with its grant and entity filters |
 
 A provider runs with the app's authorization and entity filters; a read that fails is left out and named, and a mutation that fails is an error.
 

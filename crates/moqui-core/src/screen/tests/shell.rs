@@ -194,6 +194,13 @@ const SERVICES: &str = r#"<services>
             ec.message.clearErrors()
         ]]></script></actions>
     </service>
+    <service verb="get" noun="Rows">
+        <description>a world-source provider that checks nothing: whose rows its find returns</description>
+        <out-parameters><parameter name="owners" type="List"/></out-parameters>
+        <actions><script><![CDATA[
+            owners = Array.from(ec.entity.find('test.shell.Load').orderBy('loadId').list()).map((load) => load.ownerPartyId)
+        ]]></script></actions>
+    </service>
     <service verb="create" noun="Thing">
         <actions><script>made = true</script></actions>
     </service>
@@ -384,7 +391,11 @@ fn service_authz_world(dir: &std::path::Path) -> World {
 }
 
 fn world_with(dir: &std::path::Path, conf: &str) -> World {
-    let world = World::open(conf);
+    filled(World::open(conf), dir)
+}
+
+/// `world` with the users, grants, themes and services of [`world`].
+fn filled(world: World, dir: &std::path::Path) -> World {
     world.user("plain", None);
     world.user("admin", Some("ADMIN"));
     world.user("other", None);
@@ -2150,6 +2161,152 @@ fn a_provider_runs_with_its_apps_own_grant_not_one_its_caller_inherits() {
         out["results"][0]["wrote"], false,
         "the provider wrote under its caller's grant: {out}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A guarded hook (`world-source`): its providers are asked for from outside the app, so each names the screen that guards
+/// it. One with no screen, or whose path is no screen of its app, is logged and left out; one whose screen the user may not
+/// view is left out without a word; and one that runs does so as that screen, so a section's own grant decides what it may
+/// do, and the app's where the section has none, whatever the caller may.
+#[test]
+fn a_guarded_provider_runs_as_the_screen_that_guards_it_and_only_where_that_screen_opens() {
+    let dir = tree("guarded");
+    let open = dir.join("Apps/Open.xml");
+    let screen = std::fs::read_to_string(&open).unwrap();
+    let sources = r#"<world-source name="open.reading" service="test.Shell.get#Reach" screen="open/List" sequence="1"/>
+        <world-source name="open.section" service="test.Shell.get#Reach" screen="open/Sub/Deep1" sequence="2"/>
+        <world-source name="open.root" service="test.Shell.get#Reach" screen="open" sequence="3"/>
+        <world-source name="open.bare" service="test.Shell.get#Reach"/>
+        <world-source name="open.other" service="test.Shell.get#Reach" screen="secret"/>
+        <world-source name="open.lost" service="test.Shell.get#Reach" screen="open/NoSuchScreen"/>"#;
+    std::fs::write(&open, screen.replace("<frobnicate/>", sources)).unwrap();
+    let world = service_authz_world(&dir);
+    let root = root_of(&dir);
+    // the app's view record as an allow, which a section's own record may refuse below it
+    let mut view = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    view.set("artifactAuthzId", Value::string("OPEN_VIEW"));
+    view.set("authzTypeEnumId", Value::string("AUTHZT_ALLOW"));
+    view.update(&world.facade).unwrap();
+    // the section's records: every action for everyone, and a refusal for the group of grouped
+    let section = dir.join("Apps/Open/Sub/Deep1.xml").to_string_lossy().into_owned();
+    world.grant_screen("SECTION_NONE", "COUNTERS", &section, "AUTHZT_DENY");
+    world.grant_screen("SECTION_ALL", "ALL_USERS", &section, "AUTHZT_ALLOW");
+    let mut every = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    every.set("artifactAuthzId", Value::string("SECTION_ALL"));
+    every.set("authzActionEnumId", Value::string("AUTHZA_ALL"));
+    every.update(&world.facade).unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let ask = |user: &str| {
+        let (status, out) = get(&world, &root, Some(user), "/providers", &[("hook", "world-source")]);
+        assert_eq!(status, 200, "{out}");
+        assert_eq!(out["errors"], "", "{out}");
+        assert_eq!(out["failedParts"], json!([]), "{out}");
+        let wrote: Vec<(String, bool)> = out["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["sourceId"].as_str().unwrap().to_string(),
+                    row["wrote"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        wrote
+    };
+    let got = |name: &str, wrote: bool| (name.to_string(), wrote);
+    let plain = tracing::subscriber::with_default(crate::testing::LogSubscriber(Arc::clone(&lines)), || ask("plain"));
+    assert_eq!(
+        plain,
+        [
+            got("open.reading", false),
+            got("open.section", true),
+            got("open.root", false)
+        ],
+        "the app grants view, the section every action"
+    );
+    let text = logged(&lines);
+    assert!(text.contains("open.bare names no screen that guards it"), "{text}");
+    assert!(
+        text.contains("open.other") && text.contains("not a screen of the app"),
+        "{text}"
+    );
+    assert!(text.contains("open.lost"), "{text}");
+
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let grouped =
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(Arc::clone(&lines)), || ask("grouped"));
+    assert_eq!(grouped, [got("open.reading", false), got("open.root", false)]);
+    assert!(
+        !logged(&lines).contains("open.section"),
+        "a refusal is not an error: {}",
+        logged(&lines)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rows of a guarded provider are those its app shows the user: the filter sets of the app's own record hold for what the
+/// provider finds, though its service checks nothing and it was asked for from a screen that has none.
+#[test]
+fn a_guarded_provider_finds_only_the_rows_its_apps_filters_leave() {
+    let dir = tree("guarded-rows");
+    let open = dir.join("Apps/Open.xml");
+    let screen = std::fs::read_to_string(&open).unwrap();
+    let source = r#"<world-source name="open.rows" service="test.Shell.get#Rows" screen="open/List"/>"#;
+    std::fs::write(&open, screen.replace("<frobnicate/>", source)).unwrap();
+    let text = Value::string;
+    let owners = |filtered: bool| {
+        // entities too, as the default configuration has it: a filter holds only where their authorization is checked
+        let context = crate::context::ExecutionContextFactory::test_context_with_conf(
+            "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
+             <artifact-execution type=\"AT_SERVICE\" authz-enabled=\"true\"/>\
+             <artifact-execution type=\"AT_ENTITY\" authz-enabled=\"true\"/></artifact-execution-facade></moqui-conf>",
+        );
+        let (facade, _entities) = crate::user::facade_with(
+            r#"<entities><entity entity-name="Load" package="test.shell"><field name="loadId" type="id" is-pk="true"/>
+                <field name="ownerPartyId" type="id"/></entity></entities>"#,
+        );
+        let world = filled(World::open_on(context, facade), &dir);
+        for (id, owner) in [("1", "OURS"), ("2", "THEIRS")] {
+            row(
+                &world,
+                "test.shell.Load",
+                &[("loadId", text(id)), ("ownerPartyId", text(owner))],
+            );
+        }
+        if filtered {
+            row(
+                &world,
+                "moqui.security.EntityFilterSet",
+                &[("entityFilterSetId", text("OPEN_ROWS"))],
+            );
+            row(
+                &world,
+                "moqui.security.EntityFilter",
+                &[
+                    ("entityFilterId", text("OPEN_ROWS_OWNER")),
+                    ("entityFilterSetId", text("OPEN_ROWS")),
+                    ("entityName", text("test.shell.Load")),
+                    ("filterMap", text("({ ownerPartyId: 'OURS' })")),
+                ],
+            );
+            row(
+                &world,
+                "moqui.security.ArtifactAuthzFilter",
+                &[
+                    ("artifactAuthzId", text("OPEN_VIEW")),
+                    ("entityFilterSetId", text("OPEN_ROWS")),
+                ],
+            );
+        }
+        let root = root_of(&dir);
+        let (status, out) = get(&world, &root, Some("plain"), "/providers", &[("hook", "world-source")]);
+        assert_eq!(status, 200, "{out}");
+        assert_eq!(out["errors"], "", "{out}");
+        out["results"][0]["owners"].clone()
+    };
+    assert_eq!(owners(false), json!(["OURS", "THEIRS"]), "with no filter");
+    assert_eq!(owners(true), json!(["OURS"]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

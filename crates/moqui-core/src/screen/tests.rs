@@ -92,8 +92,11 @@ impl World {
     }
 
     fn open_with(context: crate::context::ExecutionContext) -> Self {
+        Self::open_on(context, crate::testing::open())
+    }
+
+    fn open_on(context: crate::context::ExecutionContext, facade: EntityFacade) -> Self {
         let env = Env::new();
-        let facade = crate::testing::open();
         context.factory().set_entity(facade.clone());
         let entered = context.enter();
         let _authz = context.disable_authz();

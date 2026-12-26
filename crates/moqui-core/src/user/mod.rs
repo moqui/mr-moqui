@@ -69,6 +69,8 @@ pub(crate) use login::end_device_key;
 pub(crate) use login::login_user_local;
 pub(crate) use login::make_access_token;
 #[cfg(test)]
+pub(crate) use filter::tests::facade_with;
+#[cfg(test)]
 pub(crate) use login::note_recent_auth;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth_at;
