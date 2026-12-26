@@ -435,21 +435,22 @@ detailed story that does not exist), hemp.unverifiable (into a component or pack
 file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
 target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
 target in the wrong attribute, or a pin on a type that takes none), hemp.changed (the activity of a
-designs, analysed, tests or reviews link says something else than its pin, what it said when the link was
-made or last confirmed; a link with no pin is not reported), hemp.untagged (a built-for link whose target, in a writable component,
+designs, analysed, tests, reviews or serves link says something else than its pin, what it said when the
+link was made or last confirmed; a link with no pin is not reported), hemp.untagged (a built-for link whose target, in a writable component,
 has no tag naming the item; writable is every component, and under the upstream lock, which is
 dev-aide@developed-default=false or a shared server without dev-aide@allow-upstream-edits, the conf's
 dev-aide@site-component, or with none every one but the framework's base set),
 hemp.unlinked (a tag
 naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
-actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
+actor, a replaced verb), hemp.secret (a deployment plan has what looks like a password, a key or a token;
+the text is never repeated), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
 In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too
 (not the tests).
 
 --hemp --pin checks nothing: it writes a pin on every link of those components that takes one and has
 none, and never changes one that is there. --hemp --repin REF confirms links that hemp.changed reports,
-once someone read the activities again: REF a design, an analysis, a scenario or a review, or an item of
-one (my-site:outline/Pack#e3m9), its own changed links; REF an activity (my-site:story/FulfilOrder#a7k2),
+once someone read the activities again: REF a design, a deployment plan, an analysis, a scenario or a
+review, or an item of one (my-site:outline/Pack#e3m9), its own changed links; REF an activity (my-site:story/FulfilOrder#a7k2),
 every changed link to it in the components loaded; REF an actor that was renamed (my-site:actors#Packer),
 the links that its rename alone changed, for a rename that came by a pull or a merge. Both write the pin attribute alone, print what they
 wrote by file, and leave a component the upstream lock keeps read only as it is.

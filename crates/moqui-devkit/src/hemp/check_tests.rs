@@ -734,7 +734,8 @@ fn a_crates_file_is_linked_and_tagged_both_ways() {
     );
 }
 
-/// Without the crates' source, as in a package, a link to one of its files is not verifiable, and said once for a crate.
+/// A page of the documentation and the story it documents name each other: a link with no tag in the page is untagged, a tag
+/// with no link unlinked, and a page that is not there broken.
 #[test]
 fn a_page_is_linked_and_tagged_both_ways() {
     let story = |link: &str| {
@@ -791,6 +792,7 @@ fn what_looks_like_a_secret_in_a_deployment_plan_is_told_without_its_text() {
     assert!(!problems[0].message.contains("example1"), "{}", problems[0].message);
 }
 
+/// Without the crates' source, as in a package, a link to one of its files is not verifiable, and said once for a crate.
 #[test]
 fn a_link_to_a_crates_file_is_not_verifiable_without_the_source() {
     let mut index = index_of(&[ACTORS, STORY, INTERFACE]);

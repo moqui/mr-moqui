@@ -1091,10 +1091,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="link" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::link_built" allow-remote="false">
-        <description>A built-for link of type (implements, prototype, spec, code) from the design item reference to
-            artifact (an exact index id) or file (a Rust, .qvue or client JavaScript file of the component), and its tag
-            in the target (before the artifact's element, or a line above line in a code file), in one change set: both
-            or neither. Refused: a type or target the registry does not allow, a usage link (maps, existing: add#HempLink
+        <description>A built-for link of type (implements, prototype, spec, code, documents) from the design item
+            reference to artifact (an exact index id) or file (for code a Rust, .qvue, template, style sheet or client
+            JavaScript file of the component; for documents a page of its docs/, docs/Packing.md, or of another
+            component's, component://my-site/docs/Packing.md), and its tag in the target (before the artifact's
+            element, a line above line in a code file, below a page's title), in one change set: both or neither.
+            Refused: a type or target the registry does not allow, a usage link (maps, existing: add#HempLink
             writes those, with no tag), an ECA rule with no id, a row (a job: name its service), and a target in a file
             this user may not write (an upstream one). A link there already is kept and its tag only ensured.</description>
         <in-parameters>
