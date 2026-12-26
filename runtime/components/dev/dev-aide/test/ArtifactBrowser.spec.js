@@ -48,7 +48,8 @@ feature("browse answers the center with its links and both sides in sections by 
         const keys = answer.center.links.map((link) => link.key).join(",")
         answer.center.id == "entity:moqui.example.Example"
         answer.center.lines[0] == "moqui.example.Example"
-        keys == "t,d,r,D"
+        // Trace too: the example's deployment plan maps this entity
+        keys == "t,d,r,D,T"
         answer.center.links[0].url.startsWith("/qapps/dev/Workspace?rootId=")
         answer.usedBy.some((section) => section.kind == "screen")
         sides.every((section) => section.count == section.rows.length && section.rows.every((row) => row.kind == section.kind))
