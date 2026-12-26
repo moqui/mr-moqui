@@ -19,11 +19,14 @@
     "use strict";
 
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
-    // if scrolled to the start. A float or a reserved page scrolls locally, independently of the document.
+    // if scrolled to the start. A float, a reserved page or a framed one scrolls locally, independently of the document.
+    // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a
+    // component draws behind the shell (body.m-page-framed).
+    moqui.scrollingPage = ".m-layout-open .m-layout-page, .m-page-framed .m-layout-page";
     const contentParent = (el) => el.closest && el.closest(".m-float-screen, .m-float-body, .q-page");
     moqui.contentHeight = (el, minimum = 0, bottom = root.innerHeight) => {
         const parent = contentParent(el);
-        const local = parent && parent.matches(".m-float-screen, .m-float-body, .m-layout-open .m-layout-page");
+        const local = parent && parent.matches(".m-float-screen, .m-float-body, " + moqui.scrollingPage);
         const top = el.getBoundingClientRect().top + (local ? parent.scrollTop : root.scrollY || 0);
         if (local) bottom = Math.min(bottom, parent.getBoundingClientRect().bottom);
         return Math.max(local ? 0 : minimum, bottom - top);

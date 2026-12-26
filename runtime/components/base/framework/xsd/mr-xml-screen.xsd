@@ -784,6 +784,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="same-organization"/>
             <xs:element ref="fill-source"/>
             <xs:element ref="custom-field-screens"/>
+            <xs:element ref="world-source"/>
         </xs:choice>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
@@ -857,6 +858,15 @@ along with this software (see the LICENSE.md file). If not, see
         that the user may see; given partyId, that one record, or none when the user may not see it. Each record
         {partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country,
         countryCode}. With no provider only the user's own account (name and email) is offered.</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="world-source"><xs:annotation><xs:documentation>A reading of the app's data, or an act on it, for a place
+        outside the app's own screens (the village of IronStone THREE). The caller's own grant says nothing of the app, so each
+        names the screen that guards it: one with no screen is refused, one whose screen the user may not view is left out as
+        if it were not there, and the service runs as that screen, with its grant (view only, say) and entity filters. The
+        component that asks says what the service takes and answers.</xs:documentation></xs:annotation><xs:complexType>
+        <xs:attributeGroup ref="provider-attributes"/>
+        <xs:attribute name="screen" type="xs:string" use="required"><xs:annotation><xs:documentation>The screen that guards it:
+            a path under the apps root, in the app that declares it (Warehouse/Receiving).</xs:documentation></xs:annotation></xs:attribute>
+    </xs:complexType></xs:element>
     <xs:element name="custom-field-screens" type="provider-type"><xs:annotation><xs:documentation>The screens of the app whose
         custom fields the current user manages (org.moqui.impl.CustomFieldServices.get#ManagedScreens, called by
         find#CustomField and store#CustomField): screenList, each {screenPath, label, entityNames}, and groupList, the groups

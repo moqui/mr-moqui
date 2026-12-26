@@ -618,8 +618,8 @@ fn an_error_with_error_history_only_keeps_the_run() {
     );
 }
 
-/// A later success moves `lastRunTime` past the error, so the old error row does not hold the job
-/// for `minRetryTime`.
+/// A later success starts after the error, and so is `lastRunTime`: the old error row does not hold the job for
+/// `minRetryTime`.
 #[test]
 fn a_success_after_an_error_does_not_keep_the_retry_delay() {
     let world = jobs_world(2, 8);
@@ -639,7 +639,7 @@ fn a_success_after_an_error_does_not_keep_the_retry_delay() {
     std::thread::sleep(Duration::from_millis(1100));
     let held = world.ctx.factory().service_pools().tick();
     assert_eq!(held.jobs_run, 0, "{held:?}");
-    // What a success records: lastRunTime moves to now, past the error, and the success row is gone.
+    // What a success started now records: lastRunTime past the error, and the success row is gone.
     let mut lock = lock_row(&world, "RETRY").expect("the lock row");
     lock.set(
         "lastRunTime",
@@ -2069,6 +2069,77 @@ fn blocking_world(hold: &Hold, started: &Arc<std::sync::atomic::AtomicUsize>) ->
             })
             .unwrap();
     })
+}
+
+/// A time of the schedule that comes while the job runs is not lost: the lock keeps when the run started, so the next pass
+/// after it ends starts the job once more, late, and gives it that time as what it has seen up to.
+#[test]
+fn a_time_that_comes_while_a_job_runs_starts_it_again_when_it_ends() {
+    let hold = Hold::new();
+    let seen: Arc<Mutex<Vec<Option<i64>>>> = Arc::default();
+    let services = r#"<services>
+            <service verb="block" noun="Seen" type="rust" location="test::blocking_seen">
+                <in-parameters><parameter name="lastRunTime" type="Timestamp"/></in-parameters>
+            </service>
+        </services>"#;
+    let (job_hold, job_seen) = (hold.clone(), Arc::clone(&seen));
+    let world = jobs_world_with(1, 8, Some(services), move |factory| {
+        factory
+            .register_service("test::blocking_seen", move |_ec, _info, parameters| {
+                job_seen
+                    .lock()
+                    .unwrap()
+                    .push(parameters.get("lastRunTime").and_then(crate::user::value_millis));
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "LONG", "block#Seen", "* * * * * *", &[]);
+    let last_run =
+        || lock_row(&world, "LONG").and_then(|lock| lock.get("lastRunTime").and_then(crate::user::value_millis));
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 1);
+    wait_for("the job to start", || seen.lock().unwrap().len() == 1);
+    let started = last_run().expect("the claim's time");
+    // at least one whole second comes while it runs, whose pass leaves it alone
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(pools.tick().jobs_run, 0, "it runs still");
+    hold.open();
+    wait_for("the run to end", || {
+        lock_row(&world, "LONG").is_some_and(|lock| text(&lock, "jobRunId").is_empty())
+    });
+    assert_eq!(last_run(), Some(started), "when it started, not when it ended");
+    assert_eq!(pools.tick().jobs_run, 1, "the time that came while it ran");
+    wait_for("the second run", || seen.lock().unwrap().len() == 2);
+    assert_eq!(*seen.lock().unwrap(), [None, Some(started)]);
+}
+
+/// A run claimed at the very time the schedule names is that time's run: it is not due again for it.
+#[test]
+fn a_run_started_at_the_scheduled_time_itself_is_that_times_run() {
+    let world = jobs_world(1, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    // once a year, so no other time comes during the test
+    let yearly = "0 0 3 1 1 ?";
+    let due = super::super::jobs::last_occurrence(yearly, jiff::Timestamp::now())
+        .unwrap()
+        .unwrap();
+    add_job(&world, "EXACT", "mark#Row", yearly, &[]);
+    let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
+    lock.set("jobName", Value::string("EXACT"));
+    let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
+    lock.set("lastRunTime", at(due));
+    lock.create(&world.facade).unwrap();
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 0);
+    let mut lock = lock_row(&world, "EXACT").unwrap();
+    lock.set("lastRunTime", at(due - 1));
+    lock.update(&world.facade).unwrap();
+    assert_eq!(pools.tick().jobs_run, 1);
 }
 
 /// HL-026: the claim gives a running job's lock a lease, and a renewal moves it on while the job runs.

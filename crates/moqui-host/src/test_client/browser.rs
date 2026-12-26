@@ -824,12 +824,14 @@ fn fresh_file(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 }
 
 /// The spec browser's switches beyond the shared ones: Chromium's fake camera and microphone, granted without a prompt,
-/// and media that plays without a gesture, so a call spec has media (plans/archive/Comms-Framework.md §7.3); with `--insecure`,
-/// certificate errors ignored.
+/// and media that plays without a gesture, so a call spec has media (plans/archive/Comms-Framework.md §7.3); WebGL drawn in
+/// software, as the shared switches leave the graphics card out and a page that draws in 3D would have no context; with
+/// `--insecure`, certificate errors ignored. The PDF engine has none of these.
 fn browser_args(insecure: bool, capture_this_tab: bool) -> Vec<String> {
     let mut args = vec![
         "--use-fake-device-for-media-stream".to_string(),
         "--autoplay-policy=no-user-gesture-required".to_string(),
+        "--enable-unsafe-swiftshader".to_string(),
     ];
     if capture_this_tab {
         // The fake UI also fakes a monitor for getDisplayMedia. Grant this tab and the synthetic devices separately.

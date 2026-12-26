@@ -710,6 +710,12 @@ page shows such a list. A move fires the bubbling `m-row-current` on the row; wi
 row in it, and its own Up and Down from elsewhere in the list view peek the next row and focus it, so the keys after are the
 row's. Plain html has no such keys.
 
+**A framed page** (`body.m-page-framed`): a component that draws something behind the shell (a canvas at `z-index:-1`, a child
+of the body) sets this class, and the page, or the Assist canvas in its place, stands in a frame over it: clear of the
+window's edges by `--m-frame-top`, `--m-frame-side` and `--m-frame-bottom` (16, 48 and 16 px; none below 600 px), scrolling in
+itself, below the room floats reserve. Full-height screens (`moqui.contentHeight`) and Assist measure the frame. The header,
+drawers, tray and floats stay where they are.
+
 **Back layers** (`moqui.back`): what Back closes, one layer at a time. A component pushes a function that closes a layer it
 opened (a sheet, a details pane, a thread, a room opened in a list): `push(close, el)` returns the function that takes it off,
 and `track(vm, isOpen, close)` (in `mounted`; the returned function in `beforeUnmount`) keeps one while `isOpen()` is true.

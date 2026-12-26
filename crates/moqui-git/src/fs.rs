@@ -26,6 +26,7 @@ use gix::refs::transaction::{PreviousValue, RefEdit as GixRefEdit};
 use gix::refs::{FullName, Target};
 use gix::ObjectId;
 
+use super::durable;
 use super::store::{is_hex_prefix, ref_changes, GitStore, RefChange, RefEdit, RefOutcome};
 use moqui_core::context::{Error, ErrorKind};
 use moqui_lib::remote_url::{RemoteScheme, RemoteUrl};
@@ -57,9 +58,17 @@ impl FsStore {
         if path.join("HEAD").is_file() {
             return Self::open(path);
         }
+        // the directories made for it, up to one that was there
+        let above: Vec<&Path> = path.ancestors().skip(1).take_while(|dir| !dir.exists()).collect();
+        let parent = above.last().map_or(path, |dir| *dir).parent();
         std::fs::create_dir_all(path).map_err(|err| git_error("cannot create", path, err))?;
         gix::init_bare(path).map_err(|err| git_error("cannot create git repository", path, err))?;
         set_head(path, branch)?;
+        durable::files(
+            path,
+            &["config", "objects/pack", "refs/heads", "refs/tags"].map(|name| path.join(name)),
+        )?;
+        above.into_iter().chain(parent).try_for_each(durable::names)?;
         Self::open(path)
     }
 
@@ -74,8 +83,44 @@ impl FsStore {
             .map_err(|err| git_error("cannot read the shallow file of", &self.path, err))
     }
 
-    /// One transaction for `edits`: all are made, or none when a ref moved or another write failed.
-    fn edit(&self, edits: &[&RefEdit]) -> Result<(), Error> {
+    /// One transaction for `edits`: all are made, or none when a ref moved or could not be locked. An error with `true` is
+    /// one that came while they were made, when some may be. What a ref is to hold is on the disk before it has the ref's
+    /// name, as git has it: between gix's two steps, which its `edit_references` makes in one.
+    fn edit(&self, edits: &[&RefEdit]) -> Result<(), (Error, bool)> {
+        let failed = |err: gix::Error| git_error("cannot update refs of", &self.path, err);
+        let repo = self.local();
+        // git's own settings and defaults
+        let wait = |key: &str, default: u64| match repo.config_snapshot().integer(key) {
+            Some(0) => gix::lock::acquire::Fail::Immediately,
+            millis => gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(
+                millis.map_or(default, |millis| u64::try_from(millis).unwrap_or(u64::MAX)),
+            )),
+        };
+        let committer = repo.committer().transpose().map_err(|err| (failed(err), false))?;
+        let prepared = repo
+            .refs
+            .transaction()
+            .prepare(
+                Self::changes(edits).map_err(|err| (err, false))?,
+                wait("core.filesRefLockTimeout", 100),
+                wait("core.packedRefsTimeout", 1000),
+            )
+            .map_err(|err| (failed(err), false))?;
+        let locks: Vec<PathBuf> = edits
+            .iter()
+            .filter(|edit| edit.new.is_some() && !edit.name.starts_with(INCOMING))
+            .map(|edit| self.path.join(format!("{}.lock", edit.name)))
+            .collect();
+        durable::bytes(&self.path, &locks).map_err(|err| (err, false))?;
+        #[cfg(test)]
+        durable::tests::note(durable::tests::What::Refs, &self.path);
+        prepared
+            .commit(committer)
+            .map(|_| ())
+            .map_err(|err| (failed(err), true))
+    }
+
+    fn changes(edits: &[&RefEdit]) -> Result<Vec<GixRefEdit>, Error> {
         let mut changes = Vec::with_capacity(edits.len());
         for edit in edits {
             let name = FullName::try_from(edit.name.as_str())
@@ -89,10 +134,7 @@ impl FsStore {
                 None => GixRefEdit::delete(name, expected),
             });
         }
-        self.local()
-            .edit_references(changes)
-            .map(|_| ())
-            .map_err(|err| git_error("cannot update refs of", &self.path, err))
+        Ok(changes)
     }
 }
 
@@ -108,8 +150,7 @@ fn not_fenced() -> Result<(), Error> {
 /// Point `HEAD` of a bare repository at `branch`, so `git clone` of it checks that branch out.
 pub(crate) fn set_head(path: &Path, branch: &str) -> Result<(), Error> {
     not_fenced()?;
-    std::fs::write(path.join("HEAD"), format!("ref: refs/heads/{branch}\n"))
-        .map_err(|err| git_error("cannot write HEAD of", path, err))
+    durable::replace(&path.join("HEAD"), format!("ref: refs/heads/{branch}\n").as_bytes())
 }
 
 impl GitStore for FsStore {
@@ -165,10 +206,13 @@ impl GitStore for FsStore {
 
     fn write(&self, kind: Kind, data: &[u8]) -> Result<ObjectId, Error> {
         not_fenced()?;
-        self.local()
+        let id = self
+            .local()
             .objects
             .write_buf(kind, data)
-            .map_err(|err| git_error("cannot write an object to", &self.path, err))
+            .map_err(|err| git_error("cannot write an object to", &self.path, err))?;
+        durable::written(&self.path, id)?;
+        Ok(id)
     }
 
     fn read_ref(&self, name: &str) -> Result<Option<ObjectId>, Error> {
@@ -228,15 +272,37 @@ impl GitStore for FsStore {
     }
 
     /// An atomic update is one gix transaction (every ref locked, then all written); otherwise each edit is its own.
-    /// A failed transaction is stale when a ref no longer points where its edit expects; anything else is an error.
+    /// A failed transaction is stale when a ref no longer points where its edit expects; anything else is an error. The
+    /// refs moved are on the disk when it returns, after the objects written for them ([`durable`]).
     fn update_refs(&self, edits: &[RefEdit], atomic: bool) -> Result<Vec<RefOutcome>, Error> {
         not_fenced()?;
+        durable::objects(&self.path)?;
         let groups: Vec<Vec<usize>> = if atomic {
             vec![(0..edits.len()).collect()]
         } else {
             (0..edits.len()).map(|index| vec![index]).collect()
         };
         let mut outcomes = vec![RefOutcome::Aborted; edits.len()];
+        // many are one transaction where they can be, so that they are forced at once, and each its own where one cannot
+        let mut groups = groups;
+        if !atomic && edits.len() > durable::MANY {
+            match self.edit(&edits.iter().collect::<Vec<_>>()) {
+                Ok(()) => {
+                    outcomes.fill(RefOutcome::Updated);
+                    groups.clear();
+                }
+                // those that were made are not made again
+                Err((_, true)) => {
+                    for (edit, outcome) in edits.iter().zip(&mut outcomes) {
+                        if self.read_ref(&edit.name)? == edit.new {
+                            *outcome = RefOutcome::Updated;
+                        }
+                    }
+                    groups.retain(|group| outcomes[group[0]] != RefOutcome::Updated);
+                }
+                Err((_, false)) => {}
+            }
+        }
         for group in groups {
             let members: Vec<&RefEdit> = group.iter().map(|index| &edits[*index]).collect();
             match self.edit(&members) {
@@ -245,7 +311,7 @@ impl GitStore for FsStore {
                         outcomes[*index] = RefOutcome::Updated;
                     }
                 }
-                Err(err) => {
+                Err((err, _)) => {
                     let mut any_stale = false;
                     for index in &group {
                         let stale = self.read_ref(&edits[*index].name)? != edits[*index].expected;
@@ -258,6 +324,19 @@ impl GitStore for FsStore {
                 }
             }
         }
+        // what a fetch cut short leaves of its own refs is cleared by the next
+        let moved: Vec<&RefEdit> = edits
+            .iter()
+            .zip(&outcomes)
+            .filter(|(edit, outcome)| **outcome == RefOutcome::Updated && !edit.name.starts_with(INCOMING))
+            .map(|(edit, _)| edit)
+            .collect();
+        if moved.iter().any(|edit| edit.new.is_none()) {
+            // a ref that was packed is deleted there, which gix writes and moves in one step
+            durable::file(&self.path.join("packed-refs"))?;
+        }
+        let names: Vec<PathBuf> = moved.iter().map(|edit| self.path.join(&edit.name)).collect();
+        durable::places(&self.path, &names)?;
         Ok(outcomes)
     }
 }
@@ -807,16 +886,17 @@ impl Staging {
         files.sort_by_key(|file| file.extension().is_some_and(|kind| kind == "idx"));
         for file in files {
             if let Some(name) = file.file_name() {
-                std::fs::rename(&file, to.join(name)).map_err(failed)?;
+                durable::take(&file, &to.join(name))?;
             }
         }
+        durable::names(&to)?;
         let (from, to) = (self.path.join(SHALLOW), mirror.path.join(SHALLOW));
         if from.is_file() {
-            std::fs::rename(&from, &to).map_err(failed)?;
+            durable::take(&from, &to)?;
         } else if to.is_file() {
             std::fs::remove_file(&to).map_err(failed)?;
         }
-        Ok(())
+        durable::names(&mirror.path)
     }
 }
 
@@ -828,26 +908,38 @@ impl Drop for Staging {
     }
 }
 
-/// The `.keep` file of a pack that was received, which keeps a garbage collection from it, removed when the fetch ends:
-/// gitoxide removes it only where it moved a ref itself, which it does not when all that is fetched is `HEAD`.
-struct Kept(PathBuf);
+/// The pack a fetch received, with its index. Its `.keep` file, which keeps a garbage collection from it, is removed when
+/// the fetch ends: gitoxide removes it only where it moved a ref itself, which it does not when all that is fetched is
+/// `HEAD`.
+#[derive(Default)]
+struct Received {
+    files: Vec<PathBuf>,
+    keep: Option<PathBuf>,
+}
 
-impl Drop for Kept {
+impl Drop for Received {
     fn drop(&mut self) {
+        let Some(keep) = &self.keep else { return };
         // one of a staging went with it
-        if let Err(err) = std::fs::remove_file(&self.0) {
+        if let Err(err) = std::fs::remove_file(keep) {
             if err.kind() != std::io::ErrorKind::NotFound {
-                tracing::error!("cannot remove {}: {err}", self.0.display());
+                tracing::error!("cannot remove {}: {err}", keep.display());
             }
         }
     }
 }
 
-impl Kept {
-    fn of(outcome: gix::remote::fetch::Outcome) -> Option<Self> {
+impl Received {
+    fn of(outcome: gix::remote::fetch::Outcome) -> Self {
         match outcome.status {
-            gix::remote::fetch::Status::Change { write_pack_bundle, .. } => write_pack_bundle.keep_path.map(Self),
-            gix::remote::fetch::Status::NoPackReceived { .. } => None,
+            gix::remote::fetch::Status::Change { write_pack_bundle, .. } => Self {
+                files: [write_pack_bundle.data_path, write_pack_bundle.index_path]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                keep: write_pack_bundle.keep_path,
+            },
+            gix::remote::fetch::Status::NoPackReceived { .. } => Self::default(),
         }
     }
 }
@@ -945,22 +1037,62 @@ fn pack_bytes(path: &Path) -> u64 {
         .fold(0, |total, file| total.saturating_add(file.len()))
 }
 
-/// Remove the packs that fetches cut short by the end of their server left half written in the mirror at `path`, which
-/// can be gigabytes. For the mirror's one writer: its fetch, which holds its turn and its lease.
-fn clear_partial_packs(path: &Path) {
-    // gitoxide writes a pack and its index under such a name until they are whole
+/// Remove what fetches cut short by the end of their server, or of its power, left in the mirror at `path`: packs half
+/// written, which can be gigabytes; a pack that is not whole though it has its name, of a power cut before it was forced
+/// onto the disk; and the refs the fetch keeps its own under, which may name what is not there. For the mirror's one
+/// writer: its fetch, which holds its turn and its lease. What is left only takes space, so an error is the log's.
+fn clear_cut_short(path: &Path) {
+    let remove = |left: &Path| match std::fs::remove_file(left) {
+        Ok(()) => tracing::info!("removed {}, which a fetch cut short left", left.display()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => tracing::error!("cannot remove {}, which a fetch cut short left: {err}", left.display()),
+    };
     for entry in std::fs::read_dir(path.join("objects").join("pack"))
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tmp"))
     {
-        let left = entry.path();
-        match std::fs::remove_file(&left) {
-            Ok(()) => tracing::info!("removed {}, which a fetch cut short left", left.display()),
-            // it takes disk space and no more, so the fetch goes on
-            Err(err) => tracing::error!("cannot remove {}, which a fetch cut short left: {err}", left.display()),
+        let file = entry.path();
+        // gitoxide writes a pack and its index under such a name until they are whole
+        if entry.file_name().to_string_lossy().starts_with(".tmp") {
+            remove(&file);
+        } else if file.extension().is_some_and(|kind| kind == "idx") && !is_whole(&file) {
+            // the index before its pack: a reader finds a pack by its index
+            remove(&file);
+            remove(&file.with_extension("pack"));
         }
+    }
+    let incoming = path.join(INCOMING);
+    match std::fs::remove_dir_all(&incoming) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            tracing::error!(
+                "cannot remove {}, which a fetch cut short left: {err}",
+                incoming.display()
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Whether the pack of the index `index` ends with the checksum that the index has for it. What a power cut takes of a file
+/// that was not forced onto the disk is its end, or all of it. One that cannot be read is taken as whole.
+fn is_whole(index: &Path) -> bool {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let end = |path: &Path, back: i64| -> std::io::Result<Option<[u8; 20]>> {
+        let mut file = std::fs::File::open(path)?;
+        if file.metadata()?.len() < back.unsigned_abs() {
+            return Ok(None);
+        }
+        let mut sum = [0; 20];
+        file.seek(SeekFrom::End(-back))?;
+        file.read_exact(&mut sum)?;
+        Ok(Some(sum))
+    };
+    // an index ends with its pack's checksum and its own
+    match (end(index, 40), end(&index.with_extension("pack"), 20)) {
+        (Ok(expected), Ok(found)) => expected.is_some() && expected == found && found != Some([0; 20]),
+        (_, Err(err)) if err.kind() == std::io::ErrorKind::NotFound => false,
+        _ => true,
     }
 }
 
@@ -1051,7 +1183,7 @@ pub(crate) fn fetch(
     }
     if mirror.is_some() {
         Staging::clear(&store)?;
-        clear_partial_packs(&store.path);
+        clear_cut_short(&store.path);
     }
     let staging = if mirror.is_some() && moqui_core::resource::malware::is_on() {
         Some(Staging::beside(&store, branch, &before)?)
@@ -1166,7 +1298,7 @@ pub(crate) fn fetch(
     });
     // the refs the remote has, and whether anything was asked of it beyond them: not when the mirror is as they are
     // to the end of this function, once the refs are written
-    let mut _kept = None;
+    let mut received = Received::default();
     let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &stop, |interrupt| {
         let prepare = connection.prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())?;
         let found = mirror
@@ -1183,8 +1315,8 @@ pub(crate) fn fetch(
         prepare
             .with_shallow(shallow)
             .receive(gix::progress::Discard, interrupt)
-            .map(|received| {
-                _kept = Kept::of(received);
+            .map(|outcome| {
+                received = Received::of(outcome);
                 found
             })
     });
@@ -1213,6 +1345,16 @@ pub(crate) fn fetch(
         };
         Error::of_kind(fetch_error_kind(&err), text)
     })?;
+    // before a ref names what came; what is staged is forced as it is taken to the mirror
+    if staging.is_none() {
+        let mut files = std::mem::take(&mut received.files);
+        files.push(store.path.join(SHALLOW));
+        if mirror.is_none() {
+            // gitoxide moved the branch itself
+            files.push(store.path.join(super::ops::branch_ref(branch)));
+        }
+        durable::files(&store.path, &files)?;
+    }
     let mut refused = Vec::new();
     if mirror.is_some() {
         let remote_names: HashSet<&str> = incoming.iter().map(|(name, _)| name.as_str()).collect();

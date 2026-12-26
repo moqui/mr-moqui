@@ -206,8 +206,10 @@ impl GitProvider {
             // relative to the fork's own objects directory, as git reads it, so the two move together
             let own = std::fs::canonicalize(fork.path.join("objects"))
                 .map_err(|err| Error::new(format!("the objects of the new git repository {repository_id}: {err}")))?;
-            std::fs::write(&alternates, format!("{}\n", relative_path(&own, &objects).display()))
-                .map_err(|err| Error::new(format!("cannot write {}: {err}", alternates.display())))?;
+            crate::durable::replace(
+                &alternates,
+                format!("{}\n", relative_path(&own, &objects).display()).as_bytes(),
+            )?;
         }
         let opened = self.open(fork)?;
         let edits: Vec<RefEdit> = refs

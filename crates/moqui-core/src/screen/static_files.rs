@@ -42,7 +42,7 @@ const BLOCKED_EXTENSIONS: [&str; 9] = [
 /// The file types sent from beside a screen: what a page loads or shows. A file of another type, or with no extension, is
 /// not found, so a note, an archive or a configuration file left in the directory is not published (OWASP ASVS 13.4.7).
 /// `webapp@static-types-append` adds types; a source ([`BLOCKED_EXTENSIONS`]) stays refused even then.
-const SERVED_EXTENSIONS: [&str; 31] = [
+const SERVED_EXTENSIONS: [&str; 32] = [
     "css",
     "js",
     "mjs",
@@ -76,6 +76,8 @@ const SERVED_EXTENSIONS: [&str; 31] = [
     "webm",
     // a map tile archive, read by range
     "pmtiles",
+    // a 3D model in one file (binary glTF)
+    "glb",
 ];
 
 /// A versioned or minified file: its name changes with its content, so it is kept a year (not in Java).
@@ -304,6 +306,7 @@ pub fn media_type(name: &str) -> &'static str {
         "gz" => "application/gzip",
         // a map tile archive, read by range: never compressed, which would lose its byte offsets
         "pmtiles" => "application/vnd.pmtiles",
+        "glb" => "model/gltf-binary",
         _ => "application/octet-stream",
     }
 }

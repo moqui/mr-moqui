@@ -457,6 +457,9 @@ On the first page of a headless offline spec, `browser.newPage({ captureThisTab:
 for capture of its own tab. Its synthetic microphone and camera remain available. This lets a spec call the real
 `getDisplayMedia` from a button click and check the tab's rendered pixels and audio.
 
+WebGL and WebGL 2 work in the page, drawn in software (SwiftShader), so a spec can check what a 3D page draws but not how
+fast: no graphics card is used.
+
 The spec has one Chromium, started on its first `newPage`, with a temporary profile removed after the spec. When no
 Chromium is found (or `--chromium` names a file that is not there), `newPage` skips the feature, or in `setupSpec` the
 spec, with the reason; `--fail-on-skip` makes that a failure. A Chromium that is found but does not start fails the

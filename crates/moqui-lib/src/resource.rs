@@ -298,6 +298,8 @@ pub fn content_type_for_name(filename: &str) -> Option<&'static str> {
         "zip" => "application/zip",
         // a map tile archive (PMTiles), read by range and never compressed
         "pmtiles" => "application/vnd.pmtiles",
+        // a 3D model in one file (binary glTF)
+        "glb" => "model/gltf-binary",
         _ => return None,
     })
 }

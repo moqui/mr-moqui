@@ -28,6 +28,8 @@ mod access_tests;
 #[cfg(test)]
 mod ci_tests;
 #[cfg(test)]
+mod disk_tests;
+#[cfg(test)]
 pub(crate) mod hosting_tests;
 mod job_fetch;
 pub mod lfs;
