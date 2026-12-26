@@ -23,7 +23,7 @@ findings 159 are fixed and 5 deferred, none refuted, and 51 (12 Low, 39 Info) ar
 
 A third round, 2026-11-17 and 18, read the code the first two did not reach (the "not reached" of the [coverage](#coverage) table and the map files' open questions) in 60 units, and recorded what it found without fixing it: 406 findings with ids from 81 up in each area, 12 High, 89 Medium, 224 Low and 81 Info, none Critical. The lead read the cited lines of every High (8 confirmed, 4 likely) and of 54 of the Medium (23 confirmed, 31 likely); the other 35 Medium, and every Low and Info, are as their reviewer reported them. Round 3's High findings are listed under [the findings that matter most](#round-3); all twelve were fixed on 2026-11-18, each with its regression tests and a reviewer's reading of the fix, and its **Fix** says how; the [counts](#counts) are of all three rounds. [Method](#method) step 7 says how the round was run.
 
-Writing the security proofs ([Proofs-Initial](../Proofs-Initial.md), phases P4 and P5, 2026-11-18) found 15 more, each
+Writing the security proofs ([Proofs-Initial](Proofs-Initial.md), phases P4 and P5, 2026-11-18) found 15 more, each
 read in code by a second reader and recorded with the round-3 numbering (SEC-WEB-87 to 93, SEC-RTE-89 and 90,
 SEC-MAIL-98, SEC-OUT-92 and 93, SEC-PSF-90, SEC-PFS-112, SEC-PSA-81): one Medium (SEC-WEB-87, second-factor codes sent
 at once are not bounded by the lockout), five Low and nine Info. Each entry says "Report: the security proofs". A

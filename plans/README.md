@@ -39,9 +39,6 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
   are done, every finding above Low is fixed and the organization filter rules are built (2026-12-24); pass P7, the open
   Low findings and the final pin are left.
-- [Proofs-Complete.md](Proofs-Complete.md) completes the security proofs (OWASP ASVS levels 1 to 3 and the clients), after
-  [Proofs-Initial](Proofs-Initial.md); its first section is what is left; [Factor-Recovery](Factor-Recovery.md) is its design for a
-  lost second factor, approved and built 2026-12-23.
 - [HEMP-Code-Findings.md](HEMP-Code-Findings.md) lists the code faults, open decisions and outdated texts of Mantle, Marble,
   BOSS and PASS found by reading while their HEMP sets were written (2026-12-22); none is fixed or run yet.
 
@@ -114,7 +111,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   stories on a board waits for the whiteboard plan's process editing.
 
 **Security**
-- [Proofs-Initial.md](Proofs-Initial.md): the plan for a public library of security proofs filed under OWASP ASVS 5.0.0 requirements, with the Top 10, CWE and NIST SP 800-63B as cross-references: what a proof is, the standards and their licenses (ids and links only, no standard's text), a responsibility matrix for the framework and PASS at levels 1 and 2 (framework, configuration, application, gap), proofs as a third kind of test in `test/proofs` that a certifier runs against their own deployment, and the phases. Plan; nothing built.
+- The security proofs filed under OWASP ASVS 5.0.0 and, for the clients, MASVS are built: [Proofs-Initial](archive/Proofs-Initial.md),
+  [Proofs-Complete](archive/Proofs-Complete.md) and its design for a lost second factor, [Factor-Recovery](archive/Factor-Recovery.md),
+  all archived. The matrix is [docs/security/proofs](../docs/security/proofs/README.md); what stays open is in
+  [Future-Plans](Future-Plans.md#security-proofs).
 
 **Project infrastructure**
 - [Dogfood.md](Dogfood.md): the Moqui project's own infrastructure on mr-moqui at moqui.org, in place of GitHub (repositories, issues, pull requests), Discourse, Google Groups and the `moqui-site` web site: Smithy, a git hosting app in mr-pass with groups, public and private repositories, forks, issues as Mantle work items and merge requests, over the framework's git hosting; the forum inside it and the mailing lists as categories; CI with pipelines in the repository and runners started through a container API; the GitHub push mirror and importer; the contributor agreement as a check; and the phases to cutover. General, so a dev shop runs the same as its group server. DG0 to DG8 and DG10 built (Nov 13–14, 2026), DG11 the Forgejo-compatible API, DG12 Smithy's page gaps, DG13 the framework's gaps, DG14 the walks and DG9 G the generic public group server (Dec 4); open: DG9 H (rehearsals on staging, deferred to a Linux host) and C (moqui.org's cutover), the user's; the static runner is in Future-Plans.

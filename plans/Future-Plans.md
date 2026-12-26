@@ -344,6 +344,23 @@ design of each is in the plan's section named.
   only for a migration (`entity-facade@crypt-read-java`), which moves them to `v2` by `rewrap#EncryptedFields`. Whether to
   take the code out, with the setting, once no Java database is left to move.
 
+## Security proofs
+
+The requirements of OWASP ASVS 5.0.0 the framework does not meet; each row of the [matrix](../docs/security/proofs/README.md) has what is
+met, what is not and its size. The clients' of MASVS are in [their matrix](../docs/security/proofs/clients/README.md).
+
+| What it needs | Requirements |
+| --- | --- |
+| Put off by the owner (2026-12-24): authorization requests pushed first, certificate revocation, each cluster member with keys of its own | 10.4.13, 12.1.4, 11.1.1 |
+| A second cipher for stored fields, which touches every reader of them for little gain today | 11.2.2 |
+| A larger feature, or one a library blocks: Encrypted Client Hello, an isolated module for keys, secrets cleared from memory after use, device and risk checks for administrators | 12.1.5, 13.3.3, 11.7.2, 8.4.2 |
+| What a deployment or the other end of a link does: short keys and old digests of others, backends that take a password, secrets with no end date | 11.2.3, 12.3.5, 13.2.1, 13.3.4 |
+| Kept as they are: chat keys stay in a browser after a sign-out, and a sign-in page may answer the window that opened it | 14.3.1, 3.4.8 |
+
+- **The clients:** the store encrypted under a key the device's lock guards, an app lock, builds that anyone can reproduce, and the end of
+  support for Android 8 and 9.
+- **The documents as a site:** whether the matrix and the proofs are published as one, for certifiers who do not read a repository.
+
 ## Vaults and managed instances
 
 From [Vault-Instances](archive/Vault-Instances.md), archived 2026-11-25. V0–V5 and M1–M6 are built; guides
