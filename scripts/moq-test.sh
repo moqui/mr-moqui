@@ -345,8 +345,11 @@ check "run -p turns HTTP on" 0 'export moqui_conf__webapp_list__webapp__WEBROOT_
 check "run -p off is the switch" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=false' -- dry "$M" run -p off lint --screens
 lacks "run -p off keeps the port" 'http_listen_port=' -- dry "$M" run -p off lint --screens
 check "run --https-port turns HTTPS on" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=true' -- dry "$M" run --https-port 9443 lint --screens
-check "run --https-port is the port of the redirect too" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_port=9443' -- dry "$M" run --https-port 9443 lint --screens
-lacks "run --https-port leaves the port a -D names" 'https_port=9443' -- dry "$M" run -D moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 --https-port 9443 lint --screens
+check "run --https-port is the port of the redirect too" 0 'export moqui_conf_default__webapp_list__webapp__WEBROOT__https_port=9443' -- dry "$M" run --https-port 9443 lint --screens
+lacks "run --https-port leaves the port a -D names" 'moqui_conf__webapp_list__webapp__WEBROOT__https_port=9443' -- dry "$M" run -D moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 --https-port 9443 lint --screens
+check "run --https-port twice listens on the last" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port=9444' -- dry "$M" run --https-port 9443 --https-port 9444 lint
+check "run --https-port twice redirects to the last" 0 'export moqui_conf_default__webapp_list__webapp__WEBROOT__https_port=9444' -- dry "$M" run --https-port 9443 --https-port 9444 lint
+lacks "run --https-port twice redirects to one" '__https_port=9443' -- dry "$M" run --https-port 9443 --https-port 9444 lint
 check "run --https-port off is the switch" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false' -- dry "$M" run --https-port off lint --screens
 check "run -D" 0 'export moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres' -- dry "$M" run -D moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
 check "run -Dname=value" 0 'export a_b=c' -- dry "$M" run -Da_b=c

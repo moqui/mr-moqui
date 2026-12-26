@@ -78,17 +78,22 @@ fn usage_https_port_forms_set_the_https_listen_port() {
     let off = parse(&["https-port=off"]);
     assert_eq!(off.value(enabled), Some("false"));
     assert_eq!(off.value(listen), None);
-    let url = super::HTTPS_PORT;
+    let url = super::HTTPS_PORT_DEFAULT;
     for form in ["--https-port=9443", "-https-port=9443", "https-port=9443"] {
         assert_eq!(parse(&[form]).value(url), Some("9443"), "{form}");
     }
     assert_eq!(parse(&["--https-port", "9443"]).value(url), Some("9443"));
     assert_eq!(off.value(url), None);
-    let proxied = format!("{url}=443");
     assert_eq!(
-        parse(&["-D", proxied.as_str(), "--https-port", "9443"]).value(url),
-        Some("443")
+        parse(&["--https-port", "9443", "--https-port", "9444"]).value(url),
+        Some("9444")
     );
+    assert_eq!(parse(&["--https-port", "9443", "--https-port", "off"]).value(url), None);
+    // a default of the start, which a -D of the attribute's own name wins over (conf_env's order)
+    let named = "moqui_conf__webapp_list__webapp__WEBROOT__https_port";
+    assert_eq!(url, moqui_core::context::conf_env::host_default_name(named));
+    let proxied = parse(&["-D", &format!("{named}=443"), "--https-port", "9443"]);
+    assert_eq!((proxied.value(named), proxied.value(url)), (Some("443"), Some("9443")));
     let nope = message(&["--https-port", "false"]);
     assert!(nope.contains("https-listen-port false is not a port or off"), "{nope}");
     let missing = message(&["--https-port"]);

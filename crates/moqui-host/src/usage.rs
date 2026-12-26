@@ -76,7 +76,8 @@ Server options
                      the HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
   --https-port N     HTTPS port to listen on, or off: N sets https-listen-port (default 8443) and turns
                      https-listen-enabled on; off sets it false. N is also the port of generated URLs and
-                     of the redirect to https (https-port), unless a -D names the one clients use
+                     of the redirect to https (https-port), over the conf files, unless a -D, the
+                     environment or runtime/.env names the one clients use
                      (moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 behind a proxy).
                      Certificates are looked up by domain in runtime/cert (<domain>.crt and <domain>.key).
                      Also: https-port=N, -https-port=N, --https-port=N.
@@ -1357,11 +1358,12 @@ impl ServerOptions {
 pub const HTTP_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port";
 pub const HTTP_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled";
 pub const HTTP_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_port";
-/// The webroot webapp's HTTPS listener's port and switch, and `https-port` (the port of the URLs it writes and of its
-/// redirect to https), by their environment names, which `--https-port` sets.
+/// The webroot webapp's HTTPS listener's port and switch by their environment names, and `https-port` (the port of the
+/// URLs it writes and of its redirect to https) as a default of the start, which `--https-port` sets: over the conf files
+/// (the dev conf's 8443) and under any other name of it, so a public port kept in `runtime/.env` holds.
 pub const HTTPS_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port";
 pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled";
-pub const HTTPS_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_port";
+pub const HTTPS_PORT_DEFAULT: &str = "moqui_conf_default__webapp_list__webapp__WEBROOT__https_port";
 
 /// Parse server options. This does not start the server or set properties.
 ///
@@ -1413,11 +1415,9 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
         }
         index += 1;
     }
-    // the redirect to https and the URLs go to the listener, unless a -D names another port (a proxy's in front of it)
+    // the redirect to https and the URLs go to the listener, unless the deployment names another port (a proxy's)
     if let Some(port) = https_port {
-        if opts.value(HTTPS_PORT).is_none() {
-            opts.push(HTTPS_PORT, port.to_string());
-        }
+        opts.push(HTTPS_PORT_DEFAULT, port.to_string());
     }
     Ok(opts)
 }
