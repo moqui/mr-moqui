@@ -115,20 +115,37 @@ pub const REASON_CHARS: usize = 300;
 /// The codes without an underscore that the services refuse with (`FAILED: ...`); any other code has one
 /// (`RECORD_UNAVAILABLE`). An exception's own prefix (a database's `ERROR: `, `SQL: `, `URL: `, `JSON: `) is never a code.
 /// Moved from `AdminCalls.js` `reasonOf`, which keeps a copy for its `read` (Q15).
-const SINGLE_WORD_CODES: [&str; 13] = [
-    "FORBIDDEN",
+const SINGLE_WORD_CODES: [&str; 30] = [
+    "ACTIVE",
+    "CANCELLED",
+    "CLOSED",
+    "COMPLETED",
+    "CONFLICT",
+    "EMPTY",
+    "EXPIRED",
     "FAILED",
+    "FORBIDDEN",
+    "GUEST",
     "INCOMPLETE",
+    "NONADDITIVE",
     "ORGANIZATION",
     "OUTSTANDING",
     "OVERDUE",
+    "OVERLAP",
+    "PENDING",
     "PRINTED",
     "PURGED",
     "REFUSED",
+    "REVIEW",
     "SELF",
     "SETTLED",
+    "SHORTAGE",
+    "SHORTFALL",
     "UNBALANCED",
+    "UNCONFIRMED",
     "UNPACKAGED",
+    "WAITLISTED",
+    "WITHDRAWN",
 ];
 
 /// Run `name` as an optional call. With errors standing it does not run, they stay, and the failure is

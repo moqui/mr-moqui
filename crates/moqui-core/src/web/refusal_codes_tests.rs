@@ -29,6 +29,11 @@ fn a_line_loses_its_code_and_a_sentence_stays_whole() {
         ),
         ("Error: Error: RECORD_UNAVAILABLE: Gone", "Gone", "RECORD_UNAVAILABLE"),
         ("OVERDUE: The end has passed", "The end has passed", "OVERDUE"),
+        (
+            "Error: SHORTAGE: Components are short: 2 of 5",
+            "Components are short: 2 of 5",
+            "SHORTAGE",
+        ),
         ("VALUE_INVALID[consent]: Tick the box", "Tick the box", "VALUE_INVALID"),
         ("RUN_HELD: WO_12: a line is held", "WO_12: a line is held", "RUN_HELD"),
         ("LINE_REFUSED: Preis: 10 €", "Preis: 10 €", "LINE_REFUSED"),

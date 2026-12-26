@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use moqui_lib::object::Value;
 
-use super::{call, coded, coded_line, coded_start, FailureKind, Outcome};
+use super::{call, coded, coded_line, coded_start, FailureKind, Outcome, SINGLE_WORD_CODES};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::service::call::CallOptions;
@@ -324,6 +324,21 @@ fn the_xml_attribute_and_the_script_builder_answer_the_same() {
     assert_eq!(text("out").as_deref(), Some("null"));
     assert_eq!(text("found").as_deref(), Some("yes y"));
     assert!(errors(&ctx).is_empty(), "{:?}", errors(&ctx));
+}
+
+/// The words that are codes by themselves have a copy in `AdminCalls.js`, which reads them by the same rule.
+#[test]
+fn the_single_word_codes_of_admin_calls_are_the_same() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/service/org/moqui/admin/AdminCalls.js");
+    let script = std::fs::read_to_string(&path).expect("AdminCalls.js");
+    let list = script
+        .split_once("const singleWordCodes = new Set([")
+        .and_then(|(_, rest)| rest.split_once("])"))
+        .map(|(list, _)| list)
+        .expect("singleWordCodes");
+    let words: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert_eq!(words, SINGLE_WORD_CODES);
 }
 
 #[test]

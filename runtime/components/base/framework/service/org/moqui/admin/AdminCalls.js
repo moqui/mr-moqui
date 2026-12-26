@@ -12,19 +12,36 @@
 // (ec.service.sync()...optional(), service/optional.rs coded and coded_start, Big-Reviews1 4.6 and Q15) reads codes by the
 // same rule in Rust; read() can move onto it, and then this copy goes.
 const singleWordCodes = new Set([
-    "FORBIDDEN",
+    "ACTIVE",
+    "CANCELLED",
+    "CLOSED",
+    "COMPLETED",
+    "CONFLICT",
+    "EMPTY",
+    "EXPIRED",
     "FAILED",
+    "FORBIDDEN",
+    "GUEST",
     "INCOMPLETE",
+    "NONADDITIVE",
     "ORGANIZATION",
     "OUTSTANDING",
     "OVERDUE",
+    "OVERLAP",
+    "PENDING",
     "PRINTED",
     "PURGED",
     "REFUSED",
+    "REVIEW",
     "SELF",
     "SETTLED",
+    "SHORTAGE",
+    "SHORTFALL",
     "UNBALANCED",
-    "UNPACKAGED"
+    "UNCONFIRMED",
+    "UNPACKAGED",
+    "WAITLISTED",
+    "WITHDRAWN"
 ])
 const refusalLength = 300
 function reasonOf(text) {
