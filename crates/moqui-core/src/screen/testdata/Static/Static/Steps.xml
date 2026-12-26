@@ -16,7 +16,8 @@
             <field name="name"><default-field title="Step"><display/></default-field></field>
         </form-list>
         <form-list name="FlatForm" list="stepList" views="tree,list" skip-form="true" paginate="false">
-            <view-tree parent-field="parentId" key-fields="stepId" max-level="1" transition="move"/>
+            <hidden-parameters><parameter name="listName" value="flat"/></hidden-parameters>
+            <view-tree parent-field="parentId" key-fields="stepId" max-level="1" transition="link"/>
             <field name="name"><default-field title="Step"><display/></default-field></field>
         </form-list>
     </widgets>
