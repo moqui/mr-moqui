@@ -529,7 +529,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
                     <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
                     <conditional-field condition="rowKind == 'supporting'" title="Action"><display text="Supporting document: ${text}"/></conditional-field>
-                    <default-field title="Action"><display/></default-field></field>
+                    <!-- the terminal's tree and lanes read a field's text here -->
+                    <default-field title="Action"><display text="${lineText || action || ''}"/></default-field></field>
                 <field name="phase">
                     <conditional-field condition="editable" title="Phase"><text-line size="8"/></conditional-field>
                     <default-field title="Phase"><display/></default-field></field>
@@ -539,10 +540,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
-                    <default-field title="Changed"><display text=""/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
-                    <default-field title="Detailed story"><display text=""/></default-field></field>
+                    <default-field title="Detailed story"><display/></default-field></field>
                 <!-- the commits whose message names the activity in an Activity: line (H21), listed in a dialog -->
                 <field name="commitsText" hide="!showCommits">
                     <conditional-field condition="commitCount" title="Commits"><dynamic-dialog id="Commits_${domKey}" button-text="${commitsText}"
