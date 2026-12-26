@@ -243,11 +243,17 @@ goes under (`parentId`) and the row it goes after (`previousSiblingId`). The arr
 place.
 
 - Only the item changes its place. Its lines move as they are written, with the comment and the tag above it, and an activity
-  with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. An item put back gives the
-  file's bytes again. Only a row that goes to another level is indented anew.
+  with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. Only a row that goes to
+  another level is indented anew. An item put back gives the file's bytes again, as Dev AIDE writes a file. In a file
+  written by hand nothing is lost, but the text can differ: items that share a line, or a list written on one line, get
+  lines of their own, an element written empty with two tags gets one, a comment that stands alone or a deleted item can be
+  on the other side of the item, and a second alternate flow of one activity becomes part of the first. A step taken out of
+  the alternate flow of a deleted activity does not go back into it.
 - A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
   among periods, a cut-over step among steps. A list read before someone's save is refused as any write is. A deleted item is
   restored before it moves. An item dropped where it is writes nothing.
+- The row before is always the one that the page shows. A page leaves deleted rows out, so an item put after the row that is
+  shown before it stays where it is, also in another lane, whatever is hidden between them.
 - The lanes show no levels, so they name only the row before, and what the step goes under follows from that: after an activity
   it is after its alternate flow too; between two rows of an alternate flow it joins that flow, and after the last of them the
   primary flow goes on; after a period's heading it is the first of the period. The rules are in the service's description.

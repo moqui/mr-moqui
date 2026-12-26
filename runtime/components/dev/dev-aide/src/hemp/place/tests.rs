@@ -122,19 +122,38 @@ fn a_flat_list_keeps_to_its_own_kind() {
         .contains("no order of their own"));
 }
 
-/// The keys of the breaks and periods of a story, in its order.
-fn by_place(node: &OutlineNode) -> Vec<String> {
-    let mut found = Vec::new();
-    for child in &node.children {
-        if matches!(child.name.as_str(), "break" | "period") {
-            found.push(format!(
-                "@{}",
-                child.path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
-            ));
+/// The breaks, periods and supporting documents of a story by what stays when they move: a name (`n` or `name`, of a
+/// made file and of a period), else their number; each with its key, which is its place.
+fn by_place(outline: &OutlineNode) -> Vec<(String, String)> {
+    fn collect(node: &OutlineNode, found: &mut Vec<(String, String)>) {
+        for child in &node.children {
+            if matches!(child.name.as_str(), "break" | "period" | "supporting") {
+                let name = child
+                    .attr("n")
+                    .or_else(|| child.attr("name"))
+                    .or_else(|| child.attr("file"));
+                let name = name.map_or_else(|| found.len().to_string(), str::to_string);
+                found.push((name, key_of(child)));
+            }
+            collect(child, found);
         }
-        found.extend(by_place(child));
     }
+    let mut found = Vec::new();
+    collect(outline, &mut found);
     found
+}
+
+/// The key of a row that has no id.
+fn key_of(node: &OutlineNode) -> String {
+    let path: Vec<String> = node.path.iter().map(ToString::to_string).collect();
+    format!("@{}", path.join("."))
+}
+
+/// `key` of a row in the text `was` as it is in the text `now`.
+fn key_now(was: &[(String, String)], now: &[(String, String)], key: &str) -> String {
+    let name = was.iter().find(|(_, other)| other == key).map(|(name, _)| name);
+    let found = name.and_then(|name| now.iter().find(|(other, _)| other == name));
+    found.map_or_else(|| key.to_string(), |(_, key)| key.clone())
 }
 
 /// The rows of a file that a tree view shows, in order: each its key, the key of the row it is under and that of the
@@ -147,10 +166,7 @@ fn rows_of(outline: &OutlineNode) -> Vec<(String, String, String)> {
         let mut previous: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
         for child in &node.children {
             let key = match (child.name.as_str(), child.attr("id")) {
-                ("break" | "period", _) => format!(
-                    "@{}",
-                    child.path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
-                ),
+                ("break" | "period" | "supporting", _) => key_of(child),
                 ("alternate", _) => {
                     stack.push((child, child.attr("after").unwrap_or_default().to_string()));
                     continue;
@@ -167,9 +183,20 @@ fn rows_of(outline: &OutlineNode) -> Vec<(String, String, String)> {
     rows
 }
 
+/// A comment of a made file that is no item's.
+const ALONE: &str = "<!-- stands alone -->";
+
+/// The lines of a text, sorted.
+fn lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines.sort_unstable();
+    lines
+}
+
 /// Every place of every item of `text` that the tree (its parent said) and the lanes (the row before alone) can post,
 /// there and back: the same bytes again, and on the way nothing but the place changed. Of a file with more than `most`
-/// rows, that many of them spread over it, each to every place. The number of moves that changed something.
+/// rows, that many of them spread over it, each to every place; those without an id move in a made file alone, whose rows
+/// have names. The number of moves that changed something.
 fn there_and_back(name: &str, text: &str, most: usize) -> usize {
     let outline = outline_of(text).unwrap();
     let story = outline.name == "process-story";
@@ -193,7 +220,11 @@ fn there_and_back(name: &str, text: &str, most: usize) -> usize {
         places.push((Some(key.clone()), String::new()));
     }
     let mut count = 0;
-    let moving: Vec<_> = rows.iter().filter(|row| !row.0.starts_with('@')).collect();
+    let named_rows = outline.attr("title") == Some("Made");
+    let moving: Vec<_> = rows
+        .iter()
+        .filter(|row| named_rows || !row.0.starts_with('@'))
+        .collect();
     for (key, parent, previous) in moving.iter().step_by(moving.len().div_ceil(most).max(1)) {
         for (to, before) in &places {
             let place = Place {
@@ -210,22 +241,278 @@ fn there_and_back(name: &str, text: &str, most: usize) -> usize {
             if !story {
                 assert_eq!(words(&moved), sorted, "{name}: {key} {place:?}");
             }
-            // a break's and a period's key is its place: the one it has now
             let now = by_place(&outline_of(&moved).unwrap());
-            let now = |key: &str| {
-                let nth = named.iter().position(|other| other == key);
-                nth.map_or_else(|| key.to_string(), |nth| now[nth].clone())
-            };
-            let (parent, previous) = (now(parent), now(previous));
+            let [key, parent, previous] = [key, parent, previous].map(|key| key_now(&named, &now, key));
             let back = Place {
                 parent: Some(&parent),
                 previous: &previous,
             };
-            let again = place_text(&moved, key, back).unwrap_or_else(|err| panic!("{name}: {key} back: {err}"));
-            assert!(again == text, "{name}: {key} {place:?} and back:\n{again}");
+            let again = place_text(&moved, &key, back).unwrap_or_else(|err| panic!("{name}: {key} back: {err}"));
+            // a comment that stands alone between two items may be on the item's other side: every line is there still
+            let same = if text.contains(ALONE) {
+                lines(&again) == lines(text) && rows_of(&outline_of(&again).unwrap()) == rows
+            } else {
+                again == text
+            };
+            assert!(same, "{name}: {key} {place:?} and back:\n{again}");
         }
     }
     count
+}
+
+/// The rows of a story as its pages show them, each by its name with the one it is under and its actors.
+fn pages_rows(text: &str) -> Vec<String> {
+    let outline = outline_of(text).unwrap();
+    let names = by_place(&outline);
+    let name = |key: &str| {
+        let found = names.iter().find(|(_, other)| other == key);
+        found.map_or_else(|| key.to_string(), |(name, _)| name.clone())
+    };
+    story::shown_rows(&outline)
+        .iter()
+        .map(|row| format!("{} in {} of {}", name(&row.key), name(&row.parent), row.after))
+        .collect()
+}
+
+/// The rows of a story that its pages let move, each with the row it is under and the one before it there, and the row
+/// before it in the list.
+fn moving_rows(outline: &OutlineNode) -> Vec<[String; 4]> {
+    let rows = story::shown_rows(outline);
+    let supporting = |key: &str| {
+        let mut children = outline.children.iter();
+        children.any(|node| node.name == "supporting" && key_of(node) == key)
+    };
+    let key = |row: Option<&story::Shown>| row.map_or_else(String::new, |row| row.key.clone());
+    (0..rows.len())
+        .filter(|at| !supporting(&rows[*at].key))
+        .map(|at| {
+            let sibling = rows[..at].iter().rev().find(|row| row.parent == rows[at].parent);
+            [
+                rows[at].key.clone(),
+                rows[at].parent.clone(),
+                key(sibling),
+                key(rows[..at].last()),
+            ]
+        })
+        .collect()
+}
+
+/// A row put where its page shows it is left there, by the tree and by the lanes.
+fn stays_where_it_is_shown(name: &str, text: &str) {
+    for [key, parent, sibling, before] in moving_rows(&outline_of(text).unwrap()) {
+        for (parent, previous) in [(None, &before), (Some(parent.as_str()), &sibling)] {
+            let stays = place_text(text, &key, Place { parent, previous });
+            assert!(
+                stays.is_ok_and(|stays| stays == text),
+                "{name}: {key} where it is, {parent:?} {previous}"
+            );
+        }
+    }
+}
+
+/// Every place of every row of the story `text` that its pages can post, by the rows that they show, there and back: the
+/// pages show what they did. The number of moves.
+fn as_the_pages_post(name: &str, text: &str) -> usize {
+    stays_where_it_is_shown(name, text);
+    let outline = outline_of(text).unwrap();
+    let named = by_place(&outline);
+    let shown = pages_rows(text);
+    let mut count = 0;
+    let rows = story::shown_rows(&outline);
+    let mut places = vec![(None, ""), (Some(""), "")];
+    for row in &rows {
+        places.push((None, row.key.as_str()));
+        places.push((Some(row.parent.as_str()), row.key.as_str()));
+        places.push((Some(row.key.as_str()), ""));
+    }
+    for [key, under, after, _] in moving_rows(&outline) {
+        for (parent, previous) in &places {
+            let place = Place {
+                parent: *parent,
+                previous,
+            };
+            let Ok(moved) = place_text(text, &key, place) else {
+                continue;
+            };
+            if moved == text {
+                continue;
+            }
+            count += 1;
+            let now = by_place(&outline_of(&moved).unwrap());
+            let [key, under, after] = [&key, &under, &after].map(|key| key_now(&named, &now, key));
+            let back = Place {
+                parent: Some(&under),
+                previous: &after,
+            };
+            let again = place_text(&moved, &key, back)
+                .unwrap_or_else(|err| panic!("{name}: {key} {place:?} back: {err}\n{moved}"));
+            assert_eq!(
+                pages_rows(&again),
+                shown,
+                "{name}: {key} {place:?} and back:\n{moved}\n{again}"
+            );
+        }
+    }
+    count
+}
+
+/// A story with what no shipped one has: alternate flows of one and of more steps, one written on one line as Dev AIDE
+/// writes a new one, a deleted step in one and at the top, comments that lead, follow and stand alone, a CDATA section, a
+/// line indented less than its element, a break in a flow and a supporting document.
+const MADE: &str = r#"<process-story title="Made">
+    <description>What moves.</description>
+    <!-- the start -->
+
+    <!-- hemp: x:requirements#r1 -->
+    <activity id="a1" actors="Clerk"><action>takes the order</action></activity> <!-- by phone too -->
+    <alternate after="a1"><activity id="b1"><action>asks again</action></activity></alternate>
+    <activity id="a2" actors="Clerk" removed="true"><action>prints it</action></activity>
+    <break n="one"/>
+
+    <!-- stands alone -->
+
+    <activity id="a3" actors="Packer Clerk">
+        <condition>When all is <![CDATA[
+  <picked>]]></condition>
+        <action>packs
+  it</action>
+    </activity>
+    <alternate after="a3">
+        <!-- as the carrier asks -->
+        <activity id="b2"><action>records the damage</action></activity>
+        <activity id="b3" removed="true"><action>waits</action></activity>
+        <break n="two"/>
+        <activity id="b4"><action>asks for another</action></activity> <!-- of the kind -->
+    </alternate>
+    <supporting file="supporting/Slip.pdf"/>
+    <activity id="a4"><action>calls</action></activity>
+    <!-- the end -->
+</process-story>
+"#;
+
+/// A time flow with a comment alone in a period, a period with nothing in it and one with a flow that ends in another.
+const MADE_FLOW: &str = r#"<process-story title="Made" kind="time-flow">
+    <period name="daily">
+        <activity id="b1"><action>counts</action></activity>
+        <alternate after="b1"><activity id="b2"><action>counts again</action></activity></alternate>
+        <break n="one"/>
+        <activity id="b3"><action>banks</action></activity>
+    </period>
+    <period name="monthly">
+        <!-- nothing is done monthly yet -->
+
+    </period>
+    <!-- about the year -->
+    <period name="yearly"/>
+</process-story>
+"#;
+
+/// An outline with a comment alone in a section, one that leads an element and one that follows it.
+const MADE_OUTLINE: &str = r#"<screen-outline title="Made">
+    <section id="s1" title="Head">
+        <!-- nothing here yet -->
+    </section>
+    <section id="s2" title="Body">
+        <!-- of the form -->
+        <element id="e1" kind="form">
+            <!-- of the field -->
+            <field id="f1"/>
+        </element> <!-- wide -->
+
+        <!-- stands alone -->
+
+        <element id="e2" kind="label" removed="true"/>
+        <element id="e3" kind="button">
+            <shows><![CDATA[
+<Pack>]]></shows>
+        </element>
+    </section>
+</screen-outline>
+"#;
+
+/// Two alternate flows of one activity, one of them apart from it, a flow whose activity is deleted, flows that show
+/// nothing, and rows that share a line: what a person or an agent can write. The pages show such a file as they did after a
+/// move and back; its bytes may differ.
+const MADE_ODD: &[&str] = &[
+    r#"<process-story title="Made">
+    <activity id="a1"><action>one</action></activity>
+    <alternate after="a1">
+        <activity id="b1"><action>x</action></activity>
+    </alternate>
+    <alternate after="a1">
+        <activity id="b2"><action>y</action></activity>
+    </alternate>
+    <activity id="a2"><action>two</action></activity>
+    <alternate after="a2">
+        <activity id="b3" removed="true"><action>z</action></activity>
+    </alternate>
+    <activity id="a3"><action>three</action></activity>
+    <alternate after="a3"><!-- none yet --></alternate>
+</process-story>
+"#,
+    r#"<process-story title="Made"><activity id="a1"><action>one</action></activity><!-- c1 --> <alternate after="a1"><activity id="b1"><action>x</action></activity></alternate> <activity id="a2"><action>two</action></activity>
+    <activity id="a3"><action>three</action></activity>
+    <alternate after="a3"><activity id="b3"><action>z</action></activity></alternate> <activity id="a4"><action>four</action></activity></process-story>"#,
+    r#"<process-story title="Made" kind="time-flow"><period name="daily"><!-- c --></period>
+    <period name="weekly"><activity id="a1"><action>one</action></activity></period> <period name="yearly"></period>
+</process-story>
+"#,
+];
+
+/// A flow whose activity is deleted, second in the story and first in it.
+const MADE_HEADLESS: &[&str] = &[
+    r#"<process-story title="Made">
+    <activity id="a0"><action>zero</action></activity>
+    <activity id="a1" removed="true"><action>one</action></activity>
+    <alternate after="a1">
+        <activity id="b1"><action>x</action></activity>
+        <activity id="b2"><action>y</action></activity>
+    </alternate>
+    <activity id="a2"><action>two</action></activity>
+</process-story>
+"#,
+    r#"<process-story title="Made">
+    <activity id="a1" removed="true"><action>one</action></activity>
+    <alternate after="a1">
+        <activity id="b1"><action>x</action></activity>
+        <activity id="b2"><action>y</action></activity>
+    </alternate>
+    <activity id="a2"><action>two</action></activity>
+</process-story>
+"#,
+];
+
+/// The made files, each with both line ends: the number of moves.
+fn made_there_and_back() -> usize {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    let mut count = 0;
+    for (name, text) in [("made", MADE), ("made flow", MADE_FLOW), ("made outline", MADE_OUTLINE)] {
+        for text in [text.to_string(), crlf(text)] {
+            if name != "made outline" {
+                count += as_the_pages_post(name, &text);
+            }
+            // without what a page does not show between two items, the bytes are the same again
+            let nl = if text.contains('\r') { "\r\n" } else { "\n" };
+            let indent = if name == "made outline" { "        " } else { "    " };
+            let alone = format!("{nl}{indent}{ALONE}{nl}{nl}");
+            let shown = text.replace(" removed=\"true\"", "");
+            count += there_and_back(name, &shown, 99) + there_and_back(name, &shown.replace(&alone, ""), 99);
+        }
+    }
+    for text in MADE_ODD {
+        count += as_the_pages_post("odd", text) + as_the_pages_post("odd", &crlf(text));
+    }
+    // nothing goes into the flow of a deleted activity, so no row comes back into one
+    for text in MADE_HEADLESS {
+        stays_where_it_is_shown("headless", text);
+    }
+    count
+}
+
+#[test]
+fn made_files_there_and_back() {
+    let count = made_there_and_back();
+    assert!(count > 1000, "{count}");
 }
 
 /// Every HEMP file under `dir` whose list has an order, each with its text.
@@ -288,6 +575,9 @@ fn every_set_there_and_back() {
             }
         }
     }
-    println!("{sets} sets, {files} files, {count} moves");
+    println!(
+        "{sets} sets, {files} files, {count} moves; made files, {} moves",
+        made_there_and_back()
+    );
     assert!(sets > 0 && count > 0);
 }

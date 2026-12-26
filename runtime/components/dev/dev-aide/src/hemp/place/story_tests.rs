@@ -189,6 +189,48 @@ fn below_a_row_is_worked_out_from_it() {
     assert!(after(&two, "b2", "b4").is_ok());
 }
 
+/// What a page does not show: a second alternate flow of one activity, and a deleted activity whose flow is live. A step
+/// put where it is shown stays, with another actor too, and keeps to its flow when it goes above the first of it.
+#[test]
+fn a_row_put_where_it_is_shown_stays_whatever_is_hidden() {
+    let activity = |id: &str, more: &str| {
+        format!("<activity id=\"{id}\" actors=\"Clerk\"{more}><action>does</action></activity>\n")
+    };
+    let two = format!(
+        "<process-story title=\"A\">\n    {}    <alternate after=\"a1\">\n        {}    </alternate>\n    <alternate after=\"a1\">\n        {}    </alternate>\n    {}</process-story>\n",
+        activity("a1", ""), activity("b1", ""), activity("b2", ""), activity("a2", "")
+    );
+    assert_eq!(under(&two, "b2", "a1", "b1").unwrap(), two);
+    assert_eq!(after(&two, "b2", "b1").unwrap(), two);
+    let other_lane = first_actor_text(&after(&two, "b2", "b1").unwrap(), "b2", "site", "Packer").unwrap();
+    assert_eq!(
+        other_lane,
+        two.replace("id=\"b2\" actors=\"Clerk\"", "id=\"b2\" actors=\"Packer\"")
+    );
+    let headless = format!(
+        "<process-story title=\"A\">\n    {}    {}    <alternate after=\"a1\">\n        {}        {}    </alternate>\n    {}</process-story>\n",
+        activity("a0", ""), activity("a1", " removed=\"true\""), activity("b1", ""), activity("b2", ""), activity("a2", "")
+    );
+    assert_eq!(after(&headless, "b1", "a0").unwrap(), headless);
+    assert_eq!(under(&headless, "b1", "", "a0").unwrap(), headless);
+    assert_eq!(after(&headless, "b2", "b1").unwrap(), headless);
+    assert_eq!(shown(&after(&headless, "b2", "a0").unwrap()), "a0 a1>b2 a1>b1 a2");
+    assert_eq!(shown(&after(&headless, "b1", "a2").unwrap()), "a0 a1>b2 a2 b1");
+    assert_eq!(shown(&after(&headless, "a2", "a0").unwrap()), "a0 a2 a1>b1 a1>b2");
+}
+
+/// An alternate flow that the page does not show keeps its activity in the primary flow, and the refusal says so.
+#[test]
+fn a_hidden_flow_of_its_own_is_named_in_the_refusal() {
+    let story = |flow: &str| {
+        format!("<process-story title=\"A\">\n    <activity id=\"a1\"/>\n    <activity id=\"a2\"/>\n    <alternate after=\"a2\">{flow}</alternate>\n</process-story>\n")
+    };
+    let refused = |flow: &str| under(&story(flow), "a2", "a1", "").unwrap_err();
+    assert!(refused("<activity id=\"b1\" removed=\"true\"/>").contains("deleted steps in an alternate flow of its own"));
+    assert!(refused("<!-- none -->").contains("with no step in it"));
+    assert!(refused("<activity id=\"b1\"/>").contains("has none of its own"));
+}
+
 /// The arrows and a drag by one place write the same text.
 #[test]
 fn an_arrow_is_a_drag_by_one_place() {
@@ -271,4 +313,45 @@ fn a_new_activity_goes_where_a_moved_one_would() {
     assert_eq!(order(STORY, "a6"), "a6 zz  ");
     assert_eq!(order(FLOW, ""), " zz b1 daily");
     assert_eq!(order(FLOW, "b2"), "b3 zz  daily", "after its alternate flow");
+}
+
+/// A new activity takes no comment along that is not its own, wherever it goes.
+#[test]
+fn a_new_activity_leaves_the_comments_where_they_are() {
+    let fields = Fields {
+        action: Some("signs".into()),
+        ..Fields::default()
+    };
+    let new = "<activity id=\"zz\"><action>signs</action></activity>\n";
+    let flow = "<process-story title=\"A\" kind=\"time-flow\">\n    <period name=\"daily\">\n        <activity id=\"b1\"/> <!-- of b1 -->\n        <!-- the end -->\n    </period>\n    <period name=\"yearly\">\n        <!-- nothing is done yearly yet -->\n\n    </period>\n</process-story>\n";
+    let added = |previous: &str| add_row_text(flow, "zz", previous, &fields).unwrap();
+    assert_eq!(
+        added("b1"),
+        flow.replace("<!-- of b1 -->\n", &format!("<!-- of b1 -->\n        {new}"))
+    );
+    assert_eq!(
+        added(""),
+        flow.replace("daily\">\n", &format!("daily\">\n        {new}"))
+    );
+    assert_eq!(
+        added("@1"),
+        flow.replace("yearly\">\n", &format!("yearly\">\n        {new}"))
+    );
+    // no period with a row: only the one it goes in is touched, and a break is named by its place
+    let empty = "<process-story title=\"A\" kind=\"time-flow\">\n    <period name=\"daily\"><!-- c --></period>\n    <period name=\"yearly\"/>\n</process-story>\n";
+    let last = add_row_text(empty, "zz", "@1", &fields).unwrap();
+    assert!(
+        last.contains("<period name=\"daily\"><!-- c --></period>")
+            && last.contains(&format!("yearly\">\n        {new}")),
+        "{last}"
+    );
+    assert_eq!(
+        shown(&add_row_text(STORY, "zz", "@5", &fields).unwrap()),
+        "a1 a3 a3>a4 a3>a5 | zz a6"
+    );
+    assert!(add_row_text(STORY, "a1", "", &fields)
+        .unwrap_err()
+        .to_string()
+        .contains("is taken"));
+    assert!(add_row_text("<process-story title=\"A\" kind=\"time-flow\"/>", "zz", "", &fields).is_err());
 }
