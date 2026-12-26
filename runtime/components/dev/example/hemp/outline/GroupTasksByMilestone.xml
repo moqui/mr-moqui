@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="prototype" artifact="screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"/>
     <section id="s96zc" title="Top Section">
         <element id="e14wi" kind="form" label="Milestone and Group Form">
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
             <field id="f7m3k" label="Project drop-down">
                 <description>includes all projects associated with current user; order by project start date; defaults to
                     first project in the list. Options: join of WorkEffort and WorkEffortParty on workEffortId where
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e73by" kind="button" label="Select">
             <interaction>submits the Milestone and Group Form</interaction>
             <response>the Main Section displays</response>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
         </element>
     </section>
     <section id="sxtr6" title="Main Section">
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exi4u" kind="table" label="Left">
             <shows>“Unassociated” heading; list all tasks in current project not associated with any milestone, sorted by
                 priority ascending (lowest number highest priority)</shows>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
             <field id="f19tk" label="Left column tasks">
                 <description>WorkEffort where rootWorkEffortId = project workEffortId AND no WorkEffortAssoc records exist
                     with workEffortAssocTypeEnumId = Milestone AND active fromDate/thruDate</description>
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e3oqe" kind="table" label="Middle">
             <shows>“Selected Milestone - ${selected milestone name}” heading; Milestone start and end dates; list all tasks
                 in the current milestone, sorted by priority ascending</shows>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
             <field id="fl6fa" label="Milestone name">
                 <description>WorkEffort.workEffortName for milestone workEffortId</description>
                 <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>“Next Milestone - ${next milestone name}” heading; Milestone start and end dates; list all tasks in the
                 milestone after the current milestone (first start date after the start date of the selected milestone),
                 sorted by priority ascending</shows>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
             <field id="f57xc" label="Milestone name">
                 <description>WorkEffort.workEffortName for milestone workEffortId</description>
                 <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
@@ -105,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="e0go7" kind="table" label="For each task in each column">
             <shows>the task's details; Task Detail: look up WorkEffort record using task workEffortId</shows>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
             <link type="implements" artifact="form:component://example/screen/Gallery/GroupTasksByMilestone.xml#MilestoneTasks"/>
             <field id="f9rsh" label="Task ID">
                 <description>with link to Task Detail page. WorkEffort.workEffortId</description>
@@ -147,9 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
                 default to the currently assigned Contributor or Contributor Group</shows>
             <interaction>change of selection</interaction>
             <response>submit automatically in background</response>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn"/>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q" pin="8687fca3"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn" pin="e97df25e"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc" pin="bae18fd1"/>
             <field id="ftt5o" label="Assigned to drop-down options">
                 <description>Groups: join of WorkEffortParty and Organization on partyId where WEP.workEffortId = project
                     workEffortId (inner join so will only get Organizations back); show ORG.organizationName, key on
@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>associate the task with the corresponding column and update the screen (including expiring the
                 association to put it in the left column if Disassociate button is clicked)</response>
-            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#agxzp"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#agxzp" pin="95cc7a91"/>
         </element>
     </section>
 </screen-outline>
