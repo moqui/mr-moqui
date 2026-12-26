@@ -50,6 +50,20 @@ fn card<'a>(overview: &'a Overview, name: &str) -> &'a Card {
         .unwrap_or_else(|| panic!("no card {name}"))
 }
 
+#[test]
+fn what_is_in_a_deleted_item_is_not_there() {
+    let outline = r#"<screen-outline title="Pack">
+        <section id="s1aaa"><element id="e1aaa" label="Kept"/><element id="e2aaa" removed="true"/></section>
+        <section id="s2aaa" removed="true"><element id="e3aaa" label="In a deleted section"/></section>
+    </screen-outline>"#;
+    let root = MNode::parse_text("Pack.xml", outline).unwrap();
+    let found: Vec<Option<String>> = items(&root, "element")
+        .iter()
+        .map(|node| node.attribute("id"))
+        .collect();
+    assert_eq!(found, [Some("e1aaa".to_string())]);
+}
+
 fn site_overview(joins: &FakeJoins) -> Overview {
     let load = |component: &str| match component {
         "upstream-co" => Some(read_set(component, &fixture(component))),

@@ -373,7 +373,7 @@ impl<'a> States<'a> {
 }
 
 /// The sets the state of a service's rows reads: each of `scope` (the sets a reference reaches, [`super::scope`]) read
-/// from its files as the Overview reads them, and which of their [`States::ids`] the index has (`None` while it is not
+/// from its files as the Overview reads them, its links by present references ([`super::present`]), and which of their [`States::ids`] the index has (`None` while it is not
 /// built). `given` is a story the caller parsed already for its rows (with [`story_of_rows`]), taken instead of reading
 /// its file again.
 pub(crate) fn load(
@@ -381,10 +381,11 @@ pub(crate) fn load(
     scope: &[Set],
     given: Option<&Story>,
 ) -> (Vec<HempSet>, Option<BTreeSet<String>>) {
-    let sets: Vec<HempSet> = scope
+    let mut sets: Vec<HempSet> = scope
         .iter()
         .map(|set| crate::overview::read_set_with(&set.component, &set.component_dir(), given))
         .collect();
+    super::present::resolve(&mut sets);
     let joins = IndexJoins {
         factory: &context.factory,
     };
@@ -393,10 +394,16 @@ pub(crate) fn load(
 }
 
 /// The story `path` (`story/Fulfil.xml`) of `component` as the state reads it, from its rows as a service read them:
-/// each live activity with an id, its actors and its detailed story with its component.
-pub(crate) fn story_of_rows(component: &str, path: &str, rows: &[Row]) -> Story {
+/// each live activity with an id, its actors and its detailed story with its component. `was` is the story's as written.
+pub(crate) fn story_of_rows(component: &str, path: &str, was: &str, rows: &[Row]) -> Story {
     let reference = format!("{component}:{}", super::file_ref(path));
     Story {
+        was: was.to_string(),
+        known: rows
+            .iter()
+            .filter(|row| row.kind == "activity" && !row.id.is_empty())
+            .map(|row| (row.id.clone(), row.was.clone()))
+            .collect(),
         activities: rows
             .iter()
             .filter(|row| row.kind == "activity" && !row.removed && !row.id.is_empty())

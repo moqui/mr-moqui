@@ -45,6 +45,7 @@ mod links;
 mod mapping;
 pub(crate) mod outline;
 pub(crate) mod pins;
+pub(crate) mod present;
 mod process;
 mod read;
 mod rename;

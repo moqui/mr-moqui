@@ -267,11 +267,20 @@ is **changed since**. It is a mark beside the state, never one, and a link with 
   version read says it, the dialog says so and shows the sentence as it is.
 - **Still fits** (`confirm#HempLinks`) writes the pin of the sentence the dialog showed, and is refused when the activity was
   reworded again meanwhile. All still fit confirms every link shown that the user may write, in one change set.
-- **Who writes pins.** Every HEMP write goes through `src/hemp/changes.rs`, which gives a new link its pin (`src/hemp/pins.rs`).
-  Rename, Move, Move to and Make a detailed story renew the pins that matched before, in the same change set, since they
-  change the names in a sentence and not what it says; one that did not match stays changed since. A sentence that a user
-  edits renews none. An agent's proposal gets its pins when it is offered, before it is approved. For links written by
-  hand, and for a set that had none, there is `moqui check --hemp --pin`.
+- **Who writes pins.** Every HEMP write goes through `src/hemp/changes.rs`, which gives a new link its pin (`src/hemp/pins.rs`),
+  whatever pin the line was written with: one copied from another link has that one's. Only a link that keeps the pin it
+  had to the same activity, in an item with a new id or in a file written anew under another name (the old one deleted in
+  the same change set), keeps it, so an old change is not confirmed unseen. An agent's proposal gets its pins by the same
+  rule when it is offered, before it is approved. For links written by hand, and for a set that had none, there is `moqui
+  check --hemp --pin`.
+- **A rename.** Rename, Move, Move to and Make a detailed story renew the pins that matched before, in the same change set
+  and in every set the user may write, since they change the names in a sentence and not what it says; one that did not
+  match stays changed since. A sentence that a user edits renews none. An actor renamed in another repository or on
+  another branch marks the links to its activities when it is pulled or merged: `moqui check --hemp --repin
+  my-site:actors#Packer` renews those that its rename alone changed.
+- **An earlier reference.** A link that still names its activity, or its activity's story, by an earlier reference (`was`;
+  `hemp.alias` in the check) counts for the derived state, the Overview and this mark as one to where the activity is now
+  (`src/hemp/present.rs`).
 - **A review's earlier rounds** are records of what was reviewed then: their links are not compared, and get no pin.
 
 ### User Interface Design

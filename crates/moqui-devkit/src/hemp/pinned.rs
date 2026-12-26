@@ -13,11 +13,11 @@
  */
 
 //! The links of a HEMP file's text that take a pin ([`super::pin`]), and what a change of the file does with their pins
-//! ([`settle`]): a link the change adds gets one, a link that was there keeps what it had (with none, it gets none: only
-//! a person confirms), and a rename renews those that matched. Pure functions of texts: what an activity says now, where
-//! it moved, and which pins a rename renews are the caller's ([`Known`]). Dev AIDE's change sets, its agents' proposals
-//! and `moqui check --hemp --pin` ([`super::pin_files`]) write pins by them, each in its attribute alone
-//! ([`write`], the lossless XML layer).
+//! ([`settle`]): a link the change adds gets one, whatever pin it was written with, a link that was there keeps what it
+//! had (with none, it gets none: only a person confirms), and a rename renews those that matched. Pure functions of
+//! texts: what an activity says now, where it moved, and which pins a rename renews are the caller's ([`Known`]). Dev
+//! AIDE's change sets, its agents' proposals and `moqui check --hemp --pin` ([`super::pin_files`]) write pins by them,
+//! each in its attribute alone ([`write`], the lossless XML layer).
 
 use moqui_lib::error::Error;
 use moqui_lib::xml_edit::{self, Locator, Op, OutlineNode};
@@ -49,9 +49,9 @@ pub struct PinLink {
 }
 
 impl PinLink {
-    /// Whether it is the link `other`: the same type from the same item to the same target.
-    fn same(&self, item: Option<&str>, name: &str, target: &Reference) -> bool {
-        self.item.as_deref() == item && self.name == name && self.target == *target
+    /// Whether it is from the same item as `other` and of its type.
+    fn beside(&self, other: &Self) -> bool {
+        self.item == other.item && self.name == other.name
     }
 }
 
@@ -139,7 +139,7 @@ fn pin_link(link: &OutlineNode, at: &At<'_>) -> Option<PinLink> {
     })
 }
 
-/// A pin to write: its link's path in the text, and the pin.
+/// A pin to write: its link's path in the text, and the pin, "" to take off the one it has.
 pub type PinAt = (Vec<usize>, String);
 
 /// `text` with `pins` written, each in its link's `pin` attribute alone: the rest stays byte for byte.
@@ -150,10 +150,17 @@ pub type PinAt = (Vec<usize>, String);
 pub fn write(text: &str, pins: &[PinAt]) -> Result<String, Error> {
     let ops: Vec<Op> = pins
         .iter()
-        .map(|(path, pin)| Op::SetAttribute {
-            at: Locator::Path(path.clone()),
-            name: PIN.to_string(),
-            value: pin.clone(),
+        .map(|(path, pin)| {
+            let (at, name) = (Locator::Path(path.clone()), PIN.to_string());
+            if pin.is_empty() {
+                Op::RemoveAttribute { at, name }
+            } else {
+                Op::SetAttribute {
+                    at,
+                    name,
+                    value: pin.clone(),
+                }
+            }
         })
         .collect();
     Ok(xml_edit::apply(text, &ops)?.text)
@@ -170,6 +177,11 @@ pub struct Before<'a> {
 pub struct Known<'a> {
     /// Where the item or file a reference named before the change is after it (itself when it did not move).
     pub moved: &'a dyn Fn(&Reference) -> Reference,
+    /// Where the activity is that a reference names by an earlier one (its `was`), itself for any other.
+    pub present: &'a dyn Fn(&Reference) -> Reference,
+    /// Whether a file that the change removes had a link to the activity with the pin given: the file is written anew
+    /// under another name.
+    pub had: &'a dyn Fn(&Reference, &str) -> bool,
     /// The pin of what the activity says after the change, `None` for one that is not there or removed.
     pub now: &'a dyn Fn(&Reference) -> Option<String>,
     /// The new pin of a link that was there, to the activity (as it is named after the change) and with the pin given,
@@ -179,12 +191,16 @@ pub struct Known<'a> {
 
 /// The pins a change of a file of `component` from `before` (`None`: a new file) to `after` writes in the new text:
 ///
-/// - a link the change adds, with no pin of its own, gets the pin of what its activity says after the change;
+/// - a link the change adds gets the pin of what its activity says after the change, also when it was written with a pin
+///   (a line copied from another link has that one's), which is taken off when there is no such activity;
+/// - but one that has the pin an earlier link of the file, or of a file the change removes, had to the same activity
+///   keeps it: its item only has a new id or a new file, and an activity that changed since is not confirmed by that;
 /// - a link that was there and lost its pin (its item was written anew) has it back;
 /// - a link that was there and matched its activity gets the new pin when the change is a rename;
 /// - any other link stays as it is: one with no pin gets none, and one that is changed since stays so.
 ///
-/// A link was there when the same item had a link of the same type to the same activity, where that moved to.
+/// A link was there when the same item had a link of the same type to the same activity, where that moved to, by its
+/// present reference or an earlier one.
 ///
 /// # Errors
 ///
@@ -206,17 +222,32 @@ pub fn settle(
     for link in &mut earlier {
         link.target = (known.moved)(&link.target);
     }
+    let all = earlier.clone();
     let mut pins = Vec::new();
     for link in links {
+        // read only for a link that no earlier one names alike
+        let present = |target: &Reference| (known.present)(target) == (known.present)(&link.target);
         // a link written twice is matched twice: each earlier one answers for one
         let prior = earlier
             .iter()
-            .position(|prior| prior.same(link.item.as_deref(), link.name, &link.target))
+            .position(|prior| prior.beside(&link) && prior.target == link.target)
+            .or_else(|| {
+                earlier
+                    .iter()
+                    .position(|prior| prior.beside(&link) && present(&prior.target))
+            })
             .map(|at| earlier.swap_remove(at));
+        let kept = |pin: &String| {
+            (known.had)(&link.target, pin)
+                || all
+                    .iter()
+                    .any(|prior| prior.pin.as_ref() == Some(pin) && present(&prior.target))
+        };
         let wanted = match (&link.pin, &prior) {
-            (None, None) if link.record => None,
+            (_, None) if link.record => None,
             (None, None) => (known.now)(&link.target),
-            (Some(_), None) => link.pin.clone(),
+            (Some(pin), None) if kept(pin) => (known.renewed)(&link.target, pin),
+            (Some(_), None) => Some((known.now)(&link.target).unwrap_or_default()),
             (pin, Some(prior)) => pin
                 .clone()
                 .or_else(|| prior.pin.clone())

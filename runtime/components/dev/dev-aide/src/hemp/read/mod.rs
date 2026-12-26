@@ -19,7 +19,7 @@
 //! The files are read directly (a worktree root is never indexed); the index answers only the tags in implementation
 //! files. The single files' views are [`files`], the activity pickers' read [`activities`], the links [`links`].
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -40,6 +40,7 @@ mod links;
 pub(crate) use files::activities_naming;
 pub(crate) use links::{incoming_links, tagged_references, tags_naming};
 
+use super::present::Present;
 use super::{child_text, outline_of, qualified, read_file, read_only_reason, scope, set_of, sets, Set};
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, text, Context};
@@ -361,6 +362,8 @@ pub(crate) struct Catalog<'a> {
     context: &'a Context,
     pub sets: Vec<Set>,
     files: RefCell<Outlines>,
+    /// The earlier references of the sets' stories and activities, read once a reference names nothing.
+    present: OnceCell<Present>,
 }
 
 impl<'a> Catalog<'a> {
@@ -369,7 +372,43 @@ impl<'a> Catalog<'a> {
             context,
             sets: scope(context, of),
             files: RefCell::new(HashMap::new()),
+            present: OnceCell::new(),
         }
+    }
+
+    /// Where the story or the activity `reference` (with its component) is: itself, or the one that was there before a
+    /// move or a rename ([`super::present`]). What names nothing stays as it is.
+    pub(crate) fn present(&self, reference: &Reference) -> Reference {
+        let there = || {
+            let outline = self.outline(reference.component.as_deref()?, &format!("{}.xml", reference.path))?;
+            match reference.id.as_deref() {
+                Some(id) => super::find_id(&outline, id).map(|_| ()),
+                None => Some(()),
+            }
+        };
+        if reference.dir() != Some("story") || there().is_some() {
+            return reference.clone();
+        }
+        let present = self.present.get_or_init(|| {
+            let mut present = Present::default();
+            for set in &self.sets {
+                for path in self.stories(&set.component) {
+                    let story = Reference {
+                        component: Some(set.component.clone()),
+                        path: super::file_ref(&path).to_string(),
+                        id: None,
+                    };
+                    if let Some(outline) = self.outline(&set.component, &path) {
+                        present.add_outline(&story, &outline);
+                    }
+                }
+            }
+            present
+        });
+        present
+            .of(&reference.to_string())
+            .and_then(Reference::parse)
+            .unwrap_or_else(|| reference.clone())
     }
 
     pub(crate) fn set(&self, component: &str) -> Option<&Set> {
@@ -405,6 +444,11 @@ impl<'a> Catalog<'a> {
             .unwrap_or_else(|| id.to_string())
     }
 
+    /// [`Catalog::present`] of the reference `written` (with its component), as text; as it is when it is none.
+    pub(crate) fn present_text(&self, written: &str) -> String {
+        Reference::parse(written).map_or_else(|| written.to_string(), |named| self.present(&named).to_string())
+    }
+
     /// The rows of the story `path` of `component`.
     pub(crate) fn rows(&self, component: &str, path: &str) -> Vec<Row> {
         self.outline(component, path)
@@ -413,8 +457,9 @@ impl<'a> Catalog<'a> {
     }
 
     /// The plain sentence of the activity `reference` (with its component), "removed" for a tombstone, `None` when it
-    /// is not there.
+    /// is not there. An earlier reference is that of the activity's present one.
     pub(crate) fn activity_text(&self, reference: &Reference) -> Option<String> {
+        let reference = &self.present(reference);
         let component = reference.component.as_deref()?;
         let id = reference.id.as_deref()?;
         self.rows(component, &format!("{}.xml", reference.path))
@@ -706,7 +751,7 @@ fn get_story(
         catalog.actor_name(&set.component, token)
     });
     // the story parsed once: its rows are what the state reads of it
-    let story = super::state::story_of_rows(&set.component, &path, &all);
+    let story = super::state::story_of_rows(&set.component, &path, outline.attr("was").unwrap_or_default(), &all);
     let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, Some(&story));
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
     let pins = super::changed::Pins::new(&loaded_sets);

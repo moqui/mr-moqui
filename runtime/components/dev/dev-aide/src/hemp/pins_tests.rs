@@ -87,6 +87,14 @@ impl Texts for Files {
     fn locate(&self, _root_id: &str, component: &str, path: &str) -> Option<Place> {
         self.place(component, &format!("hemp/{path}"))
     }
+
+    fn stories(&self, _root_id: &str) -> Vec<Place> {
+        self.0
+            .keys()
+            .filter(|(_, relative)| relative.starts_with("hemp/story/"))
+            .filter_map(|(component, relative)| self.place(component, relative))
+            .collect()
+    }
 }
 
 fn story(activities: &str) -> String {
@@ -335,6 +343,7 @@ fn a_proposed_change_sets_pins_are_kept_with_it_and_written_on_the_links_it_name
         from: "my-site:outline/Pack#e1aaa".into(),
         kind: "designs".into(),
         to: "my-site:story/Fulfil#a1aaa".into(),
+        was: String::new(),
         pin: packs.clone(),
     };
     assert_eq!(found, [(0, vec![pin.clone()])]);
@@ -346,4 +355,55 @@ fn a_proposed_change_sets_pins_are_kept_with_it_and_written_on_the_links_it_name
     for text in [outline(&designs("story/Fulfil#a1aaa", OLD)), outline("")] {
         assert_eq!(with_pins(&text, std::slice::from_ref(&pin)).unwrap(), text);
     }
+    // a line proposed with the pin of the link it was copied from gets its own
+    let copied = outline(&designs("story/Fulfil#a1aaa", OLD));
+    let found = added(&files, &[files.change("my-site", "outline/Pack.xml", &copied)]);
+    let own = LinkPin { was: OLD.into(), ..pin };
+    assert_eq!(found, [(0, vec![own.clone()])]);
+    assert_eq!(
+        with_pins(&copied, std::slice::from_ref(&own)).unwrap(),
+        outline(&designs("story/Fulfil#a1aaa", &packs))
+    );
+}
+
+/// A link that names its activity by an earlier reference is a link to it: a new one gets its pin, a rename renews the
+/// pin that matched, and the present reference in its place keeps what it had. So does a file written anew.
+#[test]
+fn a_link_by_an_earlier_reference_is_one_to_the_activity_there_now() {
+    let packs = says("Packer", "packs it");
+    let new =
+        story(&activity("a1aaa", "Packer", "packs it")).replace("<process-story", "<process-story was=\"story/Old\"");
+    let files = Files::of(&[
+        ("my-site", "story/Fulfil.xml", &new),
+        (
+            "my-site",
+            "outline/Pack.xml",
+            &outline(&designs("story/Old#a1aaa", &packs)),
+        ),
+        ("my-site", "outline/Odd.xml", &outline(&designs("story/Old#a1aaa", OLD))),
+    ]);
+    let present = outline(&designs("story/Fulfil#a1aaa", OLD));
+    let after = files.after(
+        vec![
+            files.change("my-site", "outline/New.xml", &outline(&designs("story/Old#a1aaa", ""))),
+            files.change("my-site", "outline/Anew.xml", &present),
+            FileChange::remove("my-site", "hemp/outline/Odd.xml", "read", None),
+        ],
+        &Remap::default(),
+    );
+    assert!(after.at("my-site", "outline/New.xml").contains(&packs));
+    assert_eq!(after.at("my-site", "outline/Anew.xml"), present);
+    let same = files.after(
+        vec![files.change("my-site", "outline/Odd.xml", &present)],
+        &Remap::default(),
+    );
+    assert_eq!(same.at("my-site", "outline/Odd.xml"), present);
+
+    let mut remap = Remap::default();
+    remap.add(actor("my-site", "Packer"), actor("my-site", "PackingClerk"));
+    let renamed = rewrite_xml(&new, "my-site", &remap).unwrap().unwrap();
+    let after = files.after(vec![files.change("my-site", "story/Fulfil.xml", &renamed)], &remap);
+    assert!(after
+        .at("my-site", "outline/Pack.xml")
+        .contains(&says("PackingClerk", "packs it")));
 }

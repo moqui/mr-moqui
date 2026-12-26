@@ -13,7 +13,8 @@
  */
 //! The links that are "changed since" (plans/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): the activity a design, an
 //! analysis, a test or a review was made from says something else than it did when the link was made or last confirmed.
-//! It is a mark beside the derived state, which it never changes, and a link with no pin has none.
+//! It is a mark beside the derived state, which it never changes, and a link with no pin has none. A link that names its
+//! activity by an earlier reference is one to where that is now ([`Catalog::present`], [`super::present`]).
 //!
 //! - The marks of the lists: a file's own rows count the changed links of each item ([`Changed`]), a story's rows and the
 //!   Overview's cards the changed links to each activity, over the sets loaded ([`Pins`]).
@@ -63,6 +64,7 @@ pub(crate) struct Now(RefCell<HashMap<Reference, Rc<HashMap<String, String>>>>);
 impl Now {
     /// The pin of what the live activity `activity` (with its component) says, `None` when it is not there.
     pub(crate) fn pin(&self, catalog: &Catalog<'_>, activity: &Reference) -> Option<String> {
+        let activity = catalog.present(activity);
         let story = activity.file();
         let known = self.0.borrow().get(&story).cloned();
         let pins = known.unwrap_or_else(|| {
@@ -84,12 +86,16 @@ impl Now {
         written.is_some() && is_changed(written, self.pin(catalog, activity).as_deref())
     }
 
-    /// The links of a HEMP file of `component` that are changed since; a record (a tombstone's, an earlier round's) is
-    /// not one.
+    /// The links of a HEMP file of `component` that are changed since, each with where its activity is now as its target;
+    /// a record (a tombstone's, an earlier round's) is not one.
     pub(crate) fn changed(&self, catalog: &Catalog<'_>, outline: &OutlineNode, component: &str) -> Vec<PinLink> {
         pinned::links_of(outline, component)
             .into_iter()
             .filter(|link| !link.record && self.differs(catalog, link.pin.as_deref(), &link.target))
+            .map(|link| PinLink {
+                target: catalog.present(&link.target),
+                ..link
+            })
             .collect()
     }
 }
@@ -434,12 +440,16 @@ fn confirmed_of(parameters: &Parameters) -> Result<Vec<Confirmed>, LibError> {
     serde_json::from_value(given).map_err(|err| LibError::new(format!("the links do not read: {err}")))
 }
 
+/// A link to confirm: the item or file it is from, what was sent for it, and the activity it names.
+type ToConfirm = (Reference, Confirmed, Reference);
+
 /// The pins that confirm `links` in `text`, a file of `component`: of each that is there and changed since, made `seen`.
-/// One that is gone, or that someone confirmed meanwhile, is left.
+/// One that is gone, or that someone confirmed meanwhile, is left. `present` is where the activity of a reference is now.
 fn confirmed_pins(
     text: &str,
     component: &str,
-    links: &[(Reference, Confirmed, Reference)],
+    links: &[ToConfirm],
+    present: &dyn Fn(&Reference) -> Reference,
 ) -> Result<Vec<PinAt>, LibError> {
     let outline = outline_of(text)?;
     let there = pinned::links_of(&outline, component);
@@ -447,8 +457,9 @@ fn confirmed_pins(
         .into_iter()
         .filter(|link| !link.record)
         .filter_map(|link| {
-            let (_, confirmed, _) = links.iter().find(|(from, confirmed, to)| {
-                link.item == from.id && link.name == confirmed.kind && link.target == *to
+            let to = present(&link.target);
+            let (_, confirmed, _) = links.iter().find(|(from, confirmed, named)| {
+                link.item == from.id && link.name == confirmed.kind && present(named) == to
             })?;
             is_changed(link.pin.as_deref(), Some(&confirmed.seen)).then(|| (link.path, confirmed.seen.clone()))
         })
@@ -470,7 +481,7 @@ fn confirm_links(
     let links = confirmed_of(parameters)?;
     let one = links.len() == 1;
     let root_id = text(parameters, "rootId");
-    let mut files: BTreeMap<(String, String), Vec<(Reference, Confirmed, Reference)>> = BTreeMap::new();
+    let mut files: BTreeMap<(String, String), Vec<ToConfirm>> = BTreeMap::new();
     for link in links {
         let part = |written: &str| {
             Reference::parse(written)
@@ -512,7 +523,7 @@ fn confirm_links(
         }
         let loaded = read_file(&context, set, path)?
             .ok_or_else(|| LibError::new(format!("{component}:{} is not there", file_ref(path))))?;
-        let pins = confirmed_pins(&loaded.text, component, links)?;
+        let pins = confirmed_pins(&loaded.text, component, links, &|to| catalog.present(to))?;
         if pins.is_empty() {
             continue;
         }

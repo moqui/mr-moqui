@@ -529,7 +529,12 @@ fn get_analysis(
     let all_rows = super::read::story_rows(&story_outline, &set.component, &|token| {
         catalog.actor_name(&set.component, token)
     });
-    let given = super::state::story_of_rows(&set.component, &path, &all_rows);
+    let given = super::state::story_of_rows(
+        &set.component,
+        &path,
+        story_outline.attr("was").unwrap_or_default(),
+        &all_rows,
+    );
     let mut rows: Vec<Row> = all_rows
         .into_iter()
         .filter(|row| row.kind == "activity" && !row.removed)
@@ -549,6 +554,11 @@ fn get_analysis(
         }
         None => (Vec::new(), Changed::default()),
     };
+    // where the activities that an item names are now: it may name one by an earlier reference
+    let named: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| item.activities.iter().map(|to| catalog.present_text(to)).collect())
+        .collect();
     let reference_of = |id: &str| format!("{}:{story}#{id}", set.component);
     let row_json: Vec<Json> = rows
         .iter()
@@ -557,7 +567,9 @@ fn get_analysis(
             let reference = reference_of(&row.id);
             let naming: Vec<&AnalysisItem> = items
                 .iter()
-                .filter(|item| !item.removed && item.activities.contains(&reference))
+                .zip(&named)
+                .filter(|(item, named)| !item.removed && named.contains(&reference))
+                .map(|(item, _)| item)
                 .collect();
             json!({
                 "number": index + 1, "id": row.id, "reference": reference, "sentence": row.sentence,
@@ -575,9 +587,9 @@ fn get_analysis(
         .collect();
     let item_json: Vec<Json> = items
         .iter()
-        .map(|item| {
-            let activities: Vec<Json> = item
-                .activities
+        .zip(&named)
+        .map(|(item, named)| {
+            let activities: Vec<Json> = named
                 .iter()
                 .map(|reference| {
                     let number = rows

@@ -56,6 +56,7 @@ fn the_links_changed_since_are_counted_by_activity_and_by_item() {
         stories: vec![Story {
             reference: "my-site:story/Fulfil".into(),
             activities: vec![activity("a1aaa", "11111111"), activity("a2aaa", "22222222")],
+            ..Story::default()
         }],
         outlines: vec![Outline {
             // one changed, one as it was, and one to an activity that is not there: that is broken, not changed
@@ -101,9 +102,10 @@ fn still_fits_confirms_the_links_named_and_no_other() {
         // one gone since is left
         named("my-site:outline/Pack#e2aaa", "my-site:story/Fulfil#a9aaa"),
     ];
-    let pins = confirmed_pins(text, "my-site", &links).unwrap();
+    let present = |to: &Reference| to.clone();
+    let pins = confirmed_pins(text, "my-site", &links, &present).unwrap();
     let new = pinned::write(text, &pins).unwrap();
     assert_eq!(new, text.replacen("pin=\"00000000\"", "pin=\"11111111\"", 1));
     // confirmed already: nothing to write
-    assert!(confirmed_pins(&new, "my-site", &links).unwrap().is_empty());
+    assert!(confirmed_pins(&new, "my-site", &links, &present).unwrap().is_empty());
 }

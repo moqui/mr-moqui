@@ -37,6 +37,7 @@ use moqui_lib::object::Value;
 use serde::Serialize;
 
 use crate::hemp::changed::Pins;
+use crate::hemp::present;
 use crate::hemp::state::{State, States};
 use crate::settings::Settings;
 use crate::tier::{self, Tier};
@@ -74,6 +75,12 @@ pub(crate) type LinkPins = Vec<(String, String)>;
 pub(crate) struct Story {
     /// `my-site:story/FulfilOrder`.
     pub reference: String,
+    /// Its earlier references as written.
+    pub was: String,
+    /// Every activity of its file, the deleted ones too: its id and its earlier references as written
+    /// ([`crate::hemp::present`]).
+    pub known: Vec<(String, String)>,
+    /// The live ones.
     pub activities: Vec<Activity>,
 }
 
@@ -183,6 +190,43 @@ impl HempSet {
             .chain(self.scenarios.iter().flat_map(|scenario| &scenario.pins))
             .chain(self.reviews.iter().flat_map(|review| &review.pins))
     }
+
+    /// `change` on every reference of the set to a story or an activity.
+    pub(crate) fn each_reference(&mut self, change: &mut dyn FnMut(&mut String)) {
+        for detail in self.stories.iter_mut().flat_map(|story| &mut story.activities) {
+            detail.detail.iter_mut().for_each(&mut *change);
+        }
+        let items = [
+            &mut self.objectives,
+            &mut self.requirements,
+            &mut self.experiences,
+            &mut self.statements,
+            &mut self.processes,
+            &mut self.interfaces,
+        ];
+        let items = items
+            .into_iter()
+            .flatten()
+            .chain(self.ideas.iter_mut().map(|(_, item)| item))
+            .chain(self.analysis.iter_mut().map(|(_, item)| item))
+            .map(|item| (&mut item.activities, &mut item.pins));
+        let outlines = self
+            .outlines
+            .iter_mut()
+            .map(|found| (&mut found.activities, &mut found.pins));
+        let reviews = self
+            .reviews
+            .iter_mut()
+            .map(|found| (&mut found.activities, &mut found.pins));
+        for (activities, pins) in items.chain(outlines).chain(reviews) {
+            activities.iter_mut().for_each(&mut *change);
+            pins.iter_mut().for_each(|(activity, _)| change(activity));
+        }
+        for scenario in &mut self.scenarios {
+            change(&mut scenario.story);
+            scenario.pins.iter_mut().for_each(|(activity, _)| change(activity));
+        }
+    }
 }
 
 /// The `.xml` files of a directory under `hemp/`, by name.
@@ -215,17 +259,31 @@ fn removed(node: &MNode) -> bool {
 }
 
 /// The `element` items under `node` at any depth (a story's alternates and periods, an outline's sections and elements,
-/// a general objective's detailed ones), tombstones left out.
+/// a general objective's detailed ones), a tombstone left out with what is in it, as the index does.
 fn items(node: &MNode, element: &str) -> Vec<MNode> {
     let mut found = Vec::new();
-    for child in node.child_iter() {
+    for child in node.child_iter().filter(|child| !removed(child)) {
         let nested = items(&child, element);
-        if child.has_name(element) && !removed(&child) {
+        if child.has_name(element) {
             found.push(child);
         }
         found.extend(nested);
     }
     found
+}
+
+/// Every activity under `node`, the tombstones too: its id and its `was`, as written.
+fn known_activities(node: &MNode, found: &mut Vec<(String, String)>) {
+    for child in node.child_iter() {
+        if child.has_name("activity") {
+            found.extend(
+                child
+                    .attribute("id")
+                    .map(|id| (id, child.attribute("was").unwrap_or_default())),
+            );
+        }
+        known_activities(&child, found);
+    }
 }
 
 /// The reference `text` written in a file of `component`, with its component.
@@ -326,7 +384,14 @@ fn story_of(root: &MNode, reference: String, component: &str) -> Story {
             })
         })
         .collect();
-    Story { reference, activities }
+    let mut known = Vec::new();
+    known_activities(root, &mut known);
+    Story {
+        reference,
+        was: root.attribute("was").unwrap_or_default(),
+        known,
+        activities,
+    }
 }
 
 fn item_of(node: &MNode, component: &str) -> Item {
@@ -705,7 +770,7 @@ fn component_of(reference: &str) -> &str {
     reference.split_once(':').map_or("", |(component, _)| component)
 }
 
-fn reach(main: HempSet, follow: bool, load: &dyn Fn(&str) -> Option<HempSet>) -> Counted {
+fn reach(main: HempSet, follow: bool, load: &mut dyn FnMut(&str) -> Option<HempSet>) -> Counted {
     let mut counted = Counted {
         stories: main.stories.iter().map(|story| story.reference.clone()).collect(),
         activities: BTreeSet::new(),
@@ -922,12 +987,20 @@ pub(crate) fn count(
 ) -> Overview {
     let own = main.component.clone();
     let has_hemp = main.present;
-    let counted = reach(main, follow, load);
-    let unreached: Vec<HempSet> = others
-        .iter()
-        .filter(|name| !counted.sets.iter().any(|set| &set.component == *name))
-        .filter_map(|name| load(name))
+    // every set is read first: a link of any of them may name a story or an activity of another by an earlier reference
+    let mut unreached: Vec<HempSet> = std::iter::once(main)
+        .chain(others.iter().filter(|name| **name != own).filter_map(|name| load(name)))
         .collect();
+    present::resolve(&mut unreached);
+    let main = unreached.remove(0);
+    let counted = reach(
+        main,
+        follow,
+        &mut |component| match unreached.iter().position(|set| set.component == component) {
+            Some(at) => Some(unreached.remove(at)),
+            None => load(component),
+        },
+    );
     let scope = Scope { own: &own, sites };
     let activities = &counted.activities;
     let names = |links: &[String]| links.iter().any(|reference| activities.contains(reference));

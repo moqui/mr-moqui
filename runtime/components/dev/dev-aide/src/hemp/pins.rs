@@ -13,18 +13,19 @@
  */
 //! The pins of a change set's links to activities (plans/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): what
 //! [`super::changes::commit`] does with every HEMP file it writes, so no operation writes a pin itself. A link the
-//! change adds gets the pin of what its activity says once the change set is written; a link that was there keeps what
-//! it had, with none it gets none ([`pinned::settle`]). An operation that renames or moves ([`Remap`]) goes through
-//! [`super::changes::commit_moved`], which renews each pin that matched its activity before and whose activity says
-//! something else only because of the rename ([`renew`]): in the files of the change set and in every other of the sets
-//! in reach. A pin that did not match stays, so its link is still "changed since".
+//! change adds gets the pin of what its activity says once the change set is written, whatever pin it was given; a link
+//! that was there keeps what it had, with none it gets none ([`pinned::settle`]). An operation that renames or moves
+//! ([`Remap`]) goes through [`super::changes::commit_moved`], which renews each pin that matched its activity before and
+//! whose activity says something else only because of the rename ([`renew`]): in the files of the change set and in every
+//! other of the sets in reach. A pin that did not match stays, so its link is still "changed since".
 //!
 //! An agent's proposed change set gets the pins of the links it adds before the user is asked ([`added`],
 //! `agent::propose`), kept with the proposal as [`LinkPin`]s and written with it ([`with_pins`]): what is approved is
 //! what is written.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use moqui_devkit::hemp::pin::Said;
 use moqui_devkit::hemp::pinned::{self, Before, Known, PinAt};
@@ -35,7 +36,8 @@ use serde::{Deserialize, Serialize};
 
 use super::changes::FileChange;
 use super::links::{remapped_actors, Remap};
-use super::{file_ref, find_set, hemp_files, outline_of, read_only_reason, scope, sets, Set};
+use super::present::Present;
+use super::{file_ref, find_id, find_set, hemp_files, names_in, outline_of, read_only_reason, scope, sets, Set};
 use crate::workspace::Context;
 
 /// A HEMP file of a root, by its component and its path under `hemp/` (`outline/Pack.xml`).
@@ -55,6 +57,8 @@ pub(crate) trait Texts {
     fn read(&self, place: &Place) -> Option<String>;
     /// The file `path` of `component`, as a file of the root `root_id` reaches it.
     fn locate(&self, root_id: &str, component: &str, path: &str) -> Option<Place>;
+    /// The story files that a file of the root `root_id` reaches.
+    fn stories(&self, root_id: &str) -> Vec<Place>;
 }
 
 /// The roots' files.
@@ -62,7 +66,7 @@ pub(crate) struct Roots<'a> {
     context: &'a Context,
     sets: Vec<Set>,
     /// The sets in reach of a root's files, by root.
-    reach: RefCell<HashMap<String, Vec<Set>>>,
+    reach: RefCell<HashMap<String, Rc<Vec<Set>>>>,
 }
 
 impl<'a> Roots<'a> {
@@ -72,6 +76,24 @@ impl<'a> Roots<'a> {
             sets: sets(context),
             reach: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The sets a file of the root `root_id` reaches.
+    fn reached(&self, root_id: &str) -> Rc<Vec<Set>> {
+        let mut reach = self.reach.borrow_mut();
+        let found = reach.entry(root_id.to_string()).or_insert_with(|| {
+            Rc::new(match self.sets.iter().find(|set| set.root_id == root_id) {
+                Some(of) => scope(self.context, of),
+                // the first file of a set in a root that had none: what is loaded
+                None => self
+                    .sets
+                    .iter()
+                    .filter(|set| set.has_hemp && set.indexed)
+                    .cloned()
+                    .collect(),
+            })
+        });
+        Rc::clone(found)
     }
 }
 
@@ -110,25 +132,21 @@ impl Texts for Roots<'_> {
     }
 
     fn locate(&self, root_id: &str, component: &str, path: &str) -> Option<Place> {
-        let mut reach = self.reach.borrow_mut();
-        if !reach.contains_key(root_id) {
-            let found = match self.sets.iter().find(|set| set.root_id == root_id) {
-                Some(of) => scope(self.context, of),
-                // the first file of a set in a root that had none: what is loaded
-                None => self
-                    .sets
-                    .iter()
-                    .filter(|set| set.has_hemp && set.indexed)
-                    .cloned()
-                    .collect(),
-            };
-            reach.insert(root_id.to_string(), found);
-        }
-        reach
-            .get(root_id)?
+        self.reached(root_id)
             .iter()
             .find(|set| set.component == component)
             .and_then(|set| in_set(set, &set.relative(path)))
+    }
+
+    fn stories(&self, root_id: &str) -> Vec<Place> {
+        self.reached(root_id)
+            .iter()
+            .flat_map(|set| {
+                names_in(set, "story")
+                    .into_iter()
+                    .filter_map(|name| in_set(set, &set.relative(&format!("story/{name}.xml"))))
+            })
+            .collect()
     }
 }
 
@@ -153,9 +171,8 @@ pub(crate) fn pins_of(outline: &OutlineNode) -> HashMap<String, String> {
         .collect()
 }
 
-fn pins_in(text: &str) -> HashMap<String, String> {
-    outline_of(text).map(|outline| pins_of(&outline)).unwrap_or_default()
-}
+/// Stories by root and file, `None` for one that is not there.
+type Stories = HashMap<(String, String), Option<Rc<OutlineNode>>>;
 
 /// The activities that say something else after a change set only because it renamed an actor: by the reference each has
 /// after it, the pin before and the pin after.
@@ -166,8 +183,13 @@ struct ChangeSet<'a> {
     texts: &'a dyn Texts,
     changes: &'a [FileChange],
     remap: &'a Remap,
-    /// The activities' pins after the change set, by file.
-    stories: RefCell<HashMap<(String, String), HashMap<String, String>>>,
+    /// The stories read, as they are after the change set.
+    stories: RefCell<Stories>,
+    /// The earlier references of the stories and activities in reach of a root after the change set, by root: read once
+    /// a link names nothing.
+    present: RefCell<HashMap<String, Rc<Present>>>,
+    /// The links with a pin of the files the change set removes: each its activity, where that is after it, and its pin.
+    gone: OnceCell<Vec<(Reference, String)>>,
 }
 
 impl<'a> ChangeSet<'a> {
@@ -177,6 +199,8 @@ impl<'a> ChangeSet<'a> {
             changes,
             remap,
             stories: RefCell::new(HashMap::new()),
+            present: RefCell::new(HashMap::new()),
+            gone: OnceCell::new(),
         }
     }
 
@@ -201,25 +225,90 @@ impl<'a> ChangeSet<'a> {
         Some((from, text))
     }
 
+    /// The story at `place` after the change set.
+    fn story(&self, place: &Place) -> Option<Rc<OutlineNode>> {
+        let key = (place.root_id.clone(), place.relative.clone());
+        if let Some(found) = self.stories.borrow().get(&key) {
+            return found.clone();
+        }
+        let text = match self.change_of(place) {
+            Some(change) => change.text.clone(),
+            None => self.texts.read(place),
+        };
+        let found = text.and_then(|text| outline_of(&text).ok()).map(Rc::new);
+        self.stories.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    /// The story that `reference` (with its component) names or is in, after the change set, as a file of the root
+    /// `root_id` reaches it.
+    fn story_of(&self, root_id: &str, reference: &Reference) -> Option<Rc<OutlineNode>> {
+        let path = format!("{}.xml", reference.path);
+        let place = self.texts.locate(root_id, reference.component.as_deref()?, &path)?;
+        self.story(&place)
+    }
+
+    /// Where the activity `reference` names is after the change set, also by an earlier reference ([`Present`]).
+    fn present(&self, root_id: &str, reference: &Reference) -> Reference {
+        let there = self
+            .story_of(root_id, reference)
+            .is_some_and(|story| reference.id.as_deref().is_some_and(|id| find_id(&story, id).is_some()));
+        if there {
+            return reference.clone();
+        }
+        let known = self.present.borrow().get(root_id).cloned();
+        let present = known.unwrap_or_else(|| {
+            let mut present = Present::default();
+            let written = self.changes.iter().filter(|change| change.text.is_some());
+            let written = written.filter_map(|change| self.texts.place(&change.root_id, &change.relative));
+            for place in written
+                .filter(|place| place.path.starts_with("story/"))
+                .chain(self.texts.stories(root_id))
+            {
+                if let Some(story) = self.story(&place) {
+                    present.add_outline(&from_of(&place, None), &story);
+                }
+            }
+            let present = Rc::new(present);
+            self.present
+                .borrow_mut()
+                .insert(root_id.to_string(), Rc::clone(&present));
+            present
+        });
+        present
+            .of(&reference.to_string())
+            .and_then(Reference::parse)
+            .unwrap_or_else(|| reference.clone())
+    }
+
     /// The pin of what `activity` says after the change set, as a file of the root `root_id` reaches it.
     fn now(&self, root_id: &str, activity: &Reference) -> Option<String> {
-        let place = self.texts.locate(
-            root_id,
-            activity.component.as_deref()?,
-            &format!("{}.xml", activity.path),
-        )?;
-        let key = (place.root_id.clone(), place.relative.clone());
-        if !self.stories.borrow().contains_key(&key) {
-            let pins = match self.change_of(&place) {
-                Some(change) => change.text.as_deref().map(pins_in),
-                None => self.texts.read(&place).as_deref().map(pins_in),
-            };
-            self.stories.borrow_mut().insert(key.clone(), pins.unwrap_or_default());
-        }
-        self.stories
-            .borrow()
-            .get(&key)
-            .and_then(|pins| pins.get(activity.id.as_deref()?).cloned())
+        let activity = self.present(root_id, activity);
+        let story = self.story_of(root_id, &activity)?;
+        find_id(&story, activity.id.as_deref()?)
+            .filter(|node| node.name == "activity" && node.attr("removed") != Some("true"))
+            .map(|node| Said::of_outline(node).pin())
+    }
+
+    /// Where what `reference` names is after the renames of the change set.
+    fn moved(&self, reference: &Reference) -> Reference {
+        self.remap.map(reference).unwrap_or_else(|| reference.clone())
+    }
+
+    /// Whether a file the change set removes had a link to `activity` with the pin `pin`, for a file of the root
+    /// `root_id`: the item of the link that has it now was in that file.
+    fn had(&self, root_id: &str, activity: &Reference, pin: &str) -> bool {
+        let gone = self.gone.get_or_init(|| {
+            let removed = self.changes.iter().filter(|change| change.text.is_none());
+            removed
+                .filter_map(|change| self.texts.place(&change.root_id, &change.relative))
+                .filter_map(|place| Some((outline_of(&self.texts.read(&place)?).ok()?, place)))
+                .flat_map(|(outline, place)| pinned::links_of(&outline, &place.component))
+                .filter_map(|link| Some((self.moved(&link.target), link.pin?)))
+                .collect()
+        });
+        gone.iter()
+            .any(|(to, had)| had == pin && self.present(root_id, to) == self.present(root_id, activity))
     }
 
     /// The activities whose words the renames alone changed. One the change set also says anew is not one of them: its
@@ -276,11 +365,13 @@ impl<'a> ChangeSet<'a> {
         };
         let before = self.before(change, place);
         let known = Known {
-            moved: &|from| self.remap.map(from).unwrap_or_else(|| from.clone()),
+            moved: &|from| self.moved(from),
+            present: &|to| self.present(&place.root_id, to),
+            had: &|to, pin| self.had(&place.root_id, to, pin),
             now: &|to| self.now(&place.root_id, to),
             renewed: &|to, pin| {
                 renamed
-                    .get(to)
+                    .get(&self.present(&place.root_id, to))
                     .filter(|(was, _)| was == pin)
                     .map(|(_, now)| now.clone())
             },
@@ -354,7 +445,7 @@ pub(crate) fn renewals(texts: &dyn Texts, changes: &[FileChange], remap: &Remap,
         let pins: Vec<PinAt> = pinned::links_of(&outline, &place.component)
             .into_iter()
             .filter_map(|link| {
-                let (was, now) = renamed.get(&link.target)?;
+                let (was, now) = renamed.get(&set.present(&place.root_id, &link.target))?;
                 (link.pin.as_ref() == Some(was)).then(|| (link.path, now.clone()))
             })
             .collect();
@@ -426,6 +517,10 @@ pub struct LinkPin {
     #[serde(rename = "type")]
     pub kind: String,
     pub to: String,
+    /// The pin it was written with, which this one takes the place of; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub was: String,
+    /// Empty to take off the pin it was written with: there is no such activity.
     pub pin: String,
 }
 
@@ -448,6 +543,7 @@ pub(crate) fn added(texts: &dyn Texts, changes: &[FileChange]) -> Vec<(usize, Ve
                     from: from_of(&place, link.item.as_deref()).to_string(),
                     kind: link.name.to_string(),
                     to: link.target.to_string(),
+                    was: link.pin.clone().unwrap_or_default(),
                     pin,
                 })
             })
@@ -468,8 +564,8 @@ pub(crate) fn from_of(place: &Place, item: Option<&str>) -> Reference {
     }
 }
 
-/// `text`, a HEMP file, with each of `pins` written on its link where that has none: a link that is gone, or that got a
-/// pin since, is left.
+/// `text`, a HEMP file, with each of `pins` written on its link where that has what it was proposed with, no pin or
+/// another's: a link that is gone, or that got a pin since, is left.
 ///
 /// # Errors
 ///
@@ -483,7 +579,7 @@ pub(crate) fn with_pins(text: &str, pins: &[LinkPin]) -> Result<String, LibError
         };
         let component = from.component.clone().unwrap_or_default();
         let link = pinned::links_of(&outline, &component).into_iter().find(|link| {
-            link.pin.is_none()
+            link.pin.as_deref().unwrap_or_default() == pin.was
                 && link.item == from.id
                 && link.name == pin.kind
                 && link.target == to

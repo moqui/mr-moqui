@@ -44,6 +44,15 @@ fn settled(before: Option<&str>, after: &str, moves: &[(&str, &str)], now: &[(&s
                 .find(|(old, _)| reference(old) == *from)
                 .map_or_else(|| from.clone(), |(_, new)| reference(new))
         },
+        // the story Fulfil was Whole
+        present: &|to| {
+            let mut to = to.clone();
+            if to.path == "story/Whole" {
+                to.path = "story/Fulfil".into();
+            }
+            to
+        },
+        had: &|_, pin| pin == "gone0000",
         now: &|to| now.get(to).map(ToString::to_string),
         renewed: &|_, pin| (pin == "11111111").then(|| "22222222".to_string()),
     };
@@ -160,6 +169,33 @@ fn a_link_added_gets_a_pin_and_one_that_was_there_keeps_what_it_had() {
         settled(Some(&element(pinned)), &element(kept), &[], &now),
         [(2, "33333333".to_string())]
     );
+}
+
+#[test]
+fn a_link_added_with_a_pin_gets_its_own_unless_it_is_an_earlier_link_with_a_new_id() {
+    let element = |id: &str, link: &str| {
+        format!("<screen-outline><element id=\"{id}\">\n<link type=\"designs\" {link}/>\n</element></screen-outline>")
+    };
+    let old = r#"ref="story/Fulfil#a7k2" pin="33333333""#;
+    let now = [
+        ("my-site:story/Fulfil#a7k2", "aaaaaaaa"),
+        ("my-site:story/Fulfil#a8wn", "bbbbbbbb"),
+    ];
+    let change = |after: &str| settled(Some(&element("e3m9", old)), after, &[], &now);
+    // the line with another activity has the pin of what that one says, and none when it is not there
+    let other = |id: &str| element("e3m9", &old.replace("a7k2", id));
+    assert_eq!(change(&other("a8wn")), [(2, "bbbbbbbb".to_string())]);
+    assert_eq!(change(&other("a9xx")), [(2, String::new())]);
+    let none = write(&other("a9xx"), &[(vec![0, 0], String::new())]).unwrap();
+    assert_eq!(none, element("e3m9", "ref=\"story/Fulfil#a9xx\""));
+    // the same link of an item with a new id, or by the activity's present reference, stays changed since
+    assert_eq!(change(&element("e4aa", old)), []);
+    let was = element("e3m9", &old.replace("Fulfil", "Whole"));
+    assert_eq!(settled(Some(&was), &element("e3m9", old), &[], &now), []);
+    // so does one of a file written anew under another name; any other link of a new file gets its own pin
+    let new = |pin: &str| settled(None, &element("e3m9", &old.replace("33333333", pin)), &[], &now);
+    assert_eq!(new("gone0000"), []);
+    assert_eq!(new("33333333"), [(2, "aaaaaaaa".to_string())]);
 }
 
 #[test]

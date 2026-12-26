@@ -370,7 +370,8 @@ fn item_row(catalog: &Catalog<'_>, component: &str, name: &str, round: usize, no
         .iter()
         .find(|link| link.name == "link" && link.attr("type") == Some("reviews"))
         .and_then(|link| link.attr("ref"))
-        .and_then(|value| qualified(value, component));
+        .and_then(|value| qualified(value, component))
+        .map(|named| catalog.present(&named));
     let support = node.attr("support").unwrap_or_default();
     let accepted = accepted_of(node);
     json!({

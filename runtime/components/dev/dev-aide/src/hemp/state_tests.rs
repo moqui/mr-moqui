@@ -323,6 +323,7 @@ fn built(component: &str, stories: &[StorySpec<'_>], overlaps: &[&str]) -> HempS
                         })
                         .collect(),
                     reference,
+                    ..Story::default()
                 }
             })
             .collect(),
@@ -342,12 +343,13 @@ fn a_story_read_from_its_rows_is_the_story_the_set_reads() {
     let (_scratch, sets) = sets("rows-story");
     let outline = super::super::outline_of(&format!("{HEAD}\n{MAIN}\n")).unwrap();
     let rows = super::super::read::story_rows(&outline, "st-site", &|token| token.to_string());
-    let from_rows = story_of_rows("st-site", "story/Main.xml", &rows);
+    let from_rows = story_of_rows("st-site", "story/Main.xml", "", &rows);
     let read = sets[0]
         .stories
         .iter()
         .find(|story| story.reference == "st-site:story/Main")
         .unwrap();
+    assert_eq!(from_rows.known, read.known, "the deleted one too");
     let shape = |story: &Story| -> Vec<(String, Vec<String>, Option<String>)> {
         story
             .activities
