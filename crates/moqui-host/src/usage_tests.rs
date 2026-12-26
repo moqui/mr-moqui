@@ -67,7 +67,8 @@ fn usage_port_errors_name_the_problem() {
     assert!(spaced.contains("unknown option '-port'"), "{spaced}");
 }
 
-/// `--https-port N` turns the HTTPS listener on at N; `off` turns it off and keeps its port.
+/// `--https-port N` turns the HTTPS listener on at N, where the redirect to https and the URLs go too, unless a `-D`
+/// names the port clients use; `off` turns it off and keeps its port.
 #[test]
 fn usage_https_port_forms_set_the_https_listen_port() {
     let (listen, enabled) = (super::HTTPS_LISTEN_PORT, super::HTTPS_LISTEN_ENABLED);
@@ -77,9 +78,16 @@ fn usage_https_port_forms_set_the_https_listen_port() {
     let off = parse(&["https-port=off"]);
     assert_eq!(off.value(enabled), Some("false"));
     assert_eq!(off.value(listen), None);
+    let url = super::HTTPS_PORT;
+    for form in ["--https-port=9443", "-https-port=9443", "https-port=9443"] {
+        assert_eq!(parse(&[form]).value(url), Some("9443"), "{form}");
+    }
+    assert_eq!(parse(&["--https-port", "9443"]).value(url), Some("9443"));
+    assert_eq!(off.value(url), None);
+    let proxied = format!("{url}=443");
     assert_eq!(
-        parse(&["--https-port", "9443"]).value("moqui_conf__webapp_list__webapp__WEBROOT__https_port"),
-        None
+        parse(&["-D", proxied.as_str(), "--https-port", "9443"]).value(url),
+        Some("443")
     );
     let nope = message(&["--https-port", "false"]);
     assert!(nope.contains("https-listen-port false is not a port or off"), "{nope}");

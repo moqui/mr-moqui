@@ -75,8 +75,11 @@ Server options
                      HTTPS 8443 and SSH 2222 and nothing else. (For moqui test-client and test-load, -p is
                      the HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
   --https-port N     HTTPS port to listen on, or off: N sets https-listen-port (default 8443) and turns
-                     https-listen-enabled on; off sets it false. Certificates are looked up by domain in
-                     runtime/cert (<domain>.crt and <domain>.key). Also: https-port=N.
+                     https-listen-enabled on; off sets it false. N is also the port of generated URLs and
+                     of the redirect to https (https-port), unless a -D names the one clients use
+                     (moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 behind a proxy).
+                     Certificates are looked up by domain in runtime/cert (<domain>.crt and <domain>.key).
+                     Also: https-port=N, -https-port=N, --https-port=N.
   -c, --conf FILE    Runtime conf, relative to the runtime directory or absolute.
                      Also: conf=FILE, -conf=FILE, --conf=FILE. Same as MOQUI_CONF for this run.
   --no-run-es        Do not start OpenSearch (search-facade/cluster@run false). Also: no-run-es, -no-run-es.
@@ -1354,9 +1357,11 @@ impl ServerOptions {
 pub const HTTP_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port";
 pub const HTTP_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled";
 pub const HTTP_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_port";
-/// The webroot webapp's HTTPS listener's port and switch by their environment names, which `--https-port` sets.
+/// The webroot webapp's HTTPS listener's port and switch, and `https-port` (the port of the URLs it writes and of its
+/// redirect to https), by their environment names, which `--https-port` sets.
 pub const HTTPS_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port";
 pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled";
+pub const HTTPS_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_port";
 
 /// Parse server options. This does not start the server or set properties.
 ///
@@ -1367,6 +1372,7 @@ pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT
 pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Error> {
     let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
     let mut opts = ServerOptions::default();
+    let mut https_port = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index];
@@ -1377,10 +1383,10 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             set_http_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "https-port") {
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
         } else if arg == "--https-port" {
             let value = next_value(&args, index, arg, "a port number or off")?;
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "conf") {
             require_conf(value)?;
@@ -1406,6 +1412,12 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             )));
         }
         index += 1;
+    }
+    // the redirect to https and the URLs go to the listener, unless a -D names another port (a proxy's in front of it)
+    if let Some(port) = https_port {
+        if opts.value(HTTPS_PORT).is_none() {
+            opts.push(HTTPS_PORT, port.to_string());
+        }
     }
     Ok(opts)
 }
@@ -1450,16 +1462,17 @@ fn set_http_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// `--https-port N`: the HTTPS listener on, at N; `--https-port off`: off, its port kept.
-fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
-    match parse_https_port(raw)? {
+/// `--https-port N`: the HTTPS listener on, at N, which is answered; `--https-port off`: off, its port kept.
+fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<Option<u16>, Error> {
+    let port = parse_https_port(raw)?;
+    match port {
         Some(port) => {
             opts.push(HTTPS_LISTEN_PORT, port.to_string());
             opts.push(HTTPS_LISTEN_ENABLED, "true");
         }
         None => opts.push(HTTPS_LISTEN_ENABLED, "false"),
     }
-    Ok(())
+    Ok(port)
 }
 
 fn parse_port(raw: &str) -> Result<u16, Error> {

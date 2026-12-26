@@ -497,7 +497,7 @@ now `webapp-list/webapp[webroot]@grpc-listen-bind`, and `pass-authority@grpc-por
 are `webapp-list/webapp[webroot]@grpc-listen-port` (`moqui_conf__webapp_list__webapp__WEBROOT__grpc_listen_port`). The
 boot refuses a conf file or an environment name that still sets an old one, naming its replacement. The listener
 ports are separate from the ports of generated URLs: `http-listen-port` and `https-listen-port` are what the server
-binds, `http-port` and `https-port` what its URLs say.
+binds, `http-port` and `https-port` what its URLs say. The options `-p N` and `--https-port N` set both.
 
 **Upgrading to the listener switches** ([plan](../plans/archive/Runtime-Config.md), §3.2). Each listener has a switch,
 `enabled` beside its ports, and its ports are written in `MoquiDefaultConf.xml`: on the webroot webapp
@@ -836,7 +836,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
 | `webapp-list/webapp[webroot]@http-port` | empty: 8080 | The HTTP port in generated URLs |
 | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port` | `false`, `8080` | The HTTP listener: on while the switch is true, on its port, which no longer follows `http-port`; turn it on behind a proxy that speaks plain HTTP. A numeric `-p` sets the port and `http-port` and turns it on; `-p off` turns it off |
-| `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port` | `true`, `8443` | The HTTPS listener (`--https-port N` sets the port and turns it on, `--https-port off` turns it off) |
+| `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port` | `true`, `8443` | The HTTPS listener (`--https-port N` sets the port and `https-port` and turns it on, `--https-port off` turns it off) |
 | `webapp-list/webapp[webroot]@https-port` | empty: 443 | The HTTPS port in generated URLs and redirects |
 | `webapp-list/webapp[webroot]@https-enabled` | `false` | `true` makes generated URLs https |
 | `webapp-list/webapp[webroot]@grpc-listen-enabled`, `webapp-list/webapp[webroot]@grpc-listen-port` | `false`, `4317` | The dedicated gRPC listener for the OTLP receiver and the PASS authority, opened while the switch is true and one of them is on; gRPC over HTTP/2 on the HTTPS listener works either way. The port was `pass-authority@grpc-port` and `telemetry/receiver@grpc-port` |
@@ -1096,7 +1096,7 @@ Server options:
 | Option | What it does |
 |---|---|
 | `-p N`, `--port N`, `--http-port N` | Open the HTTP listener on N (`http-listen-port`, with `http-listen-enabled` true) and use N in generated HTTP URLs. Pass `off` to close only the listener (`http-listen-enabled` false). |
-| `--https-port N` | Open the HTTPS listener on N (`webapp-list/webapp[webroot]@https-listen-port`, with `https-listen-enabled` true), or `off` to close it |
+| `--https-port N` | Open the HTTPS listener on N (`webapp-list/webapp[webroot]@https-listen-port`, with `https-listen-enabled` true) and use N in generated HTTPS URLs and the redirect to https (`https-port`), or `off` to close it. Behind a proxy or a port redirect, name the port clients use beside it: `-D moqui_conf__webapp_list__webapp__WEBROOT__https_port=443` |
 | `-c FILE`, `--conf FILE` | The runtime conf, as `MOQUI_CONF` does |
 | `--no-run-es` | Do not start the OpenSearch in `runtime/opensearch` (`moqui_conf__search_facade__cluster__run=false`) |
 | `-D name=value` | Set a property for this run; repeatable |
