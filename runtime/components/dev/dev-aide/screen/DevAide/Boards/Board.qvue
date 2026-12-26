@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         </q-card-actions>
     </q-card></q-dialog>
     <!-- Make activity: the story, the place, and each selected note's words as an activity -->
-    <q-dialog v-model="makeDialog"><q-card style="width:min(52rem,94vw)" id="DevBoardMakeDialog">
+    <q-dialog v-model="makeDialog"><q-card style="width:56rem;max-width:94vw" id="DevBoardMakeDialog">
         <q-card-section>
             <h2 class="text-h6 q-my-none">{{ t('Make activities of the notes') }}</h2>
             <p class="text-caption m-muted">{{ t('Each note becomes an activity of the story, in the order of the board, and is linked to it. The board and the story are saved together.') }}</p>
@@ -116,8 +116,8 @@ along with this software (see the LICENSE.md file). If not, see
             <fieldset v-for="(note, index) in make.notes" :key="note.id" class="q-mb-md" style="border:none;padding:0;margin-inline:0;min-width:0">
                 <legend class="text-weight-medium">{{ index + 1 }}. {{ note.text }}</legend>
                 <div class="row q-col-gutter-sm">
-                    <m-drop-down class="col-12 col-sm-3" v-model="note.actors" :name="'makeActors' + index" :label="t('Actors')" :options="make.actors" multiple allow-empty></m-drop-down>
-                    <q-input class="col-12 col-sm-4" dense outlined autogrow v-model="note.condition" :label="t('Condition')" @update:model-value="note.edited = true"></q-input>
+                    <m-drop-down class="col-12 col-sm-4" v-model="note.actors" :name="'makeActors' + index" :label="t('Actors')" :options="make.actors" multiple allow-empty></m-drop-down>
+                    <q-input class="col-12 col-sm-3" dense outlined autogrow v-model="note.condition" :label="t('Condition')" @update:model-value="note.edited = true"></q-input>
                     <q-input class="col-12 col-sm-5" dense outlined autogrow v-model="note.action" :label="t('Action')" @update:model-value="note.edited = true"></q-input>
                 </div>
             </fieldset>
