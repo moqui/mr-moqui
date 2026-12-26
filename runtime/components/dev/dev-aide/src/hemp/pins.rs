@@ -145,16 +145,16 @@ fn activities(outline: &OutlineNode) -> Vec<(&str, &OutlineNode)> {
     found
 }
 
-/// The pin of what each live activity of the story `text` says, by id.
+/// The pin of what each live activity of a story's outline says, by id.
+pub(crate) fn pins_of(outline: &OutlineNode) -> HashMap<String, String> {
+    activities(outline)
+        .into_iter()
+        .map(|(id, node)| (id.to_string(), Said::of_outline(node).pin()))
+        .collect()
+}
+
 fn pins_in(text: &str) -> HashMap<String, String> {
-    outline_of(text)
-        .map(|outline| {
-            activities(&outline)
-                .into_iter()
-                .map(|(id, node)| (id.to_string(), Said::of_outline(node).pin()))
-                .collect()
-        })
-        .unwrap_or_default()
+    outline_of(text).map(|outline| pins_of(&outline)).unwrap_or_default()
 }
 
 /// The activities that say something else after a change set only because it renamed an actor: by the reference each has
@@ -310,6 +310,7 @@ impl<'a> ChangeSet<'a> {
     }
 }
 
+// hemp: dev-aide:process/ChangeSetCommit
 /// `changes` with the pins of their links written, for a change set that moves what `remap` says.
 ///
 /// # Errors

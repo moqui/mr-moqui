@@ -36,6 +36,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use moqui_devkit::hemp::pin::Said;
 use serde::Serialize;
 
 use super::read::Row;
@@ -403,6 +404,7 @@ pub(crate) fn story_of_rows(component: &str, path: &str, rows: &[Row]) -> Story 
                 reference: format!("{reference}#{}", row.id),
                 actors: row.actors.split_whitespace().map(str::to_string).collect(),
                 detail: Some(row.detail_reference.clone()).filter(|detail| !detail.is_empty()),
+                pin: Said::new(&row.actors, &row.condition, &row.action).pin(),
             })
             .collect(),
         reference,

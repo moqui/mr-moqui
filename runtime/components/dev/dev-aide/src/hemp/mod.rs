@@ -21,7 +21,8 @@
 //! with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines and System
 //! Interfaces ([`process`], §7.4); the design items that name an implementation artifact, "Designed by" ([`designed`],
 //! §6, P4); and Review (P5, §7.5): the Implementation Review's rounds and marks ([`review`]) and the High Level Test
-//! Scenarios with Save as spec ([`scenario`]).
+//! Scenarios with Save as spec ([`scenario`]). A link to an activity keeps what the activity said ([`pins`]), and one
+//! whose activity says something else now is marked, shown beside what it said, and confirmed ([`changed`]).
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -33,9 +34,11 @@
 
 mod analysis;
 pub(crate) mod built;
+pub(crate) mod changed;
 pub(crate) mod changes;
 mod clipboard;
 pub(crate) mod designed;
+mod earlier;
 mod ids;
 mod items;
 mod links;
@@ -80,7 +83,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     review::register(registry)?;
     scenario::register(registry)?;
     outline::register(registry)?;
-    designed::register(registry)
+    designed::register(registry)?;
+    changed::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.

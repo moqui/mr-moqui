@@ -319,12 +319,14 @@ fn the_links_the_trace_never_walks_go_by_what_they_are() {
             Neighbour {
                 side: Side::Implementation,
                 id: ACTIVITY.into(),
-                how: vec!["actor".into()]
+                how: vec!["actor".into()],
+                changed: false,
             },
             Neighbour {
                 side: Side::Drawn,
                 id: BOARD.into(),
-                how: vec!["drawn".into()]
+                how: vec!["drawn".into()],
+                changed: false,
             },
         ]
     );
@@ -340,10 +342,27 @@ fn the_trace_both_ways_is_one_list_by_step() {
     let up = trace::trace(&index, ACTIVITY, Toward::Requirements, 50)
         .unwrap()
         .unwrap();
-    let down = trace::trace(&index, ACTIVITY, Toward::Implementation, 50)
+    let mut down = trace::trace(&index, ACTIVITY, Toward::Implementation, 50)
         .unwrap()
         .unwrap();
+    // the element was made from what the activity said before: the mark is the element's, not what was built from it
+    for edge in down
+        .edges
+        .iter_mut()
+        .filter(|edge| edge.from == ELEMENT && edge.to == ACTIVITY)
+    {
+        edge.changed = true;
+    }
     let rows = trace_rows(Some(&up), Some(&down), &show);
+    let marked: Vec<&str> = rows
+        .iter()
+        .filter(|row| row["changed"] == true)
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(marked, [ELEMENT]);
+    assert!(walked(ACTIVITY, &down)
+        .iter()
+        .all(|neighbour| neighbour.changed == (neighbour.id == ELEMENT)));
     let steps: Vec<(i64, &str)> = rows
         .iter()
         .map(|row| (row["step"].as_i64().unwrap(), row["id"].as_str().unwrap()))

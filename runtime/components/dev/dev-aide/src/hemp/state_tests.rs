@@ -319,6 +319,7 @@ fn built(component: &str, stories: &[StorySpec<'_>], overlaps: &[&str]) -> HempS
                             reference: format!("{reference}#{id}"),
                             actors: Vec::new(),
                             detail: detail.map(str::to_string),
+                            ..Activity::default()
                         })
                         .collect(),
                     reference,

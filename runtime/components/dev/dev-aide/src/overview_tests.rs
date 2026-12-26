@@ -135,6 +135,15 @@ fn the_site_counts_follow_its_detail_links_into_upstream_components() {
     assert_eq!(statements.split_text, "upstream-co 1");
     // every card names its upstream part, not only the stories'
     assert_eq!(statements.count_text, "1 statement, 1 upstream");
+    // the Order outline was made from what its activity said before; the Track outline's link has no pin
+    let outlines = card(&overview, "Screen Outline");
+    assert_eq!(
+        (outlines.changed, outlines.changed_text.as_str()),
+        (1, "1 link changed since")
+    );
+    assert_eq!(stories.changed_text, "1 activity with a link changed since");
+    assert_eq!((statements.changed, statements.changed_text.as_str()), (0, ""));
+    assert_eq!(overview.changed_text, "1 link changed since");
     assert!(overview.site && overview.has_hemp && !overview.start_story && overview.indexed);
 }
 
