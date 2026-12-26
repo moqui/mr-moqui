@@ -24,6 +24,18 @@ fn a_reference_is_resolved_by_what_was_there_only_when_nothing_is() {
 }
 
 #[test]
+fn an_earlier_reference_of_two_activities_is_the_firsts() {
+    let story = crate::hemp::outline_of(
+        r#"<process-story title="New"><period title="Day"><activity id="b1bbb" was="story/Old#a1aaa"/></period>
+            <activity id="a1ccc" was="story/Old#a1aaa"/></process-story>"#,
+    )
+    .unwrap();
+    let mut present = Present::default();
+    present.add_outline(&Reference::parse("my-site:story/New").unwrap(), &story);
+    assert_eq!(present.of("my-site:story/Old#a1aaa"), Some("my-site:story/New#b1bbb"));
+}
+
+#[test]
 fn the_links_of_every_set_name_the_present_references() {
     let old = "up:story/Old#a1aaa".to_string();
     let new = "up:story/New#a1aaa";

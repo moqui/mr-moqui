@@ -75,7 +75,8 @@ impl Present {
             if node.name == "activity" {
                 activities.extend(node.attr("id").map(|id| (id, node.attr("was").unwrap_or_default())));
             }
-            left.extend(&node.children);
+            // in the order of the file
+            left.extend(node.children.iter().rev());
         }
         self.add(
             story.component.as_deref().unwrap_or_default(),
