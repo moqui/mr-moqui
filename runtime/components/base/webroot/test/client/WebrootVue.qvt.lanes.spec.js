@@ -14,7 +14,8 @@ browser.runInPage({
 // from the page's address and then the page loads, which has a container with a form of the same name; and as the server does it gives what
 // a refused form posted to the next request, so the form of a page that is that request has the old version again. With vm.only the lanes
 // are the one view of that list, which loads with the page alone. begin("levels") is a page of two levels, a frame and a record in it, and
-// begin("dialog") a dialog with the form and the list in it; both load at once.
+// begin("dialog") a dialog with the form and the list in it; both load at once. vm.drawn has the steps in the order the page was drawn
+// with, a dialog of its own for each, named by the row's number.
 // All cases have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
 let shared = null
 const lanesPage = (kind) => {
@@ -36,9 +37,10 @@ function openPage() {
         const views=':views="[&quot;lanes&quot;,&quot;list&quot;]" ';
         const templates={
             '':'<div :key="page">'+note+'<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
+                '<p class="drawn"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
                 list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
             levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>'};
-        const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),
+        const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Edit':form('Edit','{version:String($root.version),note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),
             '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1&_dynamic_container_id=Box"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
             '/x/Frame/Items':note+form('Other','{note:&quot;&quot;}')+list(views+'rows-url="/x/Frame/Items"')};
         const json={'Content-Type':'application/json'},html={'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'};
@@ -70,7 +72,7 @@ function openPage() {
             const at='/x/Items'+(++apps);
             app=Vue.createApp({template:templates[kind||''],data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
                     {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,only:false,order:'Buyer,Seller,Bank',currentParameters:kind?{id:'1'}:{},currentPath:kind?'/x/Frame/Items':at,
+                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,only:false,drawn:[],order:'Buyer,Seller,Bank',currentParameters:kind?{id:'1'}:{},currentPath:kind?'/x/Frame/Items':at,
                     currentPathList:['Frame','Items'],basePath:'/x',basePathSize:0,navMenuList:[],activeSubscreens:[]};},
                 computed:{currentLinkUrl(){return '/qapps'+at;},currentSearch(){return moqui.objToSearch(this.currentParameters);},lanes(){const {version,label,screen,order}=this;return {laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',
                     parameterName:'lane',transition:'/apps/x/move',linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
@@ -78,7 +80,7 @@ function openPage() {
                 methods:{getCsrfToken(){},addNotify(){},reload(){asked.push('list');return new Promise((done)=>loads.push(done));},addContainer(id,box){this.activeContainers[id]=box;},removeContainer(id){delete this.activeContainers[id];},
                     reloadContainer(id){asked.push(id);this.activeContainers[id].reload();},addSubscreen(level){level.pathIndex=this.activeSubscreens.push(level)-1;level.loadActive();},
                     setUrl(url){this.currentParameters=moqui.searchToObj(url.split('?')[1]);this.activeSubscreens.splice(1);this.activeSubscreens[0].loadActive();},
-                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.page++;});}}});
+                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.drawn=this.drawn.length?this.rows.map((row)=>row.id):[];this.page++;});}}});
             app.use(Quasar);app.config.globalProperties.moqui=moqui;Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');return true;};
         </script></body></html>`)
@@ -405,5 +407,56 @@ feature("an arrow just drawn has the cursor in its name, and one with a screen i
         page.locator(".m-lanes-linked .m-lanes-edit").click()
         page.waitFor(() => sent.length === 1)
         assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/Arrow.qvt", params: { kind: "1", version: "1", id: "b", nextId: "c", linkAction: "update" } })
+    },
+})
+
+feature("a form in an arrow's screen that is refused has the screen again with the present version, and keeps its text", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { label: "label", screen: "/x/Edit" }); return true })
+        page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
+        page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })
+        page.waitFor(() => document.activeElement.name === "linkLabel")
+        page.locator(".m-lanes-linked .m-lanes-edit").click()
+        page.waitFor(() => !!document.querySelector("form[name=Edit] input"))
+        page.allowProblems(/Not there/)
+        page.locator("form[name=Edit] input").fill("Later")
+        page.press("Enter")
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { held[0](false); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["a", "b", "c", "d"]))
+        const edits = () => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => form.fields.version + " " + form.fields.note)
+        page.waitFor(() => moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit" && form.fields.version === "2"))
+        assert.deepEqual(page.evaluate(edits), ["2 Later"])
+    },
+})
+
+feature("a form in a row's dialog that is refused is in the dialog of the same row again, whatever number the row has then", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { merged: true, drawn: ["a", "b", "c", "d"] }); document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { document.querySelector(".drawn button").click(); return true })
+        page.waitFor(() => !!document.querySelector("form[name=Edit] input"))
+        page.locator("form[name=Edit] input").fill("Of a")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.allowProblems(/Not there/)
+        page.locator("form[name=Edit] input").press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { held[1](false); return true })
+        page.waitFor(() => asked.length === 2)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => asked.includes("page"))
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => vm.page === 1 && moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit"))
+        assert.deepEqual(page.evaluate(() => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => {
+            let at = form
+            while (at.$options.name !== "mDynamicDialog") at = at.$parent
+            return [at.id, at.url.split("id=")[1], form.fields.note]
+        })), [["Edit_1", "a", "Of a"]])
     },
 })

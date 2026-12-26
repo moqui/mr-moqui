@@ -2736,12 +2736,14 @@
             watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
-            // (a GET of it is refused); then its messages are shown and the container's own screen loads again
+            // (a GET of it is refused); then its messages are shown and the container's own screen loads again. method "again": the same
+            // screen with other values in its address, as the present version, so what is typed in its forms stays
             load(url, method) {
                 if (method !== "post") {
                     // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
                     const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
-                    this.sent_ = bare(url) !== bare(this.url);
+                    this.sent_ = method !== "again" && bare(url) !== bare(this.url);
+                    this.keeps_ = method === "again";
                     if (this.curUrl === url) this.reload(); else this.curUrl = url;
                     return;
                 }
@@ -2762,9 +2764,12 @@
                     return;
                 }
                 const load = moqui.loadFor(this);
+                const keeps = this.keeps_;
+                this.keeps_ = false;
                 // another screen or record: what was typed in the one before is not put in its forms (moqui.watch.draws)
                 moqui.loadComponent(newUrl, (comp) => {
                     this.load_ = load;
+                    if (keeps && moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
                 }, this.id, load, this);
             }
@@ -10772,7 +10777,7 @@
         // the open dialogs a form is in
         const dialogsOf = (form) => {
             const out = [];
-            for (let at = form; at; at = at.$parent) if (["mContainerDialog", "mDynamicDialog"].includes(at.$options.name) && at.isShown) out.push(at.id);
+            for (let at = form; at; at = at.$parent) if (["mContainerDialog", "mDynamicDialog"].includes(at.$options.name) && at.isShown) out.push(moqui.watch ? moqui.watch.dialogKey(at) : at.id);
             return out;
         };
         const refused = () => (wanted && moqui.watch ? moqui.watch.formNow(wanted) : null);
@@ -10870,7 +10875,8 @@
             savedHere(form) {
                 if (!host || host.lanesId() !== id || !moqui.watch || !inPage(form)) return;
                 const [at, by, here] = [Date.now(), host, host.pageHere(true)];
-                moqui.watch.keepWhile(() => here() && (host === by || !host) && Date.now() - at < formFocus.MS, here);
+                // until the list made again has a queue of its own
+                moqui.watch.keepWhile(() => here() && (host === by || !host) && (laneQueues.get(id) || queue) === queue && Date.now() - at < formFocus.MS, here);
             },
             // the page is loaded for the view the user picked
             loadNow() {
@@ -11375,7 +11381,7 @@
                 let comes = true;
                 if (moqui.watch) moqui.watch.keepWhile(() => comes && this.dialog.open && this.dialog.url === url);
                 this.screenShown(url, (there) => { comes = false; if (there && place) moqui.watch.putBack(place); });
-                box.load(url);
+                box.load(url, "again");
             },
             // the dialog of an arrow's screen, of a new step's, or of the form of a new step: {title, url or initial}; none when a step of the
             // arrow is gone

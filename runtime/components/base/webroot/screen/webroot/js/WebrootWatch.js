@@ -50,6 +50,14 @@
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
+    // A dialog, as it is known in the page made again: by its id. The id of a row's dialog that loads a screen ends in the number of the
+    // row, which another row may have then, so that one goes by its address, but for what a change makes new in it.
+    const dialogKey = (vm) => {
+        if (vm.$options.name !== "mDynamicDialog" || !/_\d+$/.test(vm.id || "") || !vm.url) return vm.id;
+        const [path, search] = vm.url.split("?");
+        const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !/(stamp|version|revision|hash|operationKey)$/i.test(name));
+        return vm.id.replace(/_\d+$/, "") + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
+    };
     // Where a form is: the level of the page, or the container or the dialog that loaded its screen. Two screens of a page may each have
     // a form of one name. A list's own containers are numbered as it is made, so they go by the list's id.
     const boxOf = (form) => {
@@ -60,7 +68,7 @@
             if (part) continue;
             if (name === "mSubscreensActive") return "/" + at.pathIndex;
             if (name === "mDynamicContainer" || name === "mDynamicDialog") {
-                if (!/^ml[vl]\d+_/.test(at.id)) return "#" + at.id;
+                if (!/^ml[vl]\d+_/.test(at.id)) return "#" + dialogKey(at);
                 part = at.id.replace(/^ml[vl]\d+/, "");
             }
         }
@@ -1073,7 +1081,8 @@
             wait();
         },
         // A dialog is made: whether it was open in the page it was made anew with.
-        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(vm.id); },
+        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(dialogKey(vm)); },
+        dialogKey,
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
         carry(form, now) {
             const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
