@@ -58,6 +58,11 @@ fn pin(action: &str) -> String {
 }
 
 fn search(past: &Past, actions: &[&str], most: usize) -> Vec<(String, String)> {
+    search_from(past, None, actions, most)
+}
+
+/// The search with the story as it is on disk.
+fn search_from(past: &Past, story: Option<&str>, actions: &[&str], most: usize) -> Vec<(String, String)> {
     let locate = |story: &Reference| {
         Some(Place {
             root_id: "site".into(),
@@ -68,7 +73,8 @@ fn search(past: &Past, actions: &[&str], most: usize) -> Vec<(String, String)> {
     };
     let activity = Reference::parse("my-site:story/New#a1aaa").unwrap();
     let wanted: BTreeSet<String> = actions.iter().map(|action| pin(action)).collect();
-    find(past, &locate, &activity, &wanted, most)
+    let story = story.map(|text| outline_of(text).unwrap());
+    find(past, &locate, &activity, story.as_ref(), &wanted, most)
         .into_values()
         .map(|earlier| (earlier.said.action, earlier.version.commit))
         .collect()
@@ -127,5 +133,54 @@ fn the_search_follows_an_activity_to_the_file_and_the_id_it_had() {
             ("packs it".to_string(), "c4".to_string()),
             ("wraps it".to_string(), "c1".to_string())
         ]
+    );
+}
+
+#[test]
+fn a_rename_that_is_not_committed_is_followed_by_the_file_on_disk() {
+    let past = Past {
+        files: HashMap::from([(
+            "story/Old".to_string(),
+            vec![("c1", story("", "a1aaa", "", "packs it"))],
+        )]),
+        ..Past::default()
+    };
+    let now = story("story/Old", "a1aaa", "", "ships it");
+    assert_eq!(
+        search_from(&past, Some(&now), &["packs it"], 60),
+        [("packs it".to_string(), "c1".to_string())]
+    );
+}
+
+#[test]
+fn versions_from_before_an_activity_came_to_the_file_are_read_last() {
+    // the activity came to story/New in c9, from story/Whole; a branch without it was merged after that
+    let without = |commit: &'static str| (commit, story("", "a5aaa", "", "waits"));
+    let past = Past {
+        files: HashMap::from([
+            (
+                "story/New".to_string(),
+                vec![
+                    ("c9", story("", "a1aaa", "story/Whole#a1aaa", "ships it")),
+                    without("c8"),
+                    without("c7"),
+                    ("c6", story("", "a1aaa", "story/Whole#a1aaa", "sends it")),
+                ],
+            ),
+            (
+                "story/Whole".to_string(),
+                vec![("c1", story("", "a1aaa", "", "packs it"))],
+            ),
+        ]),
+        ..Past::default()
+    };
+    assert_eq!(
+        search(&past, &["packs it"], 3),
+        [("packs it".to_string(), "c1".to_string())]
+    );
+    assert_eq!(past.read.get(), 3);
+    assert_eq!(
+        search(&past, &["sends it"], 60),
+        [("sends it".to_string(), "c6".to_string())]
     );
 }

@@ -340,7 +340,19 @@ fn get_changed_links(
     let earlier: HashMap<String, BTreeMap<String, Earlier>> = wanted
         .into_iter()
         .map(|(key, (activity, pins))| {
-            let said = earlier::find(&history, &locate, &activity, &pins, earlier::MOST_VERSIONS);
+            // as it is now: where it was, also when the rename or the move is not committed yet
+            let story = activity
+                .component
+                .as_deref()
+                .and_then(|component| catalog.outline(component, &format!("{}.xml", activity.path)));
+            let said = earlier::find(
+                &history,
+                &locate,
+                &activity,
+                story.as_deref(),
+                &pins,
+                earlier::MOST_VERSIONS,
+            );
             (key, said)
         })
         .collect();

@@ -260,11 +260,11 @@ is **changed since**. It is a mark beside the state, never one, and a link with 
 - **Its dialog** (`Changed.xml` below each of those screens, `template/HempParts.xml` HempChanged;
   `get#HempChangedLinks`) shows for each activity the sentence as it was above the sentence as it is, and below them what
   was made from it. The words that differ are struck out in the old sentence and bold in the new one; in the terminal
-  they are in square brackets. The old sentence
-  comes from the git history of the story's file, the newest version that has the link's pin, from at most 60 versions,
-  followed through the earlier references (`was`) of the activity and its file. It is read when the dialog opens, never
-  for a list. A worktree reads its own branch. In a root with no git, or where no version read says it, the dialog says so
-  and shows the sentence as it is.
+  they are in square brackets. The old sentence comes from the git history of the story's file, merged branches
+  included: the newest version that has the link's pin, from at most 60 versions, followed through the earlier references
+  (`was`) of the activity and its file, a rename not committed yet too. The day shown is that version's. The history is
+  read when the dialog opens, never for a list. A worktree reads its own branch. In a root with no git, or where no
+  version read says it, the dialog says so and shows the sentence as it is.
 - **Still fits** (`confirm#HempLinks`) writes the pin of the sentence the dialog showed, and is refused when the activity was
   reworded again meanwhile. All still fit confirms every link shown that the user may write, in one change set.
 - **Who writes pins.** Every HEMP write goes through `src/hemp/changes.rs`, which gives a new link its pin (`src/hemp/pins.rs`).
