@@ -60,10 +60,10 @@ function problemText(problem) {
 function write(noun, parameters) {
     const out = call(noun, parameters)
     if (ec.message.hasError()) {
-        // a write given the hash a screen read: the page answers the file as it is now
+        // a write given the hash a screen read, which may show the file as it was still
         if (String(ec.message.getErrorsString() || "").includes("changed since it was read"))
             ec.message.addMessage(
-                "Someone saved a change to it first: it is shown again as it is now; make your change again",
+                "Someone saved a change to it first: load the page again if it does not show it, then make your change again",
                 "warning"
             )
         return out
@@ -114,7 +114,7 @@ function ids(value) {
     return list.map(item => String(item == null ? "" : item).trim()).filter(item => item && item !== "null")
 }
 
-// The activities of ids: a break's or a period's key (@4) is no activity.
+// The activities of ids: a break's or a period's key (@b2, @4) is no activity.
 function activityIds(value) {
     return ids(value).filter(id => !id.startsWith("@"))
 }
@@ -302,7 +302,7 @@ function activityRows(rows, activity) {
     }
     return {
         rows: kept,
-        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added and pasted with no filter."
+        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added, pasted and dragged with no filter."
     }
 }
 
@@ -381,7 +381,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.commitCount = named.length
         out.commitsText = named.length ? named.length + (named.length === 1 ? " commit" : " commits") : ""
         out.briefText = brief(row.text)
-        // the row's key as a dialog id may hold it (@2.1 is a break's)
+        // the row's key as a dialog id may hold it (@b2 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
         // as a step of the story's lanes: its first actor is its lane, and any other row is a line across them
         const actors = ids(row.actors).map(id => ownId(id, answer.component))
@@ -390,7 +390,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.laneName = actors.length ? nameOf(actors[0]) : ""
         out.withActors = joined(actors.slice(1).map(nameOf))
         const when = String(row.condition || "").replace(/[\s,]+$/, "")
-        out.stepText = row.kind === "activity" ? out.number + ". " + (when ? when + ", " : "") + (row.action || "") : ""
+        out.stepText = row.kind === "activity" ? (when ? when + ", " : "") + (row.action || "") : ""
         out.lineText = lineText(row)
         out.changedText = row.changed ? ec.resource.expand("Changed since (${changed})", null, {changed: row.changed}) : ""
         out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))

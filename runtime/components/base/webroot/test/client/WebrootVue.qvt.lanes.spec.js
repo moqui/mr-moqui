@@ -8,14 +8,7 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.lanes.page.js",
 })
 
-// Four steps in three lanes, the last one empty, and a form above them; a save waits for held[n](ok), and the list, read again, for
-// load(ids, more): the steps in that order, with a new version and other values of the page; load(null) is a list that does not load.
-// asked has what was read: the list's rows, or the page. With vm.merged the list is as the server writes it into a page: its rows are read
-// from the page's address and then the page loads, which has a container with a form of the same name; and as the server does it gives what
-// a refused form posted to the next request, so the form of a page that is that request has the old version again. With vm.only the lanes
-// are the one view of that list, which loads with the page alone. begin("levels") is a page of two levels, a frame and a record in it, and
-// begin("dialog") a dialog with the form and the list in it; both load at once. vm.drawn has the steps in the order the page was drawn
-// with, a dialog of its own for each, named by the row's number.
+// The list, and what it is read and saved with, is pages/WebrootVue.qvt.lanes.list.js.
 // All cases have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
 let shared = null
 const lanesPage = (kind) => {
@@ -29,61 +22,7 @@ function openPage() {
     page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
         <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app"></div>
         <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
-        <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-        const text='<m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>';
-        const form=(name,values)=>'<m-form name="'+name+'" action="/apps/x/'+name.toLowerCase()+'" :fields-initial="'+values+'" v-slot="form">'+text;
-        const note=form('Note','{version:String($root.given||$root.version),note:&quot;&quot;}');
-        const list=(attributes)=>'<m-list-views id="Steps_views" form-name="Steps" form-location="/Items#Steps" :rows="$root.rows" :lanes="$root.lanes" '+attributes+' shown="lanes" chosen="lanes"></m-list-views>';
-        const views=':views="[&quot;lanes&quot;,&quot;list&quot;]" ';
-        const templates={
-            '':'<div :key="page">'+note+'<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
-                '<p class="drawn"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
-                list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
-            levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>'};
-        const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Edit':form('Edit','{version:String($root.version),note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),
-            '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1&_dynamic_container_id=Box"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
-            '/x/Frame/Items':note+form('Other','{note:&quot;&quot;}')+list(views+'rows-url="/x/Frame/Items"')};
-        const json={'Content-Type':'application/json'},html={'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'};
-        // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
-        const columns=['Buyer','Seller','Bank'].map((value)=>({value,label:value==='Bank'?'The bank':value}));
-        const answer=(body,status,headers)=>new Response(body,{status,headers});
-        window.fetch=(url,init)=>{const [path,query]=String(url).split('?');
-            if(path==='/listViewColumns'){if(!query){asked.push('kept');refused='';}return Promise.resolve(answer(JSON.stringify({columns}),200,json));}
-            const part=parts[path.replace('.qvt','')];
-            if(part&&!/moquiListRows/.test(query))return Promise.resolve(answer(part,200,html));
-            if(part||path==='/x/Items.qvt'){asked.push('rows');refused='';return new Promise((done)=>loads.push(()=>
-                done(answer('<m-list-view-rows view="lanes" :rows="$root.rows" :lanes="$root.lanes"></m-list-view-rows>',200,html))));}
-            const params=Object.fromEntries(new URLSearchParams(query||init&&init.body||''));sent.push({path,params});
-            return new Promise((done)=>held.push((ok)=>{if(!ok&&path==='/apps/x/note')refused=params.version;
-                done(ok?answer(JSON.stringify(ok===true?{}:{screenUrl:ok}),200,json):answer(JSON.stringify({errorCode:400,errors:'Not there'}),400,json));}));};
-        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
-        window.look=()=>({steps:Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane),
-            lanes:Array.from(document.querySelectorAll('.m-lanes-head .m-lanes-title'),(lane)=>lane.textContent),arrows:document.querySelectorAll('.m-lanes-arrow').length,
-            said:document.querySelector('.m-list-lanes [role=status]').textContent,focus:document.activeElement.dataset.laneStep||'',reloads:asked.length});
-        window.drag=(from,to,kind)=>{const at=(el)=>{const box=el.getBoundingClientRect();return {clientX:box.left+box.width/2,clientY:box.top+box.height/2};};
-            const fire=(el,type,where)=>el.dispatchEvent(new PointerEvent(type,Object.assign({bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:kind||'mouse'},where)));
-            fire(from,'pointerdown',at(from));return {move:(where)=>fire(window,'pointermove',where||at(to)),up:()=>fire(window,'pointerup',at(to))};};
-        let app=null,apps=0,refused='';
-        window.begin=(kind)=>{
-            if(app)app.unmount();
-            Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();
-            document.querySelectorAll('.q-notification').forEach((note)=>note.remove());
-            // another address for each, so that none has the changes of the one before
-            const at='/x/Items'+(++apps);
-            app=Vue.createApp({template:templates[kind||''],data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
-                    {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-                appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},page:0,version:1,given:'',label:null,screen:null,merged:false,only:false,drawn:[],order:'Buyer,Seller,Bank',currentParameters:kind?{id:'1'}:{},currentPath:kind?'/x/Frame/Items':at,
-                    currentPathList:['Frame','Items'],basePath:'/x',basePathSize:0,navMenuList:[],activeSubscreens:[]};},
-                computed:{currentLinkUrl(){return '/qapps'+at;},currentSearch(){return moqui.objToSearch(this.currentParameters);},lanes(){const {version,label,screen,order}=this;return {laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',
-                    parameterName:'lane',transition:'/apps/x/move',linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
-                    createTransition:'/apps/x/create',parameters:{version},createParameters:{version}};}},
-                methods:{getCsrfToken(){},addNotify(){},reload(){asked.push('list');return new Promise((done)=>loads.push(done));},addContainer(id,box){this.activeContainers[id]=box;},removeContainer(id){delete this.activeContainers[id];},
-                    reloadContainer(id){asked.push(id);this.activeContainers[id].reload();},addSubscreen(level){level.pathIndex=this.activeSubscreens.push(level)-1;level.loadActive();},
-                    setUrl(url){this.currentParameters=moqui.searchToObj(url.split('?')[1]);this.activeSubscreens.splice(1);this.activeSubscreens[0].loadActive();},
-                    reloadSubscreens(){asked.push('page');const given=refused;refused='';loads.push(()=>{moqui.watch.draws(this);this.given=given;this.drawn=this.drawn.length?this.rows.map((row)=>row.id):[];this.page++;});}}});
-            app.use(Quasar);app.config.globalProperties.moqui=moqui;Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
-            window.vm=moqui.webrootVue=app.mount('#app');return true;};
-        </script></body></html>`)
+        <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script src="/files/component/webroot/test/client/pages/WebrootVue.qvt.lanes.list.js"></script></body></html>`)
     page.waitFor(() => !!window.begin)
 }
 
@@ -137,6 +76,33 @@ feature("a step moves by keys, Alt and a key, and a drag, each posting its lane 
         })
         page.waitFor(() => sent.length === 3)
         assert.deepEqual(page.evaluate(() => [sent[2].params.id, sent[2].params.lane, sent[2].params.previousSiblingId]), ["d", "Buyer", ""])
+    },
+})
+
+feature("Alt and a side key take a step over lanes and put it down once, when Alt is let go; the lanes stay in order, an empty one too", {
+    expect() {
+        const page = shared
+        page.evaluate(() => written({ view: "lanes", rows: [["a", "Buyer"], ["b", "Seller"], ["c", "Bank"]].map(([id, actor]) => ({ id, actor, name: "Step " + id })) }))
+        page.waitFor(() => !!document.querySelector("[data-lane-step]"))
+        const told = () => page.evaluate(() => [look().lanes.join(" "), look().steps.join(" "), look().said, sent.map(({ params }) => params.actor + params.hash).join(" ")])
+        const letGo = () => page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt" })))
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
+        for (const key of ["Alt+ArrowRight", "Alt+ArrowRight", "Alt+ArrowLeft"]) page.press(key)
+        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Buyer b:Seller c:Bank", "Seller, 1 of 3", ""])
+        letGo()
+        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => { vm.rows[0].actor = "Seller"; return load(["a", "b", "c"]) })
+        page.waitFor(() => look().steps[0] === "a:Seller" && loads.length === 0)
+        // the window loses the focus: it stays picked up, and Enter puts it down
+        page.press("Alt+ArrowLeft")
+        page.evaluate(() => window.dispatchEvent(new Event("blur")))
+        letGo()
+        assert.deepEqual(told(), ["Buyer Seller Bank", "a:Seller b:Seller c:Bank", "Moving Step a: it goes there when Alt is let go. Buyer, 1 of 3", "Seller1"])
+        page.press("Enter")
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual(told().slice(1), ["a:Buyer b:Seller c:Bank", "Step a moved", "Seller1 Buyer2"])
     },
 })
 

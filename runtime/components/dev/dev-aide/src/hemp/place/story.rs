@@ -411,7 +411,8 @@ pub(crate) fn add_row_text(text: &str, id: &str, previous: &str, fields: &Fields
             .position(|node| !matches!(node.name.as_str(), "description" | "link"))
     };
     let periods: Vec<&OutlineNode> = outline.children.iter().filter(|node| node.name == "period").collect();
-    let named = row_node(&outline, previous).ok().map(|node| node.path.as_slice());
+    let before = row_node(&outline, previous).ok();
+    let named = before.map(|node| node.path.as_slice());
     let flow = periods
         .iter()
         .find(|period| first_row(period).is_some())
@@ -446,9 +447,10 @@ pub(crate) fn add_row_text(text: &str, id: &str, previous: &str, fields: &Fields
             xml: activity_xml(id, fields),
         }],
     )?;
-    // a break and a period are named by their place, which is one more after the new one
-    let shifted = named.filter(|_| previous.starts_with('@')).map(|path| {
-        let mut path = path.to_vec();
+    // a period is named by its place, which is one more after the new one
+    let by_path = before.filter(|node| previous.starts_with('@') && node.name != "break");
+    let shifted = by_path.map(|node| {
+        let mut path = node.path.clone();
         let depth = flow.path.len();
         if path.starts_with(&flow.path) && path.get(depth).is_some_and(|at| *at >= index) {
             path[depth] += 1;

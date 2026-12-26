@@ -84,7 +84,8 @@ pub fn sentence(condition: &str, names: &[String], action: &str) -> (String, Str
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
-    /// What an operation names the row by: an activity's id, else `@` and its element path (`@3`, `@2.1`).
+    /// What an operation names the row by: an activity's id, a break's number among the story's breaks (`@b2`), else `@`
+    /// and its element path (`@3`).
     pub key: String,
     /// `activity`, `break`, `period` or `supporting`.
     pub kind: String,
@@ -110,6 +111,21 @@ pub struct Row {
     pub after: String,
     /// 0 in the primary flow, 1 in an alternate flow.
     pub depth: u8,
+}
+
+/// The breaks of a story in file order. A break has no id: its key is `@b` and its number among them (`@b1` the first),
+/// which stays when an activity is moved past it.
+#[must_use]
+pub fn breaks(outline: &OutlineNode) -> Vec<&OutlineNode> {
+    let mut found = Vec::new();
+    for node in &outline.children {
+        match node.name.as_str() {
+            "break" => found.push(node),
+            "period" | "alternate" => found.extend(breaks(node)),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The key of a row without an id.
@@ -155,7 +171,7 @@ fn collect_rows(
         match node.name.as_str() {
             "activity" => rows.push(activity_row(node, component, name_of, place)),
             "break" => rows.push(Row {
-                key: path_key(&node.path),
+                key: format!("@b{}", rows.iter().filter(|row| row.kind == "break").count() + 1),
                 kind: "break".into(),
                 period: period.into(),
                 after: after.into(),

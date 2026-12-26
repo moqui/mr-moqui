@@ -1,3 +1,5 @@
+use moqui_devkit::hemp::story::breaks;
+
 use super::*;
 use crate::hemp::process::{move_item_text, PROCESS};
 
@@ -83,6 +85,10 @@ fn an_outlines_items_go_among_those_of_their_kind() {
     assert_eq!(ids(&placed(OUTLINE, "e1", None, "e3").unwrap(), "s2"), "e2 e3 e1");
     assert_eq!(ids(&placed(OUTLINE, "e3", None, "s1").unwrap(), "s1"), "e3");
     assert_eq!(ids(&placed(OUTLINE, "s1", None, "f2").unwrap(), ""), "s2 s1");
+    // in a list whose headings are elements: after the one above, in its section, or first in its own
+    let headed = placed(&other, "e3", Some(""), "e1").unwrap();
+    assert_eq!((ids(&headed, "s1"), ids(&headed, "s2")), ("e1 e3".into(), "e2".into()));
+    assert_eq!(ids(&placed(OUTLINE, "e3", None, "").unwrap(), "s2"), "e3 e1 e2");
     let refused = |key: &str, parent: Option<&str>, previous: &str| placed(OUTLINE, key, parent, previous).unwrap_err();
     assert_eq!(refused("e1", Some("e3"), ""), "an element goes in a section");
     assert_eq!(refused("e1", Some(""), "s1"), "an element goes in a section");
@@ -123,9 +129,9 @@ fn a_flat_list_keeps_to_its_own_kind() {
 }
 
 /// The breaks, periods and supporting documents of a story by what stays when they move: a name (`n` or `name`, of a
-/// made file and of a period), else their number; each with its key, which is its place.
+/// made file and of a period), else their number; each with its key, which is its place or its number.
 fn by_place(outline: &OutlineNode) -> Vec<(String, String)> {
-    fn collect(node: &OutlineNode, found: &mut Vec<(String, String)>) {
+    fn collect(outline: &OutlineNode, node: &OutlineNode, found: &mut Vec<(String, String)>) {
         for child in &node.children {
             if matches!(child.name.as_str(), "break" | "period" | "supporting") {
                 let name = child
@@ -133,18 +139,21 @@ fn by_place(outline: &OutlineNode) -> Vec<(String, String)> {
                     .or_else(|| child.attr("name"))
                     .or_else(|| child.attr("file"));
                 let name = name.map_or_else(|| found.len().to_string(), str::to_string);
-                found.push((name, key_of(child)));
+                found.push((name, key_of(outline, child)));
             }
-            collect(child, found);
+            collect(outline, child, found);
         }
     }
     let mut found = Vec::new();
-    collect(outline, &mut found);
+    collect(outline, outline, &mut found);
     found
 }
 
 /// The key of a row that has no id.
-fn key_of(node: &OutlineNode) -> String {
+fn key_of(outline: &OutlineNode, node: &OutlineNode) -> String {
+    if let Some(at) = breaks(outline).iter().position(|other| other.path == node.path) {
+        return format!("@b{}", at + 1);
+    }
     let path: Vec<String> = node.path.iter().map(ToString::to_string).collect();
     format!("@{}", path.join("."))
 }
@@ -166,7 +175,7 @@ fn rows_of(outline: &OutlineNode) -> Vec<(String, String, String)> {
         let mut previous: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
         for child in &node.children {
             let key = match (child.name.as_str(), child.attr("id")) {
-                ("break" | "period" | "supporting", _) => key_of(child),
+                ("break" | "period" | "supporting", _) => key_of(outline, child),
                 ("alternate", _) => {
                     stack.push((child, child.attr("after").unwrap_or_default().to_string()));
                     continue;
@@ -280,7 +289,7 @@ fn moving_rows(outline: &OutlineNode) -> Vec<[String; 4]> {
     let rows = story::shown_rows(outline);
     let supporting = |key: &str| {
         let mut children = outline.children.iter();
-        children.any(|node| node.name == "supporting" && key_of(node) == key)
+        children.any(|node| node.name == "supporting" && key_of(outline, node) == key)
     };
     let key = |row: Option<&story::Shown>| row.map_or_else(String::new, |row| row.key.clone());
     (0..rows.len())

@@ -146,13 +146,13 @@ fn move_up_and_down_swaps_the_row_with_its_neighbour_and_touches_nothing_else() 
         .to_string()
         .contains("last already"));
     assert!(move_row_text(STORY, "a8wn", true).is_err());
-    let break_up = move_row_text(STORY, "@5", true).unwrap();
+    let break_up = move_row_text(STORY, "@b1", true).unwrap();
     assert_eq!(ids(&break_up), ["a2xp", "a5hd", "break", "a7k2", "a8wn", "a4tc"]);
 }
 
 #[test]
 fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
-    let deleted = delete_rows_text(STORY, &["a5hd".into(), "@5".into()]).unwrap();
+    let deleted = delete_rows_text(STORY, &["a5hd".into(), "@b1".into()]).unwrap();
     // the content stays, hidden; only the mark is new
     assert!(deleted.contains(
         r#"<activity id="a5hd" actors="Clerk" removed="true"><action>reserves inventory for the order</action></activity>"#
@@ -167,7 +167,7 @@ fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
     );
     // Restore is undoing it
     let restored = restore_text(&deleted, "a5hd").unwrap();
-    assert_eq!(restored, delete_rows_text(STORY, &["@5".into()]).unwrap());
+    assert_eq!(restored, delete_rows_text(STORY, &["@b1".into()]).unwrap());
     assert!(restore_text(STORY, "a5hd").is_err(), "not removed");
     assert!(
         update_activity_text(&deleted, "a5hd", &Fields::default()).is_err(),
@@ -178,9 +178,11 @@ fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
 #[test]
 fn a_row_key_by_position_never_names_an_activity() {
     let outline = outline_of(STORY).unwrap();
-    assert_eq!(row_node(&outline, "@5").unwrap().name, "break");
-    // @1 is the activity a2xp: a key by position read before an edit would name another row
-    assert!(row_node(&outline, "@1").is_err());
+    assert_eq!(row_node(&outline, "@b1").unwrap().name, "break");
+    // @1 is the activity a2xp and @5 the break: a key by position read before an edit would name another row
+    for key in ["@1", "@5", "@b0", "@b2", "@b"] {
+        assert!(row_node(&outline, key).is_err(), "{key}");
+    }
     assert!(delete_rows_text(STORY, &["@1".into()]).is_err());
     assert!(move_row_text(STORY, "@1", false).is_err());
 }

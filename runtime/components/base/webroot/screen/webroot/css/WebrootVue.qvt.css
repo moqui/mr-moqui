@@ -1162,6 +1162,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-lane-card--menu .m-card-head, .m-lane-card--menu > .m-card-title { padding-right:18px; }
 /* a field with no value says nothing of a step */
 .m-lane-card .m-card-field:has(.m-card-value .form-group > span:only-child:is(:empty, :has(> span:only-child:empty))) { display:none; }
+.m-lane-card .m-card-title::before { content:var(--m-lane-number, none); margin-right:0.4em; color:var(--m-text-muted); font-weight:400; }
 .m-lane-card--moves { cursor:grab; user-select:none; -webkit-touch-callout:none; }
 .m-lane-card:focus { outline:none; }
 .m-lane-card:focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }

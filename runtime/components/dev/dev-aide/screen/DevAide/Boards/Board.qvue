@@ -139,7 +139,7 @@ module.exports = {
     data() {
         return { board: null, scene: null, hash: '', ready: false, api: false, skeleton: null, error: '', notice: '', conflict: false,
             busy: '', selected: null, linkDialog: false, linkChoice: '', linkTargets: [], linkHad: false, offerLacking: false,
-            makeDialog: false, make: { story: '', after: '', notes: [], linked: [], actors: [], rows: [], read: null, error: '' }, made: null,
+            makeDialog: false, make: { story: '', after: '', notes: [], linked: [], actors: [], rows: [], read: null, error: '', again: false }, made: null,
             editorKey: 0, requestNumber: 0, infos: {} };
     },
     computed: {
@@ -310,7 +310,8 @@ module.exports = {
             const picked = api.getSceneElements().filter((e) => ids[e.id]).map((e) => e.id);
             if (!picked.length) { this.fail(this.t('Select the notes to make activities of first')); return; }
             this.busy = 'notes';
-            Object.assign(this.make, { ids: picked, notes: [], linked: [], error: '', read: null });
+            // the words typed for a board that someone else saved meanwhile are there again, on theirs
+            Object.assign(this.make, { ids: picked, notes: this.make.again ? this.make.notes : [], linked: [], error: '', read: null });
             try {
                 if (!await this.readNotes()) return;
                 if (this.make.notes.length) this.makeDialog = true;
@@ -364,7 +365,7 @@ module.exports = {
                 const data = await this.post('makeActivities/' + this.boardSegments + '/' + encodeURIComponent(this.hash || '-'), { scene, preview,
                     story: make.story, storyHash: make.read.hash, previousSiblingId: make.after === '|start' ? '' : make.after || '',
                     notes: make.notes.map((note) => ({ id: note.id, text: note.text, actors: note.actors || [], condition: note.condition, action: note.action })) });
-                if (data.conflict) this.conflict = true;
+                if (data.conflict) this.conflict = make.again = true;
                 if (data.storyChanged) {
                     if (await this.readNotes(true)) make.error = this.t('The story was changed by someone else: look at the place and make them again');
                     return;
@@ -373,7 +374,7 @@ module.exports = {
                 const changed = new Map(data.elements.map((e) => [e.id, e]));
                 editor.api.updateScene({ elements: editor.api.getSceneElementsIncludingDeleted().map((e) => (changed.has(e.id) ? Object.assign({}, e, changed.get(e.id)) : e)),
                     captureUpdate: 'NEVER' });
-                this.makeDialog = false;
+                this.makeDialog = make.again = false;
                 await this.saved(data);
                 this.made = { url: data.storyUrl, text: (data.ids.length === 1 ? this.t('1 activity added to') : data.ids.length + ' ' + this.t('activities added to')) + ' ' +
                     (make.read.title || make.read.reference) + (data.skipped.length ? '. ' + this.t('Left out:') + ' ' + data.skipped.join('; ') : '') };

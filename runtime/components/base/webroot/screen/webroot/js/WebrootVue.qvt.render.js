@@ -11471,7 +11471,7 @@
               ], 8, ["href", "target", "aria-disabled", "tabindex", "onClick"]))
             }
         } },
-        "m-list-lanes": { hash: "34f7e144", make: function (Vue) {
+        "m-list-lanes": { hash: "7e3dcd79", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, withCtx: _withCtx, normalizeStyle: _normalizeStyle, renderSlot: _renderSlot, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
@@ -11717,16 +11717,10 @@
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 0,
                                       class: "m-lane-name text-caption text-primary"
-                                    }, [
-                                      _createTextVNode(_toDisplayString(entry.number), 1),
-                                      (_ctx.lanes.laneField)
-                                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                                            _createTextVNode(" · " + _toDisplayString(_ctx.laneLabel(entry.lane)), 1)
-                                          ], 64))
-                                        : _createCommentVNode("", true)
-                                    ]))
+                                    }, _toDisplayString([entry.number, _ctx.lanes.laneField && _ctx.laneLabel(entry.lane)].filter((text) => text).join(' · ')), 1))
                                   : _createCommentVNode("", true),
                                 _renderSlot(_ctx.$slots, 'lane_' + entry.index, {
+                                  key: "cells",
                                   index: entry.index,
                                   row: entry.row
                                 }, () => [
@@ -12293,10 +12287,11 @@
               ], 2))
             }
         } },
-        "m-list-tree": { hash: "307b24ab", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, renderSlot: _renderSlot, resolveComponent: _resolveComponent, createVNode: _createVNode, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, createBlock: _createBlock, normalizeStyle: _normalizeStyle } = Vue
+        "m-list-tree": { hash: "6cf804e1", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createBlock: _createBlock, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
+              const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_m_tree_lead = _resolveComponent("m-tree-lead")
               const _component_q_skeleton = _resolveComponent("q-skeleton")
               const _component_q_btn = _resolveComponent("q-btn")
@@ -12304,6 +12299,21 @@
               return (_openBlock(), _createElementBlock("div", {
                 class: _normalizeClass(["m-list-tree", {'m-list-tree--dragging': !!_ctx.dragKey}])
               }, [
+                (_ctx.saving)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 0,
+                      class: "m-lanes-saving",
+                      role: "status"
+                    }, [
+                      _createElementVNode("div", { class: "row items-center no-wrap" }, [
+                        _createVNode(_component_q_spinner, {
+                          size: "14px",
+                          class: "q-mr-xs"
+                        }),
+                        _createTextVNode(_toDisplayString(_ctx.labels.saving), 1)
+                      ])
+                    ]))
+                  : _createCommentVNode("", true),
                 _createElementVNode("div", {
                   class: _normalizeClass(["q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat", {'q-table--dark': _ctx.$q.dark.isActive, 'q-table__card--dark': _ctx.$q.dark.isActive, 'q-dark': _ctx.$q.dark.isActive}])
                 }, [
@@ -12364,6 +12374,7 @@
                                 onDragend: _ctx.onDragEnd
                               }, [
                                 _renderSlot(_ctx.$slots, 'tree_' + entry.index, {
+                                  key: "cells",
                                   t: entry.t,
                                   row: entry.row
                                 }, () => [
@@ -12491,8 +12502,8 @@
               ], 2))
             }
         } },
-        "m-list-views": { hash: "2d58876", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, normalizeProps: _normalizeProps, guardReactiveProps: _guardReactiveProps, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+        "m-list-views": { hash: "5fbafcaa", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_item_section = _resolveComponent("q-item-section")
@@ -12730,12 +12741,13 @@
                           items: _ctx.items,
                           "pref-key": _ctx.prefKey,
                           find: _ctx.findOf,
-                          post: _ctx.post,
+                          queue: _ctx.laneQueue,
+                          change: _ctx.treeChange,
                           peekable: _ctx.peekShown,
                           selected: _ctx.peekShown ? _ctx.peekKey : '',
                           "peek-field": _ctx.peek ? _ctx.peek.keyField : '',
                           onSelect: (row) => _ctx.peekSelect(_ctx.peekKeyOf(row)),
-                          onMoved: _ctx.reloadRows,
+                          onReady: $event => (_ctx.laneQueue && _ctx.laneQueue.run()),
                           onLevel: (level) => { _ctx.treeLevel = level; },
                           onFocusrow: (row) => _ctx.treeFocus(_ctx.peekKeyOf(row)),
                           onKeys: (rows) => { _ctx.treeKeys = rows.map(_ctx.peekKeyOf); }
@@ -12744,20 +12756,18 @@
                             return {
                               name: name,
                               fn: _withCtx((props) => [
-                                (_ctx.reads.tree)
-                                  ? (_openBlock(), _createBlock(_component_m_list_view_slot, {
-                                      key: 0,
-                                      from: _ctx.reads.tree.slots,
-                                      name: name,
-                                      with: props
-                                    }, null, 8, ["from", "name", "with"]))
-                                  : _renderSlot(_ctx.$slots, name, _normalizeProps(_guardReactiveProps(props)), undefined, undefined, 1)
+                                _createVNode(_component_m_list_view_slot, {
+                                  from: _ctx.reads.tree ? _ctx.reads.tree.slots : _ctx.$slots,
+                                  read: _ctx.reads.tree ? _ctx.reads.tree.key : 0,
+                                  name: name,
+                                  with: props
+                                }, null, 8, ["from", "read", "name", "with"])
                               ])
                             }
                           })
-                        ]), 1032, ["tree", "items", "pref-key", "find", "post", "peekable", "selected", "peek-field", "onSelect", "onMoved", "onLevel", "onFocusrow", "onKeys"]))
+                        ]), 1032, ["tree", "items", "pref-key", "find", "queue", "change", "peekable", "selected", "peek-field", "onSelect", "onReady", "onLevel", "onFocusrow", "onKeys"]))
                       : _createCommentVNode("", true),
-                    (_ctx.lanesShown())
+                    (_ctx.current === 'lanes' && _ctx.conf.lanes)
                       ? (_openBlock(), _createBlock(_component_m_list_lanes, {
                           key: 1,
                           ref: "lanes",
@@ -12774,14 +12784,12 @@
                             return {
                               name: name,
                               fn: _withCtx((props) => [
-                                (_ctx.reads.lanes)
-                                  ? (_openBlock(), _createBlock(_component_m_list_view_slot, {
-                                      key: 0,
-                                      from: _ctx.reads.lanes.slots,
-                                      name: name,
-                                      with: props
-                                    }, null, 8, ["from", "name", "with"]))
-                                  : _renderSlot(_ctx.$slots, name, _normalizeProps(_guardReactiveProps(props)), undefined, undefined, 1)
+                                _createVNode(_component_m_list_view_slot, {
+                                  from: _ctx.reads.lanes ? _ctx.reads.lanes.slots : _ctx.$slots,
+                                  read: _ctx.reads.lanes ? _ctx.reads.lanes.key : 0,
+                                  name: name,
+                                  with: props
+                                }, null, 8, ["from", "read", "name", "with"])
                               ])
                             }
                           })

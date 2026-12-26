@@ -171,6 +171,10 @@ pub struct SpecLast {
     /// What went wrong in that run beside its features: the file did not load, or its setup or cleanup failed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub problem: String,
+    /// Whether every `where` row of it is here: a run of all its features was kept, and what ran since are some of them. Without
+    /// it a feature may have rows that never ran in this runtime.
+    #[serde(default)]
+    pub whole: bool,
     pub features: Vec<FeatureLast>,
 }
 
@@ -193,6 +197,7 @@ impl SpecLast {
                 .or_else(|| failed(&result.cleanup_failure))
                 .or_else(not_run)
                 .unwrap_or_default(),
+            whole: false,
             features: result
                 .cases
                 .iter()
@@ -215,7 +220,11 @@ impl SpecLast {
             !name.contains(asked) && !self.features.iter().any(|now| now.came.name == *name)
         });
         all.append(&mut self.features);
-        Self { features: all, ..self }
+        Self {
+            features: all,
+            whole: earlier.whole,
+            ..self
+        }
     }
 }
 
@@ -287,8 +296,12 @@ impl Keeper {
             return;
         };
         // a file that did not load, or that this moqui does not run, says so of every feature
-        let asked = asked.filter(|_| result.cases.iter().any(|case| case.name != EVERY_FEATURE));
-        if let Err(err) = self.write(&path, SpecLast::of(spec, result), asked) {
+        let ran = result.cases.iter().any(|case| case.name != EVERY_FEATURE);
+        let last = SpecLast {
+            whole: ran && asked.is_none(),
+            ..SpecLast::of(spec, result)
+        };
+        if let Err(err) = self.write(&path, last, asked.filter(|_| ran)) {
             if !self.failed.swap(true, Ordering::Relaxed) {
                 tracing::warn!(
                     "The result of {} is not kept, nor of any other spec of this run that fails like it (said once): {}: {err}",

@@ -103,6 +103,21 @@ fn a_childs_standard_input_is_open_while_this_process_runs() {
     assert!(command.get_args().any(|arg| arg == "--with-parent"));
 }
 
+/// A run starts from the conf: neither the server's settings nor the defaults of its start are the child's.
+#[test]
+fn the_servers_settings_are_not_a_runs() {
+    for name in [
+        "moqui_conf__ssh_server__port",
+        "MOQUI_CONF__SSH_SERVER__PORT",
+        "moqui_conf_default__webapp_list__webapp__WEBROOT__https_port",
+    ] {
+        assert!(server_setting(name), "{name}");
+    }
+    for name in ["MOQUI_CONF", "MOQUI_RUNTIME", "PATH", "my__name"] {
+        assert!(!server_setting(name), "{name}");
+    }
+}
+
 fn named(server: &[&str], client: &[&str]) -> Named {
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_string()).collect();
     Named {

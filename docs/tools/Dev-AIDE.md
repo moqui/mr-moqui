@@ -220,8 +220,9 @@ the screens make of the answers).
   the mark Changed since; a period, a paragraph break or a supporting document is a line across the lanes. The arrows follow
   from the order of the story (`leads` of `get#HempStory`), dotted into and out of an alternate flow, so none is drawn or
   removed by hand. A step moved to another lane gets that actor as its first, in the same change as its new place; its
-  other actors stay, and an actor who was one of them is named once. Add an activity in a lane opens the dialog of a new one
-  with that actor.
+  other actors stay, and an actor who was one of them is named once. Another first actor changes what the activity says, so
+  the links made from it are marked Changed since. A lane keeps its place while the page is open, also with no step left in
+  it. Add an activity in a lane opens the dialog of a new one with that actor, and the lanes stay where they are after it.
 - **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
   stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
   only (`mode=lanes`); Print is the screen in `html-print`.
@@ -241,7 +242,7 @@ steps of a process outline, a test scenario and a deployment plan, a plan's envi
 system interface and the style rules of a graphic design. They are views of a form-list (`view-tree`, `max-level="1"` where
 the list is flat), and all post to `place#HempItem` (`src/hemp/place/`): the file with its hash as read, the item, what it
 goes under (`parentId`) and the row it goes after (`previousSiblingId`). The arrows (Move up, Move down) use the same code for one
-place.
+place. Move to, on a row of an outline's elements and fields, puts it first in another section or element, without a drag.
 
 - Only the item changes its place. Its lines move as they are written, with the comment and the tag above it, and an activity
   with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. Only a row that goes to
@@ -251,8 +252,12 @@ place.
   on the other side of the item, and a second alternate flow of one activity becomes part of the first. A step taken out of
   the alternate flow of a deleted activity does not go back into it.
 - A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
-  among periods, a cut-over step among steps. A list read before someone's save is refused as any write is. A deleted item is
-  restored before it moves. An item dropped where it is writes nothing.
+  among periods, a cut-over step among steps. An element that is a heading of the list Fields goes after the one above it, in
+  that one's section; put before all others it is the first of its own, and a message says so when it was that already. A
+  list read before someone's save is refused as any write is. A deleted item is restored before it moves. An item dropped
+  where it is writes nothing.
+- A paragraph break has no id. It is known by its number among the story's breaks, which stays when an activity is moved past
+  it, so several quick moves beside one are saved as they show. A period is known by its place.
 - The row before is always the one that the page shows. A page leaves deleted rows out, so an item put after the row that is
   shown before it stays where it is, also in another lane, whatever is hidden between them.
 - The lanes show no levels, so they name only the row before, and what the step goes under follows from that: after an activity
@@ -532,9 +537,10 @@ marks of its review. A result is shown beside them and is written in no HEMP fil
   that one's date.
 - **Several features.** A step is what the worst of them is: failed, then not run, then ignored, then passed. A feature with
   `where` rows is what its worst row is. The date and the note are those of the one that decides: of failures the newest of
-  this text, and when all passed the oldest. A row that was added since and never ran is not known: run the whole feature. Of an
-  agent's run of some features only (`feature`), rows that passed are not counted for a feature that has more of them; one that
-  failed is.
+  this text, and when all passed the oldest. Rows that passed in a run of some features only
+  (`--feature`, an agent's `feature`) are not counted for a feature that has rows, while one that failed is: after a local run
+  of the whole spec, which knows them all, later runs of some count as they are. A row that was added since and never ran is
+  not known: run the whole spec again.
 - **Whose.** Everyone sees the results about these files. An agent's result on another copy shows only to its own user.
 - **A worktree** picked as the component's root shows no results: they are of the server's own files.
 - **Running them.** The page shows the command that runs the scenario's specs. It has no button: the service writer's Run spec
@@ -998,7 +1004,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     tested.
   - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
-    this server does; the server's `moqui_conf__` settings never reach it.
+    this server does; the server's `moqui_conf__` settings, and the defaults of its start (`moqui_conf_default__`), never
+    reach it.
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested and what came of each feature
     (`moqui.dev.DevAideSpecRun`), which the steps of a test scenario show ([The results of the specs](#the-results-of-the-specs)), but not one on
     the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other

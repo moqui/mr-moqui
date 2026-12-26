@@ -389,7 +389,8 @@ along with this software (see the LICENSE.md file). If not, see
                 is dragged onto the upper or lower edge of another to go before or after it, or onto its middle to go under
                 it as the last child, and Tab and Shift+Tab indent it under the sibling above or outdent it to its
                 grandparent (Alt+Up and Alt+Down move it among its siblings); each posts the key fields, parent-field (the
-                new parent, empty at the top) and previousSiblingId (empty for the first), and the list loads again. A row
+                new parent, empty at the top) and previousSiblingId (empty for the first). A move shows at once; quick ones
+                are posted one after another, each with what the list gives after the one before. A row
                 of the page has the list's cells, its in-place edits and links; a row fetched later has the text of its
                 fields (an m-static-form-list gives it its row template). The keys are the treegrid's: Up and Down, Right to
                 open or to the first child, Left to close or to the parent, Home, End, Enter the row's first link. In html
@@ -463,7 +464,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="lane-order" type="xs:string"><xs:annotation><xs:documentation>As view-board column-order: a
                     comma list (or a ${} expression of a list) of the lane values in order, each a lane even with no step.
                     Lanes it does not name come after them in the order of their first steps. Without it a status lane-field
-                    has every status of its type as a lane, in their sequence.</xs:documentation></xs:annotation></xs:attribute>
+                    has every status of its type as a lane, in their sequence, and any other keeps the order of its lanes
+                    as they were first shown while the page is open, a lane with no step left
+                    too.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="lane-labels" type="xs:string"><xs:annotation><xs:documentation>As view-board column-labels:
                     the titles of the lanes, by value. A lane it does not name takes the description of its status or
                     enumeration (in a server-static qvt screen the browser asks for it), else its text in a row.</xs:documentation></xs:annotation></xs:attribute>
@@ -473,7 +476,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="card-fields" type="xs:string"><xs:annotation><xs:documentation>As view-board card-fields; the
                     view-board's by default. A step is removed with a link in one of them that has a confirmation.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="badge-field" type="xs:string"><xs:annotation><xs:documentation>As view-board badge-field; the
-                    view-board's by default. A step's number, for example.</xs:documentation></xs:annotation></xs:attribute>
+                    view-board's by default.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="number-field" type="xs:string"><xs:annotation><xs:documentation>The field with a step's own
+                    number (5, 5a), which its title starts with and by which menus, dialogs, a phone and the terminal name it; a
+                    step with no value has none. Leave it out of the title field's text. Without it a card has no number, and
+                    the steps are counted where they are named.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="divider-field" type="xs:string"><xs:annotation><xs:documentation>A field whose value makes the
                     row a line across the lanes with that text, not a step (the period of a time flow, a paragraph break). It
                     keeps its place, and its key is the row before for a step put after it.</xs:documentation></xs:annotation></xs:attribute>

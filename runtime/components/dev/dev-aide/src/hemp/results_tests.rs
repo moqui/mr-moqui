@@ -63,6 +63,7 @@ fn local(at: i64, hash: &str, features: &[FeatureCame]) -> SpecLast {
     SpecLast {
         spec: "my-site/test/Fulfil.spec.js".into(),
         problem: String::new(),
+        whole: true,
         features: each.collect(),
         ran,
     }
@@ -258,6 +259,28 @@ fn a_run_of_one_row_says_when_and_of_which_text_it_was() {
         (said(&result), result.date),
         (("passed", "older than the spec", 8), ran(1, "").millis())
     );
+}
+
+#[test]
+fn a_row_that_passed_is_not_the_features_pass_before_all_of_the_spec_ran() {
+    let hash = spec().hash;
+    let some = |outcome: Came| SpecLast {
+        whole: false,
+        ..local(
+            1,
+            &hash,
+            &[came(PACKED, outcome, ""), came("ships by air", outcome, "")],
+        )
+    };
+    assert_eq!(said(&step("cship", Some(some(Came::Passed)), vec![])).0, "not run");
+    assert_eq!(said(&step("cship", Some(some(Came::Failed)), vec![])).0, "failed");
+    // an agent's run of all of them is the word on it then
+    let rows = [
+        came("ships by air", Came::Passed, ""),
+        came("ships by sea", Came::Passed, ""),
+    ];
+    let agents = kept(2, &hash, TREE, &rows);
+    assert_eq!(said(&step("cship", Some(some(Came::Passed)), vec![agents])).0, "passed");
 }
 
 #[test]

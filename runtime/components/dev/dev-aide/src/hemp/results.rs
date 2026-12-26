@@ -29,8 +29,9 @@
 //!   run, for that reason, whatever a run before said. A spec that does not load as it is now has the steps of its tags all the
 //!   same, and they are not run.
 //! - It ran others only (`--feature`): nothing. The feature keeps its own last run, with that one's date and text.
-//! - It ran some of the feature's rows: a local run keeps each row's own last run. An agent's says something only when a row did
-//!   not pass, since a pass of some is none of the feature.
+//! - It ran some of the feature's rows: a local run keeps each row's own last run. Until all of the spec's features ran here at
+//!   once (`SpecLast::whole`), and of an agent's run always, it says something only when a row did not pass, since a pass of
+//!   some is none of the feature. A row that was added since is not known.
 //! - It was cut off: nothing of what it had not ended. A local run keeps each spec as it ends, an agent's that was stopped is not
 //!   kept, and one whose `moqui` died says what it had printed, as a run of some rows does.
 //!
@@ -240,7 +241,8 @@ fn of_feature(
                 of_run(case_of(&last.came, problem), &last.ran)
             });
         let none = || of_none(local.features.is_empty(), &local.problem).map(|case| of_run(case, &local.ran));
-        candidates.extend(deciding(rows).or_else(none));
+        let known = |result: &StepResult| local.whole || feature.is_plain() || result.outcome != Outcome::Passed;
+        candidates.extend(deciding(rows).filter(known).or_else(none));
     }
     for run in runs {
         let Some(kept) = run.specs.specs.iter().find(|kept| kept.spec == spec.path) else {

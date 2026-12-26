@@ -50,13 +50,17 @@
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
-    // A dialog, as it is known in the page made again: by its id. The id of a row's dialog that loads a screen ends in the number of the
-    // row, which another row may have then, so that one goes by its address, but for what a change makes new in it.
+    // The name of a row's form, and the id of its dialog, end in the number of the row, which another row may have in the page made again:
+    // Name_3 in the list, Name_t3 in a tree, Name_c3 on a card or a step. rowless is the name of all of them, those of a view apart.
+    const inRow = (name) => /_[tc]?\d+$/.test(name || "");
+    const rowless = (name) => name.replace(/\d+$/, "");
+    // A dialog, as it is known in the page made again: by its id. A row's dialog that loads a screen goes by its address, but for what a
+    // change makes new in it.
     const dialogKey = (vm) => {
-        if (vm.$options.name !== "mDynamicDialog" || !/_\d+$/.test(vm.id || "") || !vm.url) return vm.id;
+        if (vm.$options.name !== "mDynamicDialog" || !inRow(vm.id) || !vm.url) return vm.id;
         const [path, search] = vm.url.split("?");
         const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !/(stamp|version|revision|hash|operationKey)$/i.test(name));
-        return vm.id.replace(/_\d+$/, "") + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
+        return rowless(vm.id) + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
     };
     // Where a form is: the level of the page, or the container or the dialog that loaded its screen. Two screens of a page may each have
     // a form of one name. A list's own containers are numbered as it is made, so they go by the list's id.
@@ -895,9 +899,22 @@
             const control = watch.control(form, name);
             return !!control && !control.closest(".q-select") && (control.tagName === "TEXTAREA" || (control.tagName === "INPUT" && ["", "text", "number", "date", "time", "datetime-local", "email", "url", "tel"].includes(control.getAttribute("type") || "")));
         },
-        // The values of a row (or of a form of one) that no control shows are what its save finds the record by. A stamp is not.
+        // The key fields of a row's form, when its list says which they are, as one with a tree or lanes does (m-list-views).
+        listKey(form) {
+            let list = form.$parent;
+            while (list && list.$options.name !== "mListViews") list = list.$parent;
+            if (!list || !inRow(nameOf(form)) || rowless(nameOf(form)).replace(/_[tc]?$/, "") !== String(list.id).replace(/_views$/, "")) return null;
+            const { tree, lanes } = list.conf;
+            const names = moqui.listViews.list((tree || lanes || {}).keyFields);
+            const given = names.filter((name) => ![undefined, null, ""].includes(form.fieldsOriginal[name]));
+            return names.length && given.length === names.length ? Object.fromEntries(names.map((name) => [name, String(form.fieldsOriginal[name])])) : null;
+        },
+        // What a row (or a form of one) is known by: those, since another value of a row may be of its place. Else the values that no
+        // control shows, which are what its save finds the record by. A stamp is not.
         rowKey(form, suffix) {
             const key = {};
+            const listed = suffix ? null : watch.listKey(form);
+            if (listed) return listed;
             Object.keys(form.fieldsOriginal).forEach((name) => {
                 if (suffix && !name.endsWith(suffix)) return;
                 const bare = suffix ? name.slice(0, -suffix.length) : name;
@@ -920,10 +937,10 @@
             if (names.length) {
                 const [box, shown] = [boxOf(form), shownIn(form)];
                 const multi = form.fields._isMulti === "true";
-                const row = !multi && /_\d+$/.test(nameOf(form));
+                const row = !multi && inRow(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, box, shown, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                    out.push({ form, box, shown, field: name, formName: row ? rowless(nameOf(form)) : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
                         inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -1052,7 +1069,7 @@
             const { here } = watch.drawn;
             watch.keep(watch.typedIn(form).map((item) => Object.assign(item, { here })));
             // what was wrong with a field stays by it while it has that value (m-form)
-            const row = /_\d+$/.test(nameOf(form)) ? watch.rowKey(form, "") : null;
+            const row = inRow(nameOf(form)) ? watch.rowKey(form, "") : null;
             if (form.fieldErrors && Object.keys(form.fieldErrors).length) watch.errors.push({ form, row, here, errors: Object.assign({}, form.fieldErrors), values: Object.assign({}, form.fieldErrorValues) });
         },
         // the cursor again in the form that is there now, once the load is drawn
@@ -1104,8 +1121,8 @@
             const values = form.fieldsOriginal;
             watch.kept = watch.kept.filter((item) => {
                 if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
-                const row = item.row && /_\d+$/.test(name);
-                if ((row ? name.replace(/_\d+$/, "") : name) !== item.formName) return true;
+                const row = item.row && inRow(name);
+                if ((row ? rowless(name) : name) !== item.formName) return true;
                 let at = item.name;
                 const holds = (suffix) => Object.keys(item.key).every((key) => String(values[key + suffix]) === item.key[key]);
                 if (item.row && !holds("")) return true;
@@ -1142,7 +1159,11 @@
                 if (!typed.has(name)) form.fields[name] = copy(now[name]);
                 form.fieldsOriginal[name] = copy(now[name]);
             });
-            typed.forEach((name) => { if (own(now || {}, name)) form.fields[name] = copy(now[name]); });
+            // One whose text waits to be put back shows what is stored until carry has looked at both. It is drawn more than once with the same
+            // data, and what carry put back stays then.
+            typed.forEach((name) => {
+                if (own(now || {}, name) && watch.kept.some((item) => item.form === form && item.field === name)) form.fields[name] = copy(now[name]);
+            });
             form.watchSaved_ = null;
             watch.carry(form, true);
             if (moqui.together) moqui.together.anew(form);
@@ -1194,7 +1215,7 @@
             const el = doc.activeElement;
             const form = el && el.closest ? watch.formOf(el) : null;
             const editor = form && editorField(el);
-            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
+            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", row: form ? watch.listKey(form) : null, box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
             if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice, which goes
@@ -1206,8 +1227,11 @@
             // the form of a dialog that opens again is there a little later, and the dialog gives its first field the focus then
             const again = at.dialog;
             let held = 0;
+            // the form of a row in such a list by its row, which may have another number now
+            const isIt = (one) => (at.row ? inRow(nameOf(one)) && rowless(nameOf(one)) === rowless(at.form) && Object.keys(at.row).every((name) => String(one.fieldsOriginal[name]) === at.row[name])
+                : nameOf(one) === at.form);
             const focus = (tries) => {
-                const form = watch.forms().find((one) => nameOf(one) === at.form && boxOf(one) === at.box);
+                const form = watch.forms().find((one) => isIt(one) && boxOf(one) === at.box);
                 const named = form && watch.control(form, at.field);
                 const el = named && at.caret ? named.parentElement.querySelector("[contenteditable=true]") : named;
                 const now = root.document.activeElement;

@@ -2330,7 +2330,7 @@
             ["parent-field", "child-count-field"].forEach((name) => need(atr(name)));
             rollupNames.forEach(need);
             if (lanes) {
-                v.keys.lanes.concat(v.step.title.name, v.step.badge ? v.step.badge.name : "", v.step.fields.map((f) => f.name), al("lane-field"), al("divider-field")).forEach(need);
+                v.keys.lanes.concat(v.step.title.name, v.step.badge ? v.step.badge.name : "", v.step.fields.map((f) => f.name), al("lane-field"), al("divider-field"), al("number-field")).forEach(need);
             }
             const linkNames = [al("next-field"), al("previous-field")].filter((name) => name);
             const plain = (value) => (value === null || value === undefined ? null : typeof value === "object" ? String(value) : value);
@@ -2463,7 +2463,7 @@
                 const isStatus = /^statusId$|StatusId$/.test(laneField);
                 lanesCfg = {
                     laneField: laneField || null, titleField: v.step.title.name, keyFields: v.keys.lanes, nextField: al("next-field") || null, previousField: al("previous-field") || null,
-                    dividerField: al("divider-field") || null, laneOrder: order, parameterName: al("parameter-name") || null,
+                    dividerField: al("divider-field") || null, numberField: al("number-field") || null, laneOrder: order, parameterName: al("parameter-name") || null,
                     columns: laneField && (isStatus || order.length) ? listViewColumns(distinct(order.concat(rows.map((row) => row[laneField]))), null, isStatus, null).columns : [],
                     transition: move ? move.path : null, parameters: posts(move),
                     linkTransition: link ? link.path : null, linkParameters: posts(link), linkParameterName: al("link-parameter-name") || null, linkLabelName: al("link-label-name") || null,

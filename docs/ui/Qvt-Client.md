@@ -200,7 +200,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-editable` | click to edit, or Enter or Space on it: a small editor over the text (`q-popup-edit`); the text is a button in the element `label-type` names, so a heading stays one, and in an `m-field-text` box the button is named by the box's label and the text; `url`, `url-parameters`, `parameter-name`, `widget-type` (`textarea`, `text-line`, `select`, `date`, `date-time`), `load-url`, `options` (a select's `{value, label}` list, from the `option`, `list-options` and `entity-options` of the element; else what `load-url` answers: a list, or a map of key to label with `selected`, `moqui.editableOptions`), `value` (a select's current key; by default the option whose label is the text), `placeholder` (an empty text with `display-if-empty` shows it, so there is something to click). A date edits in `QDate` (and `QTime`) as `yyyy-MM-dd` (`yyyy-MM-dd HH:mm`). With `load-url` the editor starts from the value saved now; an answer of `{value, allowEmpty: true}` adds Clear, for a value that may be empty (a select has an empty option instead). A save posts what the editor started from as `currentValue` beside the new value, so a service can refuse to write over a change of someone else; it shows the answer's `valueText`, else the chosen option's label or what was typed, and dispatches `m-editable-saved` on the document with `{id, parameters}`, for a part of the page that shows the record's changes. An answer with a `screenUrl` shows that page, as a form's does (in a peek pane too, see Peek), for a save that changes more of the page than the text. The editor closes when the save is answered; a refused one leaves it open, or opens it again, with what was typed, and starts it from the value saved now, so a second save writes over a change that the first was refused for |
 | `m-link` | a screen link: `href`, `load-id`, `confirmation`, `target`; an external `href` (another scheme or host, `moqui.isExternalLink`) is a plain anchor the browser follows. A `target` other than `_self` (`target-window="_blank"`) is the browser's too: it opens a document (a `renderMode` of `html-print`, `xsl-fo`, `csv`, `xlsx`, `text` or `xml`, or a `saveFilename`; `qvt.isDocumentUrl`) at its `/apps` address, the standalone document, and any other screen at its `/qapps` address. `/qapps` answers a GET with such a `renderMode`, or of a path that ends in a transition (a PDF or download link opened in a new tab: `/qapps/<screen>/<transition>`), with a redirect to the same path and query under `/apps` (`qapps.xml` always-actions), so a print URL a screen builds under `/qapps`, or a transition link the shell opened at its `/qapps` address, reaches the document or the transition; a screen's path stays in the shell. A link to a transition whose default response is no screen (`type="none"`, a download; `url-type="plain"`) is a plain anchor to its `/apps` address (`isScreenUrl` is false) with `data-browser-navigation`, which the browser follows. Such a path reached any other way (a toast's link, an anchor a screen writes, `setUrl`) is found by the menu data, whose last entry has `leavesScreen: true` for it: the shell keeps what it shows and gives the `/apps` address to the browser, so a download leaves the page where it was and Back returns to it. A `data-confirm` attribute on any button or link is asked first. A plain anchor in server-rendered content (a wiki page's markdown, an HTML text) to a screen under `basePath` is followed in the shell at its `getLinkPath` address too (`qvt.onScreenAnchorClick`, on the document after the components), unless it has a target, `download` or `data-browser-navigation`, goes to another origin, or a component already handled the click |
 | `m-container-box`, `m-box-body`, `m-container-dialog`, `m-dialog` | boxes and dialogs. A draggable `m-dialog` (the default) moves by its header with any pointer, mouse, touch or pen (`moqui.pointer`, MoquiLib.js), kept inside the window; not from a button in the header, and not while it fills a phone's screen. `m-container-dialog` (`container-dialog`) registers with the root by its `id` while mounted (`addContainer`, taken back with `removeContainer` when unmounted), so a form's `background-hide-id` (`submit-hide-id`) and `$root.hideContainer(id)` close it; its `reload` and `load` do nothing (the content is the page's). `tooltip` (the attribute of `container-dialog`, and of `dynamic-dialog` for `m-dynamic-dialog`) is a `q-tooltip` on its button, the slot button of a list cell too, and names a button without text; `keep-open` and `keep-values`: Dialogs that stay open, below; `data-dialog-id` on what opens it (a list's row keys press it) |
-| `m-dynamic-container`, `m-dynamic-dialog` | a screen loaded into a container, or a dialog, with `load`, `reload` and `hide` (a container's `stay` gives up a reload on its way), in the screen's best client mode (Loading a screen); each provides `mScreen` (the loaded screen's `url`, `path` and `parameters`) to the screen; the container's `answer(url)` is asked with the screen that a form or an in-place edit in it was answered with, and true keeps the page where it is; its `shellRefresh()` calls the screen's own `shellRefresh()` when it has one, else reloads; the dialog's button takes `button-text`, `button-class`, `color` and `button-icon` (default `open_in_new`), as `m-container-dialog` does, and `data-dialog-id`; `keep-open` and `keep-values` as there |
+| `m-dynamic-container`, `m-dynamic-dialog` | a screen loaded into a container, or a dialog, with `load`, `reload` and `hide` (a container's `stay` gives up a reload on its way; a dialog's `loadWith` loads it with other values of the parameters it has), in the screen's best client mode (Loading a screen); each provides `mScreen` (the loaded screen's `url`, `path` and `parameters`) to the screen; the container's `answer(url)` is asked with the screen that a form or an in-place edit in it was answered with, and true keeps the page where it is; its `shellRefresh()` calls the screen's own `shellRefresh()` when it has one, else reloads; the dialog's button takes `button-text`, `button-class`, `color` and `button-icon` (default `open_in_new`), as `m-container-dialog` does, and `data-dialog-id`; `keep-open` and `keep-values` as there |
 | `m-tree-top`, `m-tree-item` | tree: `items` is the node list or its URL (`<screen>/actions/<tree>`, posted `treeNodeId`, `treeNodeName`, `treeOpenPath`). A node's `children` is a list when it came inline (on `open-path`), `true` to load from the URL when the node is opened, `false` for a leaf |
 | `m-subscreens-tabs` (also `m-subscreens-menu`), `m-subscreens-active`, `m-subscreens-panel` | the subscreen menu and the place of the active subscreen |
 | `m-subscreens-wizard` | `subscreens-panel type="wizard"`: a header-only `q-stepper` with a step per subscreen of the menu data (titles, menu order; a done step's header goes back to it), the `m-subscreens-active` below it, and Back and Next (`finish-text` on the last step); `id`, `finish-text`, `next-text`, `back-text`. It provides `mWizard` to the step's forms; while the step form posts a spinner covers the step (see Layout panels below) |
@@ -218,8 +218,8 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-record-card` | a compact card of a record: `record-entity`, `record-id`, and `card-url` (asked once per page for each record, GET with `recordEntity` and `recordId` and `card-parameters`) or `card` (the JSON itself); `dense`. See Record cards below |
 | `m-html-view` | an email or other untrusted HTML body in a frame sandboxed without scripts: `html` (or `text`, a text/plain body), `allow-remote` (a trusted sender: remote images at once), `cid-map` (`{contentId: url}` of the inline images), `collapse-quotes` (true), `images-bar` (true: the "Show images" bar), `dark` (`auto`, `on`, `off`), `title`; emits `remote-images` (how many were hidden), `show-images` (the bar's button was pressed), `loaded` (`{height, blocked}`), `compose` (a `mailto:` link was clicked: `{href, to, cc, bcc, subject, body}`, the fields it has; with no listener it opens as other links do). In XML the `html-view` element. See Email bodies below |
 | `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`, `view-lanes`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar, tree or lanes over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree`, `lanes` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch) and `reload-screen` (its screen's data), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`; a step of the lanes the `lane_{index}` slot, else the `lane` slot, with `{index, row}`. A server-merged list has `shown` (the view whose rows the server wrote), `chosen` (the view the `view` parameter names), `rows-url` and `rows-form` (where the rows of another view are read). See List views below |
-| `m-list-view-rows`, `m-list-view-slot` | the answer to a request for [the rows of a view](#the-rows-of-a-view): `view`, `rows`, `board`, `calendar`, `tree` and `lanes` as `m-list-views` takes them, and the same slots; it draws nothing itself. `m-list-view-slot` draws one of those slots |
-| `m-list-tree` | the tree of `m-list-views` (`view-tree`): `tree` (the settings below), `items` (the page's rows as `{index, row}`), `pref-key`, `find` (the list's find without the names given), `post` (a transition's POST), `peekable`, `selected` and `peek-field`; emits `select` and `focusrow` (a row), `keys` (the rows shown, in order), `level` (the level it is expanded to) and `moved`. See List views below |
+| `m-list-view-rows`, `m-list-view-slot` | the answer to a request for [the rows of a view](#the-rows-of-a-view): `view`, `rows`, `board`, `calendar`, `tree` and `lanes` as `m-list-views` takes them, and the same slots; it draws nothing itself. `m-list-view-slot` draws one of those slots; with `read` (the number of the answer) the cells of another answer are made anew, but not while something is open or a button of them has the focus |
+| `m-list-tree` | the tree of `m-list-views` (`view-tree`): `tree` (the settings below), `items` (the page's rows as `{index, row}`), `pref-key`, `find` (the list's find without the names given), `queue` (the list's changes) and `change` (a function that takes a move for it), `peekable`, `selected` and `peek-field`; emits `select` and `focusrow` (a row), `keys` (the rows shown, in order), `level` (the level it is expanded to) and `ready` (all the rows it asked for are here). See List views below |
 | `m-list-lanes` | the lanes of `m-list-views` (`view-lanes`): `lanes` (the settings below), `items`, `queue` (the list's changes), `open` (a click on a step), `peekable`, `selected` and `peek-field`; emits `focusrow` (a row). See Lanes below |
 | `m-tree-lead` | the start of a tree row's first cell: `t` (`level`, `parent`, `open`, `loading`, `indent` px, `deep`, `toggle`) as the indent with the guide lines of the open branches, the level's number past the deepest indent, and the chevron (or the empty gutter of a row with no children) |
 | `m-elapsed` | the time since `from` (epoch millis, as a number or text, a date and time text, or a `Date`) as `h:mm`, ticking as each minute passes; 0:00 before it, nothing without it (`moqui.elapsedText`). In XML through `render-mode` |
@@ -1276,8 +1276,8 @@ head, a sort, a saved find, another page or page size change what each shows; th
 above the board and calendar, its rows are hidden. The switch (`q-btn-toggle`, list, board and calendar icons) is above the list; the view
 is the URL's `view` parameter, else the one chosen for the form in this tab, else the user's `LIST_VIEW_{screen path}#{form}` preference
 (set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. A
-`{form id}_view` parameter comes before `view`, for one of the lists of a page. Back to the list after a move or an in-place edit, the
-screen is loaded again (`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its
+`{form id}_view` parameter comes before `view`, for one of the lists of a page. After a move on a board or calendar or an in-place edit
+in them, back to the list the screen is loaded again (`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its
 rows), so the list has what changed.
 A board or tree without `transition` does not move; the macros leave it out when the view has no `transition`, when the user may not
 use it, or when the view's `move-condition` (mr-xml-form.xsd) is false for the render (a server-static template binds `transition` to
@@ -1363,26 +1363,29 @@ request would be kept as the user's page size (`screen.user.page.size`).
 | `ancestorUrl` | the parents of the known rows that are not known, asked with `ids` (a comma list) and again for those the answer names; shown muted, with no slot |
 | `maxLevel` | `view-tree max-level`: the deepest level a row may be moved to, with the rows known under it. A move past it is none: Tab does nothing, a drop into a row that would put it there goes before or after that row by its halves, and one after an open parent goes after it. With 1 the list is flat, its rows only change places, and Tab goes on through the page |
 | `confirmMove` | with XML `view-tree confirm-move="true"`, qvt confirms each drag/keyboard move with the row and old/new parent labels before posting; omitted/false preserves existing behavior. HTML stays read only; terminal apps use an explicit Move form. |
-| `transition`, `parameters` | a move posts the key fields, `parameters`, `parentField` (the new parent, empty at the top) and `previousSiblingId` (empty for the first) and asks the list to load again (the new parent kept open). A drag starts from a row's own area (not a control): its upper quarter over a row is before it, the lower after it (an open parent's first child), the middle into it as the last child, a closed row held 600 ms opens; Alt+Up and Alt+Down move among the siblings, and once a row is clicked or reached with the arrow keys Tab indents under the sibling above and Shift+Tab outdents after the parent, until Escape. For one who came to the row with Tab, Tab goes on through the page. A row moved with a key has the focus again when its list has loaded |
+| `transition`, `parameters` | a move posts the key fields, `parameters`, `parentField` (the new parent, empty at the top) and `previousSiblingId` (empty for the first). It shows at once, with the new parent open, and is one of [the list's changes](#the-changes-of-the-lanes-and-of-a-tree). A drag starts from a row's own area (not a control): its upper quarter over a row is before it, the lower after it (an open parent's first child), the middle into it as the last child, a closed row held 600 ms opens; Alt+Up and Alt+Down move among the siblings, and once a row is clicked or reached with the arrow keys Tab indents under the sibling above and Shift+Tab outdents after the parent, until Escape. For one who came to the row with Tab, Tab goes on through the page. A row moved with a key keeps the focus, also when the page loads |
 
 For a multi-parent graph, put a stable path/edge occurrence field first in `key-fields`, followed by the record and original dated-edge key fields; `parent-field` then holds the parent occurrence ID. All key fields reach a move, so the server can change one edge while preserving other parents.
 
-The rows known are the page's (each with its `tree_{index}` slot, the list's cells), the levels fetched and the ancestors, placed by their
-parents (`moqui.listTree.childrenOf`; a row whose parent is not known at the top) and drawn depth first (`visible`). The rows open are the
-branches that hold a known row until the user opens or closes one; then those are kept for the tab (`{LIST_VIEW_ key}_tree`) and a row
-kept open whose children are not known is asked for when the list loads. Expand, in the row of the view switch, to level 1, 2, 3 or
-all (`openTo`) opens the rows above it, asking for their levels as they come (all stops past 500 rows); the level is in the URL as `treeLevel`. The indent is 20 px a level to
-the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys are the treegrid's on the focused row (not in
-a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to the parent), Enter (the row's first link). The
-rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within`, `move`, `drop`, `place`).
+The rows known are the page's (each with its `tree_{index}` slot, the list's cells), the levels fetched and the ancestors, placed by
+their parents (`moqui.listTree.childrenOf`; a row whose parent is not known at the top) and drawn depth first (`visible`). The rows open
+are the branches that hold a known row, but for what the user opened or closed, which is kept for the tab by the row's key
+(`{LIST_VIEW_ key}_tree`, `{key: true or false}`), so a row that the list has not shown before is not a closed one. A row kept open whose
+children are not known is asked for when the list loads; no other is asked for by itself. Expand, in the row of the view switch, to level 1, 2, 3 or
+all (`openTo`) opens the rows above it, asking for their levels as they come (all stops past 500 rows); the level is in the URL as
+`treeLevel`. The indent is 20 px a level to the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys
+are the treegrid's on the focused row (not in a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to
+the parent), Enter (the row's first link). The rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within`,
+`move`, `drop`, `place`, and for its changes `above`, `changed` and `posts`).
 
 **Lanes** (`view-lanes`; `m-list-lanes`): the rows as steps, a line each in the list's order, in a column for each lane, with an arrow
 from a step to each one it leads to. The lanes' settings:
 
 | `lanes` | |
 |---|---|
-| `laneField`, `laneOrder`, `laneLabels`, `columns` | a step's lane, and the lanes as a board's columns (`boardColumns`): the ones named in order, an empty one too, then those the rows have; without `laneField` one lane with no title. `m-list-views` asks `infoUrl` for the `columns` of a status lane, or of the ones named, when there are none (a server-static list) |
+| `laneField`, `laneOrder`, `laneLabels`, `columns` | a step's lane, and the lanes as a board's columns (`boardColumns`): the ones named in order, an empty one too, then those the rows have; without `laneOrder` a lane keeps its place, and stays when its last step leaves it, until the page is opened anew; without `laneField` one lane with no title. `m-list-views` asks `infoUrl` for the `columns` of a status lane, or of the ones named, when there are none (a server-static list) |
 | `titleField`, `keyFields`, `dividerField` | the step's name in menus, dialogs and what is announced, its key (the first key field's value; a row without one is no step), and the field that makes a row a line across the lanes with its text |
+| `numberField` | `view-lanes number-field`: the field with a step's own number (5, 5a). It is written before the step's title, and menus, dialogs, a phone and the terminal name the step by it; a step with no value has none. Without it a card has no number and the steps are counted where they are named. The place that is announced (3 of 8) is always the count |
 | `nextField`, `previousField` | the steps a row leads to, or comes after: a comma list, a list of keys, or a list of `{id, label, style}` (`style` `dotted`, else solid). One arrow for a pair, only between steps shown |
 | `transition`, `parameters`, `parameterName` | a move posts `parameters`, the key fields, the lane as `parameterName` (else `laneField`; not without a `laneField`) and `previousSiblingId`, the key of the row it comes after (empty for the first) |
 | `linkTransition`, `linkParameters`, `linkParameterName`, `linkLabelName` | an arrow added, removed or renamed posts `linkParameters`, the key fields of the step it starts from, the key of the other as `linkParameterName` (`nextId`), `linkAction` (`add`, `remove`, `update`) and its label as `linkLabelName`, when that is given |
@@ -1402,61 +1405,16 @@ What changes a step or an arrow, each with a key and in the step's menu (its Act
 
 | | |
 |---|---|
-| Move | a drag, from anywhere on the card but a control of it (a touch held a quarter of a second); `M`, then the arrow keys to choose the lane and the place, Enter, or Escape; Alt and an arrow key for one lane or place at once; Move to, Move up and Move down in the menu |
+| Move | a drag, from anywhere on the card but a control of it (a touch held a quarter of a second); `M`, then the arrow keys to choose the lane and the place, Enter, or Escape; Alt with Up or Down for one place at once; Alt with Left or Right for another lane, where the step goes once when Alt is let go (a lane it only passes changes nothing; when the window loses the focus before that, it stays picked up as with `M`); Move to, Move up and Move down in the menu |
 | Arrows | a drag from the handle at a step's corner to another step; `A` or Arrows in the menu, which lists them with a Remove for each and adds one; a click on an arrow removes or renames it. With `linkLabelName` a new arrow asks for its name (the cursor is in it), and the dialog has a field with a Save for the name of each. With `linkScreen` the dialog and the menu of an arrow have Edit |
 | Add | Add a step above the lanes, the plus of a lane (after its last step), `N` or Add after this in the menu |
 
 The arrow keys, Home and End go between the steps (one is in the tab order), Enter opens one, and a change is said in a `role="status"`
 element, as is one that is refused. A step picked up with `M` is put back when the focus goes elsewhere. Narrower than 600 px the steps
 are below each other, each with its number and lane, a mark between two when the first leads to the next and a line for each other
-arrow; `M` and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list `paginate="false"`.
-
-The changes of a list's lanes are a queue, since a transition may check what the list gave (a file's hash, a map's version, a routing's
-revision, in `hidden-parameters`) and since a place depends on the change before. The rules are pure, in `moqui.laneChanges` (`add`,
-`next`, `answered`, `loaded`, `waiting`, `posts`); `laneQueueOf` in `WebrootVue.qvt.js` runs them for the `m-list-views` that shows the list:
-
-- A change shows at once and waits. The first is posted; once it is answered the list is read again in place (`moquiListRows`; for a
-  server-static list its rows, `reload`, and its screen's data, `reload-screen`), and only then the next one goes, with the parameters of
-  that read and with `previousSiblingId` worked out in its rows: the nearest row the step was put under that is still there. Every change
-  not yet in the list shows, in order.
-- One change of the page is on its way at a time, and a list is read before its next change when something of another was saved: two
-  lists of a page may check one hash.
-- The page loads again when nothing was changed for a second, since other parts of it may show or post what changed. It waits while a
-  dialog is open or a field has the cursor, and while something is typed that could not be put back (outside a form, or in a row with no
-  key); a load on its way is given up when the user goes into a field, types or sends a form. The view is made anew then, scrolled where
-  it was with the focus on its step. The queue is kept apart from it, so a change made meanwhile waits for the new one and goes on there.
-- What was typed in the page's forms is put in those made anew, with Entity Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`),
-  chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the
-  container or dialog it is in, and the text stays at its page and record (`moqui.pageAt`): it is not put in a form of another one, nor
-  in a container that was given another address. The same goes when a form of the page is saved and its answer shows the page again.
-- A form of the page posts what it was drawn with, so one sent soon after a change, or after a refused one, may be refused by a check of
-  a version. The list is read then, and the page loads again though the cursor is in that form or in its dialog, once the user pauses
-  for a second: the form has the present version, what was typed and the cursor (in a rich text too), its dialog is open again, and it
-  can be sent again. The list is read first since the server gives what a refused form posted to the next request of the session, with
-  the old version. When the lanes are the only view, or another one shows, a small request is made in its place, and of a server-static
-  screen its data is read (`readKept`). The whole page loads for a form that does not load with the list (`apart`): one around the
-  list's container, or on a server-static page one in a container or a dialog with a screen of its own. This holds with another view of
-  the list shown too.
-- While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
-  next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
-  has the present one.
-- A refused change is taken back with all that waited behind it, which were made on what did not happen. The answer's message shows, then
-  how many changes were not saved when any waited, and the list is read again, so it shows what is stored. When nothing answered or the
-  session has ended, the list is read before the next change instead.
-- Another view picked while changes wait opens once they are saved. Going to another page or record gives up those that wait, and says how
-  many; what was posted is saved. The browser asks before it closes the page on changes that wait.
-- A list that does not load gives up what waits, and says so. A page that does not load again leaves the lanes as they were, and the queue
-  goes on.
-- After a second a sign says Saving at the top right of the lanes. A change with no answer yet holds up the other changes of its page, not
-  those of a page opened after it.
-
-A server-static page is not loaded again, but for such a form. The list and the screen's data are read after each change, and its forms
-take their new first values with what was typed kept; its other lists keep their rows until Entity Watch says they have changed, or they
-are read for a change of their own.
-
-The dialogs of a new step and of an arrow's screen post by themselves. One opens once all changes are saved, and the list is read again
-after it unless its answer names a screen. When it is refused the list is read too, and the form gets what the list gives now (a new
-version), with what was typed: it can be sent again. A link in a card that posts (a Remove) is not in the queue.
+arrow; `M`, Alt with Left or Right, and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list
+`paginate="false"`.
+See [The changes of the lanes and of a tree](#the-changes-of-the-lanes-and-of-a-tree) for how they are saved.
 
 **Peek** (style-guide §3.8, form-list `peek-url`). `peek` is `{url, parameters, keyField}`. From 1280 px a Peek toggle by the view switch
 (kept as the `LIST_PEEK_` preference) puts a pane at the right of the views, 55% of the width until its separator is dragged (320 px to
@@ -1470,6 +1428,72 @@ at the list: the list and the pane load again, or, with `_openDialog` in the ans
 edit in the pane whose answer names no screen has the list's rows read again. The pane loads with the parameters it has at that time,
 not those it was opened with, and the element that made the change (by its `id`) has the focus again when it is drawn, unless the user
 has gone elsewhere. Any other answer opens its screen.
+
+### The changes of the lanes and of a tree
+
+The changes of a list's lanes, and the moves in its tree, are a queue, since a transition may check what the list gave (a file's hash, a
+map's version, a routing's revision, in `hidden-parameters`) and since a place depends on the change before. The rules are pure, in
+`moqui.laneChanges` (`add`, `next`, `answered`, `loaded`, `waiting`, `posts`); `laneQueueOf` in `WebrootVue.qvt.js` runs them for the
+`m-list-views` that shows the list:
+
+- A change shows at once and waits. The first is posted; once it is answered the list is read again in place (`moquiListRows`; for a
+  server-static list its rows, `reload`, and its screen's data, `reload-screen`), and only then the next one goes, with the parameters of
+  that read and with `previousSiblingId` worked out in its rows: the nearest row the step was put under that is still there. Every change
+  not yet in the list shows, in order. A tree is read with the levels that are open, and those of the rows that wait to be moved and of
+  the rows they go under, closed or not; it shows the rows of before until all of them are here. When such a level does not load, a move
+  whose row before is not known is given up, as it would go first.
+- The moves of a tree are worked out one after another (`inTurn`), by keys and by drops alike, each from the rows as the one before it
+  left them, since one may wait for the rows of the level it goes in, or for the user to confirm it. Meanwhile the other keys of the
+  tree wait behind it too, so that each is for the row the user means. A move is given up, and counted in the message, when that level
+  does not load, when its row is gone and when a change before it was refused. The page does not load again and is not closed without
+  the question while one waits.
+- A row without a key of its own may have its place as its key, written with `@` first (`@b2`, the second paragraph break of a story).
+  When a move changes the order of such rows, those that wait and the tree take the new keys by comparing the rows with the move and as
+  they were read (`moqui.listTree.placeKeys`, `renamed`); when the two do not have as many, what waits is given up.
+- A tree has the queue from its first move until the page has loaded after the last, so a page with a tree where nothing is moved is as any
+  other. A list with the tree or the lanes as its only view is not read by itself: the page loads after each change that is saved, once the
+  user pauses, and then the next one goes.
+- One change of the page is on its way at a time, and a list is read before its next change when something of another was saved: two
+  lists of a page may check one hash.
+- The page loads again when nothing was changed for a second, since other parts of it may show or post what changed. It waits while a
+  dialog is open or a field has the cursor, and while something is typed that could not be put back (outside a form, or in a row with no
+  key); a load on its way is given up when the user goes into a field, types or sends a form. The view is made anew then, scrolled where
+  it was with the focus on its step or row. The queue is kept apart from it, so a change made meanwhile waits for the new one and goes
+  on there.
+- What was typed in the page's forms is put in those made anew, with Entity Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`),
+  chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the
+  container or dialog it is in, and the text stays at its page and record (`moqui.pageAt`): it is not put in a form of another one, nor
+  in a container that was given another address. The form of a row goes by the key fields of the view (`rowKey`), since the row may have
+  another number then. The same goes when a form of the page is saved and its answer shows the page again.
+- A form of the page posts what it was drawn with, so one sent soon after a change, or after a refused one, may be refused by a check of
+  a version. The list is read then, and the page loads again though the cursor is in that form or in its dialog, once the user pauses
+  for a second: the form has the present version, what was typed and the cursor (in a rich text too), its dialog is open again, and it
+  can be sent again. A dialog out of a row's menu, which goes when the menu is made anew, loads alone in its place, with the parameters
+  that the list's changes post now. The list is read first since the server gives what a refused form posted to the next request of the
+  session, with the old version. When the lanes or the tree are the only view, or another one shows, a small request is made in its
+  place, and of a server-static screen its data is read (`readKept`). The whole page loads for a form that does not load with the list
+  (`apart`): one around the list's container, or on a server-static page one in a container or a dialog with a screen of its own. This
+  holds with another view of the list shown too.
+- While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
+  next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
+  has the present one.
+- A refused change is taken back with all that waited behind it, which were made on what did not happen. The answer's message shows, then
+  how many changes were not saved when any waited, and the list is read again, so it shows what is stored. When nothing answered or the
+  session has ended, the list is read before the next change instead.
+- Another view picked while changes wait opens once they are saved. Going to another page or record gives up those that wait, and says how
+  many; what was posted is saved. The browser asks before it closes the page on changes that wait.
+- A list that does not load gives up what waits, and says so. A page that does not load again leaves the view as it was, and the queue
+  goes on.
+- After a second a sign says Saving at the top right of the view. A change with no answer yet holds up the other changes of its page, not
+  those of a page opened after it.
+
+A server-static page is not loaded again, but for such a form. The list and the screen's data are read after each change, and its forms
+take their new first values with what was typed kept; its other lists keep their rows until Entity Watch says they have changed, or they
+are read for a change of their own.
+
+The dialogs of a new step and of an arrow's screen post by themselves. One opens once all changes are saved, and the list is read again
+after it unless its answer names a screen. When it is refused the list is read too, and the form gets what the list gives now (a new
+version), with what was typed: it can be sent again. A link in a card that posts (a Remove) is not in the queue.
 
 ## Scan input
 

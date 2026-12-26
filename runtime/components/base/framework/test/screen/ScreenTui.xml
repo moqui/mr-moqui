@@ -26,6 +26,14 @@
                     <container><link url="." text="Tag ${tag}" link-type="anchor"/><label text="of ${itemId}" condition="itemId == 'I1'"/></container>
                 </widgets></section-iterate>
             </default-field></field>
+            <field name="rowActions"><default-field title="Actions">
+                <section name="ItemActions"><widgets>
+                    <section name="ItemNote" condition="itemId == 'I1'"><widgets><label text="Note of ${itemId}"/></widgets></section>
+                    <section name="ItemChange"><widgets>
+                        <container-dialog id="ItemChangeDialog" button-text="Change"><label text="Changes ${itemId}"/></container-dialog>
+                    </widgets></section>
+                </widgets></section>
+            </default-field></field>
         </form-list>
         <form-list name="BareList" list="itemList" skip-form="true" skip-header="true">
             <field name="itemName"><default-field title="Name Text"><display/></default-field></field>
