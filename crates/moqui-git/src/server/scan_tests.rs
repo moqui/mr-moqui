@@ -308,6 +308,11 @@ fn a_fetch_and_its_record_need_no_transaction_to_last() {
     std::fs::create_dir_all(&left).unwrap();
     let credentials = crate::fs::Credentials::default();
     let path = fixture.dir.join("mirror.git");
+    // and a pack half written straight to the mirror, as with no scanner
+    let packs = path.join("objects").join("pack");
+    let whole = std::fs::read_dir(&packs).unwrap().count();
+    let half = packs.join(".tmpCutOff");
+    std::fs::write(&half, b"PACK").unwrap();
     let off = moqui_core::context::ExecutionContextFactory::test_context();
     let _off = off.enter();
     crate::fs::fetch(
@@ -320,7 +325,8 @@ fn a_fetch_and_its_record_need_no_transaction_to_last() {
         &|| Ok(()),
     )
     .unwrap();
-    assert!(!left.exists());
+    assert!(!left.exists() && !half.exists());
+    assert_eq!(std::fs::read_dir(&packs).unwrap().count(), whole);
 }
 
 /// An import has no transaction while it fetches and scans, so a scan may take longer than one would have; what it writes

@@ -912,6 +912,25 @@ fn pack_bytes(path: &Path) -> u64 {
         .fold(0, |total, file| total.saturating_add(file.len()))
 }
 
+/// Remove the packs that fetches cut short by the end of their server left half written in the mirror at `path`, which
+/// can be gigabytes. For the mirror's one writer: its fetch, which holds its turn and its lease.
+fn clear_partial_packs(path: &Path) {
+    // gitoxide writes a pack and its index under such a name until they are whole
+    for entry in std::fs::read_dir(path.join("objects").join("pack"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tmp"))
+    {
+        let left = entry.path();
+        match std::fs::remove_file(&left) {
+            Ok(()) => tracing::info!("removed {}, which a fetch cut short left", left.display()),
+            // it takes disk space and no more, so the fetch goes on
+            Err(err) => tracing::error!("cannot remove {}, which a fetch cut short left: {err}", left.display()),
+        }
+    }
+}
+
 /// Run `receive`, which brings a pack into the repository at `path`, and tell it to `stop` once it passes `limits`:
 /// gitoxide looks at the flag at each read, and the connection of an ssh or `git://` remote ends by it
 /// ([`crate::watched`]); it ends with an error and removes the pack it had begun. What it answered, and which limit it
@@ -999,6 +1018,7 @@ pub(crate) fn fetch(
     }
     if mirror.is_some() {
         Staging::clear(&store)?;
+        clear_partial_packs(&store.path);
     }
     let staging = if mirror.is_some() && moqui_core::resource::malware::is_on() {
         Some(Staging::beside(&store, branch, &before)?)
