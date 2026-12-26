@@ -18,14 +18,17 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Add an operation" default-menu-include="false">
     <parameter name="lane"/>
     <parameter name="previousSiblingId"/>
+    <parameter name="expectedVersion"/>
     <transition name="createOperation" method="post">
         <service-call name="example.ExampleServices.change#GalleryLanes"
-                in-map="{listName: 'routing', changeName: 'create', laneName: 'workCenter', lane: lane, stepName: stepName, previousSiblingId: previousSiblingId}"/>
+                in-map="{listName: 'routing', changeName: 'create', laneName: 'workCenter', lane: lane, stepName: stepName, previousSiblingId: previousSiblingId,
+                    expectedVersion: expectedVersion}"/>
         <default-response url="../Lanes"/>
     </transition>
     <widgets>
         <form-single name="CreateOperation" transition="createOperation">
             <field name="previousSiblingId"><default-field><hidden/></default-field></field>
+            <field name="expectedVersion"><default-field><hidden/></default-field></field>
             <field name="stepName"><default-field title="Name"><text-line size="40"/></default-field></field>
             <field name="lane"><default-field title="Work center"><drop-down><option key="Saw"/><option key="Weld"/><option key="Paint"/><option key="Assembly"/></drop-down></default-field></field>
             <field name="submitButton"><default-field title="Add"><submit/></default-field></field>

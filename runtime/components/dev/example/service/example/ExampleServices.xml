@@ -208,6 +208,7 @@
             <parameter name="routing" type="List"/>
             <parameter name="statuses" type="List"/>
             <parameter name="priorities" type="List"/>
+            <parameter name="versions" type="Map"><description>How often each list has changed, by its name.</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const kept = ec.web ? ec.web.sessionAttributes.get('exampleGalleryLanes') : null
@@ -249,8 +250,12 @@
                     { stepId: 'P3', stepName: 'Count the fast movers' }, { stepId: 'P4', stepName: 'Clean the cutting area' }
                 ]
             })
-            const all = kept ? JSON.parse(kept) : start()
-            for (const list of Object.values(all)) list.forEach((row, index) => { row.number = index + 1 })
+            const { lists: all, versions: counts } = kept ? JSON.parse(kept) : { lists: start(), versions: {} }
+            for (const [name, list] of Object.entries(all)) {
+                list.forEach((row, index) => { row.number = index + 1 })
+                counts[name] = counts[name] || 1
+            }
+            versions = counts
             story = all.story
             flow = all.flow
             routing = all.routing
@@ -259,12 +264,15 @@
         ]]></script></actions>
     </service>
     <!-- One change of a list of get#GalleryLanes, as the transitions of the four editors post it: a step moved (lane and
-        previousSiblingId), added, or an arrow added, removed or renamed (linkAction). Two are refused, to show that the view
-        goes back: the credit approved by anyone but the manager, and an arrow away from a completed or cancelled status. -->
+        previousSiblingId), added or removed, or an arrow added, removed or renamed (linkAction). A change made from an older
+        version of its list than there is (expectedVersion) is refused, as an editor of a file, a map or a routing does. Two more
+        are refused, to show that the view goes back: the credit approved by anyone but the manager, and an arrow away from a
+        completed or cancelled status. -->
     <service verb="change" noun="GalleryLanes">
         <in-parameters>
             <parameter name="listName" required="true"/>
             <parameter name="changeName" required="true"/>
+            <parameter name="expectedVersion"/>
             <parameter name="stepId"/>
             <parameter name="stepName"/>
             <parameter name="laneName"/>
@@ -279,7 +287,9 @@
             <script><![CDATA[
             const all = JSON.parse(JSON.stringify({ story: lists.story, flow: lists.flow, routing: lists.routing, statuses: lists.statuses, priorities: lists.priorities }))
             const rows = all[listName]
+            const versions = Object.assign({}, lists.versions)
             if (!rows) return ec.message.addError(ec.l10n.localize('There is no such list'))
+            if (expectedVersion && String(expectedVersion) !== String(versions[listName])) return ec.message.addError(ec.l10n.localize('The list has changed since it was read'))
             const find = (id) => rows.find((row) => row.stepId === id)
             const row = find(stepId)
             if (changeName !== 'create' && !row) return ec.message.addError(ec.l10n.localize('There is no such step'))
@@ -289,6 +299,12 @@
                 rows.splice(rows.indexOf(row), 1)
                 if (laneName) row[laneName] = lane
                 put(row)
+            } else if (changeName === 'remove') {
+                rows.splice(rows.indexOf(row), 1)
+                for (const other of rows) {
+                    if (typeof other.next === 'string') other.next = other.next.split(',').filter((id) => id !== stepId).join(',')
+                    else if (other.next) other.next = other.next.filter((link) => link.id !== stepId)
+                }
             } else if (changeName === 'create') {
                 if (!stepName) return ec.message.addError(ec.l10n.localize('Enter a title'))
                 let at = rows.length + 1
@@ -310,7 +326,8 @@
                 else links.push({ id: other, label: linkName })
                 holder[field] = text ? links.map((entry) => entry.id).join(',') : links
             }
-            if (ec.web) ec.web.sessionAttributes.put('exampleGalleryLanes', JSON.stringify(all))
+            versions[listName]++
+            if (ec.web) ec.web.sessionAttributes.put('exampleGalleryLanes', JSON.stringify({ lists: all, versions }))
         ]]></script></actions>
     </service>
 

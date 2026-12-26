@@ -32,6 +32,10 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="example.ExampleServices.change#GalleryLanes" in-map="Object.assign({changeName: 'create'}, ec.context)"/>
         <default-response url="."/>
     </transition>
+    <transition name="removeStep" method="post">
+        <service-call name="example.ExampleServices.change#GalleryLanes" in-map="Object.assign({changeName: 'remove'}, ec.context)"/>
+        <default-response url="."/>
+    </transition>
     <transition name="startAgain" method="post">
         <actions><script>ec.web.sessionAttributes.remove('exampleGalleryLanes')</script></actions>
         <default-response url="."/>
@@ -43,12 +47,14 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box type="info"><box-header title="Lanes: a list as steps with arrows"/>
             <box-toolbar><link url="startAgain" text="Start again" icon="sym_o_restart_alt" btn-type="default"/></box-toolbar><box-body>
-            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it. The plus of a lane, or N on a step, adds a step. The changes stay in your session."/>
+            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it. The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session."/>
         </box-body></container-box>
 
         <container-box><box-header title="A process story"/><box-body>
             <form-list name="StoryLanes" list="story" views="lanes,list" paginate="false">
-                <hidden-parameters><parameter name="listName" value="story"/><parameter name="laneName" value="actor"/></hidden-parameters>
+                <!-- what each change posts too: the version it was made from, which the list gives anew after each -->
+                <hidden-parameters><parameter name="listName" value="story"/><parameter name="expectedVersion" from="versions.story"/>
+                    <parameter name="laneName" value="actor"/></hidden-parameters>
                 <view-lanes lane-field="actor" lane-order="Customer,Sales,Manager,Warehouse,Accounting" parameter-name="lane" card-title-field="stepName"
                         card-fields="note" badge-field="number" next-field="next" key-fields="stepId" transition="moveStep" link-transition="linkStep"
                         create-transition="createStep"/>
@@ -62,20 +68,26 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="A flow map"/><box-body>
             <form-list name="FlowLanes" list="flow" views="lanes,list" paginate="false">
-                <hidden-parameters><parameter name="listName" value="flow"/><parameter name="laneName" value="laneId"/></hidden-parameters>
+                <hidden-parameters><parameter name="listName" value="flow"/><parameter name="expectedVersion" from="versions.flow"/>
+                    <parameter name="laneName" value="laneId"/></hidden-parameters>
                 <view-lanes lane-field="laneId" lane-order="store,office,plant" lane-labels="store:Web store,office:Office,plant:Plant"
-                        parameter-name="lane" card-title-field="stepName" badge-field="kind" next-field="next" key-fields="stepId"
+                        parameter-name="lane" card-title-field="stepName" card-fields="remove" badge-field="kind" next-field="next" key-fields="stepId"
                         transition="moveStep" link-transition="linkStep" create-transition="createStep"/>
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="stepName"><default-field title="Step"><display/></default-field></field>
                 <field name="kind"><default-field title="Kind"><display/></default-field></field>
                 <field name="laneId"><default-field title="Lane"><display/></default-field></field>
+                <field name="remove"><default-field title="">
+                    <link url="removeStep" text="Remove" confirmation="Remove ${stepName}?" link-type="hidden-form-link" btn-type="danger">
+                        <parameter name="listName" value="flow"/><parameter name="stepId"/><parameter name="expectedVersion" from="versions.flow"/></link>
+                </default-field></field>
             </form-list>
         </box-body></container-box>
 
         <container-box><box-header title="A routing"/><box-body>
             <form-list name="RoutingLanes" list="routing" views="lanes,list" paginate="false">
-                <hidden-parameters><parameter name="listName" value="routing"/><parameter name="laneName" value="workCenter"/></hidden-parameters>
+                <hidden-parameters><parameter name="listName" value="routing"/><parameter name="expectedVersion" from="versions.routing"/>
+                    <parameter name="laneName" value="workCenter"/></hidden-parameters>
                 <view-lanes lane-field="workCenter" parameter-name="lane" card-title-field="stepName" card-fields="minutes" badge-field="stepId"
                         previous-field="previous" key-fields="stepId" transition="moveStep" link-transition="linkStep" create-screen="../LanesOperation"/>
                 <field name="stepId"><default-field title="Operation"><display/></default-field></field>
@@ -87,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="A status flow"/><box-body>
             <form-list name="StatusLanes" list="statuses" views="lanes,list" paginate="false">
-                <hidden-parameters><parameter name="listName" value="statuses"/></hidden-parameters>
+                <hidden-parameters><parameter name="listName" value="statuses"/><parameter name="expectedVersion" from="versions.statuses"/></hidden-parameters>
                 <view-lanes card-title-field="stepName" next-field="next" key-fields="stepId" transition="moveStep" link-transition="linkStep"
                         link-label-name="linkName" create-transition="createStep"/>
                 <field name="stepId"><default-field title="Status ID"><display/></default-field></field>
