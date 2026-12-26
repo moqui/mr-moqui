@@ -293,6 +293,25 @@ fn a_mirror_keeps_the_branches_and_tags_its_pattern_names() {
     assert_eq!(mirror.refs(), ["refs/heads/master"]);
 }
 
+/// The first fetch of `HEAD` alone, for which gitoxide moves no ref: its pack is not kept from a garbage collection for good.
+#[test]
+fn a_mirror_of_the_default_branch_alone_leaves_no_keep_file() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let mirror = Mirror::new("mirror-head", "");
+    mirror.set(&[("fetchRefPattern", text("HEAD")), ("fetchDepth", Value::I64(1))]);
+    mirror.fetch().unwrap();
+    assert_eq!(mirror.refs(), ["refs/heads/master"]);
+    let files: Vec<String> = std::fs::read_dir(mirror.path().join("objects").join("pack"))
+        .unwrap()
+        .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(files.iter().any(|name| name.ends_with(".pack")), "{files:?}");
+    assert!(!files.iter().any(|name| name.ends_with(".keep")), "{files:?}");
+}
+
 #[test]
 fn a_mirror_follows_the_default_branch_until_a_person_names_one() {
     if !git_available() {

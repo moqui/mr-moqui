@@ -828,6 +828,30 @@ impl Drop for Staging {
     }
 }
 
+/// The `.keep` file of a pack that was received, which keeps a garbage collection from it, removed when the fetch ends:
+/// gitoxide removes it only where it moved a ref itself, which it does not when all that is fetched is `HEAD`.
+struct Kept(PathBuf);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // one of a staging went with it
+        if let Err(err) = std::fs::remove_file(&self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::error!("cannot remove {}: {err}", self.0.display());
+            }
+        }
+    }
+}
+
+impl Kept {
+    fn of(outcome: gix::remote::fetch::Outcome) -> Option<Self> {
+        match outcome.status {
+            gix::remote::fetch::Status::Change { write_pack_bundle, .. } => write_pack_bundle.keep_path.map(Self),
+            gix::remote::fetch::Status::NoPackReceived { .. } => None,
+        }
+    }
+}
+
 /// The file of a repository that names the commits its history was cut at.
 const SHALLOW: &str = "shallow";
 
@@ -1141,6 +1165,8 @@ pub(crate) fn fetch(
         _ => Ok(None),
     });
     // the refs the remote has, and whether anything was asked of it beyond them: not when the mirror is as they are
+    // to the end of this function, once the refs are written
+    let mut _kept = None;
     let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &stop, |interrupt| {
         let prepare = connection.prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())?;
         let found = mirror
@@ -1157,7 +1183,10 @@ pub(crate) fn fetch(
         prepare
             .with_shallow(shallow)
             .receive(gix::progress::Discard, interrupt)
-            .map(|_| found)
+            .map(|received| {
+                _kept = Kept::of(received);
+                found
+            })
     });
     let (incoming, remote_head) = outcome.map_err(|err| {
         let shown = moqui_core::outbound::redacted(url);
