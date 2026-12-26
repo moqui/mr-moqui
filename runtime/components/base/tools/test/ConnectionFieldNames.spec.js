@@ -47,12 +47,13 @@ feature("each configuration control of a connection is named by its setting", {
         assert.ok(!named.includes("Value"), "no control is named only Value: " + JSON.stringify(named))
         assert.ok(page.output.includes("enumOptions"), "the mapping dialog should search for enumerations on demand")
         // the record's own form says that a private key is stored, and does not show it
-        assert.ok(page.output.includes("One is stored. Leave empty to keep it."))
+        assert.ok(page.output.includes("One is stored. Leave empty to keep it; a change of the send or receive URL"))
+        assert.ok(page.output.includes("Remove the stored key"))
         assert.ok(!page.output.includes("spec stored key"))
     }
 })
 
-feature("the record's own form keeps the stored private key when none is entered, and takes a new one", {
+feature("the record's own form keeps the stored private key when none is entered, takes a new one, and removes it when asked", {
     expect() {
         const save = (values) => {
             const result = ec.screen.makeTest().rootScreen(systemRoot).render(
@@ -75,6 +76,7 @@ feature("the record's own form keeps the stored private key when none is entered
             {description: "Renamed", privateKey: "spec stored key"})
         assert.deepEqual(save({privateKey: "spec new key"}),
             {description: "Renamed", privateKey: "spec new key"})
+        assert.deepEqual(save({privateKey: "", removePrivateKey: "Y"}), {description: "Renamed", privateKey: null})
     }
 })
 

@@ -61,7 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ours. Its passwords and shared secrets are not among the fields, and its private key is not shown, only
                 that there is one</shows>
             <interaction>changed directly, without the checks of its kind; a private key entered takes the place of the
-                stored one, and none entered keeps it</interaction>
+                stored one, and none entered keeps it, unless its removal is ticked. A change of an address or sign-in that
+                it is used with clears it, unless it is entered again</interaction>
             <link type="designs" ref="story/ConnectSystems#ac2ac"/>
             <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/ConnectionDetail.xml#SystemMessageRemoteForm"/>
