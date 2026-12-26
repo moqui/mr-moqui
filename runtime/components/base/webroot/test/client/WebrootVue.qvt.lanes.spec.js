@@ -331,6 +331,26 @@ feature("a form in one dialog with the lanes that is refused is sent again with 
     },
 })
 
+feature("with the lanes as the only view a refused form has the page load once, and keeps its text", {
+    expect() {
+        const page = lanesPage()
+        page.evaluate(() => { Object.assign(vm, { merged: true, only: true }); return true })
+        const save = (text, ok) => {
+            page.locator("form[name=Note] input").first().fill(text)
+            page.press("Enter")
+            page.waitFor(() => !!held.length)
+            page.evaluate((good) => { document.activeElement.blur(); held.pop()(good); return true }, ok)
+        }
+        save("", true)
+        page.allowProblems(/Not there/)
+        save("second", false)
+        page.waitFor(() => asked.includes("page"))
+        page.evaluate(() => { load(["a", "b", "c", "d"]); window.since = Date.now(); return true })
+        page.waitFor(() => Date.now() - since > 500)
+        assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && form.fields.version).map((form) => [form.fields.version, form.fields.note])]), [["kept", "page"], [["2", "second"]]])
+    },
+})
+
 feature("a new step waits for all changes, and one refused is sent again from the list as it is; the view of another list is no other record", {
     expect() {
         const page = lanesPage()

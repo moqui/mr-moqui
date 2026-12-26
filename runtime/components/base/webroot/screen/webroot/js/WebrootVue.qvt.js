@@ -9100,9 +9100,10 @@
                 let lost = false;
                 return this.post(action, params, (err) => { lost = !!err.aborted || err.status === 0 || err.status === 401; }).then((ok) => ({ ok, lost }));
             },
-            // a read of the rows that is not shown: the server keeps what a refused form posted for the next request, whatever that is
-            // (docs/dev/UI-Review.md), and gives it to the forms of a page, with the version they had
-            readKept() { const url = this.viewRowsUrl(); return moqui.request(url, this.viewRowsOptions(url, "lanes")).then(() => true, () => false); },
+            // Nothing of the list is read: another view shows, or the lanes are its only view and load with the page. The server keeps what a
+            // refused form posted for the next request, whatever that is (docs/dev/UI-Review.md), and gives it to the forms of a page, with the
+            // version they had: this is that request. A server-static screen has its data again, which its forms take.
+            readKept() { return this.reloadScreen ? this.reloadScreen() : this.askInfo({}).then(() => true, () => false); },
             // what loads again with the list: the container it is in, else (or whole) the page
             pageVm(whole) {
                 const { containerId } = this.shownAt();
@@ -10678,11 +10679,13 @@
         };
         const read = () => {
             const by = host;
-            // the page alone then; its forms may get what was posted
-            if (!by.canReadLanes()) { if (free()) { const more = reread; load(); twice = more; } else again(run); return; }
+            const lanes = by.lanesShown() && by.canReadLanes();
+            // they load with the page, once what a form posted is taken
+            if (by.lanesShown() && !lanes && !reread) { if (free()) load(); else again(run); return; }
+            // the page does not load before this has ended well
+            clearTimeout(pause);
             reading = true;
             stale = reread = false;
-            const lanes = by.lanesShown() || !!by.reload;
             (lanes ? by.readLanes() : by.readKept()).then((ok) => {
                 reading = false;
                 if (!ok || !lanes) stale = true;
@@ -10700,8 +10703,8 @@
                 drop();
                 queue.changes = [];
                 queue.then = "";
-                // the page alone is asked for, when the list is shown or a form waits for it
-                if (host.lanesId() === id && due && (wanted || host.current === "list")) { if (reread) read(); else rest(); }
+                // the page alone is asked for, when the list is shown or a form waits for it; of a server-static screen its data
+                if (host.lanesId() === id && due && (wanted || host.reload || host.current === "list")) { if (reread) read(); else rest(); }
                 return;
             }
             // the page is on its way to another record or screen
@@ -10727,7 +10730,14 @@
                 laneQueues.forEach((other) => { if (other !== queue) other.run(); });
                 const waited = waiting();
                 queue.changes = rules.answered(queue.changes, change.number, ok);
-                if (ok) { savedNow(); if (host && host !== by) host.rowsChanged("lanes"); run(); return; }
+                if (ok) {
+                    savedNow();
+                    if (host && host !== by) host.rowsChanged("lanes");
+                    // another view was picked meanwhile, and the lanes do not read the screen's data with the list
+                    if (host && host.reload && !host.lanesShown()) reread = true;
+                    run();
+                    return;
+                }
                 refuse(change);
                 if (waited) say(waited + 1);
                 stale = true;

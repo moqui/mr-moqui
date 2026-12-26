@@ -1425,10 +1425,12 @@ revision, in `hidden-parameters`) and since a place depends on the change before
   in a container that was given another address. The same goes when a form of the page is saved and its answer shows the page again.
 - A form of the page posts what it was drawn with, so one sent soon after a change, or after a refused one, may be refused by a check of
   a version. The list is read then, and the page loads again though the cursor is in that form or in its dialog, once the user pauses
-  for a second: the form has the present version, what was typed and the cursor, its dialog is open again, and it can be sent again. The
-  list is read first since the server gives what a refused form posted to the next request of the session, with the old version
-  (`readKept`). The whole page loads for a form that does not load with the list (`apart`): one around the list's container, or on a
-  server-static page one in a container or a dialog with a screen of its own. This holds with another view of the list shown too.
+  for a second: the form has the present version, what was typed and the cursor (in a rich text too), its dialog is open again, and it
+  can be sent again. The list is read first since the server gives what a refused form posted to the next request of the session, with
+  the old version. When the lanes are the only view, or another one shows, a small request is made in its place, and of a server-static
+  screen its data is read (`readKept`). The whole page loads for a form that does not load with the list (`apart`): one around the
+  list's container, or on a server-static page one in a container or a dialog with a screen of its own. This holds with another view of
+  the list shown too.
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.
