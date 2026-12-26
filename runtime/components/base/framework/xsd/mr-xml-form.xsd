@@ -447,7 +447,8 @@ along with this software (see the LICENSE.md file). If not, see
                 With transition a step is dragged to another lane or another place, or moved with M and the arrow keys or its
                 menu; each move posts the key fields, the lane and the key of the row before it (previousSiblingId). With
                 link-transition an arrow is added and removed, by a drag from a step's handle, a click on the arrow or the
-                step's menu, and with create-transition or create-screen a step is added in a lane at a place. A change shows
+                step's menu, with link-screen it is edited in a screen of its own, and with create-transition or create-screen a
+                step is added in a lane at a place. A change shows
                 at once, and the list then loads again. Changes made quickly are posted one after another, each once the list
                 has loaded with the one before, with the parameters and rows of that load: a transition may check a hash, a
                 version or a revision that hidden-parameters give. A refused change goes back with the answer's message, and
@@ -495,18 +496,30 @@ along with this software (see the LICENSE.md file). If not, see
                     as; lane-field by default.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="move-condition" type="xs:string"><xs:annotation><xs:documentation>As view-board
                     move-condition: when it is false nothing changes here, so the view is written as one without transition,
-                    link-transition, create-transition and create-screen.</xs:documentation></xs:annotation></xs:attribute>
+                    link-transition, link-screen, create-transition and create-screen.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="link-transition" type="xs:string"><xs:annotation><xs:documentation>The transition an arrow
                     posts when it is added, removed or renamed: the key fields of the step it starts from, the transition's
                     parameters and the list's hidden-parameters, the key of the step it leads to as link-parameter-name,
                     linkAction (add, remove, or update for its name) and, with link-label-name, its name. A list with
                     previous-field posts the same, so its transition finds the record to change by the second key. Without it
-                    the arrows do not change.</xs:documentation></xs:annotation></xs:attribute>
+                    and without link-screen the arrows do not change.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="link-screen" type="xs:string"><xs:annotation><xs:documentation>As create-screen, for an arrow
+                    with more to it than its name (who may make the move, its order): Edit in the arrow's menu and in the Arrows
+                    dialog of its step loads this screen in the dialog, with its own parameters, the list's hidden-parameters, the
+                    key fields of the step the arrow starts from, the key of the one it leads to as link-parameter-name, and
+                    linkAction (update). With link-transition a new arrow is made by that at once. Without it, for arrows that are
+                    filled in before they are made, a new arrow opens the screen too, with linkAction add, and the screen has
+                    what removes one. A save in it that names no screen closes the dialog, and the list is read
+                    again.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="link-parameter-name" type="xs:string"><xs:annotation><xs:documentation>The name the key of the
                     step an arrow leads to is posted as (toStatusId); nextId by default.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="link-label-name" type="xs:string"><xs:annotation><xs:documentation>The name an arrow's label
                     is posted as (transitionName): a new arrow asks for it, and the menu of an arrow and the Arrows dialog of
                     its step change it. Without it an arrow's label is only shown.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="create-title" type="xs:string"><xs:annotation><xs:documentation>What adding one is called
+                    here, as a whole text ("Add a status", "Add an operation"), localized as any title: the button above the
+                    lanes, the plus of each lane and the title of the dialog. "Add a step" by default. The view's other texts
+                    say card, or the title of the one they are about, so they need no word of the screen's.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="create-transition" type="xs:string"><xs:annotation><xs:documentation>The transition the Add a
                     step form posts: the title as card-title-field, the lane as parameter-name, previousSiblingId, the
                     transition's parameters and the list's hidden-parameters.</xs:documentation></xs:annotation></xs:attribute>

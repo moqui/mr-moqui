@@ -2207,8 +2207,8 @@
             if (treeCfg && of(tree, "confirm-move") === "true") treeCfg.confirmMove = true;
             if (treeCfg && Number(of(tree, "max-level")) > 0) treeCfg.maxLevel = Number(of(tree, "max-level"));
             const stepTitle = of(lanes, "card-title-field") || titleName;
-            // what a change of the lanes posts too, over the scope: the parameters of its transition (or of the create-screen) that have a
-            // value, and the list's hidden-parameters
+            // what a change of the lanes posts too, over the scope: the parameters of its transition (or of its screen) that have a value,
+            // and the list's hidden-parameters
             const hidden = lanes ? hiddenEntries(n) : null;
             const posts = (name) => {
                 const found = of(lanes, name) ? sri.staticUrl(of(lanes, name), "transition") : null;
@@ -2217,14 +2217,16 @@
                 exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
                 return "@@" + (exprs.length - 1) + "@@";
             };
+            const text = (name) => { if (!of(lanes, name)) return null; exprs.push(textOf(lanes, name)); return "@@" + (exprs.length - 1) + "@@"; };
             const lanesCfg = lanes ? {
                 laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
                 previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null,
                 laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
                 parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts("transition"),
                 linkTransition: movePath(lanes, "link-transition"), linkParameters: posts("link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
+                linkScreen: movePath(lanes, "link-screen"), linkScreenParameters: of(lanes, "link-screen") ? posts("link-screen") : null,
                 createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"),
-                createParameters: posts(of(lanes, "create-screen") ? "create-screen" : "create-transition")
+                createParameters: posts(of(lanes, "create-screen") ? "create-screen" : "create-transition"), createTitle: text("create-title")
             } : null;
             if (lanesCfg && of(lanes, "lane-labels")) lanesCfg.laneLabels = columnLabels(lanes, "lane-labels");
             const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;

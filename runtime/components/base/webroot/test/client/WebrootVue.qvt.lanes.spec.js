@@ -8,26 +8,29 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.lanes.page.js",
 })
 
-// Four steps in three lanes, the last one empty; a save waits for held[n](ok), and the list, read again, for load(ids, more): the steps
-// in that order, with a new version and other values of the page; load(null) is a list that does not load.
+// Four steps in three lanes, the last one empty, and a form above them; a save waits for held[n](ok), and the list, read again, for
+// load(ids, more): the steps in that order, with a new version and other values of the page; load(null) is a list that does not load.
+// With vm.whole the list is not read in place: the page loads again.
 const lanesPage = (viewport) => {
     const page = browser.newPage({ settleAfterAction: false, viewport })
     page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
         <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app">
+            <m-form :key="'n'+page" name="Note" action="/apps/x/note" :fields-initial="{version:String(version),note:''}" v-slot="form"><m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>
             <m-list-views :key="page" id="Steps_views" form-name="Steps" form-location="/Items#Steps" :views="['lanes','list']" :rows="rows"
                 :lanes="{laneField:'actor',laneOrder:order,titleField:'name',keyFields:['id'],nextField:'next',parameterName:'lane',transition:'/apps/x/move',
-                    linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,createTransition:'/apps/x/create',parameters:{version},createParameters:{version}}" :reload="reload" shown="lanes" chosen="lanes"></m-list-views>
+                    linkTransition:'/apps/x/link',linkParameters:{version},linkLabelName:label,linkScreen:screen,linkScreenParameters:{version},
+                    createTransition:'/apps/x/create',parameters:{version},createParameters:{version}}" :reload="whole ? null : reload" shown="lanes" chosen="lanes"></m-list-views>
         </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
-        <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+        <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
         window.sent=[]; window.held=[];
         const json={'Content-Type':'application/json'};
         // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
         const columns=['Buyer','Seller','Bank'].map((value)=>({value,label:value==='Bank'?'The bank':value}));
         window.fetch=(url,init)=>{if(String(url).startsWith('/listViewColumns'))return Promise.resolve(new Response(JSON.stringify({columns}),{status:200,headers:json}));
-            sent.push({path:String(url).split('?')[0],params:Object.fromEntries(new URLSearchParams(init&&init.body||''))});
+            const [path,query]=String(url).split('?');sent.push({path,params:Object.fromEntries(new URLSearchParams(query||init&&init.body||''))});
             return new Promise((done)=>held.push((ok)=>done(ok?new Response('{}',{status:200,headers:json}):new Response(JSON.stringify({errorCode:400,errors:'Not there'}),{status:400,headers:json}))));};
         window.loads=[];
-        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
+        window.load=(ids,more)=>{if(ids){vm.version++;Object.assign(vm,more);if(vm.whole)vm.page++;vm.rows=ids.map((id)=>vm.rows.find((row)=>row.id===id));}loads.splice(0).forEach((done)=>done(!!ids));return true;};
         window.look=()=>({steps:Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane),
             lanes:Array.from(document.querySelectorAll('.m-lanes-head .m-lanes-title'),(lane)=>lane.textContent),arrows:document.querySelectorAll('.m-lanes-arrow').length,
             said:document.querySelector('.m-list-lanes [role=status]').textContent,focus:document.activeElement.dataset.laneStep||'',reloads:vm.reloads});
@@ -36,7 +39,7 @@ const lanesPage = (viewport) => {
             fire(from,'pointerdown',at(from));return {move:(where)=>fire(window,'pointermove',where||at(to)),up:()=>fire(window,'pointerup',at(to))};};
         const app=Vue.createApp({data(){return {rows:[{id:'a',actor:'Buyer',name:'Asks',next:'b'},{id:'b',actor:'Seller',name:'Offers',next:'c'},
                 {id:'c',actor:'Buyer',name:'Orders',next:'a,d'},{id:'d',actor:'Seller',name:'Ships',next:''}],
-            appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,page:0,version:1,label:null,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:'/x/Items'};},computed:{currentLinkUrl(){return '/qapps/x/Items';}},methods:{getCsrfToken(){},addNotify(){},reload(){this.reloads++;return new Promise((done)=>loads.push(done));}}});
+            appRootPath:'',moquiSessionToken:'t',loading:0,activeContainers:{},reloads:0,page:0,version:1,label:null,screen:null,whole:false,order:'Buyer,Seller,Bank',currentParameters:{},currentPath:'/x/Items'};},computed:{currentLinkUrl(){return '/qapps/x/Items';}},methods:{getCsrfToken(){},addNotify(){},reload(){this.reloads++;return new Promise((done)=>loads.push(done));},reloadSubscreens(){this.reload();},addContainer(){},removeContainer(){}}});
         app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
         window.vm=moqui.webrootVue=app.mount('#app');
         </script></body></html>`)
@@ -200,5 +203,69 @@ feature("a new step shows though its answer names no screen, and a list that loa
         page.waitFor(() => !document.querySelector(".m-lanes-mark"))
         const { lanes, steps, said } = page.evaluate(() => look())
         assert.deepEqual([lanes, steps.length, said], [["Buyer", "Seller"], 4, "Not moved"])
+    },
+})
+
+feature("the page does not load under the user after a change, and what was typed in another form of it stays, with Entity Watch off too", {
+    expect() {
+        const page = lanesPage({ width: 1100, height: 700 })
+        page.evaluate(() => { vm.whole = true; document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.locator("input[name=note]").fill("Call them")
+        page.evaluate(() => { held[0](true); window.since = Date.now(); return true })
+        page.waitFor(() => Date.now() - since > 1300)
+        assert.deepEqual(page.evaluate(() => [vm.reloads, document.activeElement.name]), [0, "note"])
+        page.press("Tab")
+        page.waitFor(() => vm.reloads === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => document.querySelector("input[name=note]").value === "Call them")
+        assert.deepEqual(page.evaluate(() => moqui.screenForms.filter((form) => form.fields).map((form) => [form.fields.version, form.fields.note])), [["2", "Call them"]])
+    },
+})
+
+feature("a new step waits for all changes, and one refused is sent again from the list as it is; the view of another list is no other record", {
+    expect() {
+        const page = lanesPage({ width: 1100, height: 700 })
+        const press = (id, keys) => { page.evaluate((step) => { document.querySelector(`[data-lane-step=${step}]`).focus(); return true }, id); page.press(keys) }
+        const answer = (ok, order) => {
+            page.evaluate((good) => { held[held.length - 1](good); return true }, ok)
+            page.waitFor(() => loads.length === 1)
+            page.evaluate((ids) => load(ids.split("")), order)
+        }
+        const last = () => page.evaluate(() => { const { path, params } = sent[sent.length - 1]; return [sent.length, path.split("/").pop(), params.version, params.id || params.name].join(" ") })
+        press("a", "Alt+ArrowDown")
+        page.press("n")
+        press("d", "Alt+ArrowUp")
+        // another list of the page shows another view now, which its address says
+        page.evaluate(() => { vm.currentParameters = { Others_view: "list" }; return true })
+        answer(true, "bacd")
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual([last(), page.evaluate(() => document.querySelectorAll(".q-dialog").length)], ["2 move 2 d", 0])
+        answer(true, "badc")
+
+        page.waitFor(() => document.querySelector("input[name=name]"))
+        page.locator("input[name=name]").fill("Pays")
+        page.locator(".m-lanes-create-submit").click()
+        page.waitFor(() => sent.length === 3)
+        assert.equal(last(), "3 create 3 Pays")
+        page.allowProblems(/Not there/)
+        answer(false, "badc")
+        page.waitFor(() => moqui.screenForms.some((form) => form.fields && "name" in form.fields && String(form.fields.version) === "4"))
+        page.locator(".m-lanes-create-submit").click()
+        page.waitFor(() => sent.length === 4)
+        assert.equal(last(), "4 create 4 Pays")
+    },
+})
+
+feature("an arrow just drawn has the cursor in its name, and one with a screen is edited there with its two steps and what the list posts", {
+    expect() {
+        const page = lanesPage({ width: 1100, height: 700 })
+        page.evaluate(() => { Object.assign(vm, { label: "label", screen: "/apps/x/Arrow?kind=1" }); return true })
+        page.waitFor(() => document.querySelectorAll(".m-lanes-arrow").length === 4)
+        page.evaluate(() => { const at = drag(document.querySelector("[data-lane-step=b] .m-lane-port"), document.querySelector("[data-lane-step=d]")); at.move(); at.up(); return true })
+        page.waitFor(() => document.activeElement.name === "linkLabel")
+        page.locator(".m-lanes-linked .m-lanes-edit").click()
+        page.waitFor(() => sent.length === 1)
+        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/Arrow.qvt", params: { kind: "1", version: "1", id: "b", nextId: "c", linkAction: "update" } })
     },
 })

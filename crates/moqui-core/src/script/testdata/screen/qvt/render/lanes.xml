@@ -16,13 +16,13 @@
             <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
             <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" lane-labels="Bank:The bank" parameter-name="toActor" card-title-field="name" card-fields="actor"
                     badge-field="stepId" divider-field="period" next-field="next" previous-field="before" key-fields="stepId" transition="move" link-transition="link"
-                    link-label-name="linkName" create-transition="add" move-condition="mayChange"/>
+                    link-label-name="linkName" link-screen="add" create-transition="add" create-title="Add a status" move-condition="mayChange"/>
             <field name="stepId"><default-field title="No."><display/></default-field></field>
             <field name="name"><default-field title="Step"><display/></default-field></field>
             <field name="actor"><default-field title="Actor"><display/></default-field></field>
         </form-list>
         <form-list name="Fixed" list="stepList" views="lanes,list" skip-form="true" paginate="false">
-            <view-lanes lane-field="actor" next-field="next" key-fields="stepId" transition="move" link-transition="link" create-transition="add" create-screen="add"
+            <view-lanes lane-field="actor" next-field="next" key-fields="stepId" transition="move" link-transition="link" link-screen="add" create-transition="add" create-screen="add"
                     move-condition="!mayChange"/>
             <field name="name"><default-field><display/></default-field></field>
         </form-list>

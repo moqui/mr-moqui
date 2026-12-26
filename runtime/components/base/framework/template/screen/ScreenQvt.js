@@ -2428,8 +2428,12 @@
                 const move = use("transition");
                 const link = use("link-transition");
                 const create = use("create-transition");
-                const screen = changes && al("create-screen") ? sri.makeUrlByType(al("create-screen"), "transition", null, "false") : null;
-                const createScreen = screen && !screen.getDisableLink() ? screen.getUrlWithParams() : null;
+                const screenOf = (name) => {
+                    const screen = changes && al(name) ? sri.makeUrlByType(al(name), "transition", null, "false") : null;
+                    return screen && !screen.getDisableLink() ? screen.getUrlWithParams() : null;
+                };
+                const createScreen = screenOf("create-screen");
+                const linkScreen = screenOf("link-screen");
                 const posts = (url) => (url ? Object.assign({}, url.getParameterMap(), hidden) : null);
                 const laneField = al("lane-field");
                 const order = listOf(al("lane-order"));
@@ -2440,7 +2444,9 @@
                     columns: laneField && (isStatus || order.length) ? listViewColumns(distinct(order.concat(rows.map((row) => row[laneField]))), null, isStatus, null).columns : [],
                     transition: move ? move.path : null, parameters: posts(move),
                     linkTransition: link ? link.path : null, linkParameters: posts(link), linkParameterName: al("link-parameter-name") || null, linkLabelName: al("link-label-name") || null,
-                    createTransition: create ? create.path : null, createScreen, createParameters: create ? posts(create) : createScreen ? hidden : null
+                    linkScreen, linkScreenParameters: linkScreen ? hidden : null,
+                    createTransition: create ? create.path : null, createScreen, createParameters: create ? posts(create) : createScreen ? hidden : null,
+                    createTitle: al("create-title") ? x(al("create-title")) : null
                 };
                 const labels = v.laneLabels ? v.laneLabels() : {};
                 if (Object.keys(labels).length) lanesCfg.laneLabels = labels;

@@ -55,9 +55,14 @@ test("changes go one at a time, each from a list that has the one before; a refu
     assert.equal(lc.posts(changes[0], ll.rows(list("a", "b"), cfg), Object.assign({}, cfg, { transition: null })), null, "the steps do not move any more");
 
     // a refusal between two: what was saved before it stays, what came after goes with it
-    changes = [Object.assign(move(1, "a", "Buyer", []), { state: "saved" }), Object.assign(move(2, "b", "Buyer", []), { state: "sent" }), arrow(3, "a", "b"), { number: 4, create: true }];
+    changes = [Object.assign(move(1, "a", "Buyer", []), { state: "saved" }), Object.assign(move(2, "b", "Buyer", []), { state: "sent" }), arrow(3, "a", "b"), { number: 4, dialog: "create" }];
     assert.deepEqual(lc.waiting(changes).map((change) => change.number), [3], "a dialog to open is no change to lose");
     assert.deepEqual(numbers(lc.answered(changes, 2, false)), ["1saved"]);
+
+    // a dialog opens after all changes, those made after it was asked for too, and the last one asked for is the one
+    changes = lc.add([move(1, "a", "Buyer", []), { number: 2, dialog: "create" }], move(3, "b", "Buyer", []));
+    assert.deepEqual(numbers(changes), ["1", "3", "2"]);
+    assert.deepEqual(numbers(lc.add(changes, { number: 4, dialog: "link" })), ["1", "3", "4"]);
 });
 
 test("steps and lanes named as an object's own members are steps and lanes, and an arrow's name is where no other arrow runs", () => {

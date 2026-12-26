@@ -11,7 +11,8 @@
     <widgets>
         <form-list name="StepForm" list="stepList" views="lanes,list" skip-form="true" paginate="false">
             <hidden-parameters><parameter name="storyId" from="storyId"/></hidden-parameters>
-            <view-lanes lane-field="actor" lane-order="${actorList}" next-field="next" key-fields="stepId" transition="move" link-transition="link" create-screen="../Land"/>
+            <view-lanes lane-field="actor" lane-order="${actorList}" next-field="next" key-fields="stepId" transition="move" link-transition="link" link-screen="../Land"
+                    create-screen="../Land" create-title="Add ${storyId}"/>
             <field name="name"><default-field title="Step"><display/></default-field></field>
         </form-list>
         <form-list name="FlatForm" list="stepList" views="tree,list" skip-form="true" paginate="false">
