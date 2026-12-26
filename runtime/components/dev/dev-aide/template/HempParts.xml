@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container-dialog>
             </row-col></container-row>
             <container id="HempFile" style="row items-center q-gutter-sm">
-                <label text="${hempHead.path}" style="text-caption m-muted" condition="hempHead.path"/>
+                <label text="${hempHead.path}" style="text-caption m-muted m-wrap-anywhere" condition="hempHead.path"/>
                 <link url="${hempHead.fileUrl}" url-type="plain" text="Text" link-type="anchor" icon="sym_o_code" condition="hempHead.fileUrl"
                         tooltip="Open the file in the Workspace"/>
             </container>

@@ -131,18 +131,23 @@ and tag that names the story, keeping the old name as an alias. Requirements ›
 - **Edit** is the story editor. Each sentence is a row: its actors, picked from the
   [actor definitions](#actor-definition-and-experience-story), an optional condition, the action and an optional phase
   (now, next, later, or a name of the team's) for trimming scope. A row is changed in place and saved with **Save**,
-  and a new activity is written in the last row. **Move up** and **Move down** move a row, its alternate flow with it;
+  and a new activity is written in the last row. **Move up** and **Move down** move a row, its alternate flow with it, and
+  in the tree view of the rows a row is dragged to its place, into a period or an alternate flow too;
   a row's **More** adds an activity below it, a paragraph break or the clipboard, an activity to the alternate flow
   after it, and its detailed story and objectives. Rows selected are cut or copied to the clipboard and pasted below a
   row of this or another story, copied or moved to another story of any component, made a detailed story, or
   deleted. A moved activity keeps its id, and every link and tag to it is rewritten; a copy has a new id and no links.
-  The filters show the activities of one actor or with a text. A time flow's rows are under their periods, daily,
+  The filters show the activities of one actor or with a text. The
+  lanes view shows the same rows as steps in a lane for each actor, with the arrows that follow from their order; a step
+  dragged to another lane is then done by that actor, which changes what the activity says, so what was made from it is
+  marked Changed since. A time flow's rows are under their periods, daily,
   weekly, monthly, quarterly and yearly in that order and any period of the team's own where it is put. Each write
-  is given the story as the editor read it: when someone saved a change to it first, the write is refused and the
-  story is shown again as it is now.
+  is given the story as the editor read it: when someone saved a change to it first, the write is refused, and
+  the change is made again on the story as it is now.
 - **View** reads the story as prose, the condition in italics, the actors in bold and each high-level activity in bold
   linking its detailed story, with the detailed stories below it; or as a numbered outline, a detailed story's
-  activities numbered under their high-level activity (2.1, 2.1.3). **Print** gives either as a page to print.
+  activities numbered under their high-level activity (2.1, 2.1.3); or as lanes, one for each actor. **Print** gives the
+  first two as a page to print.
 
 The file holds the links of this section: each activity names its actors (`actors="Packer"`, `other-component:Clerk`
 for another component's), a high-level activity its detailed story (`detail="story/PackShipment"`), and a story its
@@ -468,7 +473,8 @@ point by the person or people with this responsibility. Then it’s time for des
 them, and the screens of Requirements are designed from its activities. The order of the work is the screens': the
 [Business Case](/qapps/dev/Requirements/BusinessCase) first when there is one; the high-level story in the story
 editor, written as the expert users talk, with a part that grows split into a detailed story (select its activities,
-then **Make a detailed story**, which leaves the high-level activity in its place); ideas parked as they come up in
+then **Make a detailed story**, which leaves the high-level activity in its place); notes drawn on a board in the
+interview made activities with **Make activity** in [Boards](/qapps/dev/Boards/List), each linked to its activity; ideas parked as they come up in
 [Requirement Statement](/qapps/dev/Requirements/Statements) and incorporated later; the time flow made in
 [Process Story › Find](/qapps/dev/Requirements/Stories) with **New story**; then the
 [actor definitions](/qapps/dev/Requirements/Actors), renaming and merging actors as they settle, and the

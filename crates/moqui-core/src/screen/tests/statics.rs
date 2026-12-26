@@ -314,11 +314,13 @@ fn a_static_list_has_its_lanes_and_the_fields_they_read() {
         ":lanes=\"{",
         "'laneField':'actor'",
         "'nextField':'next'",
+        "'numberField':'stepId'",
         "'laneOrder':(() =&gt; { try { return (actorList); }",
         "'linkTransition':'/Steps/link','linkParameters':$mq.merge($mq.given({'storyId':$scope['storyId'],'mapId':$scope['mapId']}),{'storyId':",
         "'linkScreen':'/Land','linkScreenParameters':$mq.merge($mq.given({'landId':$scope['landId']}),{'storyId':",
         "'createTitle':ec.resource.expand('Add ${storyId}',{'storyId':",
         "'createScreen':'/Land','createParameters':$mq.merge($mq.given({'landId':$scope['landId']}),{'storyId':",
+        "'transition':'/Steps/link','parameters':$mq.merge($mq.given({'storyId':$scope['storyId'],'mapId':$scope['mapId']}),{'listName':",
         "'maxLevel':1",
         "<template v-slot:lane=",
     ] {

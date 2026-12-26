@@ -102,6 +102,25 @@ fn a_row_is_edited_in_place_and_an_empty_field_is_cleared() {
     assert_eq!(changed_lines(STORY, &cleared).len(), 0, "only a line went: {cleared}");
 }
 
+/// A row saved with one field changed sends the others back as the screen shows them.
+#[test]
+fn what_an_activity_says_already_stays_as_it_is_written() {
+    let wrapped = r#"<process-story title="Pack">
+    <activity id="a1aa" actors="Clerk  Packer"><condition>when a shipment is
+            ready</condition>
+        <action><![CDATA[packs <all> of it]]></action></activity>
+</process-story>
+"#;
+    let fields = Fields {
+        actors: Some("Clerk Packer".into()),
+        condition: Some("when a shipment is ready".into()),
+        action: Some("packs <all> of it".into()),
+        phase: Some("next".into()),
+    };
+    let saved = update_activity_text(wrapped, "a1aa", &fields).unwrap();
+    assert_eq!(saved.replace(" phase=\"next\"", ""), wrapped);
+}
+
 #[test]
 fn move_up_and_down_swaps_the_row_with_its_neighbour_and_touches_nothing_else() {
     let up = move_row_text(STORY, "a5hd", true).unwrap();

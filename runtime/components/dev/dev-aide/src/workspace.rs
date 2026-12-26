@@ -1120,6 +1120,7 @@ pub(crate) fn save_text_in_set(
     resolved: &confine::Resolved,
     content: &str,
     base_hash: &str,
+    endings: Endings,
 ) -> Result<Parameters, LibError> {
     save_checked(
         context,
@@ -1128,7 +1129,7 @@ pub(crate) fn save_text_in_set(
         content,
         base_hash,
         None,
-        Endings::File,
+        endings,
         HempChecks::Deferred,
     )
 }

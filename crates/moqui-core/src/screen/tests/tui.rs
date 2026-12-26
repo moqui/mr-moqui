@@ -2692,13 +2692,13 @@ fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
     let xml = r#"<screen require-authentication="false">
         <transition name="move"><default-response type="none"/></transition>
         <actions>
-            <set field="stepList" from="[{stepId: 'S1', actor: 'Buyer', name: 'Asks', next: [{id: 'S2', label: 'Or', style: 'dotted'}]},
+            <set field="stepList" from="[{stepId: 'S1', actor: 'Buyer', name: 'Asks', no: '4a', next: [{id: 'S2', label: 'Or', style: 'dotted'}]},
                 {stepId: 'S2', actor: 'Seller', name: 'Offers', owner: 'Bo'}, {stepId: 'S3', actor: 'Buyer', name: 'Orders', before: 'S2'}]"/>
         </actions>
         <widgets>
             <form-list name="Steps" list="stepList" views="lanes,list" paginate="false" skip-form="true">
                 <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
-                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" card-fields="owner,remove" next-field="next"
+                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" number-field="no" card-fields="owner,remove" next-field="next"
                     previous-field="before" key-fields="stepId" transition="move"/>
                 <field name="name"><default-field title="Step"><display/></default-field></field>
                 <field name="owner"><default-field title="Owner"><display/></default-field></field>
@@ -2755,7 +2755,7 @@ fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
         .map(moqui_tui::line_text)
         .collect();
     let text = text.join("\n");
-    for expected in ["Asks", "Buyer", "Offers", "Bo", "Orders"] {
+    for expected in [" 4a  Buyer   Asks", "Offers", "Bo", "Orders"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
     assert!(

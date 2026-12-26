@@ -269,6 +269,7 @@ fn form_select_fields(form: &MNode) -> Vec<String> {
                 "lane-field",
                 "card-title-field",
                 "badge-field",
+                "number-field",
                 "card-fields",
                 "next-field",
                 "previous-field",

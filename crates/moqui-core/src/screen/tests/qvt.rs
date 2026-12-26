@@ -2196,7 +2196,7 @@ fn form_list_lanes_are_the_rows_as_steps_with_their_arrows() {
     let story = part_of(&out, r#"<m-list-views id="Story_views""#, ">\n");
     for expected in [
         r#":views="['lanes','list']""#,
-        "'laneField':'actor','titleField':'name','keyFields':['stepId'],'nextField':'next','previousField':'before','dividerField':'period'",
+        "'laneField':'actor','titleField':'name','keyFields':['stepId'],'nextField':'next','previousField':'before','dividerField':'period','numberField':'stepId'",
         "'laneOrder':['Buyer','Seller','Bank']",
         "'parameterName':'toActor'",
         "'transition':'/move','parameters':{'storyId':'ST'}",

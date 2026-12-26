@@ -75,6 +75,10 @@ pub(crate) struct Row {
     pub state_text: String,
     /// How many links to a live activity are changed since ([`super::changed`]).
     pub changed: usize,
+    /// The steps a live activity leads to ([`story::leads`]).
+    pub leads: Vec<story::Lead>,
+    /// The pages its `documents` links name, as written.
+    pub pages: Vec<String>,
 }
 
 impl Deref for Row {
@@ -113,6 +117,16 @@ pub(crate) fn with_states(
         row.state = state.key().to_string();
         row.state_text = state.text().to_string();
     }
+}
+
+/// The pages that the `documents` links of `node` name, as written.
+fn pages_of(node: &OutlineNode) -> Vec<String> {
+    node.children
+        .iter()
+        .filter(|link| link.name == "link" && link.attr("type") == Some("documents"))
+        .filter_map(|link| link.attr("file"))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The states of the parameter `state` (keys or words, a list or separated by commas), none for no filter.
@@ -505,7 +519,7 @@ fn get_story_tree(
 /// detailed story, tombstone and earlier references, its sentence ("*condition,* **Actor** action."), the period of a
 /// time flow and the activity an alternate flow follows, and its derived state (§3.6, [`super::state`]); breaks,
 /// periods and supporting documents as rows of their own; and how many links to it are changed since (`changed`,
-/// [`super::changed`]). `actor`, `text`, `state` and `changedOnly` filter the activities (and leave the other rows
+/// [`super::changed`]), the steps it leads to and the pages that document it. `actor`, `text`, `state` and `changedOnly` filter the activities (and leave the other rows
 /// out); tombstones are in `removedRows`, and in `rows` too with `showRemoved`. Also the story's title and kind, its
 /// periods, the actors to filter by, and the file's root, path and hash.
 fn get_story(
@@ -532,6 +546,11 @@ fn get_story(
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
     let pins = super::changed::Pins::new(&loaded_sets);
     with_states(&mut all, &set.component, &path, &states, &pins);
+    let mut leads = story::leads(&outline);
+    for row in all.iter_mut().filter(|row| row.kind == "activity" && !row.removed) {
+        row.leads = leads.remove(&row.read.key).unwrap_or_default();
+        row.pages = super::find_id(&outline, &row.read.id).map(pages_of).unwrap_or_default();
+    }
     let actor = text(parameters, "actor");
     let filter = text(parameters, "text");
     let show_removed = flag(parameters, "showRemoved");
@@ -588,6 +607,7 @@ fn get_story(
     out.insert("rows".into(), json_value(&rows));
     out.insert("removedRows".into(), json_value(&removed));
     out.insert("periods".into(), json_value(&periods));
+    out.insert("pages".into(), json_value(&pages_of(&outline)));
     out.insert(
         "actors".into(),
         json_value(

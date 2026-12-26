@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sgz02" title="A plan">
         <element id="ewt6w" kind="table" label="Environments">
             <shows>each environment's name, what it is for and notes</shows>
-            <interaction>one changed and Save clicked; Move up, Move down, Delete; a new one added</interaction>
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added</interaction>
             <response>the plan's file saved, given its hash as read; a warning for what looks like a secret</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#EnvironmentRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateEnvironment:post"/>
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ejrxf" kind="table" label="Migration items">
             <shows>what comes from the old source, how, how it is checked, the entities and fields it goes to and
                 what it was built as</shows>
-            <interaction>one changed and Save clicked; Move up, Move down, Delete; a new one added; Maps to; Built
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added; Maps to; Built
                 as</interaction>
             <response>the plan's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#MigrationRows"/>
@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exgy0" kind="table" label="Cut-over steps">
             <shows>each step in order: what is done, who does it, the activity it serves, and changed since where
                 that was reworded</shows>
-            <interaction>one changed and Save clicked; Move up, Move down, Delete; a new one added;
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added;
                 Activity</interaction>
             <response>the plan's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#StepRows"/>

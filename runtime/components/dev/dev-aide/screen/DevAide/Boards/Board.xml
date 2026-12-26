@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         const found = lib.board(component, rootId, path)
         ec.message.clearErrors()
         if (found.error) ec.web.sendJsonResponse({error: found.error})
-        else ec.web.sendJsonResponse(Object.assign({}, found, {linkInfos: lib.linkInfos(found.links)}))
+        else ec.web.sendJsonResponse(Object.assign({}, found, {linkInfos: lib.linkInfos(found.links, found)}))
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- the whiteboard's Save: {scene, preview} posted as JSON; the board and the hash it was read at are the extra path
@@ -124,13 +124,43 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- what a hemp: or artifact: link names: its label and the url that opens it -->
     <transition name="linkInfo" method="get" read-only="true"><actions><script><![CDATA[
-        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkInfos([String(link || '')])[0])
+        const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+        ec.web.sendJsonResponse(lib.linkInfos([String(link || '')], lib.setOf(component, rootId))[0])
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- Link to's choices: the artifact index's search, each a hemp: or artifact: link -->
     <!-- hemp: dev-aide:outline/BoardEditor#e8nzp -->
     <transition name="linkChoices" method="get" read-only="true"><actions><script><![CDATA[
         ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkChoices(term))
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- Make activity: what it asks about the notes selected (their words, those linked already, and with a story its actors and
+        rows), and the notes made activities, with the scene as it is in the editor. Both are posted as JSON, the board and
+        the hash it was read at the extra path as saveBoard's -->
+    <!-- hemp: dev-aide:outline/BoardEditor#ena7k -->
+    <transition name="noteActivities" method="post">
+        <actions><script><![CDATA[
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .noteActivities(component || '', rootId || '', story || '', scene || '', ids || [])
+        ec.message.clearErrors()
+        ec.web.sendJsonResponse(out.error ? {error: out.error} : out)
+    ]]></script></actions><default-response type="none"/></transition>
+    <!-- hemp: dev-aide:outline/BoardEditor#ena7k -->
+    <transition name="makeActivities" method="post">
+        <path-parameter name="boardComponent"/><path-parameter name="boardRoot"/><path-parameter name="boardDir"/>
+        <path-parameter name="boardName"/><path-parameter name="boardHash"/>
+        <actions><script><![CDATA[
+        const given = value => value && value !== '-' ? String(value) : ''
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .makeActivities(given(boardComponent), given(boardRoot), given(boardDir) + '/' + given(boardName) + '.excalidraw',
+                {scene: scene || '', preview: preview || null, baseHash: given(boardHash), story, storyHash, previousSiblingId, notes})
+        ec.message.clearErrors()
+        ec.web.sendJsonResponse(out.conflict ? {conflict: true, diskHash: out.diskHash, error: out.error} :
+            out.error ? {error: out.error, storyChanged: out.storyChanged} : out)
+    ]]></script></actions><default-response type="none"/></transition>
+    <transition name="storyChoices" method="get" read-only="true"><actions><script><![CDATA[
+        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            .storyChoices(component || '', rootId || '', term, false))
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- Draw sketch: the skeleton of the outline's sketch, only what it lacks when present names the links it has -->

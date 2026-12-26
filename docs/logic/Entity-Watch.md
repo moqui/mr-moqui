@@ -33,7 +33,7 @@ Apply shows the page as it is now and keeps what was typed:
 - Text that Apply cannot keep (outside the forms, or in a row that cannot be told from another) is named first, and is
   given up only with **Apply anyway**.
 - What was typed in the forms, or chosen as a file, stays in the same way when the page loads by itself after changes in a list's lanes
-  ([Qvt-Client](../ui/Qvt-Client.md), List views), also with Entity Watch turned off.
+  or tree ([Qvt-Client](../ui/Qvt-Client.md#the-changes-of-the-lanes-and-of-a-tree)), also with Entity Watch turned off.
 - The text stays at the page and record it was typed at: it is not put in the same form of another record that the user went
   to, or that a link loaded in a container. When the page itself gives a container another record, the text goes with the
   container.

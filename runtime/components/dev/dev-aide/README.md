@@ -17,7 +17,8 @@ What is here:
   views' services, the data load, hosted roots, Run locally, the container runs it shares with agents' specs
   (`container_run/`), worktrees, the group server client (`hosting/`), the
   dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
-  the story editor's operations, the activity clipboard, links, Rename and Move, the Existing System's overlaps and
+  the story editor's operations, a drag's place in an ordered list (`hemp/place/`), the activity clipboard, links, Rename and
+  Move, the Existing System's overlaps and
   gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical
   Design's data statements with Add to data model, data mapping, process outlines and system interfaces, and the
   built-for link written with its tag in one change set, `hemp/built.rs`; the pins of the links to activities,

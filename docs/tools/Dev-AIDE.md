@@ -193,7 +193,8 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row; Move up and down; in a row's More, Add
+  phase edited in its row and saved with no dialog, a new one in the last row, and the pages that document it (their
+  links are made in Documentation); Move up and down; in a row's More, Add
   below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
   story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
@@ -209,9 +210,21 @@ the screens make of the answers).
   in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
   keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
   story rewrite the links of the activities they move the same way.
+
+  The rows have two more views beside the list, with the filters off to move anything. The **tree** has the activities of a
+  period under it and those of an alternate flow under the activity they follow; a row is dragged to its place, or moved
+  with Alt and an arrow key ([A drag's place](#a-drags-place)). The **lanes** (`view-lanes`,
+  [Qvt-Client](../ui/Qvt-Client.md)) have a lane for each first actor, those of other components too, and each activity as a
+  step with its number and action (a link to its detailed story), its condition, the actors it is done with, its state and
+  the mark Changed since; a period, a paragraph break or a supporting document is a line across the lanes. The arrows follow
+  from the order of the story (`leads` of `get#HempStory`), dotted into and out of an alternate flow, so none is drawn or
+  removed by hand. A step moved to another lane gets that actor as its first, in the same change as its new place; its
+  other actors stay, and an actor who was one of them is named once. Another first actor changes what the activity says, so
+  the links made from it are marked Changed since. A lane keeps its place while the page is open, also with no step left in
+  it. Add an activity in a lane opens the dialog of a new one with that actor, and the lanes stay where they are after it.
 - **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
-  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); Print is the screen in
-  `html-print`.
+  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
+  only (`mode=lanes`); Print is the screen in `html-print`.
 - **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
   Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
 - **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,
@@ -220,6 +233,33 @@ the screens make of the answers).
   objectives general and detailed with their priority, each objective's Activities, and Read.
 - **Experience Story**: the actors' experience stories, New experience story, and an actor's paragraphs edited in rows,
   added in the last row or below one, each with its Activities (`experience`); Read.
+
+### A drag's place
+
+Every ordered list of a HEMP file is dragged into order: a story's rows, an outline's sections, elements and fields, the
+steps of a process outline, a test scenario and a deployment plan, a plan's environments and migration items, the fields of a
+system interface and the style rules of a graphic design. They are views of a form-list (`view-tree`, `max-level="1"` where
+the list is flat), and all post to `place#HempItem` (`src/hemp/place/`): the file with its hash as read, the item, what it
+goes under (`parentId`) and the row it goes after (`previousSiblingId`). The arrows (Move up, Move down) use the same code for one
+place. Move to, on a row of an outline's elements and fields, puts it first in another section or element, without a drag.
+
+- Only the item changes its place. Its lines move as they are written, with the comment and the tag above it, and an activity
+  with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. Only a row that goes to
+  another level is indented anew. An item put back gives the file's bytes again, as Dev AIDE writes a file. In a file
+  written by hand nothing is lost, but the text can differ: items that share a line, or a list written on one line, get
+  lines of their own, an element written empty with two tags gets one, a comment that stands alone or a deleted item can be
+  on the other side of the item, and a second alternate flow of one activity becomes part of the first. A step taken out of
+  the alternate flow of a deleted activity does not go back into it.
+- A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
+  among periods, a cut-over step among steps. An element that is a heading of the list Fields goes after the one above it, in
+  that one's section. A list read before someone's save is refused as any write is. A deleted item is
+  restored before it moves. An item dropped where it is writes nothing.
+- The row before is always the one that the page shows. A page leaves deleted rows out, so an item put after the row that is
+  shown before it stays where it is, also in another lane, whatever is hidden between them.
+- The lanes show no levels, so they name only the row before, and what the step goes under follows from that: after an activity
+  it is after its alternate flow too; between two rows of an alternate flow it joins that flow, and after the last of them the
+  primary flow goes on; after a period's heading it is the first of the period. The rules are in the service's description.
+- With a filter on, a story's rows are not dragged: the row before on the page is not the one before in the file.
 
 ### Existing System
 
@@ -298,7 +338,8 @@ the method is chapter 5 of the book, which About Screen Outlines opens) lists a 
 `hemp/outline/<Screen>.xml`, each with its counts and the state of its screen: no screen yet, prototype (the
 Functional Wireframe), finished, or missing (its link names a screen file that is not there). New outline makes one from
 a title. An outline picked is edited below the list: its sections, elements (label, link, button, form, table or field,
-with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, deleted (a
+with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, dragged to
+another place (an element to another section, a field to another element, [A drag's place](#a-drags-place)), deleted (a
 tombstone) and restored; an element's Activities (`designs` links, picked from the stories' sentences), Goes to (a
 `target` link to another outline) and Form (Link element, below); a field's Data mapping (`maps` links to entity
 fields, picked from the artifact index by their exact ids). The links are `add#HempLink` and `remove#HempLink`, which the
@@ -488,8 +529,15 @@ next Save.
   element's link is `hemp:<component>:<path>#<id>` or `artifact:<index id>`; selecting a linked shape shows what it
   names with Open (a story or activity in the story editor, an outline in UI Design or the Workspace, an artifact in
   the Artifact Browser), and Link to sets the selected shape's link from the artifact index's search, a HEMP item's
-  row as `hemp:` and any other as `artifact:`. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its
-  texts and its links with what each names, and its link for the browser.
+  row as `hemp:` and any other as `artifact:`. **Make activity** (`make#HempActivities`) turns the selected notes, shapes
+  with a text or texts on their own, into activities of a story of the board's component, below a row that is picked. They
+  go in the order of the board, from top to bottom and those side by side from left to right, each with what its words
+  say: the condition they begin with ("If an item is damaged,"), the actors they name next and the action, all to change in the
+  dialog. The condition ends at the first comma that an actor's name follows, else at the first comma. Each note is linked to
+  its activity, and a note with a link already is named and left as it is. The board, as it is in the editor, and the story are one change set (`add#HempActivities`): when someone saved
+  either of them since, neither is written: the board's conflict is shown as a Save's, and a story is read again with what
+  was typed kept. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its texts and its links
+  with what each names, and its link for the browser.
 - **Draw sketch** (`draw#HempSketch`, `draw=sketch` on the editor): a skeleton from the outline, a frame per section in
   order and a wireframe-library shape per element (button, field, form with its fields, table with its fields as
   columns, link, label) labelled with the element's label and linked to it, which the browser turns into shapes. On an

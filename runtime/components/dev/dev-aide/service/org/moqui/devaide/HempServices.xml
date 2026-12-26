@@ -90,8 +90,10 @@ along with this software (see the LICENSE.md file). If not, see
                 designed, implemented, overlap, no-system-interaction, not-applicable, supported, accepted; and its words:
                 "not analysed", "overlap, broken", "functionally supported"; a high-level activity's the least of its
                 detailed story's; empty for any other row), changed (how many links to it are changed since,
-                get#HempChangedLinks).</description></parameter>
+                get#HempChangedLinks), leads (the steps a live activity leads to, maps: key and alternate, true for the
+                way into an alternate flow or back from one), pages (the files its documents links name).</description></parameter>
             <parameter name="removedRows" type="List"/>
+            <parameter name="pages" type="List"><description>The files the story's own documents links name.</description></parameter>
             <parameter name="periods" type="List"/>
             <parameter name="actors" type="List"><description>Maps: id, name; the component's actors and any other
                 the story names, for the actor filter.</description></parameter>
@@ -301,6 +303,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after"><description>A row's key.</description></parameter>
             <parameter name="period"><description>A time flow's period, for an activity at its end.</description></parameter>
+            <parameter name="previousSiblingId"><description>In place of after and period: the row it goes below in the story's
+                lanes, as place#HempItem puts one there with no parentId. Empty: the first.</description></parameter>
             <parameter name="actors"><description>Actor ids separated by spaces (component:Actor for another
                 component's).</description></parameter>
             <parameter name="condition" allow-html="any"/><parameter name="action" allow-html="any"/>
@@ -309,6 +313,28 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
             <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="add" noun="HempActivities" type="rust" location="dev_aide::hemp::notes::add_activities" allow-remote="false">
+        <description>Several new activities in their order below a row of a story, as the story's lanes show it, and in the
+            same change set the board they come from, each of its notes linked to its activity (make#HempActivities of
+            BoardServices, which makes the parameters from the notes).</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
+            <parameter name="hash" required="true"><description>The story's hash as read.</description></parameter>
+            <parameter name="previousSiblingId"><description>The row they go below, as place#HempItem puts one there with no
+                parentId. Empty: first.</description></parameter>
+            <parameter name="activities" type="List" required="true" allow-html="any"><description>Maps: actors (ids separated by
+                spaces), condition, action, phase, and link: the text that stands in boardText for the link to the
+                activity.</description></parameter>
+            <parameter name="boardPath"><description>The board under hemp/ (board/Talk.excalidraw), for its notes' links.</description></parameter>
+            <parameter name="boardText" allow-html="any"/>
+            <parameter name="boardHash"><description>The board's hash as read; empty for a new one.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="ids" type="List"><description>The new activities' ids, in their order.</description></parameter>
+            <parameter name="reference"><description>The story, with its component.</description></parameter>
         </out-parameters>
     </service>
     <service verb="update" noun="HempActivity" type="rust" location="dev_aide::hemp::story::update_activity" allow-remote="false">
@@ -340,6 +366,40 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="key" required="true"/>
             <parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <!-- hemp: dev-aide:process/PlaceItem -->
+    <service verb="place" noun="HempItem" type="rust" location="dev_aide::hemp::place::place_item" allow-remote="false">
+        <description>An item of an ordered list put at a place, as a drag in a list or in a story's lanes puts it: a
+            story's activity, paragraph break or period; an outline's section, element or field; a step of a process
+            outline, a test scenario or a deployment plan, a plan's environment or migration item; a field of a system
+            interface; a style rule. An activity takes the alternate flow that follows it along. Nothing else in the file
+            changes: ids, links, tags, pins, comments, line ends and deleted items stay as they are. A place that means
+            nothing for the item is refused, saying where it may go, and nothing is written for an item that is there
+            already.
+            Without parentId the place is after the row previousSiblingId as the list shows its rows, without the deleted
+            ones: an item put after the row that is shown before it stays where it is. For an outline: after
+            the item of its own kind that the row is, or is in, or first in the row itself. For a story: after an activity
+            is after its alternate flow too, but a row of that alternate flow becomes the first in it. After a row of an
+            alternate flow, a row of that flow stays in it, and another joins it only between two of its rows; after the
+            last one it goes on in the primary flow. After a row of its own alternate flow an activity stays where it is.
+            After a period's heading a row is the first in the period, after a period's last row the last in it, and
+            after no row the first of the primary flow, in a time flow the first of its first period.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"><description>The file under hemp/: story/Fulfil.</description></parameter>
+            <parameter name="hash" required="true"><description>The file's hash as read: refused when it changed since.</description></parameter>
+            <parameter name="itemId" required="true"><description>The item's id; a story's row by its key (get#HempStory),
+                as parentId and previousSiblingId are.</description></parameter>
+            <parameter name="parentId"><description>What it goes under: a period, or an activity for its alternate flow; a
+                section for an element, an element for a field. Empty: at the top; an element or a field after another
+                one goes in what that is in. Not given: worked out from previousSiblingId, and with neither, what an
+                outline's item is in stays.</description></parameter>
+            <parameter name="previousSiblingId"><description>The item it goes after there. Empty: the first.</description></parameter>
+            <parameter name="actor"><description>For an activity: the actor who becomes its first, in the same change. It takes
+                the place of the first, the others stay, and it is named once. Empty takes out the only
+                one.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
@@ -1115,7 +1175,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="unlink" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::unlink_built" allow-remote="false">
         <description>A built-for link taken out with its tag (the tag left when its file is gone or this user may not
-            write it), in one change set.</description>
+            write it), in one change set. A tag left behind with no link to go with it is taken out alone.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>

@@ -46,6 +46,20 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#linkChoices:get"/>
         </element>
+        <element id="ena7k" kind="form" label="Make activity">
+            <shows>for the notes selected: the story and the row they go below, and for each note its text and what it says as an
+                activity, the condition it begins with, the actors it names and the action; the notes that are linked
+                already</shows>
+            <interaction>notes selected and Make activity clicked, a story and a place picked, the words changed where they need
+                it, and Make clicked</interaction>
+            <response>an activity for each note in the order of the board, from top to bottom and from left to right, each note
+                linked to its activity; the board and the story saved together, or neither when someone else changed one of
+                them</response>
+            <link type="designs" ref="story/GatherRequirements#anw3k"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#noteActivities:post"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#makeActivities:post"/>
+            <link type="target" ref="outline/StoryEditor"/>
+        </element>
         <element id="e5rfn" kind="link" label="Linked item">
             <shows>for a selected shape with a link: the name of what it links to, its reference, and that it is not there
                 for a broken link</shows>

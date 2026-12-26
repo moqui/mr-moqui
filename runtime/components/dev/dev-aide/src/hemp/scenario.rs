@@ -731,7 +731,7 @@ fn move_scenario_step(
     if new == edit.require()? {
         return Ok(unchanged());
     }
-    edit.save(&context, new)
+    edit.save_moved(&context, new)
 }
 
 // hemp: dev-aide:outline/TestScenarios#e2s7j

@@ -60,10 +60,10 @@ function problemText(problem) {
 function write(noun, parameters) {
     const out = call(noun, parameters)
     if (ec.message.hasError()) {
-        // a write given the hash a screen read: the page answers the file as it is now
+        // a write given the hash a screen read, which may show the file as it was still
         if (String(ec.message.getErrorsString() || "").includes("changed since it was read"))
             ec.message.addMessage(
-                "Someone saved a change to it first: it is shown again as it is now; make your change again",
+                "Someone saved a change to it first: load the page again if it does not show it, then make your change again",
                 "warning"
             )
         return out
@@ -76,6 +76,23 @@ function write(noun, parameters) {
     }
     if (out.restart) ec.message.addMessage("The change takes effect when the server restarts (Overview)", "warning")
     return out
+}
+
+// What a drag in an ordered list posts, written (place#HempItem): the item put in the file name of the directory dir. A
+// tree says what the item goes under (parentId); a story's lanes say its actor, and leave the rest to the row before.
+function place(dir, name, {component, rootId, hash, itemId, parentId, previousSiblingId, actor}) {
+    const file = String(name || "")
+    const values = {
+        component,
+        rootId,
+        path: file.startsWith(dir + "/") ? file : dir + "/" + file,
+        hash: hash || "",
+        itemId: itemId || "",
+        previousSiblingId: previousSiblingId || ""
+    }
+    if (parentId !== undefined) values.parentId = parentId || ""
+    if (actor !== undefined) values.actor = actor || ""
+    return write("place#HempItem", values)
 }
 
 // A text cut to its first words, for a confirmation that names its record.
@@ -249,8 +266,36 @@ function activityRows(rows, activity) {
     }
     return {
         rows: kept,
-        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added and pasted with no filter."
+        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added, pasted and dragged with no filter."
     }
+}
+
+// An actor's id as a story of component writes it: without the component when it is its own.
+function ownId(id, component) {
+    return id.startsWith(component + ":") ? id.slice(component.length + 1) : id
+}
+
+// "A, B and C"
+function joined(names) {
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("")
+}
+
+// What a story's row that is no activity says: in the lanes a line across them.
+function lineText(row) {
+    if (row.kind === "break") return ec.l10n.localize("(paragraph break)")
+    if (row.kind === "period") return ec.resource.expand("Period: ${period}", null, {period: row.period})
+    return row.kind === "supporting" ? ec.resource.expand("Supporting document: ${text}", null, {text: row.text}) : ""
+}
+
+// The pages that document a design of component (its documents links: docs/Packing.md, or component://my-app/docs/Packing.md
+// for another's), as {name, url}: a page of its own opens in the Workspace, another's in the Artifact Browser.
+function pageLinks(pages, component, rootId) {
+    const own = "component://" + component + "/"
+    const path = (pages || []).length ? componentPath(component, rootId) : ""
+    return (pages || []).map(page => {
+        const file = String(page).startsWith(own) ? String(page).slice(own.length) : String(page)
+        return {name: file.replace(/^component:\/\//, ""), url: builtUrl("file", file, rootId, path)}
+    })
 }
 
 // The story editor's rows (§5, H34) from get#HempStory: each row as the service gives it with its number in the primary
@@ -262,10 +307,18 @@ function editorRows(answer, editable, filtered, commits) {
     let number = 0
     let lastPeriod = ""
     let alternate = 0
+    let periodKey = ""
+    const names = new Map((answer.actors || []).map(actor => [actor.id, actor.name]))
+    const primary = new Set((answer.rows || []).filter(row => row.kind === "activity" && !row.depth).map(row => row.id))
     for (const row of answer.rows || []) {
         const out = Object.assign({}, row)
         out.rowKind = row.kind
-        if (row.kind === "period") lastPeriod = row.period
+        if (row.kind === "period") {
+            lastPeriod = row.period
+            periodKey = row.key
+        }
+        // the row it is under as a tree: a period, or the activity its alternate flow follows
+        out.parentKey = row.kind === "period" ? "" : row.depth && primary.has(row.after) ? row.after : periodKey
         if (row.kind === "activity" && !row.depth) {
             number++
             alternate = 0
@@ -294,8 +347,23 @@ function editorRows(answer, editable, filtered, commits) {
         out.briefText = brief(row.text)
         // the row's key as a dialog id may hold it (@2.1 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
+        // as a step of the story's lanes: its first actor is its lane, and any other row is a line across them
+        const actors = ids(row.actors).map(id => ownId(id, answer.component))
+        const nameOf = id => names.get(id) || names.get(answer.component + ":" + id) || id
+        out.laneActor = actors[0] || ""
+        out.laneName = actors.length ? nameOf(actors[0]) : ""
+        out.withActors = joined(actors.slice(1).map(nameOf))
+        const when = String(row.condition || "").replace(/[\s,]+$/, "")
+        out.stepText = row.kind === "activity" ? (when ? when + ", " : "") + (row.action || "") : ""
+        out.lineText = lineText(row)
+        out.changedText = row.changed ? ec.resource.expand("Changed since (${changed})", null, {changed: row.changed}) : ""
+        out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))
+        out.pageLinks = pageLinks(row.pages, answer.component, answer.rootId)
         rows.push(out)
     }
+    const children = new Map()
+    rows.forEach(row => children.set(row.parentKey, (children.get(row.parentKey) || 0) + 1))
+    rows.forEach(row => (row.childCount = (row.key && children.get(row.key)) || 0))
     if (editable && !filtered)
         rows.push({key: "", domKey: "new", kind: "new", rowKind: "new", period: lastPeriod, editable: true, actorIds: ""})
     return rows
@@ -787,7 +855,7 @@ function rowChoices(component, rootId, story) {
             .filter(row => row.kind === "activity" || row.kind === "break" || row.kind === "period")
             .map(row => ({
                 value: row.key + "|" + hash,
-                label: row.kind === "break" ? "(paragraph break)" : row.kind === "period" ? "Period: " + row.period : row.text
+                label: lineText(row) || row.text
             }))
     )
 }
@@ -813,6 +881,8 @@ function after(value) {
     head,
     read,
     write,
+    place,
+    pageLinks,
     writeDocument,
     ids,
     brief,

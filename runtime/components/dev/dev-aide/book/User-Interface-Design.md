@@ -73,10 +73,11 @@ business activity is changed or clarified.
 **In Dev AIDE.** New outline on [Screen Outline](/qapps/dev/UiDesign/Outlines) takes the screen's title and makes
 `hemp/outline/<Screen>.xml`, named for it; pick an outline in the list to edit it below. Its sections (id `s` and four
 characters) hold its elements (`e`), each a label, link, button, form, table or field with what it shows, the
-interaction and the response; a form's or table's fields (`f`) are listed under it. Each is added, edited, moved up or
-down, deleted (kept in the file marked as deleted, so Restore undoes it) and restored, each change one edit of the file
-given the file as it was read. A shared section, a header or a menu, is an outline of its own, and an element that uses
-it names it as the outline its response goes to or in its text.
+interaction and the response; a form's or table's fields (`f`) are listed under it. Each is added, edited, dragged or
+moved up or down, moved to another section or element (**Move to**), deleted (kept in the file marked as deleted, so
+Restore undoes it) and restored, each change one edit of the file given the file as it was read. A shared section, a
+header or a menu, is an outline of its own, and an element that uses it names it as the outline its response goes to
+or in its text.
 
 An element's Activities picks the activities it is based on from the sentences of the stories: a link of the type
 `designs` written under the element, so the story itself is not edited, and the story's rows show the result anyway. A

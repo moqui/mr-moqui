@@ -248,7 +248,7 @@ important to the business documented, and let the developer do the rest.
 
 **In Dev AIDE.** A process outline is a file of `hemp/process/` made by New process outline on [Process
 Outline](/qapps/dev/TechnicalDesign/ProcessOutlines): its trigger (a time, a user's action, a data change) and its steps
-in pseudo code, each step with its own id (`t` and four characters), edited in its row, moved up or down, deleted and
+in pseudo code, each step with its own id (`t` and four characters), edited in its row, dragged or moved up or down, deleted and
 restored. Its Activities dialog names the activities it designs. Once built, Built as names what it became, written with
 the tag in the same change: a service, or an ECA rule that has an `id` (an unnamed rule is named by its target and an
 ordinal, which moves to its neighbour when a rule before it is removed, so it is refused). A process a scheduled job

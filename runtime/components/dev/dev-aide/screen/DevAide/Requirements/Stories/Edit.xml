@@ -60,6 +60,26 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- a row dragged in the tree, under parentKey (a period, or an activity for its alternate flow) after previousSiblingId;
+         and a step moved in the lanes, after the row previousSiblingId shows, its first actor the lane it is put in -->
+    <!-- hemp: dev-aide:outline/StoryEditor#et5rq -->
+    <transition name="placeRow" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('story', story, {component, rootId, hash, itemId: key, parentId: parentKey, previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/StoryEditor#el8wz -->
+    <transition name="placeStep" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('story', story, {component, rootId, hash, itemId: key, previousSiblingId, actor: laneActor || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="addBreak" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -236,10 +256,12 @@ along with this software (see the LICENSE.md file). If not, see
             editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
             const focused = focusActivity ? lib.activityRows(editRows, focusActivity) : null
             if (focused) editRows = focused.rows
-            filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added and pasted with no filter.'
+            filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added, pasted and dragged with no filter.'
             showCommits = editRows.some(row => row.commitCount)
             storyHash = storyRead.hash || ''
             showState = editRows.some(row => row.state)
+            showPages = editRows.some(row => (row.pages || []).length)
+            storyPages = lib.pageLinks(storyRead.pages, hempHead.component, hempHead.rootId)
             anyChanged = editRows.some(row => row.changed)
             stateChoices = lib.stateOptions(editRows, findState)
             actorChoices = (storyRead.actors || []).map(actor => ({value: actor.id, label: actor.name}))
@@ -254,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
                 findActor: findActor || '', findText: findText || '', findState: findState || '', findChanged: findChanged || '',
                 onlyActivity: focusActivity}
             componentOptions = pick.options
-            viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View') : ''
+            viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View', hempHead.rootId) : ''
             ]]></script>
     </actions>
     <widgets>
@@ -342,6 +364,16 @@ along with this software (see the LICENSE.md file). If not, see
                 </button-menu>
             </container>
             <label type="p" text="${storyRead.description}" style="m-muted" condition="storyRead.description"/>
+            <!-- the pages written for the story (its documents links, made in Implementation › Documentation) -->
+            <section name="StoryPages" condition="storyPages.length"><widgets>
+                <container style="row items-center q-gutter-sm q-mx-sm q-mb-xs" id="StoryPages">
+                    <label text="Documented in" style="m-muted"/>
+                    <section-iterate name="StoryPageLinks" list="storyPages" entry="page"><widgets>
+                        <link url="${page.url}" url-type="plain" text="${page.name}" link-type="anchor" condition="page.url"/>
+                        <label text="${page.name}" condition="!page.url"/>
+                    </widgets></section-iterate>
+                </container>
+            </widgets></section>
 
             <!-- the filters: an actor, a text in the sentence, the derived state where the rows have one, and the links that are
                 changed since where there are any -->
@@ -392,7 +424,9 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="No activity passes the filters." style="m-muted" condition="filtered &amp;&amp; !editRows.length"/>
             <!-- the rows: an activity edited in its row and saved with Save, the last row adds one -->
             <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
-            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false">
+            <!-- beside the list, which selects rows and adds them: the same rows as a tree, dragged to another place, an activity
+                 with its alternate flow; and as lanes, a lane an actor (H35), whose arrows follow from the order of the rows -->
+            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false" views="list,tree,lanes">
                 <hidden-parameters parameter-map="editParams"/>
                 <row-selection id-field="key" parameter="keys" list-mode="true" condition="mayWrite">
                     <action><form-single name="CutRows" transition="cutRows">
@@ -470,6 +504,11 @@ along with this software (see the LICENSE.md file). If not, see
                                 confirmation="Delete the selected rows? A deleted activity is kept, marked deleted, and can be restored."/></default-field></field>
                     </form-single></action>
                 </row-selection>
+                <view-tree key-fields="key" parent-field="parentKey" child-count-field="childCount" max-level="3"
+                        transition="placeRow" move-condition="mayWrite &amp;&amp; !filtered"/>
+                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" number-field="number"
+                        card-fields="withActors,stepState" badge-field="stepChanged" divider-field="lineText" next-field="next" transition="placeStep"
+                        create-screen="AddActivity?fromLanes=Y" create-title="Add an activity" move-condition="mayWrite &amp;&amp; !filtered"/>
 
                 <field name="key"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
@@ -490,7 +529,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
                     <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
                     <conditional-field condition="rowKind == 'supporting'" title="Action"><display text="Supporting document: ${text}"/></conditional-field>
-                    <default-field title="Action"><display/></default-field></field>
+                    <!-- the terminal's tree and lanes read a field's text here -->
+                    <default-field title="Action"><display text="${lineText || action || ''}"/></default-field></field>
                 <field name="phase">
                     <conditional-field condition="editable" title="Phase"><text-line size="8"/></conditional-field>
                     <default-field title="Phase"><display/></default-field></field>
@@ -500,16 +540,37 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
-                    <default-field title="Changed"><display text=""/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
-                    <default-field title="Detailed story"><display text=""/></default-field></field>
+                    <default-field title="Detailed story"><display/></default-field></field>
                 <!-- the commits whose message names the activity in an Activity: line (H21), listed in a dialog -->
                 <field name="commitsText" hide="!showCommits">
                     <conditional-field condition="commitCount" title="Commits"><dynamic-dialog id="Commits_${domKey}" button-text="${commitsText}"
                             title="The commits that deliver this activity" transition="Commits" type="default"
                             parameter-map="Object.assign({activity: activityReference}, editParams)"/></conditional-field>
                     <default-field title="Commits"><display text=""/></default-field></field>
+                <field name="pagesText" hide="!showPages">
+                    <default-field title="Documented in"><section-iterate name="Pages" list="pageLinks || []" entry="page"><widgets>
+                        <link url="${page.url}" url-type="plain" text="${page.name}" link-type="anchor" condition="page.url"/>
+                        <label text="${page.name}" condition="!page.url"/>
+                    </widgets></section-iterate></default-field></field>
+                <!-- a step's card in the lanes: its number, condition and action, which open its detailed story, who else does it, its
+                     state and the mark Changed since; and what a line across the lanes says (in no column, below) -->
+                <field name="laneActor"><default-field title="Lane"><display text="${laneName || ''}"/></default-field></field>
+                <field name="stepText">
+                    <conditional-field condition="detailUrl" title="Step"><link url="${detailUrl}" url-type="plain" text="${stepText}" link-type="anchor"
+                            tooltip="Open its detailed story ${detailText}"/></conditional-field>
+                    <default-field title="Step"><display/></default-field></field>
+                <field name="withActors"><default-field title="With"><display/></default-field></field>
+                <field name="stepState" from="stateLabel"><default-field title="State"><display/></default-field></field>
+                <field name="stepChanged" from="changed || ''">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
+                    <!-- the terminal reads a badge from here -->
+                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                <field name="lineText"><default-field title="Line"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
                     <conditional-field condition="editable" title="Save"><submit/></conditional-field>
@@ -550,6 +611,22 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                 </default-field></field>
 
+                <!-- the list's and the tree's columns: all but the lanes' own fields -->
+                <columns>
+                    <column><field-ref name="number"/></column>
+                    <column><field-ref name="period"/></column>
+                    <column><field-ref name="actorIds"/></column>
+                    <column><field-ref name="conditionText"/></column>
+                    <column><field-ref name="actionText"/></column>
+                    <column><field-ref name="phase"/></column>
+                    <column><field-ref name="stateLabel"/></column>
+                    <column><field-ref name="changedMark"/></column>
+                    <column><field-ref name="detailText"/></column>
+                    <column><field-ref name="commitsText"/></column>
+                    <column><field-ref name="pagesText"/></column>
+                    <column><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
+                </columns>
                 <columns type="mobile">
                     <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
                     <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>

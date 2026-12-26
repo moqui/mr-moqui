@@ -2178,10 +2178,19 @@
                 createTransition: path(of(calendar, "create-transition")), createParameters: {}, createScreen: path(of(calendar, "create-screen")),
                 colors: Object.keys(colors).length ? colors : null
             } : null;
-            if (((board && of(board, "transition")) || (calendar && (of(calendar, "transition") || of(calendar, "create-transition"))) || (tree && of(tree, "transition"))) &&
-                    first(n, "hidden-parameters")) {
-                note("view-hidden-parameters", n, "the hidden-parameters of form-list " + at(n, "name") + " are not posted by its board, calendar or tree in a server-static screen");
+            if (((board && of(board, "transition")) || (calendar && (of(calendar, "transition") || of(calendar, "create-transition")))) && first(n, "hidden-parameters")) {
+                note("view-hidden-parameters", n, "the hidden-parameters of form-list " + at(n, "name") + " are not posted by its board or calendar in a server-static screen");
             }
+            // what a change of the lanes or the tree posts too, over the scope: the parameters of its transition (or of its screen) that have
+            // a value, and the list's hidden-parameters
+            const hidden = lanes || tree ? hiddenEntries(n) : null;
+            const posts = (el, name) => {
+                const found = of(el, name) ? sri.staticUrl(of(el, name), "transition") : null;
+                const given = found ? targetOf(el, withInline(found, found.parameters)) : null;
+                if (!given && !hidden) return {};
+                exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
+                return "@@" + (exprs.length - 1) + "@@";
+            };
             // range-find: the rows of the dates shown, from the screen's form request with the range added (no paging)
             if (calendarCfg && of(calendar, "range-find") === "true" && formRequest) {
                 Object.assign(calendarCfg, { rangeFind: true, rangeUrl: formRequest, listName: at(n, "list") || null });
@@ -2202,31 +2211,21 @@
                 rollups: rollupNames.map((name) => ({ name, label: titleOf(name) })),
                 columns: treeLists.map((fields) => ({ fields: fields.map((field) => at(field, "name")), label: titleOf(at(fields[0], "name")), align: columnAlign(fields[0]) })),
                 childrenUrl: path(of(tree, "children-transition")) || formRequest, childrenParameters: {}, ancestorUrl: path(of(tree, "ancestor-transition")),
-                listName: at(n, "list") || null, transition: movePath(tree), parameters: {}
+                listName: at(n, "list") || null, transition: movePath(tree), parameters: of(tree, "transition") ? posts(tree, "transition") : {}
             } : null;
             if (treeCfg && of(tree, "confirm-move") === "true") treeCfg.confirmMove = true;
             if (treeCfg && Number(of(tree, "max-level")) > 0) treeCfg.maxLevel = Number(of(tree, "max-level"));
             const stepTitle = of(lanes, "card-title-field") || titleName;
-            // what a change of the lanes posts too, over the scope: the parameters of its transition (or of its screen) that have a value,
-            // and the list's hidden-parameters
-            const hidden = lanes ? hiddenEntries(n) : null;
-            const posts = (name) => {
-                const found = of(lanes, name) ? sri.staticUrl(of(lanes, name), "transition") : null;
-                const given = found ? targetOf(lanes, withInline(found, found.parameters)) : null;
-                if (!given && !hidden) return {};
-                exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
-                return "@@" + (exprs.length - 1) + "@@";
-            };
             const text = (name) => { if (!of(lanes, name)) return null; exprs.push(textOf(lanes, name)); return "@@" + (exprs.length - 1) + "@@"; };
             const lanesCfg = lanes ? {
                 laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
-                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null,
+                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null, numberField: of(lanes, "number-field") || null,
                 laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
-                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts("transition"),
-                linkTransition: movePath(lanes, "link-transition"), linkParameters: posts("link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
-                linkScreen: movePath(lanes, "link-screen"), linkScreenParameters: of(lanes, "link-screen") ? posts("link-screen") : null,
+                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts(lanes, "transition"),
+                linkTransition: movePath(lanes, "link-transition"), linkParameters: posts(lanes, "link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
+                linkScreen: movePath(lanes, "link-screen"), linkScreenParameters: of(lanes, "link-screen") ? posts(lanes, "link-screen") : null,
                 createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"),
-                createParameters: posts(of(lanes, "create-screen") ? "create-screen" : "create-transition"), createTitle: text("create-title")
+                createParameters: posts(lanes, of(lanes, "create-screen") ? "create-screen" : "create-transition"), createTitle: text("create-title")
             } : null;
             if (lanesCfg && of(lanes, "lane-labels")) lanesCfg.laneLabels = columnLabels(lanes, "lane-labels");
             const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;

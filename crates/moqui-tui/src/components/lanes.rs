@@ -16,10 +16,11 @@
 //! process story by actor, a flow map, a routing by work center, a status flow. `m` moves the highlighted step to another lane
 //! and place through the `move` transition.
 //!
-//! Props: `rows` (`[{id, title, lane, badge, f0…, keys: {name: value}, next: [{id, label, style}], divider, _open}]`, the
-//! list's page in its order; a row with `divider` is a line across the lanes and no step), `lanes` (`[{value, label}]`, in
-//! order), `fields` (the row values shown under the title), `open` (a url with `{name}` of a row's values), `move` (the
-//! transition a move posts to; empty when steps do not move), `moveFields` (what each move posts besides the row's `keys`),
+//! Props: `rows` (`[{id, title, number, lane, badge, f0…, keys: {name: value}, next: [{id, label, style}], divider, _open}]`, the
+//! list's page in its order; `number` is a step's own, counted for a list whose rows have none; a row with `divider` is a line
+//! across the lanes and no step), `lanes` (`[{value, label}]`, in order), `fields` (the row values shown under the title),
+//! `open` (a url with `{name}` of a row's values), `move` (the transition a move posts to; empty when steps do not move),
+//! `moveFields` (what each move posts besides the row's `keys`),
 //! `moveLane` (the name the lane is posted as) and `moveAfter` (the name the key of the row before is posted as).
 
 use std::collections::BTreeMap;
@@ -32,12 +33,13 @@ use crate::theme::Role;
 
 pub struct Lanes;
 
-/// A row of the props: a step with its number, or a divider with its text.
+/// A row of the props: a step with its place among the steps and the number it shows, or a divider with its text.
 struct Row<'a> {
     id: String,
     title: String,
     lane: usize,
-    number: usize,
+    place: usize,
+    number: String,
     divider: String,
     value: &'a Value,
 }
@@ -72,20 +74,23 @@ fn read<'a>(props: &'a Value, state: &'a ComponentState) -> Read<'a> {
             (value.clone(), if label.is_empty() { value } else { label })
         })
         .collect();
-    let mut number = 0;
+    let mut place = 0;
     let rows = list(props, state, "rows")
         .into_iter()
         .map(|row| {
             let divider = text_of(row.get("divider"));
             if divider.is_empty() {
-                number += 1;
+                place += 1;
             }
             let lane = text_of(row.get("lane"));
             Row {
                 id: text_of(row.get("id")),
                 title: text_of(row.get("title")),
                 lane: lanes.iter().position(|(value, _)| *value == lane).unwrap_or(0),
-                number,
+                place,
+                number: row
+                    .get("number")
+                    .map_or_else(|| place.to_string(), |own| text_of(Some(own))),
                 divider,
                 value: row,
             }
@@ -179,17 +184,20 @@ impl Read<'_> {
                     .find(|other| other.id == id && other.divider.is_empty())?;
                 let label = text_of(entry.get("label"));
                 let dotted = text_of(entry.get("style")) == "dotted";
-                if target.number == row.number + 1 && label.is_empty() && !dotted {
+                if target.place == row.place + 1 && label.is_empty() && !dotted {
                     goes_on = true;
                     return None;
                 }
                 let arrow = if dotted { "⇢" } else { "→" };
-                let name = if label.is_empty() {
-                    String::new()
-                } else {
-                    format!("{label}: ")
-                };
-                Some(format!("{arrow} {name}{} {}", target.number, target.title))
+                let label = if label.is_empty() { label } else { format!("{label}:") };
+                let words = [arrow, &label, &target.number, &target.title];
+                Some(
+                    words
+                        .into_iter()
+                        .filter(|word| !word.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
             })
             .collect();
         (texts, goes_on)
@@ -219,8 +227,15 @@ impl Component for Lanes {
             .unwrap_or(0)
             .min(width / 4)
             .min(24);
+        let number_width = read
+            .rows
+            .iter()
+            .map(|row| crate::layout::display_width(&row.number))
+            .max()
+            .unwrap_or(0)
+            .clamp(3, 8);
         // the number, the lane and the title in columns; what is under a title starts at its column
-        let title_at = 5 + if lane_width > 0 { lane_width + 2 } else { 0 };
+        let title_at = number_width + 2 + if lane_width > 0 { lane_width + 2 } else { 0 };
         let title_width = width.saturating_sub(title_at).max(10);
         let fields: Vec<&str> = props
             .get("fields")
@@ -265,7 +280,8 @@ impl Component for Lanes {
             }
             let (leads, goes_on) = read.next_texts(row);
             let on = if goes_on { '↓' } else { ' ' };
-            let mut line = vec![Span::new(format!("{:>3}{on} ", row.number), Role::Muted)];
+            let number = crate::layout::truncate_width(&row.number, number_width);
+            let mut line = vec![Span::new(format!("{number:>number_width$}{on} "), Role::Muted)];
             if lane_width > 0 {
                 let label = read.lanes.get(row.lane).map_or("", |(_, label)| label.as_str());
                 line.push(Span::new(format!("{}  ", fit(label, lane_width)), Role::Primary));
@@ -459,6 +475,17 @@ mod tests {
         assert_eq!(lines[3].trim(), "⇢ Short: 1 Enter the order");
         assert!(lines[4].starts_with("── Weekly"), "{lines:?}");
         assert!(lines[5].contains("3  Accounting  Send the invoice"), "{lines:?}");
+
+        // the steps' own numbers, one with none
+        let mut own = props();
+        for (row, number) in [(0, "7"), (1, "7a"), (3, "")] {
+            own["rows"][row]["number"] = number.into();
+        }
+        let lines = shown_at(&own, &ComponentState::default(), 60);
+        assert!(lines[0].starts_with("  7↓ Sales Rep"), "{lines:?}");
+        assert!(lines[1].starts_with(" 7a↓ Warehouse"), "{lines:?}");
+        assert_eq!(lines[3].trim(), "⇢ Short: 7 Enter the order");
+        assert!(lines[5].starts_with("     Accounting"), "{lines:?}");
     }
 
     /// The rows read again while a step is picked up: it is found by its id, and put down when it is gone.

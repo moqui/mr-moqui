@@ -475,6 +475,18 @@ impl Edit {
         changes::commit(context, vec![change])
     }
 
+    /// [`Self::save`] of a text in which only the place of an item changed: each line keeps its line end.
+    pub(crate) fn save_moved(&self, context: &Context, text: String) -> Result<Parameters, LibError> {
+        let Some(loaded) = &self.loaded else {
+            return self.save(context, text);
+        };
+        let relative = self.set.relative(&self.path);
+        changes::commit(
+            context,
+            vec![FileChange::moved_in(&self.set.root_id, &relative, &loaded.hash, text)],
+        )
+    }
+
     /// A new id of the letter `prefix`, free in the file.
     pub(crate) fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
         let taken = match self.text() {
