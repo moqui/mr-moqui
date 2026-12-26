@@ -350,7 +350,8 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     // Two minutes on, the service is healthy: verified, and the incident is watched.
     let later = now + 3 * MINUTE;
     let mut healthy = Vec::new();
-    for step in 0..4 {
+    // every minute up to the pass, as the action took effect at the time of day, at any second of its minute
+    for step in -1..4 {
         for instance in ["shop-b", "shop-c"] {
             healthy.extend(minute("shop", "2.0", instance, later - step * MINUTE, 200, 0));
         }
