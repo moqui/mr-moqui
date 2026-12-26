@@ -25,7 +25,10 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::{edit_of, fresh_id, name_of, nonempty, opt, outline_path, save, with_id, ELEMENT_KINDS};
 use crate::hemp::changes::{self, FileChange};
 use crate::hemp::items::{add_item, new_file_text, set_child_text};
-use crate::hemp::{apply, at_path, attr, child, esc, file_ref, find_id, name_of_title, outline_of, read_file, set_of};
+use crate::hemp::place::text::{put, Spot, Unit};
+use crate::hemp::{
+    apply, at_path, attr, child, esc, file_ref, find_id, name_of_title, outline_of, read_file, says_already, set_of,
+};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -448,20 +451,16 @@ pub(crate) fn move_item_text(text: &str, id: &str, up: bool) -> Result<String, L
             node.name
         )));
     };
-    let op = if up {
-        Op::Move {
-            at: Locator::Path(node.path.clone()),
-            to: Locator::Path(other.path.clone()),
-            position: Position::Before,
-        }
-    } else {
-        Op::Move {
-            at: Locator::Path(other.path.clone()),
-            to: Locator::Path(node.path.clone()),
-            position: Position::Before,
-        }
-    };
-    apply(text, &[op])
+    // the lower of the two goes before the upper
+    let (lower, upper) = if up { (node, other) } else { (other, node) };
+    put(
+        text,
+        &Unit {
+            parent: parent_path.to_vec(),
+            run: lower.path.last().copied().into_iter().collect(),
+        },
+        &Spot::Before(upper.path.clone()),
+    )
 }
 
 /// `create#HempOutline`: a Screen Outline, `outline/<name>.xml` (the name made from the title when none is given),
@@ -659,7 +658,15 @@ fn move_outline_item(
         other => return Err(LibError::new(format!("{other} is no direction: up or down"))),
     };
     let new = move_item_text(&loaded.text, &text(parameters, "itemId"), up)?;
-    save(&context, &set, &path, &loaded, new)
+    changes::commit(
+        &context,
+        vec![FileChange::moved_in(
+            &set.root_id,
+            &set.relative(&path),
+            &loaded.hash,
+            new,
+        )],
+    )
 }
 
 #[cfg(test)]

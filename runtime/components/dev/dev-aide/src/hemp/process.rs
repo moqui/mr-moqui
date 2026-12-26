@@ -35,6 +35,7 @@ use serde_json::{json, Value as Json};
 use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::items::{add_item, live_item, new_file_text, opt, set_attribute, Edit};
+use super::place::text::{put, Spot, Unit};
 use super::read::{header, item_text, Catalog};
 use super::statements::file_path;
 use super::{apply, attr, child, child_text, esc, outline_of, qualified, set_of, Set};
@@ -323,13 +324,14 @@ pub(crate) fn move_item_text(kind: &Kind, text: &str, id: &str, direction: &str)
     let Some(other) = other.and_then(|other| items.get(other)) else {
         return Ok(text.to_string());
     };
-    apply(
+    let to = other.path.clone();
+    put(
         text,
-        &[Op::Move {
-            at: Locator::Path(items[at].path.clone()),
-            to: Locator::Path(other.path.clone()),
-            position: if up { Position::Before } else { Position::After },
-        }],
+        &Unit {
+            parent: Vec::new(),
+            run: items[at].path.clone(),
+        },
+        &if up { Spot::Before(to) } else { Spot::After(to) },
     )
 }
 
@@ -623,7 +625,7 @@ pub(crate) fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Paramet
         out.insert("problems".into(), Value::List(Vec::new()));
         return Ok(out);
     }
-    edit.save(&context, new)
+    edit.save_moved(&context, new)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

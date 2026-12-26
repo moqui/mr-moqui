@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Put an item at a place" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How a drag in an ordered list or in a story's lanes, and the arrows of a row, change a HEMP file: the
+        item goes to its new place as it is written, and nothing else in the file changes.</description>
+    <link type="designs" ref="story/GatherRequirements#aslet"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.place#HempItem"/>
+    <link type="code" file="src/hemp/place/mod.rs"/>
+    <link type="code" file="src/hemp/place/story.rs"/>
+    <link type="code" file="src/hemp/place/text.rs"/>
+    <trigger>A user drags a row of an ordered list, or a step of a story's lanes, to another place.</trigger>
+    <step id="t6mxd"><text>Refuse it when the file changed since the list was read, or when the item was deleted.</text></step>
+    <step id="tq9wz"><text>Find what the item goes under: what the list says, or where it shows no levels what the row
+        before is in (after the last row of an alternate flow, the primary flow goes on).</text></step>
+    <step id="te3kv"><text>Refuse a place that means nothing for the item, and say where it may go: a section among
+        sections, an element in a section, a field in an element, a period among periods, an activity in a flow, any other
+        item among those of its own kind.</text></step>
+    <step id="tb7hr"><text>Write nothing when the item is there already.</text></step>
+    <step id="t1ncy"><text>Take the lines of the item, with the comment and tag above it, and for an activity the alternate
+        flow that follows it; put them at the place as they are written, and change their indentation only when they go to
+        another level.</text></step>
+    <step id="tw4jg"><text>For a step put in another lane, make the actor of that lane the activity's first in the same
+        change; its other actors stay.</text></step>
+    <step id="ty8sf"><text>Compare what the file holds before and after; write nothing when anything but the order
+        differs.</text></step>
+    <step id="tk5pu"><text>Save the file as one change set (process/ChangeSetCommit).</text></step>
+</process-outline>

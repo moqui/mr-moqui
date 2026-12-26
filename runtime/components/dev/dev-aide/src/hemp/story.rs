@@ -34,10 +34,11 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::clipboard;
 use super::ids::new_id;
+use super::place::text::{put, Spot, Unit};
 use super::read::Catalog;
 use super::{
-    apply, at_path, attr, child, esc, find_id, given, ids_of, outline_of, qualified, require_file, set_of, story_path,
-    written, Set,
+    apply, at_path, attr, child, esc, find_id, given, ids_of, outline_of, qualified, require_file, says_already,
+    set_of, story_path, written, Set,
 };
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
@@ -152,7 +153,7 @@ fn parent_of<'a>(outline: &'a OutlineNode, path: &[usize]) -> &'a OutlineNode {
 /// The rows of `parent` in units, each the element indexes that move together: an activity with the alternate flows
 /// after it that follow it, a break, a period; `None` for an element that does not move (a description, a supporting
 /// document).
-fn units(parent: &OutlineNode) -> Vec<Option<Vec<usize>>> {
+pub(super) fn units(parent: &OutlineNode) -> Vec<Option<Vec<usize>>> {
     let mut found: Vec<Option<Vec<usize>>> = Vec::new();
     for (index, node) in parent.children.iter().enumerate() {
         match node.name.as_str() {
@@ -349,9 +350,9 @@ pub(crate) fn move_row_text(text: &str, key: &str, up: bool) -> Result<String, L
         .position(|unit| unit.as_ref().is_some_and(|unit| unit.contains(&index)))
         .ok_or_else(|| LibError::new(format!("row {key} does not move")))?;
     let neighbour = if up { at.checked_sub(1) } else { Some(at + 1) };
-    let (moved, before) = match neighbour.and_then(|other| all.get(other)) {
-        Some(Some(other)) if up => (all[at].clone().unwrap_or_default(), other.clone()),
-        Some(Some(other)) => (other.clone(), all[at].clone().unwrap_or_default()),
+    let (run, before) = match neighbour.and_then(|other| all.get(other)) {
+        Some(Some(other)) if up => (all[at].clone().unwrap_or_default(), other[0]),
+        Some(Some(other)) => (other.clone(), index),
         _ => {
             return Err(LibError::new(format!(
                 "row {key} is {} already",
@@ -359,22 +360,17 @@ pub(crate) fn move_row_text(text: &str, key: &str, up: bool) -> Result<String, L
             )))
         }
     };
-    // the unit moved goes before the other, one element at a time; each op names the text before it
-    let path = |index: usize| {
-        let mut path = parent_path.clone();
-        path.push(index);
-        Locator::Path(path)
-    };
-    let ops: Vec<Op> = moved
-        .iter()
-        .enumerate()
-        .map(|(k, element)| Op::Move {
-            at: path(*element),
-            to: path(before[0] + k),
-            position: Position::Before,
-        })
-        .collect();
-    apply(text, &ops)
+    // the lower of the two units goes before the upper
+    let mut to = parent_path.clone();
+    to.push(before);
+    put(
+        text,
+        &Unit {
+            parent: parent_path,
+            run,
+        },
+        &Spot::Before(to),
+    )
 }
 
 /// The ops that make the activity `node` a tombstone (§3.2): `removed="true"`, its content kept and hidden, so Restore
@@ -890,7 +886,8 @@ fn update_story(
 }
 
 /// `add#HempActivity`: a new activity with a new id (§3.2) below the row `after`, else at the end of the story (or of
-/// the time flow's `period`); the answer's `id` names it.
+/// the time flow's `period`), or where the lanes put a step below the row `previousSiblingId`
+/// ([`super::place::story::add_row_text`]); the answer's `id` names it.
 fn add_activity(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -903,13 +900,18 @@ fn add_activity(
         'a',
         &super::taken_ids(&context, &set, &path, &outline_of(&loaded.text)?),
     )?;
-    let new = add_activity_text(
-        &loaded.text,
-        &id,
-        &text(parameters, "after"),
-        &text(parameters, "period"),
-        &Fields::of(parameters),
-    )?;
+    let fields = Fields::of(parameters);
+    let new = if given(parameters, "previousSiblingId") {
+        super::place::story::add_row_text(&loaded.text, &id, text(parameters, "previousSiblingId").trim(), &fields)?
+    } else {
+        add_activity_text(
+            &loaded.text,
+            &id,
+            &text(parameters, "after"),
+            &text(parameters, "period"),
+            &fields,
+        )?
+    };
     let mut out = save(&context, &set, &path, &loaded, new)?;
     out.insert("id".into(), Value::string(id));
     Ok(out)
@@ -957,7 +959,15 @@ fn move_row(
         _ => return Err(LibError::new("a row moves up or down")),
     };
     let new = move_row_text(&loaded.text, &text(parameters, "key"), up)?;
-    save(&context, &set, &path, &loaded, new)
+    changes::commit(
+        &context,
+        vec![FileChange::moved_in(
+            &set.root_id,
+            &set.relative(&path),
+            &loaded.hash,
+            new,
+        )],
+    )
 }
 
 /// `delete#HempRows`: the rows `keys` deleted, each activity left as its tombstone (§3.2, H28: marked removed, its

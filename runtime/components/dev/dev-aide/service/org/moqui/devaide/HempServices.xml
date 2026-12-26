@@ -301,6 +301,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after"><description>A row's key.</description></parameter>
             <parameter name="period"><description>A time flow's period, for an activity at its end.</description></parameter>
+            <parameter name="previousSiblingId"><description>In place of after and period: the row it goes below in the story's
+                lanes, as place#HempItem puts one there with no parentId. Empty: the first.</description></parameter>
             <parameter name="actors"><description>Actor ids separated by spaces (component:Actor for another
                 component's).</description></parameter>
             <parameter name="condition" allow-html="any"/><parameter name="action" allow-html="any"/>
@@ -340,6 +342,38 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="key" required="true"/>
             <parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <!-- hemp: dev-aide:process/PlaceItem -->
+    <service verb="place" noun="HempItem" type="rust" location="dev_aide::hemp::place::place_item" allow-remote="false">
+        <description>An item of an ordered list put at a place, as a drag in a list or in a story's lanes puts it: a
+            story's activity, paragraph break or period; an outline's section, element or field; a step of a process
+            outline, a test scenario or a deployment plan, a plan's environment or migration item; a field of a system
+            interface; a style rule. An activity takes the alternate flow that follows it along. Nothing else in the file
+            changes: ids, links, tags, pins, comments, line ends and deleted items stay as they are. A place that means
+            nothing for the item is refused, saying where it may go, and nothing is written for an item that is there
+            already.
+            Without parentId the place is after the row previousSiblingId as the list shows its rows. For an outline: after
+            the item of its own kind that the row is, or is in, or first in the row itself. For a story: after an activity
+            is after its alternate flow too, but a row of that alternate flow becomes the first in it. After a row of an
+            alternate flow, a row of that flow stays in it, and another joins it only between two of its rows; after the
+            last one it goes on in the primary flow. After a row of its own alternate flow an activity stays where it is.
+            After a period's heading a row is the first in the period, after a period's last row the last in it, and
+            after no row the first of the primary flow, in a time flow the first of its first period.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"><description>The file under hemp/: story/Fulfil.</description></parameter>
+            <parameter name="hash" required="true"><description>The file's hash as read: refused when it changed since.</description></parameter>
+            <parameter name="itemId" required="true"><description>The item's id; a story's row by its key (get#HempStory),
+                as parentId and previousSiblingId are.</description></parameter>
+            <parameter name="parentId"><description>What it goes under: a period, or an activity for its alternate flow; a
+                section for an element, an element for a field. Empty: at the top. Not given: worked out from
+                previousSiblingId.</description></parameter>
+            <parameter name="previousSiblingId"><description>The item it goes after there. Empty: the first.</description></parameter>
+            <parameter name="actor"><description>For an activity: the actor who becomes its first, in the same change. It takes
+                the place of the first, the others stay, and it is named once. Empty takes out the only
+                one.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>

@@ -14,7 +14,7 @@
 
 //! `org.moqui.devaide.HempServices`: the requirements work of plans/Dev-HEMP.md (P2, §5) over a component's `hemp/`
 //! set. Reading a set ([`read`]), ids ([`ids`], §3.2), the story editor's operations ([`story`], H4, H34), the other
-//! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
+//! files' ([`items`]), a drag's place in an ordered list ([`place`], H41), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
 //! the derived state of an activity ([`state`], §3.6, P3), the Existing System's overlaps and gaps ([`analysis`],
 //! §7.1, P3), User Interface Design's Screen Outlines with Create screen and the Screen Flow ([`outline`], §7.2, P4),
 //! and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data Statements
@@ -51,6 +51,7 @@ mod links;
 mod mapping;
 pub(crate) mod outline;
 pub(crate) mod pins;
+mod place;
 pub(crate) mod present;
 mod process;
 mod read;
@@ -81,6 +82,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     read::register(registry)?;
     story::register(registry)?;
     items::register(registry)?;
+    place::register(registry)?;
     links::register(registry)?;
     clipboard::register(registry)?;
     rename::register(registry)?;

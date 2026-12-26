@@ -28,7 +28,7 @@ use super::links::{rewrite_everywhere, Remap};
 use super::pins::{self, Roots};
 use super::Set;
 use crate::audit::{self, Write};
-use crate::workspace::{json_value, sha256, Context};
+use crate::workspace::{json_value, sha256, Context, Endings};
 
 /// One file of a change set.
 #[derive(Clone, Debug)]
@@ -42,6 +42,8 @@ pub(crate) struct FileChange {
     pub text: Option<String>,
     /// For a removed file, where it went (a rename): audited as a move.
     pub moved_to: Option<String>,
+    /// Whose line ends the file gets: its own ones, or those of the text as they are, mixed ones too.
+    pub endings: Endings,
 }
 
 impl FileChange {
@@ -53,6 +55,15 @@ impl FileChange {
             base_hash: Some(base_hash.to_string()),
             text: Some(text),
             moved_to: None,
+            endings: Endings::File,
+        }
+    }
+
+    /// A change of a file read at `base_hash` that only moves something in it: each line keeps its line end.
+    pub(crate) fn moved_in(root_id: &str, relative: &str, base_hash: &str, text: String) -> Self {
+        Self {
+            endings: Endings::AsGiven,
+            ..Self::update(root_id, relative, base_hash, text)
         }
     }
 
@@ -64,6 +75,7 @@ impl FileChange {
             base_hash: None,
             text: Some(text),
             moved_to: None,
+            endings: Endings::File,
         }
     }
 
@@ -75,6 +87,7 @@ impl FileChange {
             base_hash: Some(base_hash.to_string()),
             text: None,
             moved_to,
+            endings: Endings::File,
         }
     }
 }
@@ -323,7 +336,7 @@ impl Disk for Pipeline<'_> {
         match &change.text {
             Some(text) => {
                 let base = change.base_hash.clone().unwrap_or_default();
-                let answer = crate::workspace::save_text_in_set(context, root, &resolved, text, &base)?;
+                let answer = crate::workspace::save_text_in_set(context, root, &resolved, text, &base, change.endings)?;
                 if answer.get("conflict") == Some(&Value::Bool(true)) {
                     return Err(LibError::new("it changed while it was written"));
                 }
