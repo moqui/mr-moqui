@@ -492,11 +492,12 @@ impl TreeCopy {
 
     /// What tells the tree that a run of the specs of the component at `own` in it (`runtime/components/dev/example`) is given
     /// from another: [`Self::hash`] without the spec files (`*.spec.js`) in the `test` folders of the other components, which such
-    /// a run never runs. Their libraries, fixtures and data stay in it, as a spec may load them. So a run counts for a landing
-    /// whose only other change is a spec of another component.
+    /// a run never runs, and without the `hemp/review` files of any, which hold only the marks and notes of a review. The other
+    /// components' libraries, fixtures and data stay in it, as a spec may load them, and so do the other `hemp/` files. So a run
+    /// counts for a landing whose only other change is a spec of another component, or a mark made since.
     #[must_use]
     pub fn spec_hash(&self, own: &str) -> String {
-        self.hash_where(|path| !others_spec(path, own))
+        self.hash_where(|path| !others_spec(path, own) && !review_file(path))
     }
 
     /// [`Self::hash`] of the files `listed` alone, which came from one tree to `place`.
@@ -1006,17 +1007,24 @@ pub struct Made {
     pub worktrees: Vec<InTree>,
 }
 
+/// The path in its component of the file at `path` in a tree, when that is one of the runtime's sets.
+fn in_component(path: &str) -> Option<&str> {
+    let mut parts = path.strip_prefix("runtime/components/")?.splitn(3, '/');
+    parts.nth(2)
+}
+
 /// Whether `path` is a spec file (`*.spec.js`, of the server or the client, acceptance too) in the `test` folder of a component
 /// of the runtime's sets other than the one at `own`.
 pub(crate) fn others_spec(path: &str, own: &str) -> bool {
-    let mut parts = path.split('/');
-    let top = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next());
-    let in_test = matches!(
-        top,
-        (Some("runtime"), Some("components"), Some(_), Some(_), Some("test"))
-    );
+    let in_test = in_component(path).is_some_and(|path| path.starts_with("test/"));
     let own = own.trim_end_matches('/');
     !own.is_empty() && in_test && path.ends_with(".spec.js") && !path.starts_with(&format!("{own}/"))
+}
+
+/// Whether `path` is a component's record of a review (`hemp/review/<Story>.xml`): no spec reads one, and the pages that show
+/// the results of the specs write there.
+fn review_file(path: &str) -> bool {
+    in_component(path).is_some_and(|path| path.starts_with("hemp/review/"))
 }
 
 /// Put the files `listed` of `dir`, which is in one of the worktrees of `swaps`, in `copy` at `place`, held against the

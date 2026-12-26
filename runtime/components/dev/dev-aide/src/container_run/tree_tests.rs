@@ -608,8 +608,10 @@ fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
     let client = "runtime/components/base/tools/test/client/Theirs.spec.js";
     let library = "runtime/components/base/tools/test/SomeLib.js";
     let code = "runtime/components/base/tools/screen/List.xml";
+    let mark = "runtime/components/dev/example/hemp/review/Site.xml";
+    let story = "runtime/components/dev/example/hemp/story/Site.xml";
     let all = |changed: &str| {
-        let files: Vec<(&str, &str)> = [own, other, client, library, code]
+        let files: Vec<(&str, &str)> = [own, other, client, library, code, mark, story]
             .iter()
             .map(|path| (*path, if *path == changed { "b" } else { "a" }))
             .collect();
@@ -618,8 +620,10 @@ fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
     let first = all("");
     assert_eq!(all(other), first);
     assert_eq!(all(client), first);
-    assert_eq!(hash(&[(own, "a"), (client, "a"), (library, "a"), (code, "a")]), first);
-    for changed in [own, library, code] {
+    // a mark of a review, made or changed since, is no other tree
+    assert_eq!(all(mark), first);
+    assert_eq!(hash(&[(own, "a"), (library, "a"), (code, "a"), (story, "a")]), first);
+    for changed in [own, library, code, story] {
         assert_ne!(all(changed), first, "{changed}");
     }
     let example = "runtime/components/dev/example";
@@ -634,6 +638,8 @@ fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
         "runtime/components/dev/example-two/test/x.spec.js",
         example
     ));
+    assert!(!super::others_spec("runtime/components/x.spec.js", example));
+    assert!(!super::review_file("hemp/review/Site.xml"), "in no component");
     assert!(!super::others_spec(other, ""), "not known: all of it counts");
 }
 

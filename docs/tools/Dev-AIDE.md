@@ -992,8 +992,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested and what came of each feature
     (`moqui.dev.DevAideSpecRun`), which the steps of a test scenario show ([The results of the specs](#the-results-of-the-specs)), but not one on
     the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other
-    components, which the run never runs; their libraries and fixtures stay in it, as a spec may load them. A run before a commit of
-    exactly what it tested, or before an edit of another component's spec, counts on the landing's card.
+    components, which the run never runs; their libraries and fixtures stay in it, as a spec may load them. It leaves out the
+    review files (`hemp/review/`) of every component too, which hold only marks and notes and which no spec reads; the other `hemp/`
+    files stay in it. A run before a commit of exactly what it tested, before an edit of another component's spec or before a mark in
+    a review counts on the landing's card. (A run kept by a server from before the review files were left out has another hash:
+    it is an agent's copy, until the specs run again.)
 - **`container`** runs one command line of the agent's (`bash -c`) in [a container](#the-container-for-agents): a search, a formatter, a
   script, `moqui check`, or a server started in the background and asked with `curl` in the same line. `terminal` stays for your
   own sessions and for what must run on this machine.
