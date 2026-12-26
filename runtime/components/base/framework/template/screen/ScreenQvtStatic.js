@@ -2137,17 +2137,20 @@
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
                 return "@@" + (exprs.length - 1) + "@@";
             };
+            // an attribute that is one ${} expression, which the template evaluates over the scope (null when it fails); null for another text
+            const wholeExpression = (el, name) => {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(of(el, name));
+                if (!whole) return null;
+                exprs.push("(() => { try { return " + X(whole[1], el, name) + "; } catch { return null; } })()");
+                return "@@" + (exprs.length - 1) + "@@";
+            };
             // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
             // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
             // are not expanded (noted, as column-order's are); null when not given
             const columnLabels = (el, name = "column-labels") => {
-                const text = of(el, name);
-                if (!text) return null;
-                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
-                if (whole) {
-                    exprs.push("(() => { try { return " + X(whole[1], el, name) + "; } catch { return null; } })()");
-                    return "@@" + (exprs.length - 1) + "@@";
-                }
+                if (!of(el, name)) return null;
+                const whole = wholeExpression(el, name);
+                if (whole) return whole;
                 const out = {};
                 names(literal(el, name)).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
                     const title = pair.slice(pair.indexOf(":") + 1).trim();
@@ -2204,16 +2207,24 @@
             if (treeCfg && of(tree, "confirm-move") === "true") treeCfg.confirmMove = true;
             if (treeCfg && Number(of(tree, "max-level")) > 0) treeCfg.maxLevel = Number(of(tree, "max-level"));
             const stepTitle = of(lanes, "card-title-field") || titleName;
-            // what every change of the lanes posts too: the list's hidden-parameters, over the scope
+            // what a change of the lanes posts too, over the scope: the parameters of its transition (or of the create-screen) that have a
+            // value, and the list's hidden-parameters
             const hidden = lanes ? hiddenEntries(n) : null;
-            if (hidden) exprs.push(hidden);
-            const posted = hidden ? "@@" + (exprs.length - 1) + "@@" : {};
+            const posts = (name) => {
+                const found = of(lanes, name) ? sri.staticUrl(of(lanes, name), "transition") : null;
+                const given = found ? targetOf(lanes, withInline(found, found.parameters)) : null;
+                if (!given && !hidden) return {};
+                exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
+                return "@@" + (exprs.length - 1) + "@@";
+            };
             const lanesCfg = lanes ? {
                 laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
-                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null, laneOrder: names(literal(lanes, "lane-order")),
-                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posted,
-                linkTransition: movePath(lanes, "link-transition"), linkParameters: posted, linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
-                createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"), createParameters: posted
+                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null,
+                laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
+                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts("transition"),
+                linkTransition: movePath(lanes, "link-transition"), linkParameters: posts("link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
+                createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"),
+                createParameters: posts(of(lanes, "create-screen") ? "create-screen" : "create-transition")
             } : null;
             if (lanesCfg && of(lanes, "lane-labels")) lanesCfg.laneLabels = columnLabels(lanes, "lane-labels");
             const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;
