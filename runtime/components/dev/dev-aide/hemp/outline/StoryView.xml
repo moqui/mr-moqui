@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <screen-outline title="Story view" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Requirements › Process Story › View: a story read as the book writes one, as prose or as a numbered
-        outline, with its detailed stories, and printed.</description>
+        outline, with its detailed stories, and printed, or as lanes.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/View.xml"/>
     <link type="code" file="src/hemp/read/mod.rs"/>
     <section id="s7lpa" title="Head">
         <element id="ej2ow" kind="link" label="Ways to read">
-            <shows>As a numbered outline or As prose, Show or Hide detailed stories, Edit and Print</shows>
+            <shows>As a numbered outline, As prose or As lanes, Show or Hide detailed stories, Edit and Print</shows>
             <interaction>clicked</interaction>
             <response>the story in the other form, with or without its detailed stories, in the editor, or as a page to
                 print</response>
@@ -46,6 +46,16 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#a7h09"/>
             <link type="designs" ref="story/DesignUserInterface#adesb"/>
             <link type="designs" ref="story/DesignUserInterface#abhb7"/>
+        </element>
+        <element id="el4nv" kind="table" label="Lanes">
+            <shows>a lane for each actor, each activity a step in the lane of its first actor, in the order of the story, with
+                an arrow to the next one, dotted into and out of an alternate flow; a paragraph break or a period as a line
+                across the lanes; nothing to change</shows>
+            <interaction>a step with a detailed story clicked</interaction>
+            <response>the detailed story, as lanes</response>
+            <link type="designs" ref="story/GatherRequirements#abpg4"/>
+            <link type="designs" ref="story/DesignUserInterface#a7h09"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/View.xml#StoryLanes"/>
         </element>
     </section>
 </screen-outline>

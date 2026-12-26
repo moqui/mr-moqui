@@ -193,7 +193,8 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row; Move up and down; in a row's More, Add
+  phase edited in its row and saved with no dialog, a new one in the last row, and the pages that document it (their
+  links are made in Documentation); Move up and down; in a row's More, Add
   below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
   story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
@@ -209,9 +210,20 @@ the screens make of the answers).
   in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
   keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
   story rewrite the links of the activities they move the same way.
+
+  The rows have two more views beside the list, with the filters off to move anything. The **tree** has the activities of a
+  period under it and those of an alternate flow under the activity they follow; a row is dragged to its place, or moved
+  with Alt and an arrow key ([A drag's place](#a-drags-place)). The **lanes** (`view-lanes`,
+  [Qvt-Client](../ui/Qvt-Client.md)) have a lane for each first actor, those of other components too, and each activity as a
+  step with its number and action (a link to its detailed story), its condition, the actors it is done with, its state and
+  the mark Changed since; a period, a paragraph break or a supporting document is a line across the lanes. The arrows follow
+  from the order of the story (`leads` of `get#HempStory`), dotted into and out of an alternate flow, so none is drawn or
+  removed by hand. A step moved to another lane gets that actor as its first, in the same change as its new place; its
+  other actors stay, and an actor who was one of them is named once. Add an activity in a lane opens the dialog of a new one
+  with that actor.
 - **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
-  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); Print is the screen in
-  `html-print`.
+  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
+  only (`mode=lanes`); Print is the screen in `html-print`.
 - **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
   Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
 - **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,

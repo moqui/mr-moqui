@@ -270,6 +270,27 @@ function activityRows(rows, activity) {
     }
 }
 
+// An actor's id as a story of component writes it: without the component when it is its own.
+function ownId(id, component) {
+    return id.startsWith(component + ":") ? id.slice(component.length + 1) : id
+}
+
+// "A, B and C"
+function joined(names) {
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("")
+}
+
+// The pages that document a design of component (its documents links: docs/Packing.md, or component://my-app/docs/Packing.md
+// for another's), as {name, url}: a page of its own opens in the Workspace, another's in the Artifact Browser.
+function pageLinks(pages, component, rootId) {
+    const own = "component://" + component + "/"
+    const path = (pages || []).length ? componentPath(component, rootId) : ""
+    return (pages || []).map(page => {
+        const file = String(page).startsWith(own) ? String(page).slice(own.length) : String(page)
+        return {name: file.replace(/^component:\/\//, ""), url: builtUrl("file", file, rootId, path)}
+    })
+}
+
 // The story editor's rows (§5, H34) from get#HempStory: each row as the service gives it with its number in the primary
 // flow, the alternate flow it is in, its detailed story's link, its derived state when the answer has one (state,
 // stateText), and whether it is edited in the row; then, unless read only or filtered, the new row in which an
@@ -279,10 +300,18 @@ function editorRows(answer, editable, filtered, commits) {
     let number = 0
     let lastPeriod = ""
     let alternate = 0
+    let periodKey = ""
+    const names = new Map((answer.actors || []).map(actor => [actor.id, actor.name]))
+    const primary = new Set((answer.rows || []).filter(row => row.kind === "activity" && !row.depth).map(row => row.id))
     for (const row of answer.rows || []) {
         const out = Object.assign({}, row)
         out.rowKind = row.kind
-        if (row.kind === "period") lastPeriod = row.period
+        if (row.kind === "period") {
+            lastPeriod = row.period
+            periodKey = row.key
+        }
+        // the row it is under as a tree: a period, or the activity its alternate flow follows
+        out.parentKey = row.kind === "period" ? "" : row.depth && primary.has(row.after) ? row.after : periodKey
         if (row.kind === "activity" && !row.depth) {
             number++
             alternate = 0
@@ -311,8 +340,21 @@ function editorRows(answer, editable, filtered, commits) {
         out.briefText = brief(row.text)
         // the row's key as a dialog id may hold it (@2.1 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
+        // as a step of the story's lanes: its first actor is its lane, and any other row is a line across them
+        const actors = ids(row.actors).map(id => ownId(id, answer.component))
+        const nameOf = id => names.get(id) || names.get(answer.component + ":" + id) || id
+        out.laneActor = actors[0] || ""
+        out.laneName = actors.length ? nameOf(actors[0]) : ""
+        out.withActors = joined(actors.slice(1).map(nameOf))
+        out.stepText = row.kind === "activity" ? out.number + ". " + (row.action || "") : ""
+        out.lineKind = row.kind === "activity" ? "" : row.kind
+        out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))
+        out.pageLinks = pageLinks(row.pages, answer.component, answer.rootId)
         rows.push(out)
     }
+    const children = new Map()
+    rows.forEach(row => children.set(row.parentKey, (children.get(row.parentKey) || 0) + 1))
+    rows.forEach(row => (row.childCount = (row.key && children.get(row.key)) || 0))
     if (editable && !filtered)
         rows.push({key: "", domKey: "new", kind: "new", rowKind: "new", period: lastPeriod, editable: true, actorIds: ""})
     return rows
@@ -831,6 +873,7 @@ function after(value) {
     read,
     write,
     place,
+    pageLinks,
     writeDocument,
     ids,
     brief,

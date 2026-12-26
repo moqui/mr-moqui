@@ -90,8 +90,10 @@ along with this software (see the LICENSE.md file). If not, see
                 designed, implemented, overlap, no-system-interaction, not-applicable, supported, accepted; and its words:
                 "not analysed", "overlap, broken", "functionally supported"; a high-level activity's the least of its
                 detailed story's; empty for any other row), changed (how many links to it are changed since,
-                get#HempChangedLinks).</description></parameter>
+                get#HempChangedLinks), leads (the steps a live activity leads to, maps: key and alternate, true for the
+                way into an alternate flow or back from one), pages (the files its documents links name).</description></parameter>
             <parameter name="removedRows" type="List"/>
+            <parameter name="pages" type="List"><description>The files the story's own documents links name.</description></parameter>
             <parameter name="periods" type="List"/>
             <parameter name="actors" type="List"><description>Maps: id, name; the component's actors and any other
                 the story names, for the actor filter.</description></parameter>

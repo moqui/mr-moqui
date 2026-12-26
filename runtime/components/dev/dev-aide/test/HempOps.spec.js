@@ -369,6 +369,8 @@ feature("the story editor shows the rows to edit, the selection, the deleted act
         out.includes('"fields":["stateLabel"],"title":"State"')
         out.includes('"gap"') && out.includes('"not analysed"')
         out.includes('"name":"findState"')
+        // the list first, then the tree and the lanes of the same rows
+        out.includes('"kinds":["list","tree","lanes"]')
     }
 })
 
