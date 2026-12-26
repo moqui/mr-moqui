@@ -498,8 +498,8 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.config.settingList.find(row => row.settingKey === "signin.recoveryWaitHours")?.value == "72"
         out.config.settingList.every(row => !row.masked)
         out.config.settingList.find(row => row.settingKey === "signin.adminResetOnly")?.value == "false"
-        out.config.settingList.length == 25
-        out.access.settingList.length == 25
+        out.config.settingList.length == 26
+        out.access.settingList.length == 26
         out.accessAll.settingList.every(row => ["Sign-in", "Sign-in policy"].includes(row.settingGroup))
         out.none.error.includes("ADMIN_SETTINGS_VIEW")
         out.change.reasonCode == "NOT_REGISTERED"
