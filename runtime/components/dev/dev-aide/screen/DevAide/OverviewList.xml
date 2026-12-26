@@ -103,6 +103,8 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" text="Counted for the site component: its stories and those its high-level activities lead to in ${(hemp.reached || []).slice(1).join(', ')}." condition="hemp.site &amp;&amp; (hemp.reached || []).length > 1" style="m-muted" id="OverviewReached"/>
         <label type="p" text="The artifact index is being built: what is built from the designs is counted once it is." condition="!hemp.indexed" style="m-muted" id="OverviewIndexing"/>
         <label type="p" text="Activities by state: ${hemp.statesText}" condition="hemp.statesText" id="OverviewStates"/>
+        <!-- the links to activities reworded after they were made or last confirmed: a mark beside the states, not one -->
+        <status-chip text="${hemp.changedText}" color="warning" icon="sym_o_history" condition="hemp.changedText" id="OverviewChanged"/>
         <section-iterate name="OverviewGroups" list="groups" entry="group"><widgets>
             <container style="q-mt-md">
                 <link url="${group.url}" url-type="plain" text="${group.title}" link-type="anchor" style="text-h6" condition="group.url"/>
@@ -113,13 +115,14 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
                     <field name="countText"><default-field title="Count"><display/></default-field></field>
                     <field name="coverageText"><default-field title="Coverage"><display/></default-field></field>
+                    <field name="changedText" hide="!hemp.changed"><default-field title="Changed"><status-chip text="${changedText}" color="warning" icon="sym_o_history"/></default-field></field>
                     <field name="splitText"><default-field title="By component"><display/></default-field></field>
                     <field name="role"><default-field title="Made by"><display/></default-field></field>
                     <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
                             tooltip="${name} in the HEMP book"/></default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="splitText"/></column>
-                        <column><field-ref name="coverageText"/><field-ref name="role"/><field-ref name="about"/></column>
+                        <column><field-ref name="coverageText"/><field-ref name="changedText"/><field-ref name="role"/><field-ref name="about"/></column>
                     </columns>
                 </form-list>
             </container>

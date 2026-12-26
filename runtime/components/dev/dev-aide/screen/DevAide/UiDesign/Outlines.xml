@@ -255,6 +255,7 @@ along with this software (see the LICENSE.md file). If not, see
                 imagesText: (row.images || []).join(', '),
                 stateColor: stateColors[row.screenState] || 'grey',
                 current: row.name == outline}))
+            anyChanged = outlineRows.some(row => row.changed)
             shownName = outline && outlineRows.some(row => row.name == outline) ? String(outline) : ''
             found = shownName ? lib.read('get#HempOutline', {component: pick.component, rootId: pick.rootId, outline: shownName}) : {}
             hempHead = lib.head(pick, shownName ? found : list, '', 'Screen Outline')
@@ -276,6 +277,7 @@ along with this software (see the LICENSE.md file). If not, see
                 designOptions: (row.designs || []).map(link => ({key: link.written, text: link.summary || link.reference})),
                 targetOptions: (row.targets || []).map(link => ({key: link.written, text: link.title || link.reference})),
                 implementsOptions: (row.implements || []).map(id => ({key: id, text: id.replace(/^[a-z-]+:component:\/\/[^#]*#/, '')}))}))
+            anyElementChanged = elementRows.some(row => row.changed)
             fieldRows = (found.fields || []).map(row => Object.assign({}, row, {
                 domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'),
                 labelText: row.label + (row.removed ? ' (deleted)' : ''),
@@ -322,9 +324,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="screenStateText"><default-field title="Screen">
                     <status-chip text="${screenStateText}" color="${stateColor}"/>
                 </default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="imagesText"><default-field title="Images" tooltip="Attached wireframes"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="countsText"/></column>
+                    <column><field-ref name="title"/><field-ref name="countsText"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="screenStateText"/><field-ref name="activitiesText"/></column>
                 </columns>
             </form-list>
@@ -469,6 +476,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="shows"><default-field title="Shows"><display/></default-field></field>
                     <field name="response"><default-field title="Response"><display/></default-field></field>
                     <field name="designsText"><default-field title="Activities"><display/></default-field></field>
+                    <field name="changedMark" hide="!anyElementChanged" priority="1">
+                        <conditional-field condition="changed" title="Changed"><dynamic-dialog id="ElementChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                        <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="targetText"><default-field title="Goes to"><display/></default-field></field>
                     <field name="implementsText"><default-field title="Form or transition"><display/></default-field></field>
                     <field name="actions" align="right"><default-field title="">
@@ -582,7 +594,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="labelText"/><field-ref name="kind"/><field-ref name="designsText"/></column>
+                        <column><field-ref name="labelText"/><field-ref name="kind"/><field-ref name="designsText"/><field-ref name="changedMark"/></column>
                         <column><field-ref name="targetText"/><field-ref name="actions"/></column>
                     </columns>
                 </form-list>

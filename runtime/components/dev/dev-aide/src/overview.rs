@@ -886,7 +886,7 @@ impl ChangedLinks {
             card.changed_text = match card.changed {
                 0 => String::new(),
                 count if card.name == "Process Story" => {
-                    format!("{} with a link changed since", plural(count, "activity", "activities"))
+                    format!("{} changed since", plural(count, "activity", "activities"))
                 }
                 count => changed_text(count),
             };

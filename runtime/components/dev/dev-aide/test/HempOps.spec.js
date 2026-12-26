@@ -17,8 +17,8 @@
 // a stale hash, a narrative renamed keeping its text. Review (P5, §7.5): an Implementation Review's rounds, marks and
 // acceptance changing the derived state, and a High Level Test Scenario saved as a spec with its link and tags. The
 // features run in order on the same files. The story editor's feature renders it once, and each Technical Design
-// screen, the Screen Outline, the Screen Flow Diagram, Implementation's screens of the component and the two Review
-// screens are rendered once, in the terminal's mode.
+// screen, the Screen Outline, the Screen Flow Diagram, Implementation's screens of the component, the two Review screens
+// and the Changed since dialog are rendered once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -114,6 +114,9 @@ const MADE = [
 ]
 
 const read = path => fixture().read(ROOT, path)
+// a link to an activity in text, with the pin of what the activity said when it was made (plans/Dev-HEMP.md 3.3): the pin
+const pinOf = (text, type, ref) =>
+    (new RegExp(`<link type="${type}" ref="${ref}" pin="([0-9a-f]{8})"/>`).exec(text) || [])[1] || ""
 const site = (noun, parameters) => call(S + noun, Object.assign({component: "hops-site", rootId: ROOT}, parameters))
 const base = (noun, parameters) => call(S + noun, Object.assign({component: "hops-base", rootId: ROOT}, parameters))
 const ids = story => site("get#HempStory", {story}).rows.map(row => row.id || row.kind)
@@ -305,7 +308,7 @@ feature("an overlap described for a run of activities is edited, refused at a st
         created.id.startsWith("n")
         const analysis = read(SITE + "analysis/Fulfilment.xml")
         analysis.includes(`<overlap id="${created.id}">`)
-        analysis.includes(`<link type="analysed" ref="story/Fulfilment#${added}"/>`)
+        pinOf(analysis, "analysed", "story/Fulfilment#" + added) != ""
         // the component has an analysis now: what no description names is not analysed
         const read1 = site("get#HempAnalysis", {story: "Fulfilment"})
         read1.rows.map(row => row.state) == ["overlap", "overlap", "not-analysed"]
@@ -825,7 +828,7 @@ feature("a review round's marks change the activities' state, and a scenario sav
         started.round == 1 && started.itemCount == 2
         const file = read(SITE + "review/Delivery.xml")
         file.includes('<implementation-review story="story/Delivery"') && file.includes('started-by="john.doe"')
-        file.includes(`<link type="reviews" ref="story/Delivery#${ship}"/>`)
+        pinOf(file, "reviews", "story/Delivery#" + ship) != ""
         const read0 = site("get#HempReview", {story: "Delivery"})
         read0.items.map(item => item.activityText) == ["Carrier delivers the shipment.", "Customer signs for the shipment."]
         read0.items.map(item => item.state) == ["gap", "gap"]
@@ -882,7 +885,7 @@ feature("a review round's marks change the activities' state, and a scenario sav
         made.scenario == "Delivery" && made.stepCount == 2
         const scenario = read(SITE + "scenario/Delivery.xml")
         scenario.includes('<test-scenario story="story/Delivery" title="Delivery"')
-        scenario.includes(`<link type="tests" ref="story/Delivery#${sign}"/>`)
+        pinOf(scenario, "tests", "story/Delivery#" + sign) != ""
         const steps = site("get#HempScenarios", {scenario: "Delivery"}).steps
         steps.map(step => step.text) == ["Carrier delivers the shipment.", "Customer signs for the shipment."]
         const saved = site("save#HempScenarioSpec", {
@@ -908,16 +911,62 @@ feature("a review round's marks change the activities' state, and a scenario sav
         const own = listed.specs.find(found => found.path == "test/acceptance/Delivery.spec.js")
         own.suite == "acceptance" && own.scenarios == ["Delivery"]
         listed.stories.every(story => story.name != "Delivery")
+    }
+})
+
+// A link is changed since when its activity says something else than when it was made or last confirmed (plans/Dev-HEMP.md
+// 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link; a rename of the
+// actor renews the pins, so it marks nothing. The two Review screens are rendered here, marked, and the dialog once.
+feature("a link whose activity is reworded is marked until Still fits, and a renamed actor marks nothing", {
+    expect() {
+        const rowOf = parameters =>
+            site("get#HempStory", Object.assign({story: "Delivery"}, parameters)).rows.find(row => row.text.includes("delivers"))
+        const before = rowOf({})
+        const ship = before.id
+        before.changed == 0
+        site("update#HempActivity", {
+            story: "Delivery",
+            activityId: ship,
+            actors: "Carrier",
+            action: "delivers the shipment to the door"
+        })
+        const marked = rowOf({changedOnly: true})
+        marked.changed == 2 && marked.state == before.state
+        const reference = "hops-site:story/Delivery#" + ship
+        const {links} = site("get#HempChangedLinks", {reference})
+        links.map(link => link.type) == ["reviews", "tests"]
+        // this root has no git: no old sentence, and all else works
+        links.every(link => link.now == "Carrier delivers the shipment to the door." && link.was == "" && !link.readOnly)
 
         const review = renderTui("Review/Implementation", {story: "Delivery"})
         review.ok && review.out.includes("Round 2, started") && review.out.includes("Customer signs for the shipment.")
-        review.out.includes('"button":"About the Implementation Review"')
+        review.out.includes('"button":"About the Implementation Review"') && review.out.includes('"button":"Changed since"')
+        const dialog = renderTui("Requirements/Stories/Edit/Changed", {story: "Delivery", reference})
+        dialog.ok && dialog.out.includes("Carrier delivers the shipment to the door.")
+        dialog.out.includes("What it said then is not in the versions of its story that were read.")
+        dialog.out.includes('"All still fit"') && dialog.out.includes('"Still fits"')
         const scenarios = renderTui("Review/TestScenarios", {scenario: "Delivery"})
+        scenarios.out.includes('"button":"Changed since"')
         scenarios.ok &&
             scenarios.out.includes("hops-site/hemp/scenario/Delivery.xml") &&
             scenarios.out.includes("test/acceptance/Delivery.spec.js")
         // a step's Tests opens the activity it tests at its row in the story editor (HEMP-UI-004)
         scenarios.out.includes(`Requirements/Stories/Edit?component=hops-site&rootId=${ROOT}&story=Delivery&onlyActivity=${ship}`)
+
+        // what is confirmed is what was shown: refused when the activity says something else by then
+        const shown = {links: links.map(({from, type, to, seen}) => ({from, type, to, seen}))}
+        refusal("confirm#HempLinks", {rootId: ROOT, from: links[0].from, type: "reviews", to: reference, seen: "00000000"}).includes(
+            "was changed since it was shown"
+        )
+        site("confirm#HempLinks", shown).confirmed == 2
+        rowOf({}).changed == 0
+        const pin = pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship)
+        pin == links[0].seen
+        site("rename#HempActor", {actorId: "Carrier", name: "Courier"})
+        const renamed = rowOf({})
+        renamed.sentence.includes("Courier") && renamed.changed == 0
+        const renewed = pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship)
+        renewed != "" && renewed != pin
     }
 })
 

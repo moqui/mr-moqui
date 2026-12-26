@@ -104,12 +104,12 @@ along with this software (see the LICENSE.md file). If not, see
             mayWrite = !found.error && !found.readOnly
             byConcept = view == 'concept' || !!conceptName
             const concepts = found.concepts || []
-            conceptOptions = concepts.filter(item => !item.error).map(item => ({value: item.name, label: item.title + ' (' + item.statementCount + ')'}))
+            conceptOptions = concepts.filter(item => !item.error).map(item => ({value: item.name, label: item.title + ' (' + item.statementCount + (item.changed ? ', ' + item.changed + ' changed since' : '') + ')'}))
             conceptChoices = concepts.filter(item => !item.error).map(item => ({value: item.name + '|' + (item.hash || ''), label: item.title}))
             brokenConcepts = concepts.filter(item => item.error).map(item => item.name + ': ' + item.error).join('; ')
             flowRows = (found.flow || []).map(row => Object.assign({}, row, {
                 sentenceText: (row.depth ? ' '.repeat(row.depth) + '↳ ' : '') + row.sentence,
-                statementsText: (row.statements || []).map(statement => statement.text + ' (' + statement.conceptTitle + ')').join('; ') || '',
+                statementsText: (row.statements || []).map(statement => statement.text + ' (' + statement.conceptTitle + (statement.changed ? ', changed since' : '') + ')').join('; ') || '',
                 domId: String(row.number)}))
             unplacedRows = found.unplaced || []
             conceptInfo = found.conceptInfo || {}
@@ -118,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
                 statementId: statement.id, briefText: lib.brief(statement.text),
                 activitiesText: statement.activitiesText || 'none yet', implementsText: statement.implementsText || 'nothing yet',
                 domId: String(statement.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+            anyChanged = statementRows.some(row => row.changed)
             removedStatements = found.removedStatements || []
             pageParams = {component: hempHead.component, rootId: hempHead.rootId, concept: conceptName, view: byConcept ? 'concept' : ''}
             ]]></script>
@@ -238,6 +239,11 @@ along with this software (see the LICENSE.md file). If not, see
                         <conditional-field condition="mayWrite" title="Statement"><text-area rows="2" cols="60"/></conditional-field>
                         <default-field title="Statement"><display/></default-field></field>
                     <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
+                    <field name="changedMark" hide="!anyChanged" priority="1">
+                        <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                        <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="implementsText"><default-field title="Made for it"><display/></default-field></field>
                     <field name="submitButton">
                         <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
@@ -254,7 +260,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="text"/><field-ref name="activitiesText"/></column>
+                        <column><field-ref name="text"/><field-ref name="activitiesText"/><field-ref name="changedMark"/></column>
                         <column><field-ref name="implementsText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>

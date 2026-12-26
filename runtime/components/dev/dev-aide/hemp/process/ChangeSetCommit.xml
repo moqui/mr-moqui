@@ -18,11 +18,12 @@ along with this software (see the LICENSE.md file). If not, see
         items given random ids, and every file it changes written in one change set, all or none. Rename and Move, Move
         to and the split of a run of activities into a detailed story rewrite the links and tags that name what moved,
         in the HEMP files of every set in scope and in the implementation files' tags, in the same change
-        set.</description>
+        set. A link to an activity is written with its pin, what the activity says then.</description>
     <link type="designs" ref="story/GatherRequirements#a08v4"/>
     <link type="designs" ref="story/GatherRequirements#a0hor"/>
     <link type="designs" ref="story/GatherRequirements#alsgp"/>
     <link type="designs" ref="story/GatherRequirements#av2ln"/>
+    <link type="designs" ref="story/GatherRequirements#ajdfr"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.move#HempFile"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.rename#HempActor"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.moveTo#HempActivities"/>
@@ -30,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/mod.rs"/>
     <link type="code" file="src/hemp/ids.rs"/>
     <link type="code" file="src/hemp/changes.rs"/>
+    <link type="code" file="src/hemp/pins.rs"/>
     <link type="code" file="src/hemp/rename.rs"/>
     <link type="code" file="src/hemp/links.rs"/>
     <trigger>A user submits an operation on a HEMP screen: an edit of one item, or a Rename, Move, Move to or split that
@@ -45,6 +47,9 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="t2zeh"><text>For a Rename or a Move, find every link and tag that names what moved (the index for an
         indexed set, a scan of the component for one that is not) and rewrite each, leaving the alias (was) on what
         moved.</text></step>
+    <step id="tzo5g"><text>Give each new link to an activity the pin of what the activity says in this change set. When a rename or
+        a move changes how an activity reads, renew the pins that matched it before; one that did not stays as it is, and
+        a user's own edit of an activity renews none.</text></step>
     <step id="tw6ra"><text>Check every file before any is written: its root, the confinement, the upstream lock, the text it
         was read at, a new file not there yet.</text></step>
     <step id="tg4cy"><text>Save each file through the save pipeline, the removals last; when one fails, put back the files

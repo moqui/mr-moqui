@@ -285,6 +285,21 @@ fn said_now(catalog: &Catalog<'_>, activity: &Reference) -> Option<Said> {
         .and_then(|outline| find_id(&outline, activity.id.as_deref()?).map(Said::of_outline))
 }
 
+/// `said` as a sentence with its actors' names (`Group Manager`), as the story's rows show it; `story` is the activity's
+/// reference, whose component's actors they are. An actor of an earlier sentence that is gone since keeps its id.
+fn sentence(catalog: &Catalog<'_>, story: &Reference, said: &Said) -> String {
+    let component = story.component.as_deref().unwrap_or_default();
+    Said {
+        actors: said
+            .actors
+            .iter()
+            .map(|actor| catalog.actor_name(component, actor))
+            .collect(),
+        ..said.clone()
+    }
+    .sentence()
+}
+
 // hemp: dev-aide:outline/ChangedLinks
 /// `get#HempChangedLinks`: the links that are changed since of `reference`: to it when it is an activity (in every set in
 /// reach), its own when it is a design, an analysis, a scenario or a review, or an item of one. Each with the item it is
@@ -339,10 +354,9 @@ fn get_changed_links(
                 .pin
                 .as_ref()
                 .and_then(|pin| earlier.get(&to).and_then(|said| said.get(pin)));
-            let was_text = was.map(|was| was.said.sentence()).unwrap_or_default();
-            let now_text = said_now(&catalog, &link.target)
-                .map(|said| said.sentence())
-                .unwrap_or_default();
+            let said = |said: &Said| sentence(&catalog, &link.target, said);
+            let was_text = was.map(|was| said(&was.said)).unwrap_or_default();
+            let now_text = said_now(&catalog, &link.target).as_ref().map(said).unwrap_or_default();
             // with no old sentence there is nothing to mark
             let (was_parts, now_parts) = if was_text.is_empty() {
                 (Vec::new(), words(&now_text, &now_text).1)

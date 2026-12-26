@@ -32,12 +32,14 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="efl7t" kind="form" label="Filters">
             <shows>the current round's items by mark (not marked, functionally supported, not supported, not applicable),
-                by acceptance (not decided, accepted, not accepted) and by text</shows>
+                by acceptance (not decided, accepted, not accepted), by the links changed since, where there are any, and by
+                text</shows>
             <link type="designs" ref="story/ReviewImplementation#aqq34"/>
             <link type="designs" ref="story/ReviewImplementation#az3xe"/>
         </element>
         <element id="ercr2" kind="table" label="Items of the current round">
-            <shows>each activity's sentence and derived state, its mark with its note and who marked it when, and its
+            <shows>each activity's sentence and derived state, Changed since where it was reworded after the round started or
+                it was last confirmed (outline/ChangedLinks), its mark with its note and who marked it when, and its
                 acceptance with who and when</shows>
             <interaction>a mark picked (not applicable: the activity's condition was not met) and Save clicked; Accept, Not
                 accepted, Undecided on an item marked functionally supported or not applicable; Delete, Restore</interaction>

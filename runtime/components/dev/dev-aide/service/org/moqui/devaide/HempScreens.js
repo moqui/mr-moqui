@@ -54,7 +54,8 @@ function problemText(problem) {
 }
 
 // A write: the service's answer, with its problems (the first three, and how many more) and a restart it waits for shown
-// as warnings. A refusal is the service's error, which the transition's error response shows.
+// as warnings. A link that is changed since is no problem of the save: the screens mark it. A refusal is the service's
+// error, which the transition's error response shows.
 function write(noun, parameters) {
     const out = call(noun, parameters)
     if (ec.message.hasError()) {
@@ -66,7 +67,7 @@ function write(noun, parameters) {
             )
         return out
     }
-    const problems = out.problems || []
+    const problems = (out.problems || []).filter(problem => problem.rule !== "hemp.changed")
     if (problems.length) {
         const lines = problems.slice(0, 3).map(problemText)
         if (problems.length > 3) lines.push("and " + (problems.length - 3) + " more (Problems in the Workspace)")
@@ -608,6 +609,81 @@ function builtUrl(attribute, target, rootId, componentPath) {
     return value ? DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent(value) : ""
 }
 
+// The screen a HEMP file opens on (HempParts.xml HempChanged), by the directory it is in, with its own parameter for the
+// file's name.
+const ITEM_SCREENS = {
+    outline: ["UiDesign/Outlines", "outline"],
+    process: ["TechnicalDesign/ProcessOutlines", "outline"],
+    interface: ["TechnicalDesign/SystemInterfaces", "interface"],
+    "data-statement": ["TechnicalDesign/DataStatements", "view=concept&concept"],
+    analysis: ["ExistingSystem/Analysis", "story"],
+    review: ["Review/Implementation", "story"],
+    scenario: ["Review/TestScenarios", "scenario"]
+}
+
+// Where a design, an analysis, a scenario or a review opens, or an item of one: its file's screen; rootId is the root of
+// the set of component, as storyUrl takes it. "" for one with no screen of its own.
+function itemUrl(reference, component, rootId) {
+    const text = String(reference || "").replace(/#.*$/, "")
+    const colon = text.indexOf(":")
+    const owner = colon > 0 ? text.slice(0, colon) : String(component || "")
+    const [directory, name] = text.slice(colon + 1).split("/")
+    const screen = ITEM_SCREENS[directory]
+    if (!screen || !name) return ""
+    const root = owner === component && rootId ? "&rootId=" + encodeURIComponent(rootId) : ""
+    return DEV + screen[0] + "?component=" + encodeURIComponent(owner) + root + "&" + screen[1] + "=" + encodeURIComponent(name)
+}
+
+// The changed links of an activity, or of an item or file made from activities (get#HempChangedLinks), as the dialog
+// shows them (template/HempParts.xml HempChanged): {error, summary, groups, all}. A group is the links to one activity
+// that keep the same sentence: activity and activityUrl (its place in its story; none in the activity's own dialog), the
+// day it was last so, and the two sentences in runs of words (nowParts, wasParts, the spaces with what does not differ)
+// and as a text with what differs in square brackets (nowText, wasText), for a render without styles. Each of its links
+// has its name (what was made from the activity), note, and in the activity's dialog openUrl. all is the links the user
+// may confirm as JSON (confirm#HempLinks), "" for fewer than two.
+function changedLinks(component, rootId, reference) {
+    const found = read("get#HempChangedLinks", {component, rootId, reference})
+    const ofActivity = /(^|:)story\//.test(String(reference || ""))
+    const marked = parts => parts.map(part => (part.changed ? "[" + part.text + "]" : part.text)).join(" ")
+    const spaced = parts =>
+        parts.map((part, at) => ({
+            changed: part.changed,
+            text: part.changed ? part.text : (at ? " " : "") + part.text + (at + 1 < parts.length ? " " : "")
+        }))
+    const groups = []
+    for (const link of found.links || []) {
+        let group = groups.find(known => known.activity === link.to && known.was === link.was)
+        if (!group) {
+            group = {
+                activity: link.to,
+                activityUrl: ofActivity ? "" : storyUrl(link.to, component, "Edit", rootId),
+                was: link.was,
+                wasDay: String(link.wasDate || "").slice(0, 10),
+                wasParts: spaced(link.wasParts || []),
+                wasText: marked(link.wasParts || []),
+                nowParts: spaced(link.nowParts || []),
+                nowText: marked(link.nowParts || []),
+                links: []
+            }
+            groups.push(group)
+        }
+        group.links.push(
+            Object.assign({}, link, {
+                name: link.fromText || link.fileTitle || link.from,
+                note: link.fromKindText + (link.fromText ? " · " + link.fileTitle : ""),
+                openUrl: ofActivity ? itemUrl(link.from, component, rootId) : ""
+            })
+        )
+    }
+    const mine = (found.links || []).filter(link => !link.readOnly)
+    return {
+        error: found.error,
+        summary: found.summary || String(reference || ""),
+        groups,
+        all: mine.length > 1 ? JSON.stringify(mine.map(({from, type, to, seen}) => ({from, type, to, seen}))) : ""
+    }
+}
+
 // The stories of a component, as {value, label}: the value the story's name, or with qualified its reference with
 // its component (another component's story as a detailed story).
 function storyChoices(component, rootId, term, qualified) {
@@ -686,6 +762,8 @@ function after(value) {
     experienceMarkdown,
     activityChoices,
     builtUrl,
+    itemUrl,
+    changedLinks,
     componentPath,
     storyChoices,
     rowChoices,

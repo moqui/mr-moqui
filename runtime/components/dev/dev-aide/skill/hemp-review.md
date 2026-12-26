@@ -19,7 +19,9 @@ activities of the story. The book: `book/The-Story-of-HEMP.md` (its sixth activi
 ## Steps
 1. `artifact` trace: from the code (`toward: "requirements"`) to the design items and activities it was built for, or
    from a design item or activity (`toward: "implementation"`) to what was built for it. With nothing found say so:
-   the code names no design (no tag), or the design names no code yet; that is a finding too.
+   the code names no design (no tag), or the design names no code yet; that is a finding too. An edge with `changed`
+   is changed since: its activity was reworded after the design was made from it, so check that the design still says
+   what the activity says. Still fits, which confirms it, is the user's.
 2. `source` both sides: the design item (outline element, process outline, interface, data statement) and the code
    element (screen and form, transition, service, entity), by `artifact` id or by `outline: true` and then `from` and
    `to`, so a large file is read in parts.

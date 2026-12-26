@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Changed since dialog of a Data Statement (template/HempParts.xml HempChanged), which posts its opener's
+    parameters back. -->
+<!-- hemp: dev-aide:outline/ChangedLinks -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+    <parameter name="concept"/>
+    <parameter name="view"/>
+
+    <transition-include name="stillFits" location="component://dev-aide/template/HempTransitions.xml"/>
+
+    <actions>
+        <set field="linkCarry" from="{concept: concept, view: view}"/>
+    </actions>
+    <widgets>
+        <section-include name="HempChanged" location="component://dev-aide/template/HempParts.xml"/>
+    </widgets>
+</screen>
