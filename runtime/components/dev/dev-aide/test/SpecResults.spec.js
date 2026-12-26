@@ -21,8 +21,6 @@ const keep = features => {
     const each = Object.entries(features).map(([name, came]) => Object.assign({name}, ran, came))
     ec.resource.getLocationReference(RESULT).putText(JSON.stringify(Object.assign({spec: "dev-aide/" + SPEC, features: each}, ran)))
 }
-// the Overview as it was while a step had failed
-let withFailure = {}
 const ENTITY = "the entity view reads an entity with its fields' origin and its table"
 const TYPED = "a run needs the table's name typed back"
 const EXTEND = "the extend tier never sees a destructive change"
@@ -48,8 +46,8 @@ feature("a step has what the last run of its features came to, and the worst of 
             [TYPED]: {outcome: "failed", line: "Condition not satisfied: refused"},
             [EXTEND]: {outcome: "passed"}
         })
-        withFailure = overview()
-        return {found: steps(), card: withFailure.cards.find(card => card.name == "High Level Test Scenario")}
+        const seen = overview()
+        return {found: steps(), card: seen.cards.find(card => card.name == "High Level Test Scenario")}
     },
     then({found, card}) {
         found.ctcz7.outcome == "passed"
@@ -94,16 +92,19 @@ feature("of results that are not about these files the newest shows, an agent's 
 // the Overview counts the state of every activity of the component's stories
 feature("a result changes no activity's state", {
     when() {
+        keep({[TYPED]: {outcome: "failed", line: "Condition not satisfied: refused"}})
+        const failed = {overview: overview(), step: steps().cz5o9}
         ec.resource.getLocationReference(RESULT).delete()
         const already = ec.artifactExecution.disableAuthz()
         ec.entity.find("moqui.dev.DevAideSpecRun").condition("treeHash", "a copy").deleteAll()
         if (!already) ec.artifactExecution.enableAuthz()
-        return {without: overview(), step: steps().cz5o9}
+        return {failed, without: overview(), step: steps().cz5o9}
     },
-    then({without, step}) {
+    then({failed, without, step}) {
+        failed.step.outcomeText == "failed"
         step.outcomeText == "not run"
         without.states.length > 1
-        without.states == withFailure.states
-        without.activities == withFailure.activities
+        without.states == failed.overview.states
+        without.activities == failed.overview.activities
     }
 })
