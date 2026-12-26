@@ -324,7 +324,7 @@ pub fn legs_per_gpu(total: u64) -> usize {
         .max(1)
 }
 
-/// How candle's Vulkan takes a GPU, in the hints (plans/Candle-Vulkan.md VK4).
+/// How candle's Vulkan takes a GPU, in the hints (plans/archive/Candle-Vulkan.md VK4).
 const CANDLE_VULKAN_HINT: &str =
     "usable by candle's Vulkan (ml@device auto: a discrete GPU, an integrated one that beats the CPU; vulkan:N names one)";
 

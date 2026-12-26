@@ -541,7 +541,7 @@ impl Device {
 
 /// What candle's GPU kernels lack (plans/archive/ML-Helper.md H-0, H-6): candle builds its CUDA and Metal kernels for u8,
 /// u32, i64 and the floats; for i32 and i16 it has casts, fills and copies (the fork took upstream's #3870 and wrote
-/// Metal's, plans/Candle-Upstream.md D) but no arithmetic, reduction, comparison or index over one ("named symbol not
+/// Metal's, plans/archive/Candle-Upstream.md D) but no arithmetic, reduction, comparison or index over one ("named symbol not
 /// found"). A launch over no elements is refused on CUDA ("invalid argument") by kernels outside candle-core's own,
 /// which take one since #4229; on Metal it divides by zero inside candle-metal-kernels and poisons the device's command
 /// lock for every later call, a fill or a cast's too ([`launches_over_none`]). An
@@ -574,7 +574,7 @@ pub(crate) fn lacks_kernels(device: &candle_core::Device) -> bool {
 
 /// Whether a fill or a cast of `elements` on `device` would launch a kernel over none where that is not taken: on Metal.
 /// Such a tensor is made or cast on candle's CPU and moved there. candle's CUDA takes one since the fork took upstream's
-/// #4229 (plans/Candle-Upstream.md D).
+/// #4229 (plans/archive/Candle-Upstream.md D).
 #[cfg(any(feature = "cuda", feature = "metal"))]
 #[inline]
 pub(crate) fn launches_over_none(device: &candle_core::Device, elements: usize) -> bool {

@@ -48,7 +48,7 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   ([Built-In-Models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are)). On a kernel
   without Landlock or seccomp, or on macOS, it reads what its user may: each limit not there is said in its log. A
   download is the server's.
-- **Found** by `ml@helper` (plans/Candle-Vulkan.md V6): `auto` takes the CUDA build (`moqui-ml-helper-cuda`,
+- **Found** by `ml@helper` (plans/archive/Candle-Vulkan.md V6): `auto` takes the CUDA build (`moqui-ml-helper-cuda`,
   candle's) when it is installed and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper:
   the CPU, Metal on macOS, and candle's Vulkan where it was built with `glslc`, whose own `ml@device` `auto` then takes
   a discrete Vulkan GPU, else an integrated one that won its probe against the CPU, else the CPU. So the order a
@@ -89,7 +89,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   on it, naming the stale helper and `./moq build`; a helper of version 3 with a server before it gets a configure
   without them. **Version 4** is a helper that says its `status`, unasked (no call), once its engine is ready after the
   configure: its devices as `ml@device` `auto` weighs them, an integrated GPU with `beats_cpu`, whether it won its probe
-  against the CPU (plans/Candle-Vulkan.md VK4: run by the engine as it starts with `ml@device` `auto` when an integrated
+  against the CPU (plans/archive/Candle-Vulkan.md VK4: run by the engine as it starts with `ml@device` `auto` when an integrated
   Vulkan GPU is the only GPU, kept in the kernel cache's `device-probe.json`). The server waits for that status (as long
   as for the hello) before it takes the helper as ready, and takes `beats_cpu` into the hello's devices, so its
   placement takes the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says
@@ -240,7 +240,7 @@ model's fit, what is loaded and waiting, unload, shut down).
 ## Serve mode
 
 `moqui-ml-helper serve` is the helper as an HTTP server speaking OpenAI's API from its own engine, so a machine with a
-GPU serves a server or a desktop on another ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH2;
+GPU serves a server or a desktop on another ([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6, RH2;
 `crates/moqui-ml-helper/src/api`). The API is `crates/moqui-ml-api`'s, which the server's
 [gateway](../ai/Gateway.md) speaks too: the same reading of requests, with the same bounds, and the same answers.
 
@@ -345,7 +345,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
 
 ### Standalone
 
-A helper with no server to configure it ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH3;
+A helper with no server to configure it ([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6, RH3;
 `crates/moqui-ml-helper/src/standalone`) has its own settings, carries the framework's model scripts and catalog, and
 downloads models itself. It needs nothing else of MR Moqui, so it comes as a download of its own (RH5): see
 [Installing from a download](#installing-from-a-download).
@@ -522,7 +522,7 @@ Disconnecting the observer leaves the transfer running. Check status before retr
 
 ### A server on a remote helper
 
-A server uses a serving helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH4) as it uses any OpenAI-compatible
+A server uses a serving helper ([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6, RH4) as it uses any OpenAI-compatible
 model server: an `llm-facade` endpoint of the `chat-completions` protocol, its URL the helper's root (the protocol adds
 `/v1/chat/completions`, embeddings `/v1/embeddings`, speech `/v1/audio/transcriptions` and `/v1/audio/speech`), a
 `model` for each model it offers (`name` is the helper's model id), and features bound to them as to any model
@@ -636,7 +636,7 @@ stop it first.
   (the conversions; `cargo test -p moqui-ml --lib wire`).
 - `crates/moqui-ml-api` (OpenAI's API for the engine's models, no candle: the gateway's reading of requests and
   writing of answers, `ToolText`, the reading of tool calls from a chat model's text, and `script`, a chat script's reply
-  read; the helper's serve mode links it, [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6; `cargo test -p
+  read; the helper's serve mode links it, [Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6; `cargo test -p
   moqui-ml-api`).
 - `crates/moqui-ml-helper` (the helper: `src/serve.rs` the loop, `src/hello.rs`, `src/sandbox.rs`, `src/log.rs`, and
   `src/api` the serve mode, `src/standalone` its settings, carried scripts and `pull`; `cargo test -p moqui-ml-helper`

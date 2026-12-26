@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen4 (Qwen4-35B-A3B), mode `chat` (plans/Qwen4-Local.md §5): the model runs whole in Rust (ec.ml.Qwen4), placed by
+// Qwen4 (Qwen4-35B-A3B), mode `chat` (plans/archive/Qwen4-Local.md §5): the model runs whole in Rust (ec.ml.Qwen4), placed by
 // its own plan over the session's GPU, a second GPU and the RAM; this script renders the prompt, keeps a
 // conversation's context between turns and decodes, a step at a time, with the multi-token prediction block drafting.
 // The contract is chat.js's (its header), with these differences:

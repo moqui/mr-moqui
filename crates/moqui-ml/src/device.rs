@@ -14,9 +14,9 @@
 
 //! Devices (plans/archive/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`): the CPU always, and each GPU
 //! when this binary was built with its feature and the device is present: Metal, CUDA and Vulkan
-//! (plans/Candle-Vulkan.md); and `auto`, which takes the best one there is: CUDA, then Metal, then a discrete Vulkan
+//! (plans/archive/Candle-Vulkan.md); and `auto`, which takes the best one there is: CUDA, then Metal, then a discrete Vulkan
 //! GPU, then one that is not discrete (integrated, virtual or other) that won its probe against the CPU
-//! ([`probe`], plans/Candle-Vulkan.md VK4), then the CPU. What hardware the machine has beyond what this binary can use is hardware detection's, not this
+//! ([`probe`], plans/archive/Candle-Vulkan.md VK4), then the CPU. What hardware the machine has beyond what this binary can use is hardware detection's, not this
 //! module's.
 
 use std::collections::HashMap;
@@ -170,7 +170,7 @@ pub fn set_build_revision(revision: &str) {
 
 static BUILD_REVISION: OnceLock<String> = OnceLock::new();
 
-/// Weighs a GPU that is not discrete for `auto` (plans/Candle-Vulkan.md VK4): when candle's Vulkan is this build's and
+/// Weighs a GPU that is not discrete for `auto` (plans/archive/Candle-Vulkan.md VK4): when candle's Vulkan is this build's and
 /// its GPUs are none discrete (no CUDA or Metal GPU opens, no discrete Vulkan GPU is there), the first one's probe
 /// against the CPU, remembered in `dir`'s record (the kernel cache) or measured now (well under a second on each),
 /// says whether `auto` takes it. Once a process; the engine calls it as it starts with `ml@device` `auto`, after the

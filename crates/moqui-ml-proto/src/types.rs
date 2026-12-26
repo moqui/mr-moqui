@@ -579,7 +579,7 @@ impl ModelSpec {
 }
 
 /// A model's own settings over its catalog entry's: an `LlmLocalModel` row's on a server, a `[[model]]` of the
-/// standalone helper's settings file (plans/Candle-Vulkan.md §6, RH3).
+/// standalone helper's settings file (plans/archive/Candle-Vulkan.md §6, RH3).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnSettings {
@@ -673,7 +673,7 @@ pub struct FitReport {
     pub total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// For a model that places itself (Qwen4), its own plan at its settings (plans/Qwen4-Local.md §6): added within
+    /// For a model that places itself (Qwen4), its own plan at its settings (plans/archive/Qwen4-Local.md §6): added within
     /// version 1, absent from a helper before it and for every other model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanReport>,

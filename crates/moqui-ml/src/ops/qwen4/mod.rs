@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4 (`qwen4exp` in a GGUF; Qwen4-35B-A3B) on candle (plans/Qwen4-Local.md). The blocks no other model here has: the n-gram hash and its table read from the file
+//! Qwen4 (`qwen4exp` in a GGUF; Qwen4-35B-A3B) on candle (plans/archive/Qwen4-Local.md). The blocks no other model here has: the n-gram hash and its table read from the file
 //! (`ngram`, `engram`), the hyper-connections that replace the residual and its norms (`hyper`), the per-layer n-gram
 //! embedding (`ple`), the Gated DeltaNet linear attention (`delta_net`), the gated full attention (`attention`) and the
 //! experts (`moe`); the whole text model on the CPU from a GGUF (`model`), and its multi-token prediction block with

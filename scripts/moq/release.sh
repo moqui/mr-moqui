@@ -195,7 +195,7 @@ task_release_test() {
             *) die "no step $step to skip: $RELEASE_TEST_STEPS" ;;
         esac
     done
-    # a release's ML helper has candle's Vulkan (plans/Candle-Vulkan.md VK2, RH5): refused before hours of suites
+    # a release's ML helper has candle's Vulkan (plans/archive/Candle-Vulkan.md VK2, RH5): refused before hours of suites
     # rather than by the archive at the end
     if ! release_skipped build && ml_helper_vulkan_system && ! ml_helper_find_glslc >/dev/null; then
         die "release-test builds the release's ML helper, which must have candle's Vulkan: $(ml_helper_glslc_why) (--skip build runs the rest).

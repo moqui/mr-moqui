@@ -17,7 +17,7 @@
 //! own (candle's crates carry candle's licences at its root, and candle-vulkan-kernels ggml's MIT notice for the
 //! shaders it ports). Each text is written once, with the crates it covers. MIT, BSD, Apache-2.0 and the rest ask for
 //! their notices to travel with the binary (plans/archive/License-Review.md, Result); `./moq archive
-//! --ml-helper-downloads` puts the ML helpers' in their downloads (plans/Candle-Vulkan.md §6, RH5).
+//! --ml-helper-downloads` puts the ML helpers' in their downloads (plans/archive/Candle-Vulkan.md §6, RH5).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

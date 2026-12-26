@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's vision tower on the real `mmproj` file against llama.cpp's (plans/Qwen4-Local.md, Vision), opt-in since the
+//! Qwen4's vision tower on the real `mmproj` file against llama.cpp's (plans/archive/Qwen4-Local.md, Vision), opt-in since the
 //! file is 1.8 GB: `cargo test -p moqui-ml --release --test qwen4_vision -- --ignored --nocapture`, with
 //! `--features cuda` for CUDA or `--features metal,accelerate` with `MOQUI_QWEN4_VISION_DEVICES=metal` on a Mac.
 //! `MOQUI_QWEN4_MMPROJ` names the file.

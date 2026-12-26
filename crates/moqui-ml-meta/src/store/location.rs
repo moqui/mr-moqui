@@ -15,7 +15,7 @@
 //! What may be a catalog model's own files location (docs/ai/Built-In-Models.md, "Where a model's files are"): the
 //! directory its files are read from and fetched into in place of the store's, which the sandboxed helper then reads.
 //! The server checks an `LlmLocalModel.filesLocation` here (moqui-llm's `check_files_location` and
-//! `files_location_for`), and the standalone helper a model's `files-location` in its settings (plans/Candle-Vulkan.md
+//! `files_location_for`), and the standalone helper a model's `files-location` in its settings (plans/archive/Candle-Vulkan.md
 //! §6, RH3), with the same rules.
 
 use std::path::{Path, PathBuf};

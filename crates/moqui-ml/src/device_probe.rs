@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The probe of a GPU that is not a discrete one against the CPU (plans/Candle-Vulkan.md §5, VK4): its record is
+//! The probe of a GPU that is not a discrete one against the CPU (plans/archive/Candle-Vulkan.md §5, VK4): its record is
 //! moqui-ml-meta's ([`moqui_ml_meta::device_probe`], re-exported here), which the server reads too; the benchmark, which
 //! needs candle, is here.
 

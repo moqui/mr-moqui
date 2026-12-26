@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's checks on the real files (plans/Qwen4-Local.md), opt-in since the files are 36 GB:
+//! Qwen4's checks on the real files (plans/archive/Qwen4-Local.md), opt-in since the files are 36 GB:
 //! `MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture`, with `<dir>` holding
 //! Unsloth's `Qwen4-35B-A3B-UD-*-0000{1,2}-of-00002.gguf` (the second shard is the engram).
 
@@ -29,7 +29,7 @@ fn dir() -> PathBuf {
 }
 
 /// The quantization the tests run: `MOQUI_QWEN4_QUANT`, else UD-Q4_K_XL, and in a Metal build UD-IQ4_NL (the one a Mac
-/// of 32 GB has room for, plans/Qwen4-Metal.md).
+/// of 32 GB has room for, plans/archive/Qwen4-Metal.md).
 fn quant() -> String {
     std::env::var("MOQUI_QWEN4_QUANT").unwrap_or_else(|_| {
         let metal = cfg!(feature = "metal");
@@ -814,7 +814,7 @@ fn decode_on_gpu() {
     }
 }
 
-/// The engram cache's hit rates on real text (plans/Qwen4-Local.md §5): `MOQUI_QWEN4_CORPORA` names a JSON object of
+/// The engram cache's hit rates on real text (plans/archive/Qwen4-Local.md §5): `MOQUI_QWEN4_CORPORA` names a JSON object of
 /// token id lists (llama.cpp's tokens of prose, code, ...); each list's rows go through caches of several sizes, and
 /// the rates are printed for the whole list and for its second half (a warm cache).
 #[test]
@@ -871,7 +871,7 @@ fn engram_cache_hit_rates() {
     }
 }
 
-/// What reading a token's engram rows costs (plans/Qwen4-Local.md §5): the first 4000 tokens of the prose corpus
+/// What reading a token's engram rows costs (plans/archive/Qwen4-Local.md §5): the first 4000 tokens of the prose corpus
 /// (`MOQUI_QWEN4_CORPORA`), each token's 16 rows gathered on the CPU, with the engram file dropped from the page cache
 /// first (Linux, `posix_fadvise`), without a row cache and with one of 256 MB; printed per token.
 #[test]
@@ -921,7 +921,7 @@ fn engram_read_times() {
     run(&cached, "256 MB row cache, the same tokens again");
 }
 
-/// The placement plans for several devices (plans/Qwen4-Local.md §5), from the body's header alone: an 8 GB GPU,
+/// The placement plans for several devices (plans/archive/Qwen4-Local.md §5), from the body's header alone: an 8 GB GPU,
 /// this box's 16 GB ones (as much as is free on cuda:0 when built with CUDA), and an M1 Pro's Metal (about 24 GB).
 #[test]
 #[ignore = "needs the Qwen4 GGUF's header"]
@@ -1450,7 +1450,7 @@ fn batches_on_gpu() {
     }
 }
 
-/// A long prompt beside a reply (plans/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
+/// A long prompt beside a reply (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
 /// decoding (greedy, two drafts a step) while another's prompt of `MOQUI_QWEN4_LONG_PROMPT` tokens (32768:
 /// `testdata/qwen4/long_12000.json`'s text over and over) is queued and run a piece a step in the same calls of the
 /// model (`Context::queue`, `Context::step_many`). The decoder's tokens keep coming (its longest wait between steps
@@ -1854,7 +1854,7 @@ fn needle_on_gpu() {
     assert_eq!(out[..answer.len()], answer[..], "the needle's code word not found");
 }
 
-/// The chat contract through the session engine (plans/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
+/// The chat contract through the session engine (plans/archive/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
 /// as a model that places itself, on the GPU (with a second CUDA one where there is one). Greedy turns of one conversation
 /// (the second going on from the first's kept context), a tool call in Qwen's XML (another conversation, which
 /// parks the first), the first's third turn (resumed), a sampled reply with the block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
@@ -2119,7 +2119,7 @@ fn steps_from_a_script_on_gpu() {
 function load(weights, conf) {{
     const names = Object.keys(weights.files)
     const file = re => weights.files[names.find(n => re.test(n))]
-    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$/), {{context: 4096, contexts: 2}})}}
+    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$|-ngram-/), {{context: 4096, contexts: 2}})}}
 }}
 function info(model) {{
     return {{context: 4096, contexts: model.q.contexts}}
@@ -2229,7 +2229,7 @@ return {{load, info, generate, reset}}
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-/// Several callers on one loaded model (the catalog's `batches`, plans/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
+/// Several callers on one loaded model (the catalog's `batches`, plans/archive/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
 /// sessions of `ml/qwen4.js` share it, their replies stepped together, against the same replies one after another on
 /// one session; each reply on topic, the tokens a second over all of them shown.
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
@@ -2337,7 +2337,7 @@ fn serves_sessions_together_on_gpu() {
     );
 }
 
-/// A long prompt beside a reply through the session engine (plans/Qwen4-Local.md §6, "A long prompt holds up the
+/// A long prompt beside a reply through the session engine (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the
 /// others' replies"): two sessions of `ml/qwen4.js` share the model. While one streams a reply, the other sends a
 /// message of about `MOQUI_QWEN4_LONG_PROMPT` tokens (32768: `testdata/qwen4/long_12000.json`'s text over and over) and
 /// a question: the reply's pieces keep coming while that prompt runs (the longest wait between them under a second).

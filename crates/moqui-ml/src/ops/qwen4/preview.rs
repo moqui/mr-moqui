@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A Qwen4 model's plan at its settings before it loads (plans/Qwen4-Local.md §6, "Setting up a local model"): the
+//! A Qwen4 model's plan at its settings before it loads (plans/archive/Qwen4-Local.md §6, "Setting up a local model"): the
 //! engine's answer to the Built-in page (`ask_place`'s `plan`) and how it chooses the contexts of a load whose settings
 //! set none, so the engine shares the loaded model among as many sessions as the script holds contexts. The settings
 //! are read as `ml/qwen4.js`'s `load` passes them to `ec.ml.Qwen4` ([`PlacementConfig::of_settings`]), and the plan is

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! FastWan2.2-TI2V-5B (`wan_video.js`, plans/Image-Generation.md) on the real weights, against diffusers' tensors and as a clip,
+//! FastWan2.2-TI2V-5B (`wan_video.js`, plans/archive/Image-Generation.md) on the real weights, against diffusers' tensors and as a clip,
 //! opt-in since the files are over 9 GB:
 //! `cargo test -p moqui-ml --release --features cuda --test video_model -- --ignored --nocapture --test-threads 1`.
 //!

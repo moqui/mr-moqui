@@ -554,7 +554,7 @@ impl Wire {
 }
 
 /// `hello`'s devices with what the helper's ready `status` says of each that its hello did not: an integrated GPU's probe
-/// against the CPU (plans/Candle-Vulkan.md VK4), which `ml@device` `auto` takes it by.
+/// against the CPU (plans/archive/Candle-Vulkan.md VK4), which `ml@device` `auto` takes it by.
 pub(super) fn take_weighed(hello: &mut Hello, status: &Status) {
     for device in &mut hello.devices {
         if let Some(said) = status.devices.iter().find(|said| said.kind == device.kind) {

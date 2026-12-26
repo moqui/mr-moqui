@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// The decoder and the encoder of diffusers' AutoencoderKL, an image model's latents to pixels and back (plans/Image-Generation.md):
+// The decoder and the encoder of diffusers' AutoencoderKL, an image model's latents to pixels and back (plans/archive/Image-Generation.md):
 // `const V = ec.ml.require('lib/autoencoder_kl.js')`.
 //
 // - `load(sd, config, {prefix})`: the decoder from a state dict by diffusers' names (`decoder.up_blocks.0...`) and its

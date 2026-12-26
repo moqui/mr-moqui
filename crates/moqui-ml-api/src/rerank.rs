@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! Rerank (`POST /v1/rerank`), which OpenAI's API has none of, in the shape llama.cpp's server and vLLM serve (Jina's
-//! and Cohere's; plans/Candle-Vulkan.md §6): a `query` and its `documents` (texts, or objects with a `text`) read
+//! and Cohere's; plans/archive/Candle-Vulkan.md §6): a `query` and its `documents` (texts, or objects with a `text`) read
 //! ([`read`]), and each document's relevance written best first ([`answer`]), the first `top_n` of them, each with its
 //! `index` in the request and, with `return_documents`, its text. The model reads the query beside each document, so
 //! the query is bounded on its own ([`MAX_QUERY_CHARS`]) as well as with the documents ([`MAX_PROMPT_CHARS`]).

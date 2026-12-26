@@ -238,7 +238,7 @@ pub struct DeviceInfo {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrated: Option<bool>,
-    /// An integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4): whether it won, so `ml@device` `auto`
+    /// An integrated GPU's probe against the CPU (plans/archive/Candle-Vulkan.md VK4): whether it won, so `ml@device` `auto`
     /// takes it. Said in the status once the engine is ready ([`crate::READY_STATUS`]); absent where it was not
     /// weighed (a discrete GPU, an integrated one beside a better GPU or with `ml@device` named), and in the hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]

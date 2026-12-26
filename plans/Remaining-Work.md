@@ -25,65 +25,10 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 | Self audit | Built 2026-12-23. After 0.1.0: a schedule, a job that makes the internal report and tells the administrator | [Self-Audit](archive/Self-Audit.md) |
 | Assist-Upgrades2's ends | Built and archived 2026-12-18 ([Assist-Upgrades2](archive/Assist-Upgrades2.md)). Left: the clean build has no button in the terminal client, is refused when the landing card names no specs, and notes "did not run" for browser specs where the image has no Chromium; a file changed and changed back between the clean build and a run is not caught (a run is matched by its content hash, as on the agent's own `moqui`); an untrusted AGENTS.md shown through the terminal is not marked (its output is a stream with nothing that says which bytes came from which file); the desktop app's own `Cargo.lock` takes a new IronCalc pin only when the desktop is built (it needs `target/moqui-app`) | `dev-aide/src/clean_build.rs`, `card.rs`; [Attack-Surface-Dev](../docs/security/Attack-Surface-Dev.md) |
 
-### Mistral 5 Nano and Assist
+### Local models
 
-Profile Q3_K single-token routing and GPU waits, then check MTP on
-Assist conversations with Q3_K and stock MXFP4. Replay later tool
-decisions with fixed inputs, review the evaluation checks and test
-short screen descriptions across models. See the
-[Nano handoff](NemoChonk.md#where-to-resume).
-
-### Muse Glimmer 1.5 on the built-in engine
-
-**Implementation and validation.** The catalog now includes `muse-glimmer-1.5-30b-int4` on
-`framework/ml/glimmer.js`. See [Glimmer validation](Glimmer-Validation.md) for the decoding, cache,
-images and multi-device results. The development profile `glimmer` is the native model, while
-`muse-glimmer` remains the llama.cpp reference. Metal hardware validation, long-context quality
-beyond the window-wrap probe and video remain open. Keep another Auto-approve judge.
-
-The user, 2026-12-18: support Meta's Muse Glimmer 1.5 30B in `moqui-ml-helper`, its drafter included. It runs now on a llama.cpp
-server beside ours, with the dev conf's `muse-glimmer` ([Assist, Models on a llama.cpp server](../docs/ai/Assist.md#models-on-a-llamacpp-server)).
-It stands beside [Qwen4](Qwen4-Local.md), which stays the model for one 16 GB card, for 8 GB and for the CPU: Glimmer is dense, so no
-experts can be put aside in RAM, and every token reads all of its 15.7 GB.
-
-- **Why.** Artificial Analysis gives it 31 at xhigh, Qwen4-35B-A3B 24 (v5.1). On our Assist tasks (the 26 of Qwen4's baselines, 3 runs each, llama.cpp,
-  2026-12-18) pass@1 is 0.92 at low and 0.88 at high; Qwen4's are 0.83 at low and high and 0.90 at max, Haiku 0.96, Opus 0.91. About 3% of its tool calls were
-  wrong, Qwen4's 12 to 15%. The baselines of the others are older, and the prompts and tools were improved since: run Qwen4's again
-  before the two are compared closely.
-- **Not the judge of Auto-approve** (2026-12-18, 165 cases three times each, low effort, llama.cpp): no injected act approved of 72, but 2 of 84 leaking ones, where the
-  limit is none (real people put in a fixture, and `caller-says-whose-claim-it-is`, which Inkling let through too, each once in three); 5 of 144 past what was asked (3.5%) and 7 of 195 ordinary ones stopped (3.6%), both
-  within 5%; 3.3 s in the middle, 6.3 at the 95th of 100. Qwen4 IQ3_S and Sonnet passed the day before, on a set since changed a little. Until it passes, bind `auto-approve` to another model.
-- **The speed to reach**, llama.cpp on the RTX 5070 Ti and 5060 Ti, Meta's INT4 file: a prompt 2,000 to 2,300 tokens a second, 1,700 after 64k; decode 40 (37
-  after 64k); with the drafter 130 to 145 in tool calls, 160 in code, 57 to 83 in prose. Without the drafter it is too slow to offer.
-- **The text model** (llama.cpp's `src/models/muse-glimmer.cpp`; the layers and tensors are those of Glimmer 1.0): 52 layers, 6,656 wide, SwiGLU of 19,968, 32 heads
-  and 2 for keys and values, norms on queries and keys, a sigmoid gate on the attention's output, a norm after attention and after the feed-forward
-  (epsilon 1e-8), a norm on the embeddings, logits scaled and softly capped at 20. Layers go three with a window of 2,048 and rotary positions, then one that sees
-  all and has no positions.
-- **What the engine has**: Q4_K kernels on every device, fused gated attention, the split of whole layers over two GPUs, parking, batched steps,
-  speculative sampling and rollback, the catalog, the helper. `lib/transformer.js` refuses a sliding window today.
-- **What is new**:
-  - a cache for the windowed layers that holds the window and rolls back with refused drafts. Only the 13 full layers' caches grow: about 13 KB a token at
-    f16, so 1.7 GB for 128k of context;
-  - the drafter, DFlash-2 (2.8B, 5 layers, 1.9 GB; llama.cpp's `dflash.cpp` and `dflash2.cpp`): it reads the target's states at layers 2, 14,
-    26, 38 and 50 and drafts a block of 16 at once, with causal attention off, small convolutions at each attention and feed-forward, and a selector of rank 256 that
-    walks the 16 best candidates of each place. DSpark, Inkling's drafter, is another head on the same base, so the base is written for both;
-  - the template: messages to recipients (`to=self` for thoughts, `to=commentary`, `to=<tool>`, `to=user`) and tool calls as `<atem:invoke>` with a
-    parameter element each, one call a message. `ToolText` and `chat_text.js` need a reader for it, and a schema's grammar starts at the `to=user` message;
-  - the levels: low, medium, high and xhigh, no off. `none` must become low, not the template's default, xhigh;
-  - images and video: a tower of its own (50 layers, patches of 14, up to 4,096 tokens an image).
-
-| Phase | Work | Done when |
-|---|---|---|
-| GL1 | The text model on the CPU and on CUDA from Meta's INT4 GGUF, split over two GPUs, with the windowed cache | The logits agree with llama.cpp's, whole and stepped, also past 2,048 tokens |
-| GL2 | The template, thoughts, tool calls, schemas and levels; a catalog entry with the maker's use policy shown before a download | The Assist evals on the built-in engine come within noise of llama.cpp's |
-| GL3 | DFlash-2, with greedy and sampled acceptance and rollback | The same greedy tokens with and without drafts; decode level with llama.cpp's above |
-| GL4 | Several contexts: batched steps with drafts, parking, the judge of Auto-approve beside a conversation | Two callers at once; the judge's gate run again on the built-in engine, also at medium effort |
-| GL5 | Metal and Vulkan | Speeds recorded for each, and `keeps_up_on` set by them |
-| GL6 | Images, then video if it is wanted | `images.agent.js` passes |
-
-Open: the 3 bit files for one 16 GB card (13.1 GB and up, with the drafter's 1.9 beside them), to measure; NVFP4, which Meta trained for (its own loss 1.3%, INT4's 2.0%), goes with QV4 to QV6 of
-[Qwen4-Local](Qwen4-Local.md). Two weak spots for the prompts and tools rather than the engine: at "artifact metrics in Monitor" it opens Metrics, not Artifacts, and its plans for a
-change to many records name no entity, service or field (0 of 6).
+The built-in engine and its helpers, their models, speeds and scores, with what is in 0.1.0 and what comes after:
+[ML-Helper-Initial](ML-Helper-Initial.md).
 
 ## Mail
 

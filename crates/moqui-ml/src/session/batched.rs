@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The thread of a model sessions share (its settings' `batches`, [`super::super::engine::batches`]; plans/Qwen4-Local.md
+//! The thread of a model sessions share (its settings' `batches`, [`super::super::engine::batches`]; plans/archive/Qwen4-Local.md
 //! S4): every session's generate calls run at once, the script stepping their tokens together. A call is started by the
 //! script's `start(model, messages, opts, onToken)` (its prompt run in, a job of the script's own given back), then
 //! each step is `step(model, jobs)` over every running call's job, which streams each call's tokens through its own

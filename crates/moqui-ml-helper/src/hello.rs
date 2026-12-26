@@ -80,7 +80,7 @@ pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
     hello
 }
 
-/// `devices` with the probe against the CPU of a GPU that is not discrete (`integrated`, plans/Candle-Vulkan.md VK4),
+/// `devices` with the probe against the CPU of a GPU that is not discrete (`integrated`, plans/archive/Candle-Vulkan.md VK4),
 /// once the engine weighed it as it started ([`device::probed_gpu_won`]): whether `ml@device` `auto` takes it, said in
 /// the status.
 pub fn weighed(devices: &mut [DeviceInfo]) {

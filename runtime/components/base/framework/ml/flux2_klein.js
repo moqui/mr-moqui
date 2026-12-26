@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// FLUX.2 klein, mode `image` (plans/Image-Generation.md): `generate_image(model, prompt, {width, height, steps, seed,
+// FLUX.2 klein, mode `image` (plans/archive/Image-Generation.md): `generate_image(model, prompt, {width, height, steps, seed,
 // images}, on_step)`, text to an image, or an edit of the images given. Ported from diffusers' Flux2KleinPipeline and
 // Flux2Transformer2DModel. What it gives and tells is z_image.js's (lib/image_model.js has the loop).
 //

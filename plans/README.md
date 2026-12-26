@@ -132,14 +132,13 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
-- [Image-Generation.md](Image-Generation.md): images on the built-in engine (Z-Image-Turbo, then FLUX.2 klein 4B) through a
-  service, a script API, Assist, the gateway and a page, and short videos (FastWan2.2 5B) as a job, from Assist and a
-  page.
-- [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
-  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's Vulkan;
-  Burn out of the packages and the default checks, then out of the code; `glslc` at build time, skipped with a warning;
-  the helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
-  user's decisions made (VK1 to VK6); V1 next.
+- [ML-Helper-Initial.md](ML-Helper-Initial.md): the built-in engine, its helpers and local models: what is in 0.1.0, what comes
+  after, current speeds and scores, and where speed work resumes. It replaces ten plans, archived 2026-12-25:
+  [Qwen4-Local](archive/Qwen4-Local.md), [Qwen4-Metal](archive/Qwen4-Metal.md) and [Vulkan-Qwen4](archive/Vulkan-Qwen4.md);
+  [Glimmer-Validation](archive/Glimmer-Validation.md) and [Vulkan-Glimmer](archive/Vulkan-Glimmer.md);
+  [NemoChonk](archive/NemoChonk.md) (Mistral 5 Nano); [Candle-Vulkan](archive/Candle-Vulkan.md) (Vulkan, and helpers on
+  other machines and in containers); [Candle-Upstream](archive/Candle-Upstream.md); [ML-Helper-Validation](archive/ML-Helper-Validation.md);
+  and [Image-Generation](archive/Image-Generation.md) (images and short videos).
 - Burn's engine beside candle is removed: [ML-Burn-Engine](archive/ML-Burn-Engine.md) (B1 to B5 and BE1 to BE10,
   2026-12-07 to 2026-12-09) is archived, with `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal measured against candle,
   and the commit that last had it (2026-12-13, once candle had Vulkan); the tensor facade and the helper protocol's
@@ -154,9 +153,6 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones (Burn since
   removed), the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live turn and the
   gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
-- [Mistral 5 Nano on the built-in engine](NemoChonk.md#where-to-resume) covers the Vulkan and CPU split, matched llama.cpp benchmarks, MTP and seeded Assist comparisons.
-- [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
-  [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
   2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
   text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat

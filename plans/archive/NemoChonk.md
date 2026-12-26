@@ -1,5 +1,9 @@
 # Mistral 5 Nano Preview in the ML helper
 
+> Archived 2026-12-25: built, and offered as a preview with the MXFP4 and Q3_K files. IQ1_M was removed from the catalog, and the
+> router's scores and the experts' input come to the host in one read since. Images, CUDA and Metal, and the speed work
+> left, are in [ML-Helper-Initial](../ML-Helper-Initial.md#after-010).
+
 ## Where to resume
 
 Start with `nemochonk-concise-q3` on both Vulkan cards. With MTP off,
@@ -25,9 +29,9 @@ GPU-only experiments. The latest helper changes are in MR Moqui
 
 ## Models and profiles
 
-First measurements on Linux, 2026-12-22. The [catalog](../runtime/components/base/framework/ml/catalog.json)
+First measurements on Linux, 2026-12-22. The [catalog](../../runtime/components/base/framework/ml/catalog.json)
 pins both LM Studio NemoChonk Nano 95B A7B Preview MXFP4_MOE shards
-(51.4 GiB together). Run the [native script](../runtime/components/base/framework/ml/nemochonk.js)
+(51.4 GiB together). Run the [native script](../../runtime/components/base/framework/ml/nemochonk.js)
 with the `nemochonk` dev profile or use `nemochonk-llama` against llama-server.
 Use `nemochonk-concise-q3` for the [two-shard Q3_K build](#concise-v2-q3_k).
 The single-file `nemochonk-concise` profile selects IQ1_M for GPU-only testing.
@@ -64,7 +68,7 @@ moqui test tools --agents --llm-profile nemochonk-llama --seed 7 \
 
 ## Native implementation
 
-[The trunk](../crates/moqui-ml/src/ops/nemochonk/mod.rs) runs the 40 target
+[The trunk](../../crates/moqui-ml/src/ops/nemochonk/mod.rs) runs the 40 target
 blocks with three residual streams. It combines 32 recurrent GDP blocks
 with eight multi-query attention blocks. Beyond 2,048 tokens a learned
 indexer chooses 2,048 visible keys per query. Each of the 28 routed blocks
@@ -76,14 +80,14 @@ the primary device with the FP32 cache. The first implementation ran both
 the GDP recurrence and router selection on CPU. The second moves GDP to
 the primary Vulkan device and leaves router selection on CPU.
 
-On the [Built-in page](../docs/ai/Built-In-Models.md#the-built-in-page)
+On the [Built-in page](../../docs/ai/Built-In-Models.md#the-built-in-page)
 find `nemochonk-nano-95b-a7b-preview-mxfp4_moe` and set **Files location**
 to the directory holding both shards to use an existing download. Select
 `vulkan:0` for the helper and set **Second GPU** to `vulkan:1` on this
 machine. It defaults to disabled. The second GPU takes only whole expert
 pairs. A single active conversation can retain multiple copy-on-write
 prefixes within the parked budget (2,048 MiB by default). See the
-[model script API](../docs/dev/JS-ML.md#whole-models-in-rust).
+[model script API](../../docs/dev/JS-ML.md#whole-models-in-rust).
 The initial measurements cover text, reasoning and tools with the prediction
 block disabled. See [Concise v2 and MTP](#concise-v2-and-mtp) for the later
 experiments. The separate vision projector remains unsupported.
@@ -146,7 +150,7 @@ samples were between 93 and 95 tokens/s.
 
 On both native CPU and two-card Vulkan the 20 input IDs and first eight
 greedy output IDs matched llama.cpp on the short capital-of-France
-probe. The [real chat test](../crates/moqui-ml/tests/chat.rs) answered
+probe. The [real chat test](../../crates/moqui-ml/tests/chat.rs) answered
 Paris and stopped. A release helper process requested the offered
 weather tool with Paris as its argument. It reused all 87 input tokens
 when given a synthetic tool result and reported the supplied temperature
@@ -236,7 +240,7 @@ independent short prompt the first eight greedy IDs still matched.
 ### Full native Assist run
 
 With the same downloaded shards and a release Vulkan helper, I ran the
-25 [Assist tasks](../runtime/components/base/tools/test/agent/assist.agent.js)
+25 [Assist tasks](../../runtime/components/base/tools/test/agent/assist.agent.js)
 once each in an isolated test runtime. The fixture pointed the catalog
 entry at the existing files and selected both GPUs as above. No build or
 regression suite ran alongside this evaluation.
@@ -768,7 +772,7 @@ independently of the number of rows displayed.
 I fed ten captured histories to Q3_K at low effort and Qwen4 35B
 IQ3_S with thinking off. Each pair used seed 7, the same messages,
 tool definitions and results up to the decision, and no tool execution.
-The intervention changed [Assist's core prompt](../runtime/components/base/framework/prompt/core.md)
+The intervention changed [Assist's core prompt](../../runtime/components/base/framework/prompt/core.md)
 in memory. It asked the model to compare search hits for the specific
 subject, clarify ties, use data for summaries and copy only verbatim
 record links. The bulk plan also asked for a sample after checking the

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Management of standalone ML helpers (plans/Candle-Vulkan.md §7). Each belongs to one server.
+//! Management of standalone ML helpers (plans/archive/Candle-Vulkan.md §7). Each belongs to one server.
 //! Only the user-facing status is cached. The two credentials stay in the server's sealed secret store.
 
 use std::collections::{BTreeMap, BTreeSet};

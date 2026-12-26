@@ -251,7 +251,7 @@
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
         <!-- The same model at about 4 bits for a Mac with 32 GB of memory, whole on its GPU (Metal, in the CPU helper):
-            the catalog's qwen4-35b-a3b-ud-iq4_nl, 65536 tokens of context (plans/Qwen4-Metal.md). -->
+            the catalog's qwen4-35b-a3b-ud-iq4_nl, 65536 tokens of context (plans/archive/Qwen4-Metal.md). -->
         <model id="qwen4-iq4" endpoint="local" name="qwen4-35b-a3b-ud-iq4_nl" tier="balanced" context-window="65536"
                 max-output="8000">
             <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
@@ -261,7 +261,7 @@
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
         <!-- The same at about 3.5 bits, in 5 GB less memory: the catalog's qwen4-35b-a3b-gsq-rco-iq3_s
-            (plans/Qwen4-Local.md, section 7). -->
+            (plans/archive/Qwen4-Local.md, section 7). -->
         <model id="qwen4-iq3" endpoint="local" name="qwen4-35b-a3b-gsq-rco-iq3_s" tier="balanced" context-window="65536"
                 max-output="8000">
             <reasoning level="none">{"reasoning_effort":"off"}</reasoning>

@@ -475,7 +475,7 @@ impl Spawn for Silent {
     }
 }
 
-/// plans/Candle-Vulkan.md V6: a helper of protocol 4 that never says its ready status after the configure is not taken
+/// plans/archive/Candle-Vulkan.md V6: a helper of protocol 4 that never says its ready status after the configure is not taken
 /// as ready, and is killed when its wait is over; one of protocol 3, which says none, is ready at once.
 #[test]
 fn a_helper_that_never_says_it_is_ready_is_killed_and_one_before_version_4_is_not_waited_for() {
@@ -632,7 +632,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
     assert_eq!(held_on(DeviceKind::Cpu, Some(&cuda)), HeldOn::Cpu);
     assert_eq!(held_on(DeviceKind::Cuda(0), Some(&cuda)), HeldOn::Gpu);
     assert_eq!(held_on(DeviceKind::Cuda(1), Some(&cuda)), HeldOn::Cpu);
-    // a helper with Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it named or for device auto
+    // a helper with Vulkan (the default helper, plans/archive/Candle-Vulkan.md V6) runs it named or for device auto
     let vulkan = hello(&["cpu", "vulkan"], DeviceKind::Vulkan(0));
     assert_eq!(held_on(DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
@@ -713,7 +713,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
 }
 
 /// `moqui models` reads an integrated GPU's probe from the record the helper keeps, for the helper's revision, so it
-/// takes the device the helper's auto does (plans/Candle-Vulkan.md VK4).
+/// takes the device the helper's auto does (plans/archive/Candle-Vulkan.md VK4).
 #[test]
 fn a_reader_takes_the_probe_from_the_record_for_the_helpers_revision() {
     use moqui_ml_meta::device_probe::{verdict, ProbeKey, PROBE_VERSION};

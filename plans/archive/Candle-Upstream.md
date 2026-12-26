@@ -1,14 +1,17 @@
 # What upstream candle has for us
 
+> Archived 2026-12-25: what mattered for 0.1.0 is taken. The watch list is kept here, and the look at upstream before the release is
+> in [ML-Helper-Initial](../ML-Helper-Initial.md#in-010).
+
 Status 2026-12-13: A to D of the implementation notes are done, with their Mac and Metal parts (fork eb6b4174); the
-checks left, on phones, Windows and Linux, are in [Testing-Needed](Testing-Needed.md). The survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
+checks left, on phones, Windows and Linux, are in [Testing-Needed](../Testing-Needed.md). The survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
 2026) and branches, for what serves our use cases and platforms:
 - the server, desktop and phone CPUs (x86-64 and arm64);
 - CUDA, Vulkan and Metal;
 - Android;
 - later, more selected models, vision and image generation.
 
-Our fork ([Build-Test, Forks](../docs/Build-Test.md#forks)) merges upstream's `main` as it moves. It holds every
+Our fork ([Build-Test, Forks](../../docs/Build-Test.md#forks)) merges upstream's `main` as it moves. It holds every
 upstream commit as of e3e84bdd (2026-12-12), so everything here is unmerged work.
 
 This is a watch list, not a plan of work. An item is taken into the fork when the work it serves comes up:
@@ -93,7 +96,7 @@ Each taken item is checked as the fork's own changes are. "Fork:" notes what the
   - #4069: LFM2-VL.
   - Qwen3-VL: #3518, #4124 and #3914 fix it, and Qwen4's `mmproj` follows its shape.
   - #3537 and #3806: Conv3d. Qwen3-VL's patch embedding uses a split-Conv2d workaround today.
-  - #3772: LightOnOCR-2-1B, for the OCR in [Future-Plans](Future-Plans.md#machine-learning).
+  - #3772: LightOnOCR-2-1B, for the OCR in [Future-Plans](../Future-Plans.md#machine-learning).
   - #4087: CLIP configs, for photo search.
   - #3966: SAM 2.
   - candle-transformers already has CLIP, SigLIP, PaliGemma and Qwen3-VL to read from.
@@ -155,7 +158,7 @@ gotchas).
   and no I8MM. There, the fork's old `main` crashed with SIGILL at the first quantized product, and the merge passes.
 - The instruction forms pass on real hardware with DotProd (the M1 Pro, 2026-12-13: the eight `quantized::neon` tests
   and the quantized, fallback, matmul and tensor suites). Those with I8MM, and the dispatch without DotProd, are in
-  [Testing-Needed](Testing-Needed.md).
+  [Testing-Needed](../Testing-Needed.md).
 - Build gotchas for Android cross-builds:
   - the fork's `.cargo/config.toml` sets `target-cpu=native` for every target, so set
     `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-cpu=generic"`;
@@ -171,7 +174,7 @@ gotchas).
   - on an arm64 machine, the PR's `quantized_dotprod_fallback` test, which calls the fallback directly, so it runs on
     a CPU that has DotProd too (the Mac);
   - a device without DotProd (a Cortex-A53, A72 or A73 phone, or qemu with `-cpu cortex-a72`), for the real dispatch.
-  - The last two are in [Testing-Needed](Testing-Needed.md).
+  - The last two are in [Testing-Needed](../Testing-Needed.md).
 
 ### B. Weights mapped, not copied (#4061, #3785, #4108)
 
@@ -300,7 +303,7 @@ gotchas).
   - each kernel against the scalar dot product in unit tests;
   - `chat`'s `timings_of_the_real_ggufs` and the ASR and TTS real tests on the M1 Pro's CPU and on an Android phone,
     before and after.
-  - Both are in [Testing-Needed](Testing-Needed.md). Here: clippy for `aarch64-linux-android`.
+  - Both are in [Testing-Needed](../Testing-Needed.md). Here: clippy for `aarch64-linux-android`.
 
 ### D. Correctness
 
@@ -375,7 +378,7 @@ gotchas).
   - Vulkan's group norm (28 ms for 128 channels of 1024 by 1024, CUDA's kernel 2.7) and its attention are where its time is.
   - #4170's cuDNN algorithm caching is not needed: the convolutions use no cuDNN.
   - Check each model's weight licence before it is offered: a catalog entry shows the weights' licence before a download
-    ([Built-In-Models](../docs/ai/Built-In-Models.md), `licence`), and some are non-commercial (FLUX.1-dev).
+    ([Built-In-Models](../../docs/ai/Built-In-Models.md), `licence`), and some are non-commercial (FLUX.1-dev).
 
 ## Training (not ours to follow)
 
@@ -385,5 +388,5 @@ Upstream's training path is maturing:
 - fixes to bf16 cross-entropy (#4206) and to RmsNorm's gradients (#4207);
 - cuDNN backprop: #3905.
 
-By the strategy in [Future-Plans, Machine learning](Future-Plans.md#machine-learning), we leave training to Unsloth and
+By the strategy in [Future-Plans, Machine learning](../Future-Plans.md#machine-learning), we leave training to Unsloth and
 other specialists, and none of this is tracked.

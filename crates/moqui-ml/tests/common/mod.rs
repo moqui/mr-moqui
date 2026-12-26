@@ -91,7 +91,7 @@ pub fn real_devices() -> Vec<RealDevice> {
 }
 
 /// On Vulkan, prints the ops that ran on the CPU since the last call (a model's ops without a Vulkan kernel
-/// yet, plans/Candle-Vulkan.md), and clears the counts; on other devices nothing.
+/// yet, plans/archive/Candle-Vulkan.md), and clears the counts; on other devices nothing.
 pub fn print_vulkan_fallbacks(name: &str, kind: DeviceKind) {
     if !matches!(kind, DeviceKind::Vulkan(_)) {
         return;

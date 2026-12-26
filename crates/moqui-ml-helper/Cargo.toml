@@ -20,7 +20,7 @@ path = "src/main.rs"
 [features]
 default = []
 # The GPU builds, forwarded to moqui-ml: candle's CUDA (the moqui-ml-helper-cuda package; needs nvcc to build) and
-# Vulkan (needs glslc to build; plans/Candle-Vulkan.md, in the default helper where glslc is). On macOS Metal and
+# Vulkan (needs glslc to build; plans/archive/Candle-Vulkan.md, in the default helper where glslc is). On macOS Metal and
 # Accelerate are always on (below), as the server had them.
 cuda = ["moqui-ml/cuda"]
 vulkan = ["moqui-ml/vulkan"]
@@ -32,7 +32,7 @@ moqui-ml-meta = { workspace = true }
 serde_json = { workspace = true }
 # The helper holds itself to the directories of its configure and makes no socket once confined (src/sandbox.rs).
 moqui-helper = { workspace = true, features = ["confine"] }
-# The serve mode (src/api, plans/Candle-Vulkan.md §6 RH2): OpenAI's API over HTTP from the helper's own engine, so a
+# The serve mode (src/api, plans/archive/Candle-Vulkan.md §6 RH2): OpenAI's API over HTTP from the helper's own engine, so a
 # GPU in another machine serves a server. The API's reading and writing are moqui-ml-api's (the server's gateway links
 # it too); the audio a transcription decodes and a speech call encodes, moqui-audio's (the engine links it already).
 moqui-ml-api = { workspace = true }
@@ -50,7 +50,7 @@ sha2 = { workspace = true }
 subtle = { workspace = true }
 # The engine's own log, written to standard error for the server's supervisor to keep and pass on.
 tracing = { workspace = true }
-# The standalone helper (src/standalone, plans/Candle-Vulkan.md §6 RH3): its settings file, TOML (the helper's alone,
+# The standalone helper (src/standalone, plans/archive/Candle-Vulkan.md §6 RH3): its settings file, TOML (the helper's alone,
 # never in the server's tree), and `pull`'s downloads over reqwest's blocking client (the workspace's, on rustls with
 # aws-lc), which only `pull` uses: `serve` makes no socket once confined.
 toml = { workspace = true }

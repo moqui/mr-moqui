@@ -14,7 +14,7 @@
 
 //! A catalog model's files downloaded for [`super::Store::fetch`] (plans/archive/Machine-Learning.md §2.3, "How catalog
 //! models arrive"), over the HTTP client a host supplies as a [`Transport`]: the server's outbound client (moqui-llm's
-//! `HttpFetch`) and the standalone helper's `moqui-ml-helper pull` (plans/Candle-Vulkan.md §6, RH3) share this one
+//! `HttpFetch`) and the standalone helper's `moqui-ml-helper pull` (plans/archive/Candle-Vulkan.md §6, RH3) share this one
 //! [`Download`]. Reference: docs/ai/Built-In-Models.md, `moqui models`.
 //!
 //! - One file at a time as a stream, resumed with a `Range` request; a `206` whose `Content-Range` starts elsewhere is
