@@ -146,8 +146,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="forkOfRepositoryId" related="repositoryId"/></relationship>
         <relationship type="one-nofk" title="ForkNetwork" related="moqui.resource.GitRepository">
             <key-map field-name="forkNetworkId" related="repositoryId"/></relationship>
-        <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
         <relationship type="one-nofk" related="moqui.resource.GitMirrorSet"/>
+        <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
         <index name="GIT_REPO_MIRROR_SET"><index-field name="mirrorSetId"/></index>
         <index name="GIT_REPO_NETWORK"><index-field name="forkNetworkId"/></index>
         <index name="GIT_REPO_FORK_OF"><index-field name="forkOfRepositoryId"/></index>
