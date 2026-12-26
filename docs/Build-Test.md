@@ -1469,7 +1469,7 @@ there. The engine's GPU builds are linted where their toolkits are: candle's Vul
 `scripts/moq-test.sh` (the tests of `./moq`), `moqui test` for the components of `runtime/components/base` and
 `runtime/components/dev`, the demo component's specs (it is off by default, so the suite turns it on, with SSH off as on a demo server), the offline client
 specs of webroot and dev-aide, and the served client specs of those components. `./moq test-apps` runs `moqui test` and
-`moqui test-client --serve` over the application components. It runs no Rust tests. `./moq test-all` is both in turn.
+`moqui test-client --serve` over the application components, and `--offline` over those whose `test/client/suite.js` declares no server. It runs no Rust tests. `./moq test-all` is both in turn.
 `./moq help <task>` lists each one's suites.
 
 By default `./moq test-framework` builds the workspace tests, server and CPU ML helper together. The integration
