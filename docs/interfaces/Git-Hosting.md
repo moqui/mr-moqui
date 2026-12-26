@@ -1017,7 +1017,8 @@ The set's options are chosen when it is added and can be changed later. An entry
 | `delete#MirrorSet` | `mirrorSetId`, `deleteRepositories` → `deletedCount`, `keptCount`, `directoryKeptList` |
 
 A first fetch larger than `git-server` `remote-fetch-max-bytes` (8 GiB) or longer than `remote-fetch-max-seconds` (7200) ends
-with an error: raise them for it, or give the set a depth.
+with an error: raise them for it, or give the set, or that repository alone in the set's file, a depth. One whose server sends
+nothing for 5 minutes ends too. The log has what was under a fetch that failed.
 
 #### Mirrors with a depth
 

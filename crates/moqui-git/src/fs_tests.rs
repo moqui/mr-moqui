@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     deny_internal, fetch, fetched_from, guarded_options, network_scheme, operator_ssh, pin_ssh, pinned_ssh_command,
-    remote_of, ssh_command_of, Credentials, FsStore, MirrorOptions, DENY_INTERNAL,
+    remote_of, ssh_command_of, Credentials, FsStore, MirrorOptions, DENY_INTERNAL, PACK_SILENCE,
 };
 
 fn repo(name: &str) -> (std::path::PathBuf, gix::Repository) {
@@ -57,15 +57,17 @@ fn remote(url: &str) -> moqui_lib::remote_url::RemoteUrl {
 #[test]
 fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() {
     let (dir, mut repo) = repo("pins");
-    let https = guarded_options(&repo, "https://git.example.com/r.git", true, None).unwrap();
+    let https = guarded_options(&repo, "https://git.example.com/r.git", true, None, PACK_SILENCE).unwrap();
     let options = https
         .expect("options for an https remote")
         .downcast::<gix::protocol::transport::client::blocking_io::http::Options>()
         .expect("http options");
     assert!(options.backend.is_some(), "the client is configured");
-    assert!(guarded_options(&repo, "git@git.example.com:org/r.git", true, None)
-        .unwrap()
-        .is_none());
+    assert!(
+        guarded_options(&repo, "git@git.example.com:org/r.git", true, None, PACK_SILENCE)
+            .unwrap()
+            .is_none()
+    );
 
     pin_ssh(&mut repo, &remote("ssh://git@93.184.216.34/org/r.git"), true).unwrap();
     let command = repo
@@ -82,6 +84,39 @@ fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() 
     );
     pin_ssh(&mut repo, &remote("https://git.example.com/r.git"), true).unwrap();
     assert!(pinned_ssh_command("ssh", "a b", 22, "93.184.216.34".parse().unwrap()).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that is silent for a while is waited for as long as was said, not as long as the HTTP client would by itself.
+#[test]
+fn a_silent_server_is_waited_for_as_long_as_was_said() {
+    let (dir, repo) = repo("silence");
+    let asked = |silence: Duration| {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/r.git", server.local_addr().unwrap());
+        let late = std::thread::spawn(move || {
+            answer(&server, |_| {
+                std::thread::sleep(Duration::from_millis(600));
+                "404 Not Found".to_string()
+            })
+        });
+        let options = guarded_options(&repo, &url, false, None, silence).unwrap().unwrap();
+        let failed = repo
+            .remote_at(url.as_str())
+            .unwrap()
+            .connect(gix::remote::Direction::Fetch)
+            .unwrap()
+            .with_transport_options(options)
+            .ref_map(gix::progress::Discard, gix::remote::ref_map::Options::default())
+            .err()
+            .map(|err| super::error_text(&err))
+            .unwrap_or_default();
+        let _ = late.join();
+        failed
+    };
+    let (soon, late) = (asked(Duration::from_millis(150)), asked(Duration::from_secs(10)));
+    assert!(soon.contains("timed out"), "{soon}");
+    assert!(late.contains("404"), "{late}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

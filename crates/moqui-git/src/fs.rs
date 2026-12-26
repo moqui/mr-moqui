@@ -494,12 +494,14 @@ fn fetched_from(remote: &RemoteUrl) -> Result<String, Error> {
 /// never to a link-local or cloud metadata address, and with `public` only to public ones ([`DenyInternal`]). Its client
 /// resolves through [`moqui_lib::http::NotLinkLocal`], or with `public` through [`moqui_lib::http::PublicOnly`] and with
 /// no proxy (which would resolve the name itself), and refuses a request to such an address written out. With these
-/// options gitoxide follows no redirect. The requests for the refs end by `until`. None for another scheme.
+/// options gitoxide follows no redirect. The requests for the refs end by `until`, and any other once its server sent
+/// nothing for `silence`. None for another scheme.
 fn guarded_options(
     repo: &gix::Repository,
     url: &str,
     public: bool,
     until: Option<Instant>,
+    silence: Duration,
 ) -> Result<Option<Box<dyn std::any::Any>>, Error> {
     use gix::error::ErrorExt as _;
     use gix::protocol::transport::client::blocking_io::http;
@@ -518,6 +520,8 @@ fn guarded_options(
     let mut asked = 0_u32;
     let backend = http::reqwest::Options {
         configure_client: Some(Box::new(move |builder| {
+            // of the blocking client, for each read
+            let builder = builder.timeout(silence);
             Ok(if public {
                 builder
                     .no_proxy()
@@ -539,7 +543,7 @@ fn guarded_options(
                 return Err(gix::error::message!("{refusal}").raise());
             }
             // what comes before the pack (the refs) has no look at the flag of `within_limits`, so its requests end by
-            // the limit of the whole; the pack's keeps the client's own timeout, which is for each read
+            // the limit of the whole; the pack's keeps the client's timeout, `silence` for each read
             asked += 1;
             if let Some(until) = until.filter(|_| asked <= 2) {
                 *request.timeout_mut() = Some(until.saturating_duration_since(Instant::now()));
@@ -889,6 +893,11 @@ pub(crate) struct FetchLimits {
 const DEFAULT_FETCH_SECONDS: u64 = 2 * 60 * 60;
 const DEFAULT_FETCH_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
+/// How long nothing may come from an http or https server that is asked for a pack. A connection outlives a network that is
+/// away for longer than the 30 seconds an HTTP client waits by itself, and a pack of gigabytes is not begun again for it;
+/// git waits without end.
+const PACK_SILENCE: Duration = Duration::from_secs(5 * 60);
+
 impl FetchLimits {
     pub(crate) fn of_conf() -> Self {
         let limit = |name: &str, default: u64| {
@@ -1040,7 +1049,7 @@ pub(crate) fn fetch(
                 // the client refuses such an address too, with no more than that the fetch failed
                 addresses_of(remote, deny_internal).map_err(|err| Error::new(format!("the fetch's host: {err}")))?;
             }
-            guarded = guarded_options(&repo, remote.as_str(), deny_internal, until)?;
+            guarded = guarded_options(&repo, remote.as_str(), deny_internal, until, PACK_SILENCE)?;
             fetched_from(remote)?
         }
         None => url.to_string(),
