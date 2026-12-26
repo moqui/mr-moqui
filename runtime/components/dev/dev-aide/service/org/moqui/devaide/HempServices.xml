@@ -378,7 +378,8 @@ along with this software (see the LICENSE.md file). If not, see
             changes: ids, links, tags, pins, comments, line ends and deleted items stay as they are. A place that means
             nothing for the item is refused, saying where it may go, and nothing is written for an item that is there
             already.
-            Without parentId the place is after the row previousSiblingId as the list shows its rows. For an outline: after
+            Without parentId the place is after the row previousSiblingId as the list shows its rows, without the deleted
+            ones: an item put after the row that is shown before it stays where it is. For an outline: after
             the item of its own kind that the row is, or is in, or first in the row itself. For a story: after an activity
             is after its alternate flow too, but a row of that alternate flow becomes the first in it. After a row of an
             alternate flow, a row of that flow stays in it, and another joins it only between two of its rows; after the

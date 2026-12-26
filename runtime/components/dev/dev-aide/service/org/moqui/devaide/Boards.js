@@ -578,11 +578,12 @@ function referenceOf(text) {
 
 // Where a HEMP item opens: its screen in Dev AIDE (a story or activity in the story editor, an outline in UI Design's
 // outlines when that screen is there, an actor, statement, objective, paragraph, analysis or board on its screen), else
-// its file in the Workspace.
-function hempUrl(reference, components) {
+// its file in the Workspace. rootId is the root of the reference's set when that is not the component's indexed one (a
+// worktree's); components is get#HempComponents' list, for the file's path.
+function hempUrl(reference, components, rootId) {
     const q = value => encodeURIComponent(value)
     const ref = reference
-    const at = "?component=" + q(ref.component)
+    const at = "?component=" + q(ref.component) + (rootId ? "&rootId=" + q(rootId) : "")
     switch (ref.dir) {
         case "story":
             return DEV + "Requirements/Stories/Edit" + at + "&story=" + q(ref.name) + (ref.id ? "&onlyActivity=" + q(ref.id) : "")
@@ -603,6 +604,7 @@ function hempUrl(reference, components) {
                 return DEV + "UiDesign/Outlines" + at + "&outline=" + q(ref.name)
     }
     const entry =
+        (components || []).find(item => item.component === ref.component && item.rootId === rootId) ||
         (components || []).find(item => item.component === ref.component && item.indexed) ||
         (components || []).find(item => item.component === ref.component)
     return entry && entry.path ? screens().workspaceUrl(entry.rootId, entry.path + "/" + ref.path + ".xml") : ""
@@ -610,14 +612,17 @@ function hempUrl(reference, components) {
 
 // What a board element's link names, for its bar in the editor and the terminal: the kind (hemp or artifact), the
 // reference or index id, the label (the item's summary or the artifact's name), the url that opens it, and missing when
-// it names nothing there now (a broken link). components is get#HempComponents' list, read once by the caller.
-function linkInfo(link, components) {
+// it names nothing there now (a broken link). components is get#HempComponents' list, read once by the caller; set is the
+// board's ({component, rootId}): a link to its own component is read, and opens, in its root.
+function linkInfo(link, components, set) {
     const text = String(link || "").trim()
     if (text.startsWith(HEMP_SCHEME)) {
         const reference = referenceOf(text.slice(HEMP_SCHEME.length))
         if (!reference) return {link: text, kind: "hemp", label: text, missing: true, url: ""}
+        const rootId = set && set.component === reference.component ? set.rootId || "" : ""
         const found = read("org.moqui.devaide.HempServices.get#HempLinks", {
             component: reference.component,
+            rootId,
             reference: reference.path + (reference.id ? "#" + reference.id : "")
         })
         const summary = found.error ? "" : String(found.summary || "")
@@ -628,7 +633,7 @@ function linkInfo(link, components) {
             label: summary || text.slice(HEMP_SCHEME.length),
             missing: !!found.error,
             note: found.error || "",
-            url: found.error ? "" : hempUrl(reference, components)
+            url: found.error ? "" : hempUrl(reference, components, rootId)
         }
     }
     if (text.startsWith(ARTIFACT_SCHEME)) {
@@ -648,10 +653,10 @@ function linkInfo(link, components) {
     return {link: text, kind: "", label: text, missing: false, url: ""}
 }
 
-// The links of a board with what each names (linkInfo), for the terminal and the editor's list.
-function linkInfos(links) {
+// The links of the board of set with what each names (linkInfo), for the terminal and the editor's list.
+function linkInfos(links, set) {
     const components = read("org.moqui.devaide.HempServices.get#HempComponents", {}).components || []
-    return links.map(link => linkInfo(link, components))
+    return links.map(link => linkInfo(link, components, set))
 }
 
 // Link to's choices: the artifact index's search (search#Artifacts, view tier) over every kind, a HEMP item's row as its
@@ -711,23 +716,27 @@ function oneLine(text) {
         .replace(/\s+/g, " ")
 }
 
-// A note's words as an activity: the condition it begins with, up to the first comma ("When all items are picked,"); the
-// actors it names next, among actors ({id, name}); and the rest, what they do. A part the note does not have is empty.
+// A note's words as an activity: the condition it begins with, up to the first comma that an actor's name follows
+// ("When A, B and C are ready, Packer ..."), else up to the first comma; the actors it names next, among actors ({id,
+// name}); and the rest, what they do. A part the note does not have is empty. A name is a whole word: "Packer's list" and
+// "Customer-facing" name nobody.
 function wordsOf(text, actors) {
     let rest = oneLine(text).replace(/\.$/, "")
     let condition = ""
-    const comma = rest.indexOf(", ")
-    if (comma > 0 && WHEN.test(rest)) {
+    const next = from => {
+        const begins = actors.filter(
+            ({name}) =>
+                name && from.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}'’-]/u.test(from.slice(name.length))
+        )
+        return begins.sort((a, b) => b.name.length - a.name.length)[0]
+    }
+    const commas = WHEN.test(rest) ? [...rest.matchAll(/, /g)].map(found => found.index) : []
+    if (commas.length) {
+        const comma = commas.find(at => next(rest.slice(at + 2))) ?? commas[0]
         condition = rest.slice(0, comma)
         rest = rest.slice(comma + 2)
     }
     const named = []
-    const next = from => {
-        const begins = actors.filter(
-            ({name}) => name && from.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(from.slice(name.length))
-        )
-        return begins.sort((a, b) => b.name.length - a.name.length)[0]
-    }
     for (let actor = next(rest); actor; ) {
         if (!named.includes(actor.id)) named.push(actor.id)
         rest = rest.slice(actor.name.length)
@@ -735,7 +744,7 @@ function wordsOf(text, actors) {
         actor = and ? next(rest.slice(and[0].length)) : null
         if (actor) rest = rest.slice(and[0].length)
     }
-    return {condition, actors: named, action: named.length ? rest.replace(/^\s*[:,-]?\s*/, "") : rest}
+    return {condition, actors: named, action: named.length ? rest.replace(/^\s*(?:[:,]|-(?!>))?\s*/, "") : rest}
 }
 
 // What Make activity asks about the selected elements ids of a scene: the notes with their words, those that are linked
@@ -763,12 +772,7 @@ function noteActivities(component, rootId, story, scene, ids) {
             .filter(row => row.rowKind !== "supporting")
             .map(row => ({
                 value: row.key,
-                label:
-                    row.rowKind === "break"
-                        ? "(paragraph break)"
-                        : row.rowKind === "period"
-                          ? "Period: " + row.period
-                          : row.number + ". " + row.text
+                label: row.lineText || row.number + ". " + row.text
             }))
     }
 }
@@ -819,7 +823,11 @@ function makeActivities(component, rootId, path, {scene, preview, baseHash, stor
         boardText: draw.fileText(data, changed),
         boardHash: baseHash || ""
     }, true)
-    if (made.error) return fail(made.error)
+    if (made.error) {
+        // someone changed the story since: the dialog reads it again and keeps what was typed
+        const now = screens().read("get#HempStory", {component: set.component, rootId: set.rootId, story})
+        return Object.assign(fail(made.error), {storyChanged: !now.error && now.hash !== storyHash})
+    }
     const board = (made.saved || []).find(saved => String(saved.path || "").endsWith("/" + where.file)) || {}
     const written = board.hash ? elementsOf(read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file}).text) : []
     return {
@@ -831,7 +839,7 @@ function makeActivities(component, rootId, path, {scene, preview, baseHash, stor
             .map(({id, link, version, versionNonce, updated}) => ({id, link, version, versionNonce, updated})),
         ids: made.ids || [],
         reference: made.reference,
-        storyUrl: hempUrl(referenceOf(made.reference), []),
+        storyUrl: screens().storyUrl(made.reference, set.component, "Edit", set.rootId),
         skipped
     }
 }

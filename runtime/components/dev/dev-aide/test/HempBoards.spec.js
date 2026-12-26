@@ -278,7 +278,7 @@ feature(
             twin.status == 200 && twin.errorMessages.length == 0 && !out.includes("Error rendering")
             out.includes('"text":"Talk"') && out.includes("Who packs?")
             out.includes("Packer packs the shipment.") &&
-                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&story=Pack")
+                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&rootId=" + ROOT + "&story=Pack")
             out.includes("entity:moqui.basic.Enumeration")
             out.includes(
                 "Draw it in the browser: /qapps/dev/Boards/Board?component=hbrd-site&rootId=" +
@@ -352,6 +352,15 @@ feature("a note's words are its condition, the actors it names and what they do"
         words("Packers meet, then pack") == {condition: "", actors: [], action: "Packers meet, then pack"}
         words("Packer and the driver talk") == {condition: "", actors: ["Packer"], action: "and the driver talk"}
         words("Who packs?") == {condition: "", actors: [], action: "Who packs?"}
+        // a name is a whole word, and an arrow after one is no dash
+        words("Packer's list is checked") == {condition: "", actors: [], action: "Packer's list is checked"}
+        words("Shipper-facing team calls back") == {condition: "", actors: [], action: "Shipper-facing team calls back"}
+        words("Packer - weighs it") == {condition: "", actors: ["Packer"], action: "weighs it"}
+        words("Packer -> Shipper") == {condition: "", actors: ["Packer"], action: "-> Shipper"}
+        // the condition ends where an actor's name follows, else at the first comma
+        words("When A, B and C are ready, Packer packs") ==
+            {condition: "When A, B and C are ready", actors: ["Packer"], action: "packs"}
+        words("If it is late, call, then wait") == {condition: "If it is late", actors: [], action: "call, then wait"}
     }
 })
 
@@ -408,11 +417,13 @@ feature("notes become activities in the order of the board, each linked to its o
                 )
             )
         // a story that changed since it was read, and a board that did, are left as they are, both of them
-        make("", {storyHash: "0"}).error.includes("changed since it was read")
-        make("0").conflict == true
+        const refused = make("", {storyHash: "0"})
+        refused.error.includes("changed since it was read") && refused.storyChanged == true
+        make("0").conflict == true && make("", {previousSiblingId: "nosuch"}).storyChanged == false
         story() == before && board() == null
         const made = make("")
         !made.error && made.ids.length == 3 && made.skipped == ["Packs it"]
+        made.storyUrl.includes("component=hbrd-site&rootId=" + ROOT + "&story=Pack")
         const rows = call("org.moqui.devaide.HempServices.get#HempStory", {component: "hbrd-site", rootId: ROOT, story: "Pack"}).rows
         rows.map(row => row.id) == ["a1pck"].concat(made.ids)
         rows.map(row => row.action).slice(1) == ["weighs the box", "calls the customer", "Clerk files the slip"]

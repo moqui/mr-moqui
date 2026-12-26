@@ -16,6 +16,11 @@
 //! flow under it), and under an activity its alternate flow. An activity moves with the alternate flow that follows
 //! it, and an alternate flow follows an activity of the primary flow, so one never goes into another.
 //!
+//! **The row before** is always the one that the page shows before it ([`shown_rows`], the same for the list, the tree,
+//! the lanes and the place that Make activity asks for). A page leaves deleted activities out, and does not show that an
+//! activity has two alternate flows. So a row put after the row that is shown before it stays where it is, whatever is
+//! hidden between them, and a row put elsewhere goes right after the one named, before what is hidden there.
+//!
 //! **After a row, when the parent is not said** (the lanes, which show the rows in their order with no levels):
 //!
 //! - After an activity: after it and its alternate flow, in the flow it is in. But a row of that alternate flow
@@ -27,14 +32,78 @@
 //! - After a period's heading: first in the period. After the last row of a period: last in it.
 //! - After no row: first in the primary flow; in a time flow, first in the first period.
 //! - A period goes after the period that the row before is in, or is.
+//! - An alternate flow whose activity is deleted is shown below the row before that activity. For a row of that flow,
+//!   that row stands for the activity: below it the row is the first of the flow.
 
+use std::collections::HashSet;
+
+use moqui_devkit::hemp::story::story_rows;
 use moqui_lib::error::Error as LibError;
-use moqui_lib::xml_edit::{Locator, Op, OutlineNode};
+use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 
 use super::text::{put, Spot, Unit};
-use super::{is_removed, split, spot_in, stays, Place};
-use crate::hemp::story::{add_activity_text, row_node, units, Fields};
-use crate::hemp::{apply, at_path, find_id, outline_of};
+use super::{is_hidden, is_removed, split, spot_in, stays, Place};
+use crate::hemp::story::{activity_xml, row_node, units, Fields};
+use crate::hemp::{apply, at_path, find_id, ids_of, outline_of};
+
+/// A row as the pages of a story show it.
+pub(super) struct Shown {
+    pub key: String,
+    /// The row it is under in the tree: a period, or the activity its alternate flow follows; empty at the top.
+    pub parent: String,
+    /// The activity its alternate flow follows, also one that is not shown.
+    pub after: String,
+}
+
+/// The rows of a story as its pages show them, in their order (`editorRows` of HempScreens.js): the file's rows without
+/// the deleted ones. A row of an alternate flow whose activity is deleted is under what that activity was under.
+pub(super) fn shown_rows(outline: &OutlineNode) -> Vec<Shown> {
+    let mut rows = story_rows(outline, "", &str::to_string);
+    rows.retain(|row| !row.removed);
+    let heads: HashSet<String> = rows
+        .iter()
+        .filter(|row| row.kind == "activity" && row.depth == 0)
+        .map(|row| row.id.clone())
+        .collect();
+    let mut period = String::new();
+    rows.into_iter()
+        .map(|row| {
+            let parent = if row.kind == "period" {
+                period.clone_from(&row.key);
+                String::new()
+            } else if row.depth > 0 && heads.contains(&row.after) {
+                row.after.clone()
+            } else {
+                period.clone()
+            };
+            Shown {
+                key: row.key,
+                parent,
+                after: row.after,
+            }
+        })
+        .collect()
+}
+
+/// Whether the row `key` is shown at `place` already: right after the row before, among the rows of its parent when the
+/// place names one.
+fn is_shown_at(rows: &[Shown], key: &str, place: Place<'_>) -> bool {
+    let Some(at) = rows.iter().position(|row| row.key == key) else {
+        return false;
+    };
+    let parent = &rows[at].parent;
+    let before = rows[..at]
+        .iter()
+        .rev()
+        .find(|row| place.parent.is_none() || row.parent == *parent);
+    place.parent.is_none_or(|under| under == parent) && before.map_or("", |row| row.key.as_str()) == place.previous
+}
+
+/// Whether the row `previous` is the one shown before the alternate flow of the activity `head`.
+fn is_before_flow(rows: &[Shown], head: &OutlineNode, previous: &str) -> bool {
+    let first = rows.iter().position(|row| Some(row.after.as_str()) == head.attr("id"));
+    first.is_some_and(|first| rows[..first].last().map_or("", |row| row.key.as_str()) == previous)
+}
 
 /// What a row goes in.
 enum Container<'a> {
@@ -96,9 +165,18 @@ pub(crate) fn place_row_text(text: &str, key: &str, place: Place<'_>) -> Result<
     if place.previous == key || place.parent == Some(key) {
         return Err(LibError::new("a row does not go after itself or under itself"));
     }
-    let before = (!place.previous.is_empty())
+    let mut before = (!place.previous.is_empty())
         .then(|| row_node(&outline, place.previous))
         .transpose()?;
+    let rows = shown_rows(&outline);
+    if is_shown_at(&rows, key, place) {
+        return Ok(text.to_string());
+    }
+    if let Some(head) = branched_from(&outline, moved).filter(|head| place.parent.is_none() && is_removed(head)) {
+        if is_before_flow(&rows, head, place.previous) {
+            before = Some(head);
+        }
+    }
     let container = match place.parent {
         Some("") => Container::Flow(&outline),
         Some(parent) => {
@@ -272,10 +350,16 @@ fn in_alternate(
             "an alternate flow follows an activity of the primary flow, not of another alternate flow",
         ));
     }
-    if !alternates_of(outline, moved).is_empty() {
-        return Err(LibError::new(
-            "an activity with an alternate flow stays in the primary flow: an alternate flow has none of its own",
-        ));
+    let own_flows = alternates_of(outline, moved);
+    if !own_flows.is_empty() {
+        return Err(LibError::new(if !own_flows.iter().all(|flow| is_hidden(flow)) {
+            "an activity with an alternate flow stays in the primary flow: an alternate flow has none of its own"
+        } else if own_flows.iter().all(|flow| flow.children.is_empty()) {
+            "the activity has an alternate flow of its own, with no step in it (see the text), so it stays in the \
+             primary flow"
+        } else {
+            "the activity has deleted steps in an alternate flow of its own, so it stays in the primary flow"
+        }));
     }
     let flows = alternates_of(outline, activity);
     let (parent, index) = split(&moved.path);
@@ -316,10 +400,68 @@ fn in_alternate(
 /// Returns an error when the row is not there, the id is taken, or a time flow has no period to put it in.
 pub(crate) fn add_row_text(text: &str, id: &str, previous: &str, fields: &Fields) -> Result<String, LibError> {
     let outline = outline_of(text)?;
-    let period = outline.children.iter().rev().find(|node| node.name == "period");
-    let period = period.and_then(|node| node.attr("name")).unwrap_or_default();
-    let added = add_activity_text(text, id, "", period, fields)?;
-    let place = Place { parent: None, previous };
+    if ids_of(&outline).contains(id) {
+        return Err(LibError::new(format!("the id {id} is taken in the story")));
+    }
+    // It is written above the first row of a flow, where no comment beside it becomes its own, and moved from there. In a
+    // time flow that is a period with a row, or else the one it goes in.
+    let first_row = |flow: &OutlineNode| {
+        flow.children
+            .iter()
+            .position(|node| !matches!(node.name.as_str(), "description" | "link"))
+    };
+    let periods: Vec<&OutlineNode> = outline.children.iter().filter(|node| node.name == "period").collect();
+    let named = row_node(&outline, previous).ok().map(|node| node.path.as_slice());
+    let flow = periods
+        .iter()
+        .find(|period| first_row(period).is_some())
+        .or_else(|| periods.iter().find(|period| Some(period.path.as_slice()) == named))
+        .or_else(|| periods.first())
+        .copied();
+    let flow = match flow {
+        Some(period) => period,
+        None if outline.attr("kind") == Some("time-flow") => {
+            return Err(LibError::new(
+                "a time flow's activity is in a period: add a period first",
+            ))
+        }
+        None => &outline,
+    };
+    let count = flow.children.len();
+    let (index, position) = match first_row(flow) {
+        Some(row) => (row, Position::Before),
+        None if count > 0 => (count, Position::After),
+        None => (0, Position::First),
+    };
+    let at = match position {
+        Position::First => flow.path.clone(),
+        Position::After => [flow.path.as_slice(), &[count - 1]].concat(),
+        _ => [flow.path.as_slice(), &[index]].concat(),
+    };
+    let added = apply(
+        text,
+        &[Op::Insert {
+            at: Locator::Path(at),
+            position,
+            xml: activity_xml(id, fields),
+        }],
+    )?;
+    // a break and a period are named by their place, which is one more after the new one
+    let shifted = named.filter(|_| previous.starts_with('@')).map(|path| {
+        let mut path = path.to_vec();
+        let depth = flow.path.len();
+        if path.starts_with(&flow.path) && path.get(depth).is_some_and(|at| *at >= index) {
+            path[depth] += 1;
+        }
+        format!(
+            "@{}",
+            path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+        )
+    });
+    let place = Place {
+        parent: None,
+        previous: shifted.as_deref().unwrap_or(previous),
+    };
     place_row_text(&added, id, place)
 }
 

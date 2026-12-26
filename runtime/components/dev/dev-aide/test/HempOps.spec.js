@@ -371,6 +371,8 @@ feature("the story editor shows the rows to edit, the selection, the deleted act
         out.includes('"name":"findState"')
         // the list first, then the tree and the lanes of the same rows
         out.includes('"kinds":["list","tree","lanes"]')
+        // in the lanes the break says what it is, on a line across them
+        out.includes('"divider":"(paragraph break)"')
     }
 })
 
@@ -934,8 +936,14 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
             actors: "Carrier",
             action: "delivers the shipment to the door"
         })
-        const marked = rowOf({changedOnly: true})
+        const answer = site("get#HempStory", {story: "Delivery", changedOnly: true})
+        const marked = answer.rows.find(row => row.text.includes("delivers"))
         marked.changed == 3 && marked.state == before.state
+        // a step's badge in the lanes
+        ec.resource
+            .script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+            .editorRows(answer, false, true, null)
+            .map(row => row.changedText) == ["Changed since (3)"]
         const reference = "hops-site:story/Delivery#" + ship
         const {links} = site("get#HempChangedLinks", {reference})
         links.map(link => link.type).sort() == ["designs", "reviews", "tests"]

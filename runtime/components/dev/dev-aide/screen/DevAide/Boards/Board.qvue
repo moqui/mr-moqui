@@ -118,7 +118,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <div class="row q-col-gutter-sm">
                     <m-drop-down class="col-12 col-sm-4" v-model="note.actors" :name="'makeActors' + index" :label="t('Actors')" :options="make.actors" multiple allow-empty></m-drop-down>
                     <q-input class="col-12 col-sm-3" dense outlined autogrow v-model="note.condition" :label="t('Condition')" @update:model-value="note.edited = true"></q-input>
-                    <q-input class="col-12 col-sm-5" dense outlined autogrow v-model="note.action" :label="t('Action')" @update:model-value="note.edited = true"></q-input>
+                    <q-input class="col-12 col-sm-5" dense outlined autogrow v-model="note.action" :label="t('Action')" @update:model-value="note.edited = true"
+                        hide-bottom-space :error="!!make.read && !note.action.trim()" :error-message="t('Write what the actor does')"></q-input>
                 </div>
             </fieldset>
         </q-card-section>
@@ -317,10 +318,12 @@ module.exports = {
                 else this.fail(this.t('Select notes with a text: a shape with words in it, or a text'));
             } finally { this.busy = ''; }
         },
-        // the notes' words, read again when a story is picked: its actors are known then. What was typed stays.
-        async readNotes() {
+        // the notes' words, read again when a story is picked: its actors are known then. What was typed stays. For the same
+        // story read again (keep), the actors and the place chosen stay too, the place while its row is there.
+        async readNotes(keep) {
             const make = this.make;
             const story = make.story || '';
+            const place = make.rows.find((row) => row.value === make.after);
             make.read = null;
             make.error = '';
             try {
@@ -331,11 +334,14 @@ module.exports = {
                 const had = new Map(make.notes.map((note) => [note.id, note]));
                 make.notes = data.notes.map((note) => {
                     const typed = had.get(note.id);
+                    if (typed && keep) return Object.assign(note, { actors: typed.actors, condition: typed.condition, action: typed.action, edited: typed.edited });
                     return typed && typed.edited ? Object.assign(note, { condition: typed.condition, action: typed.action, edited: true }) : note;
                 });
                 Object.assign(make, { linked: data.linked, actors: data.actors, read: data.story,
                     rows: [{ value: '|start', label: this.t('(at the start)') }].concat(data.rows) });
-                make.after = make.rows[make.rows.length - 1].value;
+                // a break or a period is named by its place, so it is the same row only with the same text
+                const still = keep && place && make.rows.some((row) => row.value === place.value && (place.value[0] !== '@' || row.label === place.label));
+                make.after = still ? place.value : make.rows[make.rows.length - 1].value;
                 return true;
             } catch (err) {
                 if (this.makeDialog) make.error = err.message || String(err); else this.fail(err);
@@ -359,6 +365,10 @@ module.exports = {
                     story: make.story, storyHash: make.read.hash, previousSiblingId: make.after === '|start' ? '' : make.after || '',
                     notes: make.notes.map((note) => ({ id: note.id, text: note.text, actors: note.actors || [], condition: note.condition, action: note.action })) });
                 if (data.conflict) this.conflict = true;
+                if (data.storyChanged) {
+                    if (await this.readNotes(true)) make.error = this.t('The story was changed by someone else: look at the place and make them again');
+                    return;
+                }
                 if (data.error) throw new Error(data.error);
                 const changed = new Map(data.elements.map((e) => [e.id, e]));
                 editor.api.updateScene({ elements: editor.api.getSceneElementsIncludingDeleted().map((e) => (changed.has(e.id) ? Object.assign({}, e, changed.get(e.id)) : e)),

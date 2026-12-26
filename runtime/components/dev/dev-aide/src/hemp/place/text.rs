@@ -18,9 +18,13 @@
 //! line ends, a line indented less than its element), and only a move to another depth changes their indentation.
 //!
 //! An element takes its leading comments along ([`comments::leading`]), and the comment that follows it on its line. A
-//! blank line and a comment that stands alone between two items stay where they are. An alternate flow that is left
-//! empty goes, and one is made for the first activity put under an activity; another element that is left empty is
-//! written as one, as Dev AIDE writes a new one.
+//! blank line and a comment that stands alone, between two items or in an element with no item, stay where they are. An
+//! alternate flow that is left empty goes, and one is made for the first activity put under an activity; another element
+//! that is left empty is written as one, as Dev AIDE writes a new one.
+//!
+//! So an item put back where it was gives the text it was taken from, byte for byte, but for a layout that is not Dev
+//! AIDE's: items that share a line are set on lines of their own as they move, and an element left empty by the item
+//! was written with a start and an end tag or with a space between them.
 
 use std::ops::Range;
 
@@ -82,7 +86,23 @@ pub(crate) fn put(text: &str, unit: &Unit, spot: &Spot) -> Result<String, LibErr
         last = Some(*index);
     }
     let mut edits = removal(&doc, parent, &groups);
-    edits.push(insertion(&doc, &groups, spot)?);
+    let insertion = insertion(&doc, &groups, spot)?;
+    let at = insertion.range.start;
+    // after an alternate flow that goes since it is left empty, in the space that goes with it, or right after it when it
+    // begins a line that goes on: in its place
+    let instead = edits.iter_mut().find(|edit| {
+        let begins = text[line_start(text, edit.range.start)..edit.range.start]
+            .trim()
+            .is_empty();
+        insertion.range.is_empty()
+            && edit.range.start < at
+            && (at < edit.range.end || at == edit.range.end && begins && !text[..at].ends_with('\n'))
+            && text[at..edit.range.end].trim().is_empty()
+    });
+    match instead {
+        Some(edit) => *edit = splice(edit.range.start..at, insertion.text.trim()),
+        None => edits.push(insertion),
+    }
     edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
     if edits.windows(2).any(|pair| pair[0].range.end > pair[1].range.start) {
         return Err(LibError::new("the place is in what moves"));
@@ -230,7 +250,8 @@ fn splice(range: Range<usize>, text: impl Into<String>) -> Splice {
     }
 }
 
-/// The edit that takes out `range`: its whole lines, else it and the space that set it apart on its line.
+/// The edit that takes out `range`: its whole lines, else it and the space that set it apart on its line, or the line
+/// break before it when only the end tag of what it is in follows on its line.
 fn taken_out(text: &str, range: &Range<usize>) -> Splice {
     if let Some(lines) = own_lines(text, range) {
         return splice(lines, "");
@@ -238,6 +259,10 @@ fn taken_out(text: &str, range: &Range<usize>) -> Splice {
     let line = line_start(text, range.start);
     let before = &text[line..range.start];
     let apart = before.trim_end_matches([' ', '\t']).len();
+    if apart == 0 && line > 0 && text[range.end..].trim_start_matches([' ', '\t']).starts_with("</") {
+        let end = text[..line - 1].trim_end_matches('\r').len();
+        return splice(end..range.end, "");
+    }
     if apart > 0 && apart < before.len() {
         return splice(line + apart..range.end, "");
     }
@@ -250,12 +275,18 @@ fn taken_out(text: &str, range: &Range<usize>) -> Splice {
 /// end after it. A line that starts in a CDATA section stays as it is.
 fn piece(doc: &Doc<'_>, group: &Range<usize>, indent: &str) -> String {
     let text = doc.text;
-    let start = line_start(text, group.start);
-    let old: String = text[start..group.start]
+    let body = &text[group.clone()];
+    // something is before it on its line: the line it ends on is indented as it is
+    let shared = !text[line_start(text, group.start)..group.start].trim().is_empty();
+    let line = if shared {
+        line_start(text, group.end).max(line_start(text, group.start))
+    } else {
+        line_start(text, group.start)
+    };
+    let old: String = text[line..]
         .chars()
         .take_while(|ch| *ch == ' ' || *ch == '\t')
         .collect();
-    let body = &text[group.clone()];
     if old == indent {
         return body.to_string();
     }
@@ -344,8 +375,13 @@ fn insertion(doc: &Doc<'_>, groups: &[Range<usize>], spot: &Spot) -> Result<Spli
             if !only_comments {
                 return Err(LibError::new(format!("<{}> holds a text", doc.name(target))));
             }
-            let end = node.content.start + content.trim_end().len();
-            Ok(splice(end..node.content.end, format!("{eol}{body}{indent}")))
+            // before its comments, so that none of them leads the item and goes along when it moves again
+            let first_line = content.find('\n').map(|found| found + 1);
+            Ok(match first_line.filter(|end| content[..*end].trim().is_empty()) {
+                Some(end) => splice(node.content.start + end..node.content.start + end, body),
+                None if content.trim().is_empty() => splice(node.content.clone(), format!("{eol}{body}{indent}")),
+                None => splice(node.content.start..node.content.start, format!("{eol}{body}")),
+            })
         }
     }
 }

@@ -58,12 +58,19 @@ fn the_last_item_leaves_an_empty_element() {
         "<r>\n    <g n=\"1\"/>\n    <g n=\"2\">\n        <a id=\"1\"/>\n    </g>\n    <g n=\"3\"><!-- none yet --></g>\n</r>\n"
     );
     assert_eq!(out(1, 0, &second), text);
-    // one with a comment keeps it
+    // one with a comment keeps it below the item, which does not take it along
     let third = out(0, 2, text);
     assert!(
-        third.contains("<g n=\"3\"><!-- none yet -->\n        <a id=\"1\"/>\n    </g>"),
+        third.contains("<g n=\"3\">\n        <a id=\"1\"/>\n<!-- none yet --></g>"),
         "{third}"
     );
+    let text = text.replace("<!-- none yet -->", "\n        <!-- none yet -->\n\n    ");
+    let third = out(0, 2, &text);
+    assert!(
+        third.contains("<g n=\"3\">\n        <a id=\"1\"/>\n        <!-- none yet -->\n\n    </g>"),
+        "{third}"
+    );
+    assert_eq!(out(2, 0, &third), text);
 }
 
 /// Items that share a line stay well formed, each with its own comment.
@@ -84,4 +91,55 @@ fn items_on_one_line_move_too() {
         run: vec![0, 1],
     };
     assert!(put(text, &unit, &Spot::After(vec![0])).is_err(), "inside what moves");
+}
+
+/// The only item of an alternate flow goes right after the activity, wherever the flow is on its line, and an item that
+/// was put in a flow written on one line leaves that line as it was.
+#[test]
+fn an_alternate_flow_on_a_shared_line_gives_its_item_up() {
+    let flow = "<alternate after=\"1\"><a id=\"2\"/></alternate>";
+    let unit = Unit {
+        parent: vec![1],
+        run: vec![0],
+    };
+    let out = |text: String| put(&text, &unit, &Spot::After(vec![1])).unwrap();
+    for (before, after, result) in [
+        (
+            "<a id=\"1\"/>\n    ",
+            " <a id=\"3\"/>",
+            "<a id=\"1\"/>\n    <a id=\"2\"/> <a id=\"3\"/>",
+        ),
+        (
+            "<a id=\"1\"/>",
+            " <a id=\"3\"/>",
+            "<a id=\"1\"/><a id=\"2\"/> <a id=\"3\"/>",
+        ),
+        (
+            "<a id=\"1\"/> ",
+            " <a id=\"3\"/>",
+            "<a id=\"1\"/>\n    <a id=\"2\"/> <a id=\"3\"/>",
+        ),
+    ] {
+        let text = format!("<r>\n    {before}{flow}{after}\n</r>\n");
+        assert_eq!(out(text), format!("<r>\n    {result}\n</r>\n"));
+    }
+    let text = format!("<r>\n    <a id=\"1\"/>\n    {flow}\n    <a id=\"3\"/>\n</r>\n");
+    let joined = put(
+        &text,
+        &Unit {
+            parent: Vec::new(),
+            run: vec![2],
+        },
+        &Spot::After(vec![1, 0]),
+    )
+    .unwrap();
+    assert!(
+        joined.contains("<a id=\"2\"/>\n        <a id=\"3\"/></alternate>"),
+        "{joined}"
+    );
+    let unit = Unit {
+        parent: vec![1],
+        run: vec![1],
+    };
+    assert_eq!(put(&joined, &unit, &Spot::After(vec![1])).unwrap(), text);
 }
