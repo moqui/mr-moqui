@@ -34,7 +34,9 @@ Apply shows the page as it is now and keeps what was typed:
   given up only with **Apply anyway**.
 - What was typed in the forms, or chosen as a file, stays in the same way when the page loads by itself after changes in a list's lanes
   ([Qvt-Client](../ui/Qvt-Client.md), List views), also with Entity Watch turned off.
-- The text stays at the page and record it was typed at: it is never put in the same form of another record.
+- The text stays at the page and record it was typed at: it is not put in the same form of another record that the user went
+  to, or that a link loaded in a container. When the page itself gives a container another record, the text goes with the
+  container.
 - An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
 
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when

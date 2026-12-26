@@ -39,7 +39,7 @@ function openPage() {
                 list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
             levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>'};
         const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),
-            '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
+            '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1&_dynamic_container_id=Box"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
             '/x/Frame/Items':note+form('Other','{note:&quot;&quot;}')+list(views+'rows-url="/x/Frame/Items"')};
         const json={'Content-Type':'application/json'},html={'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'};
         // the descriptions of the lanes, which a list the server gave none of asks for; every other request waits
@@ -298,6 +298,16 @@ feature("a save that shows a page of two levels again keeps the text of its othe
         go(() => page.evaluate(() => { held[0]("/x/Frame/Items?id=1"); return true }))
         page.waitFor(() => document.querySelectorAll("form").length === 4)
         assert.equal(notes(), "Above:up Note: Note: Other:low")
+
+        // the page's own record in that container, by a link to it: its text stays
+        page.evaluate(() => { window.before = document.querySelector("form[name=Note]"); vm.activeContainers.Box.load("/x/Box?id=1"); return true })
+        page.waitFor(() => !before.isConnected && document.querySelectorAll("form").length === 4)
+        page.locator("form[name=Note] input").first().fill("of record 1")
+        page.locator("form[name=Note] input").last().press("Enter")
+        page.waitFor(() => sent.length === 2)
+        go(() => page.evaluate(() => { held[1]("/x/Frame/Items?id=1"); return true }))
+        page.waitFor(() => document.querySelectorAll("form").length === 4)
+        assert.equal(notes(), "Above:up Note: Note:of record 1 Other:low")
 
         // another record in that container, and another one of the page, then Back
         page.locator("form[name=Note] input").first().fill("of record 1")

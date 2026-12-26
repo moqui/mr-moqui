@@ -2740,7 +2740,8 @@
             load(url, method) {
                 if (method !== "post") {
                     // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
-                    this.sent_ = url !== this.url;
+                    const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
+                    this.sent_ = bare(url) !== bare(this.url);
                     if (this.curUrl === url) this.reload(); else this.curUrl = url;
                     return;
                 }
