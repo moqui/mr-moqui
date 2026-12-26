@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="addModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.add#LocalModel" out-map="addOut"
                 in-map="{localModelId: localModelId, location: location, mode: mode, description: description,
-                    scriptLocation: ownScript || scriptLocation}"/>
+                    scriptLocation: ownScript || componentScript}"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="addOut.scriptHash"><then>
                 <message type="warning">Added ${localModelId}. Its script runs once confirmed: check its SHA-256 below and confirm it.</message>
@@ -174,7 +174,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="image" text="Images"/>
                         <option key="video" text="Videos"/>
                     </drop-down></default-field></field>
-                    <field name="scriptLocation"><default-field title="Component script"><drop-down allow-empty="true">
+                    <!-- not named as the service's required parameter, which would make it required beside its own script -->
+                    <field name="componentScript"><default-field title="Component script"><drop-down allow-empty="true">
                         <list-options list="scriptOptions" key="${scriptLocation}" text="${scriptLocation}"/>
                     </drop-down></default-field></field>
                     <field name="ownScript"><default-field title="Or its own script" tooltip="The name of a .js file in the model's directory"><text-line size="30"/></default-field></field>
