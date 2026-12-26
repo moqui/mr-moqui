@@ -47,7 +47,7 @@ pub(crate) fn apart<T>(body: impl FnOnce() -> T) -> T {
 }
 
 /// [`apart`] by a process that is really another, for what each side takes its own of, as a workbook's place.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "xlsx"))]
 pub(crate) fn apart_again<T>(body: impl FnOnce() -> T) -> T {
     with_spawn(Again, body)
 }
