@@ -400,8 +400,9 @@ $EMBED_OPTIONS_HELP"'
                        at N, off turns it off; without it there is no HTTP listener (off by default) and
                        the server serves https://localhost:8443, with SSH on 2222 (for test-client and
                        test-load, -p is the HTTPS port of the server they reach)
-      --https-port N   HTTPS port to listen on (its https-listen-port, turning https-listen-enabled on),
-                       or off (https-listen-enabled false)
+      --https-port N   HTTPS port to listen on (its https-listen-port, turning https-listen-enabled on) and
+                       of the URLs and the redirect to https (https-port), unless a -D names that one; or
+                       off (https-listen-enabled false)
   -D name=value        Set a conf attribute by its environment name (moqui_conf__ssh_server__port;
                        moqui conf env lists them) or a conf property, as an environment variable;
                        repeatable. Use the underscore name, not a dotted one

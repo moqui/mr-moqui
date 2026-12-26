@@ -104,6 +104,11 @@ parse_run_opts() {
                     *)
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port=$https_port")
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=true")
+                        # the port of its URLs and of the redirect to https, unless a -D names another (a proxy's)
+                        case " ${OPT_PROPS[*]} " in
+                            *" moqui_conf__webapp_list__webapp__WEBROOT__https_port="*) ;;
+                            *) OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_port=$https_port") ;;
+                        esac
                         ;;
                 esac
                 ;;
