@@ -145,7 +145,8 @@ function stepResult(result, rootId, specPath) {
         resultText: shown.color ? found.outcomeText : "",
         resultColor: shown.color || "grey-7",
         resultIcon: shown.icon || "",
-        resultWhen: [found.date ? ec.l10n.format(new Date(found.date), "yyyy-MM-dd HH:mm") : "", found.note || ""].filter(Boolean).join(", "),
+        // what tells an agent's run from its copy first: the terminal cuts the line to its column
+        resultWhen: [found.note || "", found.date ? ec.l10n.format(new Date(found.date), "yyyy-MM-dd HH:mm") : ""].filter(Boolean).join(", "),
         resultLine: found.line || "",
         resultBy: found.moqui ? "Ran by moqui " + found.moqui : "",
         featureName: found.feature || "",
