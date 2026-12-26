@@ -11648,7 +11648,13 @@
                     if (how !== "left" && how !== "right") this.moveBy(entry, how);
                     // nothing shows the lane there
                     else if (this.phone) this.openMove(entry);
-                    else { this.pickUp(entry, true); this.liftKey(event, how, letter, use); }
+                    else {
+                        this.pickUp(entry, true);
+                        const { said } = this;
+                        this.liftKey(event, how, letter, use);
+                        // that it goes there only then, and where: one text, since the one before it would not be read
+                        this.said = said + ". " + this.said;
+                    }
                     return;
                 }
                 if (how === "first" || how === "last") { use(); this.focusStep(this.steps[how === "first" ? 0 : this.steps.length - 1].key); }
