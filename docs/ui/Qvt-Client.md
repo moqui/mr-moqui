@@ -1363,8 +1363,9 @@ For a multi-parent graph, put a stable path/edge occurrence field first in `key-
 
 The rows known are the page's (each with its `tree_{index}` slot, the list's cells), the levels fetched and the ancestors, placed by their
 parents (`moqui.listTree.childrenOf`; a row whose parent is not known at the top) and drawn depth first (`visible`). The rows open are the
-branches that hold a known row until the user opens or closes one; then those are kept for the tab (`{LIST_VIEW_ key}_tree`) and a row
-kept open whose children are not known is asked for when the list loads. Expand, in the row of the view switch, to level 1, 2, 3 or
+branches that hold a known row, but for what the user opened or closed, which is kept for the tab by the row's key
+(`{LIST_VIEW_ key}_tree`, `{key: true or false}`), so a row that the list has not shown before is not a closed one. A row kept open whose
+children are not known is asked for when the list loads; no other is asked for by itself. Expand, in the row of the view switch, to level 1, 2, 3 or
 all (`openTo`) opens the rows above it, asking for their levels as they come (all stops past 500 rows); the level is in the URL as `treeLevel`. The indent is 20 px a level to
 the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys are the treegrid's on the focused row (not in
 a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to the parent), Enter (the row's first link). The

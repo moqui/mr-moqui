@@ -9906,7 +9906,7 @@
         emits: ["select", "ready", "focusrow", "keys", "level"],
         // held is the rows known before the list was read again in place, shown until all of it is here; asks counts what is asked for
         data() {
-            return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: null, level: "", focusKey: "", armed: "", dragKey: "",
+            return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: {}, level: "", focusKey: "", armed: "", dragKey: "",
                 dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0 };
         },
         template:
@@ -10049,7 +10049,7 @@
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
             try { stored = JSON.parse(root.sessionStorage.getItem("moqui." + this.prefKey + "_tree") || "null"); } catch (err) { stored = null; }
-            if (Array.isArray(stored)) { this.openState = {}; stored.forEach((key) => { this.openState[String(key)] = true; }); }
+            if (stored && !Array.isArray(stored)) this.openState = stored;
             if (params.treeLevel && lvTreeLevels().some((option) => option.value === String(params.treeLevel))) this.level = String(params.treeLevel);
             this.rebuild();
         },
@@ -10156,7 +10156,6 @@
             },
             // the children of the open rows that are not shown yet: each open row with no children known (or fewer than its child count)
             fetchOpen() {
-                if (!this.openState) return;
                 const count = this.tree.childCountField;
                 Object.keys(this.openState).forEach((key) => {
                     const node = this.known[key];
@@ -10178,20 +10177,13 @@
                 if (this.tree.maxLevel && moqui.listTree.level(known, key) >= this.tree.maxLevel) return false;
                 return !this.loaded[key];
             },
-            // open: as the user left it, else the branches that hold a known row
-            isOpen(key) { return this.openState ? !!this.openState[key] : (this.children[key] || []).length > 0; },
-            saveOpen() {
-                const keys = Object.keys(this.openState || {}).filter((key) => this.openState[key]);
-                try { root.sessionStorage.setItem("moqui." + this.prefKey + "_tree", JSON.stringify(keys)); } catch (err) { /* no storage */ }
-            },
+            // Open: as the user left it, else a branch that holds a known row. What is open and what is closed are both kept, for all that the
+            // list shows by its name (one file or another), so a row that is new to it is not taken for one that was closed.
+            isOpen(key) { return this.openState[key] === undefined ? (this.children[key] || []).length > 0 : !!this.openState[key]; },
+            saveOpen() { try { root.sessionStorage.setItem("moqui." + this.prefKey + "_tree", JSON.stringify(this.openState)); } catch (err) { /* no storage */ } },
             // a row opened or closed by hand (or by a move): the level chosen no longer says what is open
             setOpen(key, open) {
                 this.level = "";
-                if (!this.openState) {
-                    const now = {};
-                    Object.keys(this.placed).forEach((other) => { if (this.isOpen(other)) now[other] = true; });
-                    this.openState = now;
-                }
                 this.openState[key] = !!open;
                 this.saveOpen();
                 if (open && !this.loaded[key] && this.hasChildren(key)) this.fetchLevel(key);
@@ -10207,14 +10199,17 @@
             applyLevel() {
                 const level = this.level;
                 if (!level) return;
-                this.openState = moqui.listTree.openTo(this.readChildren, level, (key) => this.hasChildren(key, true));
+                const open = moqui.listTree.openTo(this.readChildren, level, (key) => this.hasChildren(key, true));
+                const closed = {};
+                Object.keys(this.known).forEach((key) => { if (this.hasChildren(key, true)) closed[key] = false; });
+                this.openState = Object.assign({}, this.openState, closed, open);
                 this.saveOpen();
                 const big = Object.keys(this.known).length > 500;
                 if (big && level === "all" && !this.capped) {
                     this.capped = true;
                     moqui.notifyMessages(lvLocalize("Expand all stopped at 500 rows"));
                 }
-                Object.keys(this.openState).forEach((key) => {
+                Object.keys(open).forEach((key) => {
                     if (!big && !this.loaded[key] && !this.loading[key] && !this.failed[key]) this.fetchLevel(key);
                 });
             },

@@ -55,7 +55,7 @@ feature("a tree's moves show at once and are posted one after another, each from
     },
 })
 
-feature("a tree's refused move goes back with the one that waits behind it; another tree of the page posts what was saved in the first", {
+feature("a tree's refused move goes back with the one that waits behind it, and goes when it is made again, since the list was read; another tree of the page posts what was saved in the first", {
     expect() {
         const page = lanesPage({ view: "tree", lists: ["Tree", "Other"] })
         press("a", "Alt+ArrowDown")

@@ -404,6 +404,32 @@ test("the tree, its lead and the elapsed time are components, and the list views
     assert.ok(tree.template.indexOf('role="treegrid"') >= 0 && tree.template.indexOf(":aria-level") >= 0);
 });
 
+test("a branch is as the user left it, open or closed; one the tree has not shown before is open when its rows are there, and asks for none", () => {
+    const { methods } = moqui.qvt.components["m-list-tree"];
+    const asked = [];
+    const treeOf = (branches, openState) => {
+        const known = {};
+        const children = { "": Object.keys(branches) };
+        Object.keys(branches).forEach((key) => { known[key] = { row: { kids: 1 } }; children[key] = branches[key]; branches[key].forEach((kid) => { known[kid] = { row: {} }; }); });
+        const vm = { openState, level: "", prefKey: "T", known, placed: known, children, readChildren: children, loaded: {}, loading: {}, failed: {}, tree: { childCountField: "kids" }, fetchLevel(key) { asked.push(key); } };
+        ["isOpen", "saveOpen", "setOpen", "fetchOpen", "applyLevel", "hasChildren"].forEach((name) => { vm[name] = methods[name]; });
+        return vm;
+    };
+    const open = (vm) => { vm.fetchOpen(); return Object.keys(vm.children).filter((key) => key && vm.isOpen(key)).join(); };
+    const first = treeOf({ a: ["a1"], b: ["b1"], late: [] }, {});
+    assert.deepEqual([open(first), asked], ["a,b", []]);
+    first.setOpen("a", false);
+    assert.deepEqual([open(first), asked], ["b", []]);
+    first.setOpen("late", true);
+    assert.deepEqual([asked.splice(0)[0], sessionStorage.getItem("moqui.T_tree")], ["late", '{"a":false,"late":true}']);
+    // another record in the same list, with a branch of the first
+    const second = treeOf({ a: ["a1"], x: ["x1"], more: [] }, first.openState);
+    assert.deepEqual([open(second), asked], ["x", []]);
+    // a level closes what is under it
+    Object.assign(second, { level: "1" }).applyLevel();
+    assert.deepEqual([open(second), open(treeOf({ b: ["b1"], x: ["x1"] }, second.openState))], ["", "b"]);
+});
+
 test("Tab goes through a tree to the rest of the page, and moves a row only once it is clicked or reached with the arrows", () => {
     const tree = moqui.qvt.components["m-list-tree"];
     const box = document.createElement("div");
