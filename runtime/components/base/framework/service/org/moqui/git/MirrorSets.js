@@ -63,7 +63,13 @@ function readSets(files) {
             const repositories = new Map()
             for (const entry of node.children("repository")) {
                 const url = text(entry.attribute("url"))
-                if (url && !repositories.has(keyOf(url))) repositories.set(keyOf(url), {url, packages: text(entry.attribute("for"))})
+                if (!url || repositories.has(keyOf(url))) continue
+                let depth = number(entry.attribute("depth"))
+                if (depth != null && !(Number.isInteger(depth) && depth > 0)) {
+                    problems.push({componentName, problem: say("${location}: the depth of ${url} is not a whole number above 0, so it has the depth of its set", {location, url})})
+                    depth = null
+                }
+                repositories.set(keyOf(url), {url, packages: text(entry.attribute("for")), depth})
             }
             sets.set(name, {componentName, setName, title: text(node.attribute("title")) || setName, description: text(node.attribute("description")),
                 fetchDepth: number(node.attribute("depth")), fetchRefPattern: text(node.attribute("refs")) || null,
@@ -94,6 +100,8 @@ function operations(files) {
     const read = () => readSets(files())
     const optionsOf = row => ({fetchIntervalMinutes: row.fetchIntervalMinutes ?? null, fetchDepth: row.fetchDepth ?? null,
         fetchRefPattern: row.fetchRefPattern ?? null})
+    // the options of one repository of the set `row`: a depth its file gives the repository alone stands before the set's
+    const optionsFor = (row, ownDepth) => (ownDepth == null ? optionsOf(row) : {...optionsOf(row), fetchDepth: ownDepth})
     function setRow(p) {
         const row = p.mirrorSetId ? find(SET, {mirrorSetId: p.mirrorSetId}).one()
             : p.setName ? find(SET, {componentName: p.componentName, setName: p.setName}).one() : null
@@ -131,12 +139,12 @@ function operations(files) {
     }
 
     // the row of one more mirror, made by the set `row`
-    function make(row, {url, packages}) {
+    function make(row, {url, packages, depth}) {
         const repositoryId = "MIRROR_" + ec.entity.sequencedIdPrimary("moqui.resource.GitMirrorSet.repository", null, null)
         const segments = segmentsOf(url)
         const failed = alone(() => call("create#" + REPOSITORY, {repositoryId, repositoryKind: "remote", remoteUrl: url, mirrorSetId: row.mirrorSetId,
             description: packages ? packages.split(",").map(text).join(", ").slice(0, 250) : null,
-            localPath: (row.directory || "git") + "/" + segments.join("/") + ".git", ...optionsOf(row)}))
+            localPath: (row.directory || "git") + "/" + segments.join("/") + ".git", ...optionsFor(row, depth)}))
         if (failed) return {failed}
         // its address names where it is from; one that is taken leaves it its id
         const repositoryPath = ["mirror", ...segments].join("/")
@@ -153,11 +161,15 @@ function operations(files) {
         for (const [key, entry] of listed.repositories) {
             const member = members.get(key)
             if (member) {
-                if (member.droppedDate != null || member.url !== entry.url)
-                    call("update#" + MEMBER, {mirrorSetId, repositoryId: member.repositoryId, url: entry.url, droppedDate: null})
+                // only a depth the file changed: one a person gave the repository since stays
+                const newDepth = number(member.ownFetchDepth) !== entry.depth
+                if (member.droppedDate != null || member.url !== entry.url || newDepth)
+                    call("update#" + MEMBER, {mirrorSetId, repositoryId: member.repositoryId, url: entry.url, ownFetchDepth: entry.depth, droppedDate: null})
                 // the address as it was corrected in the file, of a mirror the set made: a fetch follows no redirect
                 const made = find(REPOSITORY, {repositoryId: member.repositoryId}).one()
-                if (made?.mirrorSetId === mirrorSetId && made.remoteUrl !== entry.url) call("update#" + REPOSITORY, {repositoryId: made.repositoryId, remoteUrl: entry.url})
+                if (made?.mirrorSetId === mirrorSetId && (made.remoteUrl !== entry.url || newDepth))
+                    call("update#" + REPOSITORY, {repositoryId: made.repositoryId, remoteUrl: entry.url,
+                        ...(newDepth ? {fetchDepth: optionsFor(row, entry.depth).fetchDepth} : {})})
                 continue
             }
             mirrors ??= new Map(Array.from(find(REPOSITORY, {repositoryKind: "remote"}).selectField("repositoryId,remoteUrl").orderBy("-repositoryId").list())
@@ -173,7 +185,7 @@ function operations(files) {
                 repositoryId = made.repositoryId
                 mirrors.set(key, repositoryId)
             }
-            call("store#" + MEMBER, {mirrorSetId, repositoryId, url: entry.url, droppedDate: null})
+            call("store#" + MEMBER, {mirrorSetId, repositoryId, url: entry.url, ownFetchDepth: entry.depth, droppedDate: null})
             done.added++
         }
         for (const [key, member] of members) {
@@ -232,7 +244,7 @@ function operations(files) {
             if (!row && !listed) throw refused("MIRROR_SET_UNKNOWN: " + say("No component has a mirror set ${setName}", {setName: text(p.setName)}))
             const members = row ? Array.from(find(MEMBER_STATE, {mirrorSetId: row.mirrorSetId}).orderBy("url").list()) : []
             const repositoryList = row ? members.map(member => ({...member.getMap(), state: stateOf(member), madeBySet: member.ownerMirrorSetId === row.mirrorSetId}))
-                : Array.from(listed.repositories.values()).map(({url, packages}) => ({url, description: packages || null}))
+                : Array.from(listed.repositories.values()).map(({url, packages, depth}) => ({url, description: packages || null, ownFetchDepth: depth}))
             return {mirrorSet: shown(row, listed, members), repositoryList}
         },
         store(p) {
@@ -249,6 +261,8 @@ function operations(files) {
             if (before) {
                 call("update#" + SET, {mirrorSetId: before.mirrorSetId, ...values, heldReason: null})
                 find(REPOSITORY, {mirrorSetId: before.mirrorSetId}).updateAll(optionsOf(values))
+                for (const {repositoryId, ownFetchDepth} of rows(MEMBER, {mirrorSetId: before.mirrorSetId}))
+                    if (ownFetchDepth != null) find(REPOSITORY, {repositoryId, mirrorSetId: before.mirrorSetId}).updateAll({fetchDepth: ownFetchDepth})
                 return {mirrorSetId: before.mirrorSetId, addedCount: 0, problemList: []}
             }
             const {mirrorSetId} = call("create#" + SET, {componentName: listed.componentName, setName: listed.setName, ...values, directory, paused: "N",
@@ -300,7 +314,8 @@ function operations(files) {
             call("update#" + SET, {mirrorSetId, paused: "Y"}, p.deleteRepositories)
             const others = new Map(rows(SET).filter(row => row.mirrorSetId !== mirrorSetId).map(row => [row.mirrorSetId, row]))
             for (const {repositoryId} of Array.from(find(REPOSITORY, {mirrorSetId}).selectField("repositoryId").orderBy("repositoryId").list())) {
-                const heir = rows(MEMBER, {repositoryId}).map(member => others.get(member.mirrorSetId)).find(row => row)
+                const member = rows(MEMBER, {repositoryId}).find(one => others.has(one.mirrorSetId))
+                const heir = member && others.get(member.mirrorSetId)
                 if (!heir && p.deleteRepositories) {
                     const failed = alone(() => {
                         const {directoryKept} = call(GIT + "delete#GitRepository", {repositoryId}, true)
@@ -313,7 +328,7 @@ function operations(files) {
                     result.problemList.push(repositoryId + ": " + failed)
                     ec.logger.error(`Git mirror set ${mirrorSetId}: ${repositoryId} is not deleted: ${failed}`)
                 }
-                call("update#" + REPOSITORY, {repositoryId, mirrorSetId: heir ? heir.mirrorSetId : null, ...(heir ? optionsOf(heir) : {})})
+                call("update#" + REPOSITORY, {repositoryId, mirrorSetId: heir ? heir.mirrorSetId : null, ...(heir ? optionsFor(heir, member.ownFetchDepth) : {})})
                 result.keptCount++
             }
             find(MEMBER, {mirrorSetId}).deleteAll()

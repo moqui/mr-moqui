@@ -33,10 +33,10 @@ const find = (entity, conditions) => sys(() => {
 const mirror = (name) => find("moqui.resource.GitMirrorSetRepositoryAndState", {url: urls[name]})[0]
 const repository = (name) => find("moqui.resource.GitRepository", {repositoryId: mirror(name).repositoryId})[0]
 const setNamed = (list, setName) => Array.from(list).find(one => one.setName === setName)
-// the file with the sets of `lists`, each a list of source names
+// the file with the sets of `lists`, each a list of source names, one with a depth of its own as [name, depth]
 const writeFile = (lists) => sys(() => ec.resource.getLocationReference(FILE).putText("<git-mirrors>" + Object.entries(lists).map(([name, names]) =>
     `<mirror-set name="${name}" title="Spec ${name}" wait-seconds="0" depth="1" fetch-interval-minutes="60">` +
-    names.map(one => `<repository url="${urls[one]}" for="crate-${one}"/>`).join("") + "</mirror-set>").join("") + "</git-mirrors>"))
+    names.map(one => [one].flat()).map(([one, own]) => `<repository url="${urls[one]}" for="crate-${one}"${own ? ` depth="${own}"` : ""}/>`).join("") + "</mirror-set>").join("") + "</git-mirrors>"))
 // a pass of the fetch job on this thread; a file:// source is a local address (SEC-BOS-90)
 const pass = () => withConf("git-server@webhook-private-network", "true", () => service(GIT + "fetch#AllGitRepositories"))
 
@@ -177,6 +177,43 @@ feature("a set's options are changed for the repositories it made, and it is pau
     },
 })
 
+feature("a repository its file gives a depth of its own has that one, whatever the set's", {
+    when() {
+        const second = setNamed(run("find").mirrorSetList, "second"), {mirrorSetId} = second, repositoryId = mirror("SPEC_GMS_TWO").repositoryId
+        const depths = {}, note = (name) => { depths[name] = [repository("SPEC_GMS_TWO").fetchDepth, repository("SPEC_GMS_ONE").fetchDepth].map(depth => depth ?? 0).join() }
+        const synced = (own) => {
+            writeFile({first: ["SPEC_GMS_ONE", "SPEC_GMS_HAND"], second: [["SPEC_GMS_ONE", 4], own ? ["SPEC_GMS_TWO", own] : "SPEC_GMS_TWO"]})
+            return run("sync")
+        }
+        const first = synced(2)
+        note("given")
+        run("store", {mirrorSetId, fetchDepth: 5})
+        note("options")
+        service("update#moqui.resource.GitRepository", {repositoryId, fetchDepth: 3})
+        synced(2)
+        note("byHand")
+        synced("two")
+        const problems = run("find").problemList
+        note("wrong")
+        run("store", {mirrorSetId, fetchDepth: 0})
+        synced(null)
+        return {first, depths, problems, shown: run("get", {mirrorSetId}).repositoryList.find(row => row.url === urls.SPEC_GMS_ONE).ownFetchDepth}
+    },
+    then({first, depths, problems, shown}) {
+        first.error == ""
+        first.addedCount + first.droppedCount == 0
+        // the other is the first set's, which gives it none, so the second's depth for it is only noted
+        depths.given == "2,0"
+        shown == 4
+        depths.options == "2,0"
+        // what a person set since stays until the file changes
+        depths.byHand == "3,0"
+        problems.length == 1
+        problems[0].includes("SPEC_GMS_TWO")
+        depths.wrong == "5,0"
+    },
+})
+
 feature("a set follows its file: what it gained is added, what it lost is marked and kept", {
     when() {
         writeFile({first: ["SPEC_GMS_HAND", "SPEC_GMS_LATE"], second: ["SPEC_GMS_ONE", "SPEC_GMS_TWO"]})
@@ -237,6 +274,8 @@ feature("an address corrected in the file is that of the mirror the set made, an
 
 feature("a removed set leaves the mirrors of others, and takes the ones it left when it is used again", {
     when() {
+        writeFile({first: ["SPEC_GMS_HAND", "SPEC_GMS_LATE", "SPEC_GMS_ONE"], second: [["SPEC_GMS_ONE", 4], "SPEC_GMS_TWO"]})
+        run("sync")
         const list = run("find").mirrorSetList, first = setNamed(list, "first"), second = setNamed(list, "second")
         const one = mirror("SPEC_GMS_ONE").repositoryId, late = repository("SPEC_GMS_LATE")
         const removed = run("remove", {mirrorSetId: first.mirrorSetId, deleteRepositories: true})
@@ -256,6 +295,7 @@ feature("a removed set leaves the mirrors of others, and takes the ones it left 
         // of the other set now, with that one's options
         heir.mirrorSetId == second.mirrorSetId
         heir.fetchRefPattern == "main"
+        heir.fetchDepth == 4
         mine == 1
         gone == 0
         kept.deletedCount == 0
@@ -272,6 +312,8 @@ feature("the services give the components' own sets, to a holder of GIT_REPOSITO
         const used = service(S + "store#MirrorSet", {componentName: "framework", setName: "moqui-forks", startFetches: false})
         const got = service(S + "get#MirrorSet", {mirrorSetId: used.mirrorSetId})
         const candle = got.repositoryList.find(row => row.url.endsWith("/moqui/candle"))
+        const fonts = service(S + "get#MirrorSet", {componentName: "framework", setName: "javascript"}).repositoryList
+            .find(row => row.url.endsWith("/fontsource/font-files"))
         service(S + "delete#MirrorSet", {mirrorSetId: used.mirrorSetId, deleteRepositories: true})
         // the operations themselves with authorization on, as a screen's call has it: an administrator, then a user of no group
         const asked = (operation) => tried(() => ec.resource.script(MODULE).execute(operation))
@@ -279,9 +321,9 @@ feature("the services give the components' own sets, to a holder of GIT_REPOSITO
         ec.user.internalLoginUser("spec.gms.reader")
         const denied = ["find", "sync"].map(operation => asked(operation).error)
         ec.user.internalLoginUser("john.doe")
-        return {found, forks, used, got, candle, admin, denied, left: find("moqui.resource.GitMirrorSet", {setName: "moqui-forks"}).length}
+        return {found, forks, used, got, candle, fonts, admin, denied, left: find("moqui.resource.GitMirrorSet", {setName: "moqui-forks"}).length}
     },
-    then({found, forks, used, got, candle, admin, denied, left}) {
+    then({found, forks, used, got, candle, fonts, admin, denied, left}) {
         found.problemList.length == 0
         setNamed(found.mirrorSetList, "chromium").fetchDepth == 1
         forks.componentName == "framework"
@@ -290,6 +332,7 @@ feature("the services give the components' own sets, to a holder of GIT_REPOSITO
         got.mirrorSet.waitingCount == forks.listedCount
         candle.repositoryPath == "mirror/github.com/moqui/candle"
         candle.localPath == "git/github.com/moqui/candle.git"
+        fonts.ownFetchDepth == 1
         left == 0
         admin.error == ""
         admin.mirrorSetList.length >= 13

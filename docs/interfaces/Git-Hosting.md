@@ -976,7 +976,7 @@ The set's options are chosen when it is added and can be changed later. An entry
 |---|---|
 | Refresh every | How often each repository is fetched again; never: once only |
 | Wait between fetches | Seconds from the end of one fetch to the start of the next (10), for refreshes too |
-| Depth | The last commits kept of each branch and tag; the full history when empty |
+| Depth | The last commits kept of each branch and tag; the full history when empty. A `repository` of the file with a `depth` has that one, whatever the set's |
 | Branches and tags | Patterns as a push mirror's (`main`, `refs/tags/v*`), and `HEAD` for the remote's default branch; all when empty |
 | Directory | Where the clones go, as `<directory>/<host>/<owner>/<name>.git`: `runtime/git`, or an absolute path under a root of `git-server@repository-roots`, such as a larger disk. It stays as it was when the set was added |
 | Keep free | No fetch starts while the disk of the clones has less free (20 GB); the set says so |

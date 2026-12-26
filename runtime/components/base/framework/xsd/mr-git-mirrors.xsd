@@ -82,6 +82,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="for" type="xs:string"><xs:annotation><xs:documentation>In a generated set: the names of
                 the locked packages it is the source of, separated by commas. The entry is dropped when none of them is
                 locked any more.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="depth" type="xs:positiveInteger"><xs:annotation><xs:documentation>The commits of each ref
+                to keep of this repository alone, whatever the depth of its set: for one whose history is too large to
+                be worth keeping. The set's depth when empty.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 </xs:schema>

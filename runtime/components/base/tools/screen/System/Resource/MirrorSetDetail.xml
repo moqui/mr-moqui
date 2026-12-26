@@ -81,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             repositoryList = listedList.filter((row) => !state || row.state === state || (state === 'dropped' && row.droppedDate != null))
                 .map((row) => Object.assign({}, row, {stateText: row.state ? ec.l10n.localize(stateText[row.state]) : '',
                     noteText: [row.droppedDate != null ? ec.l10n.localize('not in the file any more') : null,
+                        row.ownFetchDepth != null ? say('depth ${depth}', {depth: row.ownFetchDepth}) : null,
                         mirrorSet.inUse && !row.madeBySet ? ec.l10n.localize('mirrored apart from this set') : null].filter((part) => part).join(', ')}))
         ]]></script>
     </actions>
@@ -134,6 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-list name="ListedRepositoryList" list="repositoryList" skip-form="true">
                     <field name="url"><default-field title="Fetched From"><display/></default-field></field>
                     <field name="description"><default-field title="For"><display/></default-field></field>
+                    <field name="noteText"><default-field title="Note"><display/></default-field></field>
                 </form-list>
             </fail-widgets></section>
         </widgets></section>

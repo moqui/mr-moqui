@@ -196,7 +196,7 @@ fn an_entry_of_a_locked_package_stays_as_it_was_corrected() {
                   <repository url=\"https://codeberg.org/moved/here\" for=\"moved\"/>\n        \
                   <repository url=\"https://example.org/by/hand\"/>\n        \
                   <repository url=\"https://github.com/a/gone\" for=\"gone\"/>\n        \
-                  <repository url=\"https://github.com/a/part\" for=\"dropped,part\"/> <!-- a note -->\n";
+                  <repository url=\"https://github.com/a/part\" for=\"dropped,part\" depth=\"1\"/> <!-- a note -->\n";
     let told = Told {
         addresses: BTreeMap::from([
             ("moved", vec!["https://github.com/moved/there"]),
@@ -209,7 +209,7 @@ fn an_entry_of_a_locked_package_stays_as_it_was_corrected() {
                  <repository url=\"https://codeberg.org/moved/here\" for=\"moved\"/>\n        \
                  <repository url=\"https://example.org/by/hand\"/>\n        \
                  <repository url=\"https://github.com/a/added\" for=\"added\"/>\n        \
-                 <repository url=\"https://github.com/a/part\" for=\"part\"/> <!-- a note -->\n";
+                 <repository url=\"https://github.com/a/part\" for=\"part\" depth=\"1\"/> <!-- a note -->\n";
     // The new entry is put before the first that sorts after it: a/gone, which is dropped.
     assert_eq!(text, file("", after));
     assert_eq!(*told.asked.lock().unwrap(), ["https://github.com/a/added"]);
