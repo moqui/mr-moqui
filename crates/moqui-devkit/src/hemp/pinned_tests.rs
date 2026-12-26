@@ -37,6 +37,18 @@ fn reference(text: &str) -> Reference {
 /// What `settle` makes of the change: each pin it writes, by its link's line.
 fn settled(before: Option<&str>, after: &str, moves: &[(&str, &str)], now: &[(&str, &str)]) -> Vec<(usize, String)> {
     let now: HashMap<Reference, &str> = now.iter().map(|(to, pin)| (reference(to), *pin)).collect();
+    // the story Fulfil was Whole
+    let present = |to: &Reference| {
+        let mut to = to.clone();
+        if to.path == "story/Whole" {
+            to.path = "story/Fulfil".into();
+        }
+        to
+    };
+    let of = |text: &str| links_of(&outline(text).unwrap(), "my-site");
+    let gone = taken(before.map(of).unwrap_or_default(), &of(after), &|was, now| {
+        present(was) == present(now)
+    });
     let known = Known {
         moved: &|from| {
             moves
@@ -44,15 +56,12 @@ fn settled(before: Option<&str>, after: &str, moves: &[(&str, &str)], now: &[(&s
                 .find(|(old, _)| reference(old) == *from)
                 .map_or_else(|| from.clone(), |(_, new)| reference(new))
         },
-        // the story Fulfil was Whole
-        present: &|to| {
-            let mut to = to.clone();
-            if to.path == "story/Whole" {
-                to.path = "story/Fulfil".into();
-            }
-            to
+        present: &present,
+        // the pin gone0000 is of a link of another file
+        had: &|to, pin| {
+            let was = |link: &PinLink| link.pin.as_deref() == Some(pin) && present(&link.target) == present(to);
+            pin == "gone0000" || gone.iter().any(was)
         },
-        had: &|_, pin| pin == "gone0000",
         now: &|to| now.get(to).map(ToString::to_string),
         renewed: &|_, pin| (pin == "11111111").then(|| "22222222".to_string()),
     };
@@ -192,10 +201,36 @@ fn a_link_added_with_a_pin_gets_its_own_unless_it_is_an_earlier_link_with_a_new_
     assert_eq!(change(&element("e4aa", old)), []);
     let was = element("e3m9", &old.replace("Fulfil", "Whole"));
     assert_eq!(settled(Some(&was), &element("e3m9", old), &[], &now), []);
-    // so does one of a file written anew under another name; any other link of a new file gets its own pin
+    // so does one taken from another file; any other link of a new file gets its own pin
     let new = |pin: &str| settled(None, &element("e3m9", &old.replace("33333333", pin)), &[], &now);
     assert_eq!(new("gone0000"), []);
     assert_eq!(new("33333333"), [(2, "aaaaaaaa".to_string())]);
+}
+
+#[test]
+fn a_link_is_taken_out_when_its_item_has_it_no_more_or_is_only_a_record() {
+    let file = |items: &str| {
+        links_of(
+            &outline(&format!("<screen-outline>{items}</screen-outline>")).unwrap(),
+            "my-site",
+        )
+    };
+    let item = |id: &str, more: &str| {
+        format!(
+            "<element id=\"{id}\"{more}><link type=\"designs\" ref=\"story/Fulfil#a7k2\" pin=\"33333333\"/></element>"
+        )
+    };
+    let removed = r#" removed="true""#;
+    let count = |before: &str, after: &str| taken(file(before), &file(after), &|was, now| was == now).len();
+    let live = item("e3m9", "");
+    // it stays beside a copy, and it goes with its item, to another id or to a tombstone
+    assert_eq!(count(&live, &format!("{live}{}", item("e4aa", ""))), 0);
+    assert_eq!(count(&live, &item("e4aa", "")), 1);
+    assert_eq!(count(&live, &item("e3m9", removed)), 1);
+    assert_eq!(count(&live, ""), 1);
+    // a tombstone stays one, or is restored
+    assert_eq!(count(&item("e3m9", removed), &item("e3m9", removed)), 0);
+    assert_eq!(count(&item("e3m9", removed), &live), 0);
 }
 
 #[test]

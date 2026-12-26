@@ -407,3 +407,47 @@ fn a_link_by_an_earlier_reference_is_one_to_the_activity_there_now() {
         .at("my-site", "outline/Pack.xml")
         .contains(&says("PackingClerk", "packs it")));
 }
+
+/// A link that is changed since and goes to another file, or to another item of its file, stays so; one that is copied
+/// while the first stays gets its own pin.
+#[test]
+fn a_changed_link_that_is_moved_stays_changed_and_a_copied_one_gets_its_own_pin() {
+    let packs = says("Packer", "packs it");
+    let link = designs("story/Fulfil#a1aaa", OLD);
+    let own = designs("story/Fulfil#a1aaa", &packs);
+    let files = Files::of(&[
+        (
+            "my-site",
+            "story/Fulfil.xml",
+            &story(&activity("a1aaa", "Packer", "packs it")),
+        ),
+        ("my-site", "outline/Pack.xml", &outline(&link)),
+        ("my-site", "outline/Ship.xml", &outline("")),
+    ]);
+    let change = |pack: &str, ship: &str| {
+        let changes = vec![
+            files.change("my-site", "outline/Ship.xml", ship),
+            files.change("my-site", "outline/Pack.xml", pack),
+        ];
+        files.after(changes, &Remap::default())
+    };
+    let moved = change(&outline(""), &outline(&link));
+    assert_eq!(moved.at("my-site", "outline/Ship.xml"), outline(&link));
+    let titled = outline(&link).replace("\"Pack\"", "\"Packing\"");
+    let copied = change(&titled, &outline(&link));
+    assert_eq!(copied.at("my-site", "outline/Pack.xml"), titled);
+    assert_eq!(copied.at("my-site", "outline/Ship.xml"), outline(&own));
+    // in one file: the element given a new id, and copied
+    let new_id = outline(&link).replace("e1aaa", "e2aaa");
+    assert_eq!(change(&new_id, &outline("")).at("my-site", "outline/Pack.xml"), new_id);
+    let copy = |link: &str| {
+        outline(&designs("story/Fulfil#a1aaa", OLD)).replace(
+            "</section>",
+            &format!("<element id=\"e2aaa\">{link}</element></section>"),
+        )
+    };
+    assert_eq!(
+        change(&copy(&link), &outline("")).at("my-site", "outline/Pack.xml"),
+        copy(&own)
+    );
+}

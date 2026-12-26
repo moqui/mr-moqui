@@ -188,8 +188,9 @@ struct ChangeSet<'a> {
     /// The earlier references of the stories and activities in reach of a root after the change set, by root: read once
     /// a link names nothing.
     present: RefCell<HashMap<String, Rc<Present>>>,
-    /// The links with a pin of the files the change set removes: each its activity, where that is after it, and its pin.
-    gone: OnceCell<Vec<(Reference, String)>>,
+    /// The links with a pin that the change set takes out of an item or a file: each its activity, where that is after
+    /// it, and its pin.
+    taken: OnceCell<Vec<(Reference, String)>>,
 }
 
 impl<'a> ChangeSet<'a> {
@@ -200,7 +201,7 @@ impl<'a> ChangeSet<'a> {
             remap,
             stories: RefCell::new(HashMap::new()),
             present: RefCell::new(HashMap::new()),
-            gone: OnceCell::new(),
+            taken: OnceCell::new(),
         }
     }
 
@@ -295,19 +296,51 @@ impl<'a> ChangeSet<'a> {
         self.remap.map(reference).unwrap_or_else(|| reference.clone())
     }
 
-    /// Whether a file the change set removes had a link to `activity` with the pin `pin`, for a file of the root
-    /// `root_id`: the item of the link that has it now was in that file.
+    /// The links that the change set takes out of an item or a file ([`pinned::taken`]).
+    fn taken(&self) -> &[(Reference, String)] {
+        self.taken.get_or_init(|| {
+            let mut found = Vec::new();
+            for change in self.changes {
+                // a file that is moved is compared with what it is written as
+                let moved = change.moved_to.as_deref();
+                if moved.is_some_and(|to| {
+                    self.changes
+                        .iter()
+                        .any(|other| other.relative == to && other.text.is_some())
+                }) {
+                    continue;
+                }
+                let Some(place) = self.texts.place(&change.root_id, &change.relative) else {
+                    continue;
+                };
+                let links = |text: &str, component: &str| {
+                    outline_of(text)
+                        .map(|outline| pinned::links_of(&outline, component))
+                        .unwrap_or_default()
+                };
+                let mut before = self
+                    .before(change, &place)
+                    .map(|(from, text)| links(&text, &from.component))
+                    .unwrap_or_default();
+                for link in &mut before {
+                    link.target = self.moved(&link.target);
+                }
+                let after = change.text.as_deref().map(|text| links(text, &place.component));
+                let same = |was: &Reference, now: &Reference| {
+                    was == now || self.present(&place.root_id, was) == self.present(&place.root_id, now)
+                };
+                let gone = pinned::taken(before, &after.unwrap_or_default(), &same);
+                found.extend(gone.into_iter().filter_map(|link| Some((link.target, link.pin?))));
+            }
+            found
+        })
+    }
+
+    /// Whether the change set takes a link to `activity` with the pin `pin` out of an item or a file: a link with that
+    /// pin elsewhere, in a file of the root `root_id`, is that one with its item's new id or in its new place.
     fn had(&self, root_id: &str, activity: &Reference, pin: &str) -> bool {
-        let gone = self.gone.get_or_init(|| {
-            let removed = self.changes.iter().filter(|change| change.text.is_none());
-            removed
-                .filter_map(|change| self.texts.place(&change.root_id, &change.relative))
-                .filter_map(|place| Some((outline_of(&self.texts.read(&place)?).ok()?, place)))
-                .flat_map(|(outline, place)| pinned::links_of(&outline, &place.component))
-                .filter_map(|link| Some((self.moved(&link.target), link.pin?)))
-                .collect()
-        });
-        gone.iter()
+        self.taken()
+            .iter()
             .any(|(to, had)| had == pin && self.present(root_id, to) == self.present(root_id, activity))
     }
 

@@ -268,9 +268,10 @@ is **changed since**. It is a mark beside the state, never one, and a link with 
 - **Still fits** (`confirm#HempLinks`) writes the pin of the sentence the dialog showed, and is refused when the activity was
   reworded again meanwhile. All still fit confirms every link shown that the user may write, in one change set.
 - **Who writes pins.** Every HEMP write goes through `src/hemp/changes.rs`, which gives a new link its pin (`src/hemp/pins.rs`),
-  whatever pin the line was written with: one copied from another link has that one's. Only a link that keeps the pin it
-  had to the same activity, in an item with a new id or in a file written anew under another name (the old one deleted in
-  the same change set), keeps it, so an old change is not confirmed unseen. An agent's proposal gets its pins by the same
+  whatever pin the line was written with: one copied from another link, which stays, has that one's. Only a link that the
+  same change set takes from one place and writes at another keeps the pin it had to the same activity, so an old change
+  is not confirmed unseen: its item has a new id or goes to another file, or its file is written anew under another name.
+  An agent's proposal gets its pins by the same
   rule when it is offered, before it is approved. For links written by hand, and for a set that had none, there is `moqui
   check --hemp --pin`.
 - **A rename.** Rename, Move, Move to and Make a detailed story renew the pins that matched before, in the same change set

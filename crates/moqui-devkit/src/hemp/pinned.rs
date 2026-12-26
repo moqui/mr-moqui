@@ -179,8 +179,8 @@ pub struct Known<'a> {
     pub moved: &'a dyn Fn(&Reference) -> Reference,
     /// Where the activity is that a reference names by an earlier one (its `was`), itself for any other.
     pub present: &'a dyn Fn(&Reference) -> Reference,
-    /// Whether a file that the change removes had a link to the activity with the pin given: the file is written anew
-    /// under another name.
+    /// Whether the change takes a link to the activity with the pin given out of its item, in this file or another
+    /// ([`taken`]): the link that has the pin now is that one.
     pub had: &'a dyn Fn(&Reference, &str) -> bool,
     /// The pin of what the activity says after the change, `None` for one that is not there or removed.
     pub now: &'a dyn Fn(&Reference) -> Option<String>,
@@ -193,8 +193,9 @@ pub struct Known<'a> {
 ///
 /// - a link the change adds gets the pin of what its activity says after the change, also when it was written with a pin
 ///   (a line copied from another link has that one's), which is taken off when there is no such activity;
-/// - but one that has the pin an earlier link of the file, or of a file the change removes, had to the same activity
-///   keeps it: its item only has a new id or a new file, and an activity that changed since is not confirmed by that;
+/// - but one that has the pin of a link to the same activity that the change takes from another item or file keeps it:
+///   its item only has a new id, is moved, or is in a file written anew under another name, and an activity that changed
+///   since is not confirmed by that. One that is copied, the first staying, gets its own;
 /// - a link that was there and lost its pin (its item was written anew) has it back;
 /// - a link that was there and matched its activity gets the new pin when the change is a rename;
 /// - any other link stays as it is: one with no pin gets none, and one that is changed since stays so.
@@ -222,7 +223,6 @@ pub fn settle(
     for link in &mut earlier {
         link.target = (known.moved)(&link.target);
     }
-    let all = earlier.clone();
     let mut pins = Vec::new();
     for link in links {
         // read only for a link that no earlier one names alike
@@ -237,16 +237,10 @@ pub fn settle(
                     .position(|prior| prior.beside(&link) && present(&prior.target))
             })
             .map(|at| earlier.swap_remove(at));
-        let kept = |pin: &String| {
-            (known.had)(&link.target, pin)
-                || all
-                    .iter()
-                    .any(|prior| prior.pin.as_ref() == Some(pin) && present(&prior.target))
-        };
         let wanted = match (&link.pin, &prior) {
             (_, None) if link.record => None,
             (None, None) => (known.now)(&link.target),
-            (Some(pin), None) if kept(pin) => (known.renewed)(&link.target, pin),
+            (Some(pin), None) if (known.had)(&link.target, pin) => (known.renewed)(&link.target, pin),
             (Some(_), None) => Some((known.now)(&link.target).unwrap_or_default()),
             (pin, Some(prior)) => pin
                 .clone()
@@ -258,6 +252,25 @@ pub fn settle(
         }
     }
     Ok(pins)
+}
+
+/// The links that a change takes out of their items: those of `before`, a file's links before it (each with its target
+/// where that is after the change), of which `after`, the file's links then, has none of the same item and type to the
+/// same activity (`same`). One whose item is only a record after the change, a tombstone, is taken out too.
+pub fn taken(
+    mut before: Vec<PinLink>,
+    after: &[PinLink],
+    same: &dyn Fn(&Reference, &Reference) -> bool,
+) -> Vec<PinLink> {
+    for link in after {
+        let stays = before.iter().position(|prior| {
+            prior.beside(link) && (prior.record || !link.record) && same(&prior.target, &link.target)
+        });
+        if let Some(at) = stays {
+            before.swap_remove(at);
+        }
+    }
+    before
 }
 
 #[cfg(test)]

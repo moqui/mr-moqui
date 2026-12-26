@@ -48,8 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         indexed set, a scan of the component for one that is not) and rewrite each, leaving the alias (was) on what
         moved.</text></step>
     <step id="tzo5g"><text>Give each new link to an activity the pin of what the activity says in this change set, whatever
-        pin it was written with; an item with a new id, and a file written anew under another name, keep the pins of
-        their links. When a rename or a move changes how an activity reads, renew the pins that matched it before; one
+        pin it was written with; one that the change set takes from another item or file keeps the pin it had there.
+        When a rename or a move changes how an activity reads, renew the pins that matched it before; one
         that did not stays as it is, and a user's own edit of an activity renews none.</text></step>
     <step id="tw6ra"><text>Check every file before any is written: its root, the confinement, the upstream lock, the text it
         was read at, a new file not there yet.</text></step>
