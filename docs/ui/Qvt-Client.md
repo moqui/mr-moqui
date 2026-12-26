@@ -1361,15 +1361,16 @@ request would be kept as the user's page size (`screen.user.page.size`).
 
 For a multi-parent graph, put a stable path/edge occurrence field first in `key-fields`, followed by the record and original dated-edge key fields; `parent-field` then holds the parent occurrence ID. All key fields reach a move, so the server can change one edge while preserving other parents.
 
-The rows known are the page's (each with its `tree_{index}` slot, the list's cells), the levels fetched and the ancestors, placed by their
-parents (`moqui.listTree.childrenOf`; a row whose parent is not known at the top) and drawn depth first (`visible`). The rows open are the
-branches that hold a known row, but for what the user opened or closed, which is kept for the tab by the row's key
+The rows known are the page's (each with its `tree_{index}` slot, the list's cells), the levels fetched and the ancestors, placed by
+their parents (`moqui.listTree.childrenOf`; a row whose parent is not known at the top) and drawn depth first (`visible`). The rows open
+are the branches that hold a known row, but for what the user opened or closed, which is kept for the tab by the row's key
 (`{LIST_VIEW_ key}_tree`, `{key: true or false}`), so a row that the list has not shown before is not a closed one. A row kept open whose
 children are not known is asked for when the list loads; no other is asked for by itself. Expand, in the row of the view switch, to level 1, 2, 3 or
-all (`openTo`) opens the rows above it, asking for their levels as they come (all stops past 500 rows); the level is in the URL as `treeLevel`. The indent is 20 px a level to
-the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys are the treegrid's on the focused row (not in
-a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to the parent), Enter (the row's first link). The
-rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within`, `move`, `drop`, `place`, and for its changes `above`, `changed` and `posts`).
+all (`openTo`) opens the rows above it, asking for their levels as they come (all stops past 500 rows); the level is in the URL as
+`treeLevel`. The indent is 20 px a level to the sixth, then the row shows its level (12 px to the fourth on a phone: `indent`). The keys
+are the treegrid's on the focused row (not in a control): Up, Down, Home, End, Right (open, or to the first child), Left (close, or to
+the parent), Enter (the row's first link). The rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within`,
+`move`, `drop`, `place`, and for its changes `above`, `changed` and `posts`).
 
 **Lanes** (`view-lanes`; `m-list-lanes`): the rows as steps, a line each in the list's order, in a column for each lane, with an arrow
 from a step to each one it leads to. The lanes' settings:
@@ -1405,7 +1406,8 @@ What changes a step or an arrow, each with a key and in the step's menu (its Act
 The arrow keys, Home and End go between the steps (one is in the tab order), Enter opens one, and a change is said in a `role="status"`
 element, as is one that is refused. A step picked up with `M` is put back when the focus goes elsewhere. Narrower than 600 px the steps
 are below each other, each with its number and lane, a mark between two when the first leads to the next and a line for each other
-arrow; `M`, Alt with Left or Right, and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list `paginate="false"`.
+arrow; `M`, Alt with Left or Right, and the menu's Move to open the dialog there. A place is among the rows shown, so give such a list
+`paginate="false"`.
 See [The changes of the lanes and of a tree](#the-changes-of-the-lanes-and-of-a-tree) for how they are saved.
 
 **Peek** (style-guide §3.8, form-list `peek-url`). `peek` is `{url, parameters, keyField}`. From 1280 px a Peek toggle by the view switch
