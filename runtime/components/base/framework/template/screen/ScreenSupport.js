@@ -65,6 +65,9 @@
         "dynamic-container", "dynamic-dialog", "button-menu", "include-content", "parameter"
     ];
 
+    // The children of a button-menu that are no item of it: they stand for the widgets they write, each an item of its own.
+    const menuSectionNames = ["section", "section-iterate", "section-include"];
+
     // The text of an html-view for the text and print modes, as an expression of (text, html): the text, else the HTML's
     // text (tags out, line breaks at blocks, the common entities read).
     const htmlViewTextFn = String.raw`((t, h) => { const v = t && t !== "null" ? String(t) : (h && h !== "null" ? String(h).replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&") : ""); return v.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(); })`;
@@ -1025,7 +1028,7 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
+        beginLits, endLits, hoist, allElements, opaqueElements, menuSectionNames, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, actionForm, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, stepLinks, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };

@@ -224,6 +224,17 @@ pub struct MenuInfo {
     pub dialogs: Vec<(String, String)>,
 }
 
+/// The items of a button-menu: its children, and in place of a section the ones it holds.
+fn menu_items(nodes: &[Node]) -> Vec<&Node> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            Node::Section { c, .. } => menu_items(c),
+            _ => vec![node],
+        })
+        .collect()
+}
+
 /// A tree: where its nodes load from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeInfo {
@@ -508,9 +519,10 @@ impl Index {
                     });
                     // A dialog among the menu's items opens from the menu: it is indexed (its fields, its body) as a dialog of
                     // the screen, but is not a stop of its own. Its item reads as its button, as in the browser's menu
-                    // ("New group of any kind"), its title only when it has no button text.
+                    // ("New group of any kind"), its title only when it has no button text. A section or loop among the items
+                    // stands for what it writes.
                     let mut dialogs = Vec::new();
-                    for item in c {
+                    for item in menu_items(c) {
                         let (dialog_id, label, shortcut) = match item {
                             Node::Dialog {
                                 id,

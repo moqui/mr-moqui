@@ -1679,7 +1679,9 @@ const KEYED_JSON: &str = r#"{
       "c": [ { "t": "form", "id": "EditForm", "name": "EditForm", "transitionUrl": "/apps/app/Order/update",
         "c": [ { "t": "field", "id": "EditForm.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save", "shortcut": "w" } } ] } ] },
     { "t": "buttonMenu", "id": "More", "text": "More",
-      "c": [ { "t": "link", "id": "clone", "text": "Clone", "url": "/apps/app/Order/Clone", "shortcut": "y" } ] }
+      "c": [ { "t": "link", "id": "clone", "text": "Clone", "url": "/apps/app/Order/Clone", "shortcut": "y" },
+        { "t": "section", "id": "States", "name": "States", "iterate": true, "c": [ { "t": "section", "id": "State", "name": "State", "c": [
+          { "t": "dialog", "id": "Void", "title": "Void: Order 1", "button": "Void", "c": [ { "t": "text", "id": "VoidText", "text": "Voids it" } ] } ] } ] } ] }
   ]
 }"#;
 
@@ -1755,7 +1757,9 @@ fn a_shortcut_presses_its_action_and_never_a_key_of_the_scheme_or_a_field() {
             ("Hold".to_string(), Some('h')),
             ("Next".to_string(), Some('j')),
             ("Edit".to_string(), Some('d')),
-            ("More ▸ Clone".to_string(), Some('y'))
+            ("More ▸ Clone".to_string(), Some('y')),
+            // a dialog that a loop in the menu writes is an item of the menu too
+            ("More ▸ Void".to_string(), None)
         ]
     );
     press(&mut session, &link, Key::Char('y'));

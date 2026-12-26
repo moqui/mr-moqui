@@ -274,7 +274,7 @@
         const reset = () => {
             Object.assign(st, {
                 formName: "", fieldForm: "", owner: "", entry: "", multi: false, skipForm: false, inForm: false, inList: false, rowTexts: null,
-                accordion: "", accIndex: 0, accActive: "", disabled: false, selectedForm: false, textLinks: false
+                accordion: "", accIndex: 0, accActive: "", disabled: false, selectedForm: false, textLinks: false, menuItems: false, openDialog: null
             });
             saved.length = 0;
         };
@@ -286,6 +286,27 @@
         // its links are the list's in-cell links with the row's ids, and gives that state back when it ends, so the rows after it
         // render as before. The outermost unit ($depth 0) starts afresh.
         const units = [];
+        // A section, loop or include in a button-menu stands for its widgets: each link, label and dialog it writes is an
+        // item of the menu. st.menuItems holds in the units it renders, and not in the body of a dialog among them.
+        const menuSection = (render) => {
+            const outer = st.menuItems;
+            st.menuItems = true;
+            try { render(); } finally { st.menuItems = outer; }
+        };
+        const menuItem = (text) => (st.menuItems ? '<q-item class="m-button-menu-item"><q-item-section>' + text + "</q-item-section></q-item>" : text);
+        // Around the body of a container-dialog: its button is the menu's item, and what the body holds is not.
+        const dialogStart = () => {
+            st.openDialog = { menuItems: st.menuItems, outer: st.openDialog };
+            st.menuItems = false;
+            return st.openDialog.menuItems ? '<q-item class="m-button-menu-item"><q-item-section>' : "";
+        };
+        const containerDialogEnd = () => {
+            const dialog = st.openDialog;
+            st.openDialog = dialog.outer;
+            st.menuItems = dialog.menuItems;
+            w("</m-container-dialog>\n" + (st.menuItems ? "</q-item-section></q-item>" : ""));
+        };
+
         // the outermost unit of a render ($depth 0) starts afresh and gives back the state of a render it ran inside
         const enter = (depth) => {
             secText = null;
@@ -1100,9 +1121,9 @@
                 if (type !== "code" && type !== "pre") text = text.replace(/\n/g, "<br>");
             }
             // a space, not a newline: Vue drops whitespace with a newline between tags, and an inline label then touches its field
-            w("<" + type + A({
+            w(menuItem("<" + type + A({
                 id: nodeId(n) || null, class: cls("text-inline", xn(at(n, "style")) || null), title: at(n, "tooltip") ? x(at(n, "tooltip")) : null
-            }) + ">" + text + "</" + type + "> ");
+            }) + ">" + text + "</" + type + "> "));
         };
 
         // The attributes of a link element, read once for each element: a form-list row reads its links again on every row.
@@ -1299,7 +1320,7 @@
                 return;
             }
             const id = nodeId(n);
-            w(linkForm(n, parts, id) + open + linkElement(n, parts, id) + close + "\n");
+            w(menuItem(linkForm(n, parts, id) + open + linkElement(n, parts, id) + close + "\n"));
         };
 
         // Click to edit. An empty text writes nothing unless display-if-empty, which shows the placeholder to click; a select takes
@@ -1342,13 +1363,13 @@
             // disable-condition: the button shown disabled with its reason, and no dialog
             if (at(n, "disable-condition") && cond(at(n, "disable-condition"))) {
                 const reason = unavailableReason(x(at(n, "disable-message")) || null, buttonText);
-                w("<span" + A(reason.attrs) + "><q-btn" + A({
+                w(menuItem("<span" + A(reason.attrs) + "><q-btn" + A({
                     id: id + "_button", disabled: true, dense: inCell || null, flat: inCell || null, unelevated: inCell ? null : true,
                     "no-caps": true, icon: buttonIcon, label: buttonText || null, class: cls(inCell ? "m-link" : null, buttonStyle)
-                }) + "></q-btn>" + reason.tip + "</span>\n");
+                }) + "></q-btn>" + reason.tip + "</span>\n"));
                 return false;
             }
-            w("<m-container-dialog" + A({
+            w(dialogStart() + "<m-container-dialog" + A({
                 id, color: quasarColor(xn(at(n, "type") || "primary")) || null, width: at(n, "width") || null, "button-text": buttonText,
                 "button-icon": inCell ? null : buttonIcon, "button-class": inCell ? null : buttonStyle, title: x(at(n, "title")) || buttonText,
                 tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null,
@@ -1367,15 +1388,15 @@
             const buttonIcon = xn(at(n, "icon")) || null;
             const buttonStyle = xn(at(n, "button-style")) || null;
             if (url.getDisableLink()) {
-                w("<q-btn" + A({ disabled: true, dense: true, flat: true, "no-caps": true, icon: buttonIcon || "open_in_new", label: buttonText, class: buttonStyle }) + "></q-btn>");
+                w(menuItem("<q-btn" + A({ disabled: true, dense: true, flat: true, "no-caps": true, icon: buttonIcon || "open_in_new", label: buttonText, class: buttonStyle }) + "></q-btn>"));
                 return;
             }
-            w("<m-dynamic-dialog" + A({
+            w(menuItem("<m-dynamic-dialog" + A({
                 id, url: url.getUrlWithParams(), color, width: at(n, "width") || null, "button-text": buttonText, "button-icon": buttonIcon,
                 "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText,
                 tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
                 "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
-            }) + "></m-dynamic-dialog>");
+            }) + "></m-dynamic-dialog>"));
         };
 
         const dynamicContainer = (n) => {
@@ -2732,7 +2753,7 @@
             reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st, screenKey,
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
-            image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
+            image, label: labelWidget, link, editable, containerDialog, containerDialogEnd, menuSection, dynamicDialog, dynamicContainer, tree,
             subscreensTabs, subscreensPanel, formOpen, formClose, fieldBox, fieldBoxClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
             formList, rowCellOpen, rowCellClose, valueText, sectionPaginate, headerCell, stamp,
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
@@ -3311,14 +3332,15 @@
     const containerDialogMacro = stmt((node, children) => js`
         if ($v.containerDialog(${bareLit(node)})) {
             ${children}
-            sri.write("</m-container-dialog>\\n");
+            $v.containerDialogEnd();
         }
     `);
 
     // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu. An item is a plain
     // row around its own button or link, the one entry of the action (ACC-UI-041): a clickable row was a second button of
     // the same name that Enter did nothing on. The menu's content class, m-button-menu, gives it the keyboard of a menu
-    // (qvt.onButtonMenuKeydown: ArrowDown and ArrowUp move between the items' controls).
+    // (qvt.onButtonMenuKeydown: ArrowDown and ArrowUp move between the items' controls). A section, loop or include among
+    // them has no row of its own: each widget it writes has one (menuSection), so one that writes nothing leaves none.
     const buttonMenuMacro = stmt((node) => {
         const condition = attr(node, "condition");
         const image = child(node, "image");
@@ -3341,7 +3363,7 @@
                     // as Java: the image child in the place of the text
                     ${image ? image.source : "sri.write($text);"}
                     sri.write(($badge ? "<q-badge class=\\"on-right\\" transparent>" + $v.t($badge) + "</q-badge>" : "") + "</template><q-list>");
-                    ${linkItems.map((kid) => condGuard(attr(kid, "condition"), `sri.write("<q-item class=\\"m-button-menu-item\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
+                    ${linkItems.map((kid) => S.menuSectionNames.includes(kid.name) ? `$v.menuSection(() => {\n${kid.source}});\n` : condGuard(attr(kid, "condition"), `sri.write("<q-item class=\\"m-button-menu-item\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
                     sri.write("</q-list></q-btn-dropdown>\\n");
                 }
             }

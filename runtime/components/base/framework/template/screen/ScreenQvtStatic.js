@@ -2782,7 +2782,15 @@
         return `$s.xmlCondition(${wlit(element)}, ${wlit(node, false)})`;
     };
 
-    const widgetsMacro = stmt((node, children) => children);
+    // Whether widgets are those of a section or loop in a button-menu: each of them is an item of the menu then.
+    const menuWidgets = (node) => {
+        let at = node.parent;
+        while (at && ["section", "section-iterate", "widgets", "fail-widgets"].includes(at.name)) at = at.parent;
+        return !!at && at.name === "button-menu";
+    };
+    const menuItems = (kids) => kids.map((kid) => S.menuSectionNames.includes(kid.name) ? kid.source || ""
+        : `sri.write($s.buttonMenuItem(${wlit(kid, false)}));\n${kid.source || ""}sri.write("</q-item-section></q-item>");\n`).join("");
+    const widgetsMacro = stmt((node, children) => (menuWidgets(node) ? menuItems(node.children) : children));
 
     const sectionMacro = stmt((node) => {
         const widgets = child(node, "widgets");
@@ -2871,7 +2879,7 @@
         const image = child(node, "image");
         const items = node.children.filter((kid) => kid.name !== "image" && kid.name !== "parameter");
         return `{\nconst $bm = $s.buttonMenuOpen(${wlit(node, false)}, ${image ? wlit(image) : "null"});\nif ($bm) {\nsri.write($bm);\n` +
-            items.map((kid) => `sri.write($s.buttonMenuItem(${wlit(kid, false)}));\n${kid.source || ""}sri.write("</q-item-section></q-item>");\n`).join("") +
+            menuItems(items) +
             `sri.write($s.buttonMenuClose(${wlit(node, false)}));\n}\n}\n`;
     });
 
