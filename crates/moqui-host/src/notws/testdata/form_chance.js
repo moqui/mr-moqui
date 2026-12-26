@@ -38,7 +38,7 @@
             sources.forEach((source) => new Function(...Object.keys(scope), source)(...Object.values(scope)));
             const moqui = this.moqui = root.moqui;
             const watch = moqui.watch;
-            Object.assign(moqui, { thousandSeparator: ",", decimalSeparator: ".", screenForms: [], notifyMessages() {} });
+            Object.assign(moqui, { thousandSeparator: ",", decimalSeparator: ".", screenForms: [], notifyMessages() {}, stillHere: () => () => true });
             // the windows, the requests and the names of people are not of this
             Object.assign(watch, { now: () => clock, random: () => 0.5, registerNotice() {}, drawNotice() {}, drawPeople() {}, offered() {}, place: () => null, putBack() {}, pump() {}, look() {} });
             watch.begin({ userId: "u", notificationEndpoint: "/notws" });
