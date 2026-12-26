@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Examples for the gallery's List views screen (screen/Gallery/Views.xml): each status of the Example flow, the four types,
     sizes to sum, times in the second half of October 2026 (some at the same time, one all day, one over two days) -->
+<!-- hemp: example:deployment/GoLive#m8b4n -->
 <entity-facade-xml type="demo">
     <moqui.example.Example exampleId="EX_100" exampleName="Warehouse layout study" exampleTypeEnumId="EXT_REAL_WORLD" statusId="EXST_IN_DESIGN"
             exampleSize="8" exampleDate="2026-10-19 09:00:00" exampleEndDate="2026-10-19 10:30:00" description="Aisles and docks for the new site"/>

@@ -53,7 +53,8 @@ as two stories. The summary story, `story/WorkPlanningAndManagement.xml`, has th
 ```
 
 The detailed story, `story/GroupManagerReviewsGroupTasks.xml`, has a sentence of the story in each `activity`: its
-actors by their ids in `actors.xml`, its condition when it has one, and its action. A `break` is a paragraph break.
+actors by their ids in `actors.xml`, its condition when it has one, and its action. A `break` is a paragraph break. The
+`documents` link names the page that tells the group's users how to do it.
 Each activity has an id, a letter and four random characters, which every link to it names
 (`example:story/GroupManagerReviewsGroupTasks#agxzp`):
 
@@ -63,6 +64,7 @@ Each activity has an id, a letter and four random characters, which every link t
     <description>The business process story of the HEMP book's appendix, a sentence an activity and a paragraph between
         breaks (dev-aide/book/Examples.md#business-process-story). The Group Tasks by Milestone Screen designs the third
         paragraph.</description>
+    <link type="documents" file="docs/Group-Tasks.md"/>
     <activity id="amn0l" actors="GroupManager"><action>reviews tasks assigned to a group they manage including information
         such as task name, task type, description, priority, estimated work time, actual work time (work time so far),
         status, and due date</action></activity>

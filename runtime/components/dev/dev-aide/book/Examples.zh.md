@@ -31,7 +31,7 @@ Group Manager 和 Contributor 审查未与里程碑关联的未完成任务，�
 </process-story>
 ```
 
-详细故事 `story/GroupManagerReviewsGroupTasks.xml` 把故事的每句话放在一个 `activity` 里：它的参与者用 `actors.xml` 里的 id 表示，此外是它的条件（如果有）和动作。一个 `break` 表示一个段落分隔。每项活动都有 id，由一个字母加四个随机字符组成，指向它的每条链接都用这个 id（`example:story/GroupManagerReviewsGroupTasks#agxzp`）：
+详细故事 `story/GroupManagerReviewsGroupTasks.xml` 把故事的每句话放在一个 `activity` 里：它的参与者用 `actors.xml` 里的 id 表示，此外是它的条件（如果有）和动作。一个 `break` 表示一个段落分隔。`documents` 链接写明告诉这个组的用户怎么做的页面。每项活动都有 id，由一个字母加四个随机字符组成，指向它的每条链接都用这个 id（`example:story/GroupManagerReviewsGroupTasks#agxzp`）：
 
 ```xml
 <process-story title="Group Manager reviews group tasks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -39,6 +39,7 @@ Group Manager 和 Contributor 审查未与里程碑关联的未完成任务，�
     <description>The business process story of the HEMP book's appendix, a sentence an activity and a paragraph between
         breaks (dev-aide/book/Examples.md#business-process-story). The Group Tasks by Milestone Screen designs the third
         paragraph.</description>
+    <link type="documents" file="docs/Group-Tasks.md"/>
     <activity id="amn0l" actors="GroupManager"><action>reviews tasks assigned to a group they manage including information
         such as task name, task type, description, priority, estimated work time, actual work time (work time so far),
         status, and due date</action></activity>

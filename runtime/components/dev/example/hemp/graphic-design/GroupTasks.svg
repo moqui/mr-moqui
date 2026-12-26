@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 356" width="640" height="356" font-family="Helvetica, Arial, sans-serif">
+<title>Group Tasks by Milestone, the finished look</title>
+<rect width="640" height="356" fill="#ffffff"/>
+<text x="12" y="32" font-size="20" font-weight="bold" fill="#1d2733">Group tasks by milestone</text>
+<text x="12" y="56" font-size="12" fill="#667080">Warehouse move, Receiving group</text>
+<rect x="556" y="18" width="72" height="30" rx="4" fill="#0b57a4"/><text x="592" y="38" font-size="13" text-anchor="middle" fill="#ffffff">Select</text>
+<rect x="12" y="76" width="200" height="264" rx="6" fill="#eef1f5"/><text x="20" y="100" font-size="13" font-weight="bold" fill="#33404f">Unassociated</text>
+<rect x="20" y="112" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><text x="34" y="135" font-size="14" font-weight="bold" fill="#1d2733">Print labels</text><text x="34" y="155" font-size="11" fill="#667080">Task, priority 3, 2 h</text>
+<rect x="20" y="180" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><text x="34" y="203" font-size="14" font-weight="bold" fill="#1d2733">Archive photos</text><text x="34" y="223" font-size="11" fill="#667080">Task, priority 5, 6 h</text>
+<rect x="220" y="76" width="200" height="264" rx="6" fill="#eef1f5"/><text x="228" y="100" font-size="13" font-weight="bold" fill="#33404f">Milestone 4</text>
+<rect x="228" y="112" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><rect x="228" y="112" width="5" height="58" fill="#c62828"/><text x="242" y="135" font-size="14" font-weight="bold" fill="#1d2733">Fix the scale</text><text x="242" y="155" font-size="11" fill="#667080">Defect, priority 1, 3 h</text><text x="400" y="155" font-size="11" font-weight="bold" text-anchor="end" fill="#c62828">late</text>
+<rect x="228" y="180" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><text x="242" y="203" font-size="14" font-weight="bold" fill="#1d2733">Move the bins</text><text x="242" y="223" font-size="11" fill="#667080">Task, priority 2, 8 h</text>
+<rect x="228" y="248" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><text x="242" y="271" font-size="14" font-weight="bold" fill="#1d2733">Count aisle C</text><text x="242" y="291" font-size="11" fill="#667080">Task, priority 4, 4 h</text>
+<rect x="428" y="76" width="200" height="264" rx="6" fill="#eef1f5"/><text x="436" y="100" font-size="13" font-weight="bold" fill="#33404f">Milestone 5</text>
+<rect x="436" y="112" width="184" height="58" rx="4" fill="#ffffff" stroke="#c9ced6"/><text x="450" y="135" font-size="14" font-weight="bold" fill="#1d2733">Train the crew</text><text x="450" y="155" font-size="11" fill="#667080">Task, priority 2, 5 h</text>
+</svg>

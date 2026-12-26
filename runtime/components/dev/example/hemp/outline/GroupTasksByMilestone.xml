@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         yet but its prototype (the Functional Wireframe), the gallery's hidden GroupTasksByMilestone screen, whose task
         list is made for the element of each task's fields.</description>
     <link type="prototype" artifact="screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"/>
+    <link type="documents" file="docs/Group-Tasks.md"/>
     <section id="s96zc" title="Top Section">
         <element id="e14wi" kind="form" label="Milestone and Group Form">
             <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
