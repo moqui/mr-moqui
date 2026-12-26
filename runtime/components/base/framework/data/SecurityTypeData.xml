@@ -107,6 +107,11 @@ along with this software (see the LICENSE.md file). If not, see
         a value only as a member of a group that may (docs/data/Custom-Fields.md, Who sees a field). -->
     <moqui.security.UserPermission userPermissionId="CUSTOM_FIELD_ADMIN" description="Administer the custom fields of every record and screen, and see the values of all of them"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_CUSTOM_FIELD_ADMIN" userGroupId="ADMIN" userPermissionId="CUSTOM_FIELD_ADMIN" fromDate="0"/>
+    <!-- The process stories of the loaded components' hemp/ sets, the server's own files (org.moqui.hemp.StoryServices, which ask
+        for it whatever called them): an application that shows stories grants it to those it shows them to (IronStone Insights:
+        its flow editors). -->
+    <moqui.security.UserPermission userPermissionId="HEMP_STORY_VIEW" description="Read the process stories of the loaded components"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_HEMP_STORY_VIEW" userGroupId="ADMIN" userPermissionId="HEMP_STORY_VIEW" fromDate="0"/>
     <!-- Any HTML in a wiki space (WikiSpace.allowAnyHtml Y: its pages are kept and shown as written, scripts and all; Wiki.eecas.xml,
         WikiServices clone#WikiSpace; Big-Reviews1 2.2). Sealed (MoquiDefaultConf authz sealed-permissions), so only a holder grants
         it; ADMIN's here. -->

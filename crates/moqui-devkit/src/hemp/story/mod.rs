@@ -28,7 +28,9 @@ use serde::Serialize;
 
 use super::Reference;
 
+pub mod components;
 pub mod present;
+pub mod services;
 
 pub use present::Present;
 

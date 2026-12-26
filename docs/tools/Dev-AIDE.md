@@ -105,8 +105,13 @@ Overview to see its set, start from its summary story, and check it with `moqui 
 | `mr-pass` | `UsePublicSite` | The public pages for visitors, members, customers and suppliers |
 
 A story of an application may link to the framework's and to Mantle's; those never link up to an application's, and Marble,
-BOSS and PASS do not link to one another. An activity of business in general belongs in Mantle's set. The packages
-for a server leave the sets out ([Run-Deploy](../Run-Deploy.md)).
+BOSS and PASS do not link to one another. An activity of business in general belongs in Mantle's set.
+
+The packages for a server carry the sets ([Run-Deploy](../Run-Deploy.md)), and an application may read the process
+stories in them there, without Dev AIDE: `org.moqui.hemp.StoryServices` `find#Stories` and `get#Story`, for a user with the
+permission `HEMP_STORY_VIEW`. Insights makes a flow map from one (**Maps**, **New from a process story**). Such a map is a
+copy: it names the story, and nothing here links to it or changes it. A story that a map can be made of has at most 12
+actors who come first in an activity and 100 activities; tell more in detailed stories.
 
 ### The Overview
 

@@ -763,6 +763,14 @@ What the Tools and System apps call. Their reach is wide (SQL, conf files, resta
 | `SimServices` | `run#Steps` (`steps`, `read`, `label` → `steps`, `readResult`): service calls one after another in a sim run |
 | `InstanceServices` | Provisioning application instances and their databases: `provision#AppInstance` (`appInstanceId`), and the interfaces `init#Instance`, `start#Instance`, `create#Database` with Docker, MySQL and Postgres implementations |
 
+## Process stories: `org.moqui.hemp`
+
+The process stories of the loaded components, from the `hemp/` directory each one ships ([Dev AIDE](../tools/Dev-AIDE.md)): who does what with an application, step by step. Rust (`moqui-devkit`, `src/hemp/story/`), read only, and there on a production server too. Both ask for the permission `HEMP_STORY_VIEW`: grant it to the groups your application shows stories to, and check your own right first.
+
+| File | |
+|---|---|
+| `StoryServices` | `find#Stories` (`component` → `stories`, each with `component`, `story`, `title`, `kind`, `stepCount`, `actorCount`, `laneCount` and, for one that cannot be read, `problem`; `setCount`: how many components have a `hemp/` at all) and `get#Story` (`component*`, `story*` → `title`, `description`, `hash`, the counts, `lanes` and `steps`, each step with its `condition`, `action`, `sentence`, `leadsTo` and, when another story tells it, `detail`). A story is named, never located: `story` is `FulfillOrder`. The files are read at each call, so keep what you need |
+
 ## Comms screens: `basic-comms`
 
 `runtime/components/base/basic-comms/service/org/moqui/comms/` holds the services of the Comms app's screens. They are wrappers over the mail, chat and file services that answer in the shape a screen wants, so server code usually calls the framework service and a screen or a client calls these. Inline actions. See [Comms](../tools/Comms.md).

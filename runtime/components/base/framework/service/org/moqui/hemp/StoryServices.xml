@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The process stories of the loaded components' hemp/ sets (plans/Dev-HEMP.md H40; moqui_devkit::hemp::story), read by an
+    application on any instance, with Dev AIDE or without: mr-boss Insights makes a flow map from one. They are the server's own
+    files, so a caller names a component and a story, never a path or a location, and each service asks for the permission
+    HEMP_STORY_VIEW of the user (docs/security/Attack-Surface-Dev.md). An application grants it to those it shows stories to, and
+    asks its own right first. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="find" noun="Stories" type="rust" location="moqui_devkit::hemp::story::services::find_stories"
+            allow-remote="false" read-only="true">
+        <description>The process stories of the loaded components, in load order and by name. Refused without the permission
+            HEMP_STORY_VIEW (STORY_VIEW_REQUIRED). A story that cannot be read is listed with its problem and without
+            counts, the others as they are.</description>
+        <in-parameters>
+            <parameter name="component"><description>Only this component's.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="stories" type="List"><description>Each with component, story (its name), title, kind (story, or
+                time-flow for work that starts by the clock), stepCount, actorCount, laneCount (the actors who come first in a
+                step) and problem (why it cannot be read, else empty).</description></parameter>
+            <parameter name="setCount" type="Integer"><description>How many loaded components have a hemp/ directory: none
+                on a server whose package leaves them out.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="Story" type="rust" location="moqui_devkit::hemp::story::services::get_story"
+            allow-remote="false" read-only="true">
+        <description>A process story: its lanes, one for each actor who comes first in a step, in the order they come, and its
+            steps in the order of the file, each with what it leads to. Refused without the permission HEMP_STORY_VIEW
+            (STORY_VIEW_REQUIRED), for a component and a name that are no story of a loaded component (STORY_UNAVAILABLE), and
+            for a file that cannot be read (STORY_UNREADABLE, with why). Steps that were deleted, paragraph breaks and
+            supporting documents are left out.</description>
+        <in-parameters>
+            <parameter name="component" required="true"><description>The component's name.</description></parameter>
+            <parameter name="story" required="true"><description>The story's name (FulfillOrder), as find#Stories gives
+                it; no path.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="title"/>
+            <parameter name="kind"/>
+            <parameter name="description"/>
+            <parameter name="hash"><description>The SHA-256 of the text read, in hex.</description></parameter>
+            <parameter name="stepCount" type="Integer"/>
+            <parameter name="actorCount" type="Integer"/>
+            <parameter name="laneCount" type="Integer"/>
+            <parameter name="lanes" type="List"><description>Each with laneId (the actor with its component, empty for steps
+                that name no actor) and title (the actor's name, with its component when two lanes have the name).</description></parameter>
+            <parameter name="steps" type="List"><description>Each with stepId, laneId, actorNames, condition, action, sentence
+                (the whole of it as text), period (of a time flow), alternate (it is in an alternate flow), leadsTo (each with key,
+                a stepId, and alternate, for the way into an alternate flow and back) and, for a high-level step, detail:
+                the component, story and title of the story that tells it, and whether it is loaded.</description></parameter>
+        </out-parameters>
+    </service>
+</services>
