@@ -28,11 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="flow" type="Map"><description>statusFlowId, description, statusTypeId, managedBy, isOwn (no component keeps
-                it), keptText (who keeps it); nothing for a flow that is not there</description></parameter>
+                it), keptText (who keeps it); nothing for a flow that is not there. The names of one of the instance's own are as they
+                were typed, since they are changed here, and those of any other in the user's language.</description></parameter>
             <parameter name="needsType" type="Boolean"/>
             <parameter name="copyTypeId"><description>The type of status that a copy of what is shown has</description></parameter>
             <parameter name="statusList" type="List"><parameter name="status" type="Map"><description>statusId, description, sequenceNum,
-                statusCode, isFirst, next ({id, label} for each transition from it), transitionCount (from it and to it)</description></parameter></parameter>
+                statusCode, isFirst (its mark, StatusFlowItem.isInitial), next ({id, label} for each transition from it), transitionCount (from it and to it)</description></parameter></parameter>
             <parameter name="transitionList" type="List"><parameter name="transition" type="Map"/></parameter>
             <parameter name="usedText"><description>The kinds of record that name the flow, one of the instance's own; empty for
                 none</description></parameter>
@@ -106,7 +107,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="transitionSequence"><description>Its place among the transitions from the same status: a whole number of at
                 most four digits, or empty</description></parameter>
             <parameter name="userPermissionId"><description>The permission that whoever makes it needs; empty: everyone who may change the
-                record</description></parameter>
+                record. Where another flow has the transition it stays open to whoever makes it there, but for a record that is held
+                to this flow (an entity's status-flow-field).</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="message"/></out-parameters>
     </service>
@@ -139,8 +141,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="create" noun="StatusFlowItem">
-        <description>Adds a status to a flow of the instance's own, of the flow's type when it has one, and says whether a record may
-            start in it. A flow whose statuses only its transitions named gets them all as its own with the first one
+        <description>Adds a status to a flow of the instance's own, of the flow's type when it has one, and marks it as a first status or
+            not. A flow whose statuses only its transitions named gets them all as its own with the first one
             added.</description>
         <in-parameters>
             <parameter name="statusFlowId" required="true"/>
@@ -152,7 +154,8 @@ along with this software (see the LICENSE.md file). If not, see
                 .addStatus({statusFlowId, statusId, isInitial}).message</script></actions>
     </service>
     <service verb="update" noun="StatusFlowItem">
-        <description>Says whether a record may start in a status of a flow of the instance's own (isInitial Y or N).</description>
+        <description>Marks a status of a flow of the instance's own as a first one, or takes the mark off (isInitial Y or N). It is for an
+            application that asks: nothing here keeps a record from starting in another.</description>
         <in-parameters>
             <parameter name="statusFlowId" required="true"/>
             <parameter name="statusId" required="true"/>

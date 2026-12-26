@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <!-- a status added, removed, or said to be one that a record may start in: itemAction is add, update or remove -->
+    <!-- a status added, removed, or marked as a first one: itemAction is add, update or remove -->
     <!-- hemp: tools:outline/ServicesAndApis#ew7hd -->
     <transition name="changeStatus" method="post">
         <actions>
@@ -79,9 +79,13 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
-        <!-- a type with no flow is the Default flow's -->
-        <service-call name="moqui.tools.StatusFlowServices.get#StatusFlow" out-map="shown"
-                in-map="{statusFlowId:(statusFlowId || (statusTypeId ? 'Default' : null)), statusTypeId:statusTypeId}"/>
+        <!-- a type with no flow is shown in the first flow that has it: the Default flow, but for a type that only flows of its own have -->
+        <set field="shownFlowId" from="statusFlowId || null"/>
+        <if condition="statusTypeId &amp;&amp; !statusFlowId">
+            <service-call name="moqui.tools.StatusFlowServices.find#StatusFlows" in-map="{statusTypeId:statusTypeId}" out-map="ofType"/>
+            <set field="shownFlowId" from="Array.from(ofType.flowList)[0]?.statusFlowId || 'Default'"/>
+        </if>
+        <service-call name="moqui.tools.StatusFlowServices.get#StatusFlow" in-map="{statusFlowId:shownFlowId, statusTypeId:statusTypeId}" out-map="shown"/>
         <script><![CDATA[
             flow = shown.flow || null
             statusItemList = Array.from(shown.statusList || [])
@@ -99,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
-        <label text="Which status can follow which. Choose a flow, or a type of status for its part of the Default flow." type="p"/>
+        <label text="Which status can follow which. Choose a flow, or only a type of status to see it in the first flow that has it, most often the Default flow." type="p"/>
         <!-- hemp: tools:outline/ServicesAndApis#erc0x -->
         <form-single name="SelectStatusFlow" transition=".">
             <field name="statusTypeId"><default-field title="Type">
@@ -157,7 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="${flow.statusFlowId} · ${typeText}" text-map="{typeText:typeText || ec.l10n.localize('no type')}" type="p" style="text-caption m-muted q-mb-xs"/>
                     <label text="${flow.keptText}" type="p" condition="flow.keptText" style="q-mb-xs"/>
                     <label type="p" condition="flow.isOwn" style="q-mb-xs"
-                            text="This flow is the instance's own. A record that names no flow may take a transition of any flow, so one added here is open to it too."/>
+                            text="This flow is the instance's own. A transition added here is open to other records too, but to a work effort only when it names this flow. A transition that is taken out here, or kept for a permission, stays open while another flow has it, but for a request that is on this flow."/>
                     <label text="Found ${statusItemList.length} statuses, ${transitionList.length} transitions" type="p" style="q-mb-xs"/>
                     <container-dialog id="MermaidText" button-text="Mermaid JS Text" type="default">
                         <label text="${mermaidText}" type="pre"/>
@@ -174,10 +178,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="description"><default-field title="Status"><display/></default-field></field>
                         <field name="statusId"><default-field title="ID"><display/></default-field></field>
                         <field name="statusCode"><default-field title="Code"><display/></default-field></field>
-                        <field name="isFirst"><default-field title="First" tooltip="Whether a record may start in it">
+                        <field name="isFirst"><default-field title="First" tooltip="Marked as a first status, for an application that asks">
                             <label text="${ec.l10n.localize(isFirst ? 'Yes' : '')}" type="span" condition="!canChange"/>
                             <link url="changeStatus" link-type="hidden-form-link" text="${ec.l10n.localize(isFirst ? 'Yes' : 'No')}" condition="canChange"
-                                    tooltip="${ec.l10n.localize(isFirst ? 'Let no record start in it' : 'Let a record start in it')}"
+                                    tooltip="${ec.l10n.localize(isFirst ? 'Take the mark of a first status off' : 'Mark it as a first status')}"
                                     parameter-map="{itemAction:'update', statusFlowId:flow.statusFlowId, statusTypeId:context.get('statusTypeId'), statusId:statusId, isInitial:(isFirst ? 'N' : 'Y')}"/></default-field></field>
                         <field name="removeStatus" hide="!canChange"><default-field title="">
                             <link url="changeStatus" link-type="hidden-form-link" text="Remove" btn-type="danger" condition="canChange"

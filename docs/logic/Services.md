@@ -258,17 +258,28 @@ statuses of every type, so it is shown for one type at a time. Who may change re
 
 - **Copy** a flow, a component's or the instance's own, under a name and an ID of its own. The copy has the statuses, the transitions
   and the type. What a component keeps beside its flow (the roles of a project's moves, what a case's move needs) is not copied.
-- Change the instance's own flow: rename it, add a status, say whether a record may start in it, and take one out; draw an arrow from a
-  status to another, choose an arrow to name or remove it, and set a transition's order and permission in the list.
+- Change the instance's own flow: rename it, add a status, mark it as a first one, and take one out; draw an arrow from a status to
+  another, choose an arrow to name or remove it, and set a transition's order and permission in the list.
 - Delete the instance's own flow, once no record names it.
 
-A component's flow does not change there: the refusal names the component, and that a copy can be made.
+A component's flow does not change there, and the refusal names the component. Where the component has settings for it, it is changed in
+them: a projects' flow in Projects, a case workflow in Customer Service. A copy is a separate flow, which no application takes by itself:
+a project takes only the projects' own flows, and a case only a case workflow. It is for records that name it (`Request.statusFlowId`,
+`WorkEffort.statusFlowId`).
 
 - A change counts at once, for the next change of a record's status. A record in a status that the flow no longer leaves stays in it.
-- A transition of any flow counts for an entity with no `status-flow-field`, so a transition added to a flow of the instance's own is
-  open to those records too. One that another flow keeps for a permission, and that Default does not have for everyone, is refused
-  without that permission, and a copy leaves it out and says so.
-- A flow has a status bar's stages (`StatusFlowItem`) for all of its statuses or for none.
+- A transition of any flow counts for an entity with no `status-flow-field`, also for a record that names a flow. So one added to a flow
+  of the instance's own is open to those records too, and one taken out of it, or kept for a permission in it, stays open while another flow
+  has it. Only `mantle.request.Request` has a `status-flow-field`: a request is held to the flow it names, or else to Default.
+- mr-mantle is stricter for work efforts (`WorkRules.js`). A work item of a project is held to its own flow. Other work (a project, a run,
+  a milestone) makes the moves of the flows that a component keeps, but for the projects' own; a flow with no `managedBy` opens its moves
+  only to work that names it.
+- A transition that another flow keeps for a permission, and that Default does not have for everyone, is refused without that permission, and
+  a copy leaves it out and says so.
+- The mark of a first status (`StatusFlowItem.isInitial`) is for an application that asks. Projects alone reads it, for the flows its
+  projects take; nothing else keeps a new record from another status.
+- A status bar shows the statuses that have a `StatusFlowItem` as the flow's stages. A flow has them for all of its statuses, for some (a
+  payable invoice leaves out the supplier's) or for none. A status that a change brings in gets one where the flow has any.
 
 The services are in `moqui.tools.StatusFlowServices`. None is remote.
 

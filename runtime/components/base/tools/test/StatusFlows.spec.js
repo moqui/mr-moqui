@@ -63,11 +63,21 @@ function screen(path, parameters, method) {
     ec.message.clearErrors()
     return {status: str.status, errors, output: String(str.output || "")}
 }
+function withLocale(locale, body) {
+    const before = ec.user.locale
+    ec.user.setLocale(locale)
+    try {
+        return body()
+    } finally {
+        ec.user.setLocale(before)
+    }
+}
 function removeAll() {
     sys(() => {
         const ours = (entityName, field) => ec.entity.find(entityName).condition(field, "like", "SfTest%").deleteAll()
         ours("moqui.basic.Enumeration", "enumId")
         for (const entityName of [MOVE, ITEM, FLOW]) ours(entityName, "statusFlowId")
+        ours("moqui.basic.LocalizedMessage", "original")
         ours(STATUS, "statusId")
         ours("moqui.basic.StatusType", "statusTypeId")
         ec.entity.find("moqui.security.UserPermission").condition("userPermissionId", "SFTEST_APPROVE").deleteAll()
@@ -134,7 +144,7 @@ spec({
 
 feature("a flow is copied with its statuses, transitions and type, as one of the instance's own", {
     when() {
-        const made = run("copy#StatusFlow", {statusFlowId: KEPT, newStatusFlowId: "SfTestCopy", description: "Our flow"})
+        const made = run("copy#StatusFlow", {statusFlowId: KEPT, newStatusFlowId: "SfTestCopy", description: "A flow of ours"})
         // a flow with a transition that the kept one has for a permission: its copy has it for nobody
         make(FLOW, {statusFlowId: "SfTestOpen", statusTypeId: "SfTestType", description: "Open", managedBy: "tools-test"})
         make(MOVE, {statusFlowId: "SfTestOpen", statusId: "SfTestSent", toStatusId: "SfTestApproved", transitionName: "Approve"})
@@ -143,6 +153,21 @@ feature("a flow is copied with its statuses, transitions and type, as one of the
             statusFlowId: "SfTestOpen",
             newStatusFlowId: "SfTestOpenCopy",
             description: "Our open"
+        })
+        // a copy made by a user of another language has the names as they were typed
+        make("moqui.basic.LocalizedMessage", {original: "SfTest Send", locale: "es", localized: "SfTest Enviar"})
+        make(FLOW, {statusFlowId: "SfTestWords", statusTypeId: "SfTestType", description: "Words", managedBy: "tools-test"})
+        make(MOVE, {
+            statusFlowId: "SfTestWords",
+            statusId: "SfTestDraft",
+            toStatusId: "SfTestSent",
+            transitionName: "SfTest Send"
+        })
+        const inSpanish = withLocale("es", () => {
+            const {error} = run("copy#StatusFlow", {statusFlowId: "SfTestWords", newStatusFlowId: "SfTestEs", description: "Es"})
+            const labelOf = statusFlowId => run("get#StatusFlow", {statusFlowId}).transitionList[0].transitionName
+            const form = screen("/Transition", {statusFlowId: "SfTestEs", statusId: "SfTestDraft", toStatusId: "SfTestSent"})
+            return {error, labels: ["SfTestWords", "SfTestEs"].map(labelOf), form: form.output}
         })
         const email = run("copy#StatusFlow", {
             statusFlowId: "Default",
@@ -157,6 +182,8 @@ feature("a flow is copied with its statuses, transitions and type, as one of the
             source: [moves(KEPT), statuses(KEPT)],
             open,
             openMoves: moves("SfTestOpenCopy"),
+            inSpanish,
+            spanishMoves: moves("SfTestEs"),
             email,
             emailRow: flowRow("SfTestEmail"),
             emailMoves: moves("SfTestEmail"),
@@ -169,15 +196,20 @@ feature("a flow is copied with its statuses, transitions and type, as one of the
             ].map(parameters => run("copy#StatusFlow", parameters).error)
         }
     },
-    then({made, fields, copied, source, open, openMoves, email, emailRow, emailMoves, refused}) {
+    then({made, fields, copied, source, open, openMoves, inSpanish, spanishMoves, email, emailRow, emailMoves, refused}) {
         made.error == ""
         made.statusFlowId == "SfTestCopy"
-        fields == ["Our flow", "SfTestType", null]
+        fields == ["A flow of ours", "SfTestType", null]
         copied == source
         copied[0] == ["SfTestDraft>SfTestSent Send 2 -", "SfTestSent>SfTestApproved Approve - SFTEST_APPROVE"]
         open.error == ""
         openMoves == ["SfTestApproved>SfTestClosed Close - -"]
         open.message.includes("T Sent to T Approved")
+        inSpanish.error == ""
+        spanishMoves == ["SfTestDraft>SfTestSent SfTest Send - -"]
+        inSpanish.labels == ["SfTest Enviar", "SfTest Send"]
+        inSpanish.form.includes("SfTest Send")
+        !inSpanish.form.includes("SfTest Enviar")
         email.error == ""
         emailRow.statusTypeId == "EmailMessage"
         emailMoves.includes("ES_DRAFT>ES_READY Ready - -")
@@ -191,7 +223,7 @@ feature("a flow is copied with its statuses, transitions and type, as one of the
     }
 })
 
-feature("a flow that a component keeps is not changed, and the refusal names the component and the copy", {
+feature("a flow that a component keeps is not changed, and the refusal names the component and says what a copy is", {
     when() {
         const before = [moves(KEPT), statuses(KEPT), flowRow(KEPT).description]
         const key = {statusFlowId: KEPT, statusId: "SfTestDraft", toStatusId: "SfTestSent"}
@@ -213,7 +245,9 @@ feature("a flow that a component keeps is not changed, and the refusal names the
         }
     },
     then({before, after, errors, shown}) {
-        errors.every(error => error.includes("tools-test keeps the status flow SfTestKept") && error.includes("make a copy"))
+        errors.every(
+            error => error.includes("tools-test keeps the status flow SfTestKept") && error.includes("A copy is a separate flow")
+        )
         after == before
         shown.isOwn === false
         shown.keptText.includes("tools-test")
@@ -295,7 +329,7 @@ feature(
 )
 
 feature(
-    "a status of an own flow is added, made one to start in and removed with its transitions; a flow that a record names is not deleted",
+    "a status of an own flow is added, marked as a first one and removed with its transitions; a flow that a record names is not deleted",
     {
         when() {
             const statusFlowId = "SfTestOpenCopy"
@@ -315,6 +349,25 @@ feature(
                 statusFlowId
             })
             const used = run("delete#StatusFlow", {statusFlowId}).error
+            // a flow that leaves a status out of its stages still does after changes of others
+            const partly = "SfTestPartly"
+            make(FLOW, {statusFlowId: partly, statusTypeId: "SfTestType", description: "Partly"})
+            for (const statusId of ["SfTestSent", "SfTestApproved"]) make(ITEM, {statusFlowId: partly, statusId})
+            for (const [from, to] of [
+                ["Draft", "Sent"],
+                ["Draft", "Approved"]
+            ])
+                make(MOVE, {statusFlowId: partly, statusId: "SfTest" + from, toStatusId: "SfTest" + to})
+            const between = (from, to) => ({statusFlowId: partly, statusId: "SfTest" + from, toStatusId: "SfTest" + to})
+            const partlyErrors = [
+                run("create#StatusFlowTransition", between("Approved", "Sent")).error,
+                run("create#StatusFlowTransition", between("Approved", "Closed")).error,
+                run("delete#StatusFlowTransition", between("Draft", "Approved")).error
+            ]
+            const stages = [statuses(partly)]
+            // the last transition that names it is gone: it stays in the flow
+            partlyErrors.push(run("delete#StatusFlowItem", {statusFlowId: partly, statusId: "SfTestSent"}).error)
+            stages.push(statuses(partly))
             sys(() => ec.entity.find("moqui.basic.Enumeration").condition("enumId", "SfTestUser").deleteAll())
             const kept = flowRow(statusFlowId) != null
             const deleted = run("delete#StatusFlow", {statusFlowId}).error
@@ -326,12 +379,14 @@ feature(
                 other,
                 removed,
                 left,
+                partlyErrors,
+                stages,
                 used,
                 kept,
                 gone: flowRow(statusFlowId) == null && !statuses(statusFlowId).length
             }
         },
-        then({before, errors, withAdded, again, other, removed, left, used, kept, gone}) {
+        then({before, errors, withAdded, again, other, removed, left, partlyErrors, stages, used, kept, gone}) {
             before == []
             errors == ["", "", "", ""]
             withAdded == ["SfTestApproved", "SfTestClosed", "SfTestDraft first", "SfTestSent"]
@@ -339,6 +394,9 @@ feature(
             other.includes("not a status of the flow's type")
             removed.message.includes("T Approved")
             left == [[], ["SfTestClosed", "SfTestDraft first", "SfTestSent first"]]
+            partlyErrors == ["", "", "", ""]
+            stages[0] == ["SfTestApproved", "SfTestClosed", "SfTestSent"]
+            stages[1] == ["SfTestApproved", "SfTestClosed", "SfTestDraft"]
             used.includes("Enumeration")
             kept
             gone
@@ -350,7 +408,8 @@ feature(
 feature("the page of an own flow offers its changes; who may only view Tools changes nothing", {
     when() {
         ec.artifactExecution.enableAuthz()
-        const page = screen("", {statusFlowId: "SfTestCopy"})
+        // for the type alone, which the Default flow has not: the first flow that has it, by name
+        const page = screen("", {statusTypeId: "SfTestType"})
         const changed = screen(
             "/changeTransition",
             {
@@ -391,6 +450,7 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
         page.status == 200
         page.errors == ""
         !/Error rendering|Exception in render/.test(page.output)
+        page.output.includes("SfTestCopy · Test record")
         page.output.includes("m-list-views")
         page.output.includes("StatusFlows/changeTransition")
         page.output.includes("StatusFlows/AddStatus")
@@ -404,7 +464,7 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
         made == null
         // the flows that have a status of the type
         options.output.includes("SfTestKept: Kept by tests")
-        options.output.includes("SfTestCopy: Our flow")
+        options.output.includes("SfTestCopy: A flow of ours")
         !options.output.includes("Default")
     }
 })

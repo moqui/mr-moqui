@@ -65,9 +65,10 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="so0j5" title="Status flows">
         <element id="erc0x" kind="table" label="Status flow">
-            <shows>a drawing of the statuses and which leads to which, with both as lists; who keeps the flow, when a
-                component does</shows>
-            <interaction>a status type and a flow chosen; the flow of every type is shown for one of them</interaction>
+            <shows>a drawing of the statuses and which leads to which, with both as lists; who keeps the flow and where it
+                is changed, when a component does; for one of the instance's own, which records it holds</shows>
+            <interaction>a status type and a flow chosen; the flow of every type is shown for one of them, and a type
+                alone in the first flow that has it</interaction>
             <link type="designs" ref="story/LookUpDefinitions#a6td0"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#SelectStatusFlow"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#StatusItemList"/>
@@ -87,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ew7hd" kind="form" label="Transitions and statuses">
             <shows>only for a flow of the instance's own, in the drawing and in the lists</shows>
             <interaction>an arrow drawn, named or removed; a transition's name, order and permission; a status added,
-                removed, or made one to start in</interaction>
+                removed, or marked as a first one</interaction>
             <response>refused for a status of another type, and for a transition that another flow keeps for a
                 permission; a record in a status the flow no longer leaves stays in it</response>
             <link type="designs" ref="story/ConfigureInstance#apz7w"/>

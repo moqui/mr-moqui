@@ -46,6 +46,8 @@ const refuse = (words, parameters) => {
 // ---- what a flow has ----
 const statusName = statusId => storedOne(STATUS, {statusId})?.description || statusId
 const nameOf = flow => flow.description || flow.statusFlowId
+/* a localized field as it was typed: a script's read gives the text in the user's language, which is not to be written back */
+const typed = (row, field) => row.getOriginalDbValue(field) || null
 const pair = move => move.statusId + ">" + move.toStatusId
 /* the transitions of a flow in order, those from a status of a type when one is given */
 function movesOf(statusFlowId, statusTypeId) {
@@ -97,7 +99,7 @@ function changing(statusFlowId, change) {
     if (flow.managedBy) {
         const words = {component: flow.managedBy, statusFlowId}
         return refuse(
-            "The component ${component} keeps the status flow ${statusFlowId}, so it is not changed here: make a copy and change that",
+            "The component ${component} keeps the status flow ${statusFlowId}: change it in that component's own settings, where it has them. A copy is a separate flow, which that application does not take by itself",
             words
         )
     }
@@ -144,15 +146,14 @@ function fits(flow, ...statusIds) {
     }
     return true
 }
-/* Gives each status of the flow that has none its StatusFlowItem. A flow has them for all of its statuses or for none, since a status
- * bar shows the ones it has as the flow's stages. */
-function withItems(statusFlowId) {
-    const items = stored(ITEM, {statusFlowId})
-    const known = items.map(item => item.statusId)
-    for (const statusId of idsOf(items, stored(MOVE, {statusFlowId})))
-        if (!known.includes(statusId)) call("create#" + ITEM, {statusFlowId, statusId})
+/* Gives the statuses that a change needs to have a StatusFlowItem theirs; in a flow with none, every status of it. A status bar shows
+ * the statuses that have one as the flow's stages, so a flow may leave some out (InvoicePayable does, the other side's), and those
+ * stay out. */
+function withItems(statusFlowId, ...needed) {
+    const known = stored(ITEM, {statusFlowId}).map(item => item.statusId)
+    const wanted = known.length ? needed : idsOf([], stored(MOVE, {statusFlowId}))
+    for (const statusId of wanted) if (!known.includes(statusId)) call("create#" + ITEM, {statusFlowId, statusId})
 }
-const hasItems = statusFlowId => stored(ITEM, {statusFlowId}).length > 0
 
 // ---- what the page shows ----
 /* the flows, {statusFlowId, text}: with a type those that have a status of it, Default first */
@@ -189,19 +190,20 @@ function flowInfo({statusFlowId, statusTypeId}) {
     if (!flow) return {}
     const shown = {
         statusFlowId,
-        description: nameOf(flow),
+        description: (!flow.managedBy && typed(flow, "description")) || nameOf(flow),
         statusTypeId: flow.statusTypeId,
         managedBy: flow.managedBy,
         isOwn: !flow.managedBy,
         keptText: flow.managedBy
-            ? L("The component ${component} keeps this flow, so it is not changed here. Make a copy to change it.", {
-                  component: flow.managedBy
-              })
+            ? L(
+                  "The component ${component} keeps this flow: it is changed in that component's own settings, where it has them. A copy is a separate flow, which that application does not take by itself.",
+                  {component: flow.managedBy}
+              )
             : null
     }
-    // a name as a button shows it, but in a flow that is edited here as it is typed (Place##Order: one of several uses of the word)
+    // a name as a button shows it, but in a flow that is edited here as it was typed (Place##Order: one of several uses of the word)
     const label = move =>
-        move.transitionName && flow.managedBy ? ec.l10n.localize(move.transitionName) : move.transitionName || ""
+        move.transitionName && flow.managedBy ? ec.l10n.localize(move.transitionName) : typed(move, "transitionName") || ""
     const types = flow.statusTypeId ? [flow.statusTypeId] : someTypes(statusFlowId)
     if (types.length > 1 && blank(statusTypeId)) return {flow: shown, needsType: true, statusList: [], transitionList: []}
     const typeId = types.length > 1 ? statusTypeId : null
@@ -298,13 +300,13 @@ function copyFlow({statusFlowId, newStatusFlowId, description, statusTypeId}) {
     for (const {statusId, isInitial} of stored(ITEM, {statusFlowId}).filter(item => isCopied(item.statusId)))
         call("create#" + ITEM, {statusFlowId: madeId, statusId, isInitial})
     for (const move of moves.filter(row => !isLeft(row))) {
-        const {statusId, toStatusId, transitionSequence, transitionName, conditionExpression, userPermissionId} = move
+        const {statusId, toStatusId, transitionSequence, conditionExpression, userPermissionId} = move
         call("create#" + MOVE, {
             statusFlowId: madeId,
             statusId,
             toStatusId,
             transitionSequence,
-            transitionName,
+            transitionName: typed(move, "transitionName"),
             conditionExpression,
             userPermissionId
         })
@@ -385,8 +387,11 @@ const createMove = p =>
         if (storedOne(MOVE, key)) return refuse("There is a transition from ${from} to ${to} already", words)
         const fields = moveFields(key, p)
         if (!fields || !mayOpen(key, fields.userPermissionId)) return {}
+        const items = stored(ITEM, {statusFlowId})
+        const known = idsOf(items, stored(MOVE, {statusFlowId}))
         call("create#" + MOVE, {...key, ...fields})
-        if (hasItems(statusFlowId)) withItems(statusFlowId)
+        // a status that comes with the transition is one of the flow's
+        if (items.length) withItems(statusFlowId, ...[statusId, toStatusId].filter(id => !known.includes(id)))
         return {message: L("${from} to ${to} added", words)}
     })
 const updateMove = p =>
@@ -410,8 +415,8 @@ const deleteMove = ({statusFlowId, statusId, toStatusId}) =>
         if (!storedOne(MOVE, key)) return refuse("There is no transition from ${from} to ${to}", words)
         // its statuses stay in the flow, one that no other transition names too
         const others = stored(MOVE, {statusFlowId}).filter(move => pair(move) !== pair(key))
-        const named = idsOf([], others)
-        if (!named.includes(statusId) || !named.includes(toStatusId)) withItems(statusFlowId)
+        const alone = [statusId, toStatusId].filter(id => !idsOf([], others).includes(id))
+        if (alone.length) withItems(statusFlowId, ...alone)
         call("delete#" + MOVE, key)
         return {message: L("${from} to ${to} removed", words)}
     })
@@ -430,11 +435,11 @@ const setFirst = ({statusFlowId, statusId, isInitial}) =>
         const status = statusName(statusId)
         if (!idsOf(stored(ITEM, {statusFlowId}), stored(MOVE, {statusFlowId})).includes(statusId))
             return refuse("${status} is not in the flow", {status})
-        withItems(statusFlowId)
+        withItems(statusFlowId, statusId)
         call("update#" + ITEM, {statusFlowId, statusId, isInitial: isInitial === "Y" ? "Y" : "N"})
-        return {
-            message: L(isInitial === "Y" ? "A record may start in ${status}" : "A record does not start in ${status}", {status})
-        }
+        const words =
+            isInitial === "Y" ? "${status} is marked as a first status" : "${status} is not marked as a first status any more"
+        return {message: L(words, {status})}
     })
 /* Takes a status out of a flow with the transitions from it and to it. */
 const removeStatus = ({statusFlowId, statusId}) =>
@@ -443,9 +448,11 @@ const removeStatus = ({statusFlowId, statusId}) =>
         const moves = stored(MOVE, {statusFlowId})
         const items = stored(ITEM, {statusFlowId})
         if (!idsOf(items, moves).includes(statusId)) return refuse("${status} is not in the flow", {status})
+        const isOwn = move => [move.statusId, move.toStatusId].includes(statusId)
+        const own = moves.filter(isOwn)
         // the statuses that its transitions alone name stay in the flow
-        withItems(statusFlowId)
-        const own = moves.filter(move => [move.statusId, move.toStatusId].includes(statusId))
+        const others = moves.filter(move => !isOwn(move))
+        withItems(statusFlowId, ...idsOf([], own).filter(id => !idsOf([], others).includes(id)))
         for (const move of own) call("delete#" + MOVE, {statusFlowId, statusId: move.statusId, toStatusId: move.toStatusId})
         call("delete#" + ITEM, {statusFlowId, statusId})
         return {message: L("${status} taken out, with its transitions: ${count}", {status, count: own.length})}
