@@ -266,6 +266,11 @@ fn a_file_of_a_type_no_page_loads_is_not_found_unless_the_conf_adds_the_type() {
             assert_eq!(status(&world, &format!("/{name}")), 404, "{name}");
         }
         assert_eq!(status(&world, "/js/app.js"), 200);
+        // a 3D model is a file a page loads, sent as its own type
+        std::fs::write(site.dir.join("Site/house.glb"), b"glTF").unwrap();
+        let model = serve_at(&world.factory, request("GET", "/house.glb"), &site.root);
+        assert_eq!(model.status, 200);
+        assert_eq!(model.header("Content-Type").as_deref(), Some("model/gltf-binary"));
     }
     let world = World::open(
         r#"<moqui-conf><webapp-list><webapp name="webroot" static-types-append="csv, zip,properties"/></webapp-list></moqui-conf>"#,
