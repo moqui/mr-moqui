@@ -22,6 +22,7 @@ moqui-git = { workspace = true, optional = true }
 # the HTTP header of a clone's token, and the URL's host read as a URL parser reads it (src/deploy/git.rs)
 base64 = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
+jiff = { workspace = true }
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
 oxc_parser = { workspace = true }

@@ -17,12 +17,15 @@
 //! The evaluation harness of the agents (`moqui test --agents`, `test/agent/*.agent.js`) is moqui-llm's, on this. A
 //! [`SpecHost`] runs the same specs as a client of a running server (`moqui test-client`, plans/archive/ClientTestHarness.md).
 
+mod features;
 mod host;
 mod lines;
+pub mod results;
 pub mod rewrite;
 pub mod run;
 mod sandbox;
 
+pub use features::{SpecFeature, SpecFeatures, EVERY_FEATURE};
 pub use lines::end_condition_lines;
 pub use rewrite::{suite_matrix, suite_order, suite_server, SuiteServer};
 pub use run::{

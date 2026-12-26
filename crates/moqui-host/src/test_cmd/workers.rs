@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use moqui_devkit::testkit::{spec_depends_on, CaseResult, Failure, Outcome, SpecResult};
+use moqui_devkit::testkit::{spec_depends_on, CaseResult, Failure, Outcome, SpecResult, EVERY_FEATURE};
 use moqui_lib::error::Error;
 
 use super::{report, TestArgs, TestComponent};
@@ -210,7 +210,7 @@ fn worker_failed(components: &[TestComponent], bin: &[Unit], output: &str) -> Ve
                     name: spec.name.clone(),
                     display: spec.display.clone(),
                     cases: vec![CaseResult {
-                        name: "(every feature)".to_string(),
+                        name: EVERY_FEATURE.to_string(),
                         outcome: Outcome::Failed(Failure {
                             kind: "error".to_string(),
                             block: "worker".to_string(),

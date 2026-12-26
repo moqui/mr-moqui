@@ -722,8 +722,9 @@ browser, load, parallel, server, params, files, skip, waitUntil and sleep instea
 the runtime that has test/client/*.spec.js (in test/client or a subdirectory of it other than
 process); a path is a test/client directory or one .spec.js file,
 for a machine with the test files and no runtime. This opens no database, binds no port, reads no
-conf or runtime/.env, and writes only under --out and --junit, so it runs beside a server in the same
-runtime directory. It first checks that the server answers. Any failed feature exits 1.
+conf or runtime/.env, and writes only under --out and --junit and the last results in
+runtime/tmp/spec-results, so it runs beside a server in the same runtime directory. It first checks
+that the server answers. Any failed feature exits 1.
 
 A spec that opens a browser page gets one Chromium for the spec file, with a temporary profile that is
 removed after it; with no Chromium to start, its features are skipped. A page's problems (uncaught

@@ -19,8 +19,9 @@
 //! context.
 //!
 //! A pure client: no execution context factory, database, listener, conf, `runtime/.env`, `runtime/log/moqui.log` or
-//! service workers. It reads the spec files and its components' files, and writes only under `--out` and `--junit`,
-//! so it runs beside a server in the same runtime directory, or from another machine.
+//! service workers. It reads the spec files and its components' files, and writes only under `--out` and `--junit`, and in
+//! a runtime directory the last results ([`moqui_devkit::testkit::results`]), so it runs beside a server in the same
+//! runtime directory, or from another machine.
 
 mod browser;
 pub mod cdp;
@@ -54,6 +55,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_core::service::{hmac_base64, timestamp_header};
+use moqui_devkit::testkit::results::Keeper;
 use moqui_devkit::testkit::{
     run_on_thread, run_spec, spec_missing_features, spec_offline, CaseExtras, RunOptions, SpecHost,
 };
@@ -532,9 +534,15 @@ fn run_against(
     };
     let mut results = Vec::new();
     let local = http::is_loopback(&host.server.host);
+    let keeper = Keeper::of(&crate::runtime_framework_dirs().0);
+    for component in components {
+        keeper.sweep(&component.name, &component.dir);
+    }
     for (index, (c, s)) in run_order_in(components, &args.trees())?.into_iter().enumerate() {
         let component = &components[c];
         let spec = &component.specs[s];
+        // a server that this run did not start may run other files than these: its results are kept nowhere
+        let of_these_files = args.serve || spec_offline(&spec.source);
         *lock(&host.component_dir) = component.dir.clone();
         *lock(&host.current) = (component.name.clone(), spec.name.clone());
         *lock(&host.peer) = local.then(|| spec_peer(index));
@@ -576,6 +584,9 @@ fn run_against(
             }
             result
         };
+        if of_these_files {
+            keeper.keep(&component.dir, spec, &result, args.feature.is_some());
+        }
         let recorder = lock(&host.recording).take();
         if let Some(path) = recorder.and_then(video::Recorder::finish) {
             print(&format!("{} video: {}", spec.name, path.display()));

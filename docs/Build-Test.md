@@ -1746,6 +1746,28 @@ again), and exits 1 even when every spec passed. With `--serve` it still serves,
 files and does not pass either. With `--workers` each worker then loads its own database. Fix the file: a spec that
 fails in such a run may only be missing its rows. `moqui load` and a server's start log the file and go on.
 
+### The last results
+
+`moqui test` and `moqui test-client` keep the last result of each spec file in `runtime/tmp/spec-results/`, one small
+JSON file at the spec's own path (`mr-mantle/test/order/OrderToCashBasicFlow.spec.js.json`): when it ran, the SHA-256 of
+the spec file, the `moqui` that ran it, and each feature's name and outcome (`passed`, `failed` with the first line of
+its message, `ignored`, or `skipped` with the reason). Dev AIDE shows them on the steps of a test scenario
+([Dev-AIDE](tools/Dev-AIDE.md#the-results-of-the-specs)). A `where` row is a feature of its own name.
+
+- A spec's file is written as the spec ends, whole and then moved in place, so a run that dies leaves the results of the
+  specs before it. The workers of `--workers` and two runs at once take turns.
+- A run of some features (`--feature`) replaces only theirs. Each feature has the date, the spec's hash and the `moqui`
+  of its own run, so one that ran on an earlier text of the spec says so. A run of the whole file forgets a feature that is
+  renamed or gone.
+- A spec file that is gone takes its result with it at the next run of its component.
+- A client spec's result is kept when the run started the server (`--serve`) or needs none (`--offline`). A run against
+  another server is kept nowhere: that server may have other files than these.
+- Only the specs of this runtime's components are kept, not those of a directory given by its path.
+- A result that cannot be written is one warning in the log, and the run goes on.
+
+Nothing deletes them by age. `./moq clean-dev`, `load-save` and `clean-all` remove `runtime/tmp` whole, and the results with
+it: until its next run a spec has none, and a scenario's step says "not run".
+
 ### Files and order
 
 A regression spec is `<component>/test/<Name>.spec.js`, and an acceptance spec `<component>/test/acceptance/<Name>.spec.js`, or in a subdirectory of `test/` to group a busy component's specs (mr-mantle

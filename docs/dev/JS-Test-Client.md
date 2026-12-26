@@ -15,7 +15,8 @@ Tools › Load. Building, the two suites, the regression budget and the commands
 
 It is a pure client. It opens no database, starts no execution context, reads no conf and no `runtime/.env`, opens no
 `runtime/log/moqui.log`, and binds no listener of its own; the only port is the one Chromium opens on loopback for
-DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`. So it runs
+DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`, and keeps
+[the last results](../Build-Test.md#the-last-results) of the specs in `runtime/tmp/spec-results/`. So it runs
 beside `./moq run` in the same runtime directory, or on another machine against any server. `ec`, `call`, `checkData`,
 `screenTest` and `uploadedFile` are not there: each throws an error that names the client equivalent.
 
