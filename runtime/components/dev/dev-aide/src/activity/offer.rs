@@ -417,7 +417,7 @@ fn from_text(input: &Input, sources: &Sources<'_>, traced: &mut HashMap<String, 
         }
         return gave;
     }
-    for (line, references) in nearest_tags(tag_lines(&text), &input.changed) {
+    for (line, references) in nearest_tags(tag_lines(&input.changed.path, &text), &input.changed) {
         for reference in references {
             let written = reference.to_string();
             let why = Why {

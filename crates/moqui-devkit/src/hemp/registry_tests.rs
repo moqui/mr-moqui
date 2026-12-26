@@ -121,6 +121,8 @@ fn a_path_under_hemp_has_its_file_kind() {
     assert_eq!(kind("data-statement/Party.xml"), Some("data-concept"));
     assert_eq!(kind("board/Interview.excalidraw"), Some("board"));
     assert_eq!(kind("outline/Pack.excalidraw"), Some("board"));
+    assert_eq!(kind("graphic-design/Look.xml"), Some("graphic-design"));
+    assert_eq!(kind("deployment/GoLive.xml"), Some("deployment-plan"));
     assert_eq!(kind("outline/Pack.png"), None);
     assert_eq!(kind("outline/Pack/image.png"), None);
     assert_eq!(kind("supporting/PackSlip.pdf"), None);

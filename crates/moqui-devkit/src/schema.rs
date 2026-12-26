@@ -58,6 +58,8 @@ pub const ROOTS: &[(&str, &str)] = &[
     ("system-interface", "mr-hemp.xsd"),
     ("test-scenario", "mr-hemp.xsd"),
     ("implementation-review", "mr-hemp.xsd"),
+    ("graphic-design", "mr-hemp.xsd"),
+    ("deployment-plan", "mr-hemp.xsd"),
 ];
 
 /// The digest of one root element's schema.

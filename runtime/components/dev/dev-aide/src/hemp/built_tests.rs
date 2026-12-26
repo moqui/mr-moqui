@@ -190,6 +190,38 @@ fn a_link_and_its_tag_are_one_change_set() {
 }
 
 #[test]
+fn a_pages_tag_goes_below_its_title_and_a_style_sheets_in_its_own_comment() {
+    let tag = |text: &str, name: &str| tag_code(text, name, "site:story/Pack", None);
+    let page = tag("---\ntags: x\n---\n\n# Packing\n\nText.\n", "Packing.md");
+    assert_eq!(
+        page,
+        format!("---\ntags: x\n---\n\n# Packing\n<!-- {TAG} site:story/Pack -->\n\nText.\n")
+    );
+    // a second design joins the tag that is there, and each goes by itself
+    let both = tag_code(&page, "Packing.md", "site:outline/Pack", None);
+    assert!(
+        both.contains(&format!("<!-- {TAG} site:story/Pack site:outline/Pack -->")),
+        "{both}"
+    );
+    assert_eq!(untag_code(&both, "Packing.md", "site:outline/Pack"), page);
+    // a sample of a tag in the page's code is no tag
+    let sample = format!("# Tags\n\n```\n<!-- {TAG} site:story/Pack -->\n```\n");
+    let tagged = tag(&sample, "Tags.md");
+    assert!(
+        tagged.starts_with(&format!("# Tags\n<!-- {TAG} site:story/Pack -->\n\n```\n")),
+        "{tagged}"
+    );
+    assert_eq!(untag_code(&tagged, "Tags.md", "site:story/Pack"), sample);
+    let sheet = "@charset \"utf-8\";\n/* License. */\n.late { color: red; }\n";
+    let tagged = tag(sheet, "site.css");
+    assert_eq!(
+        tagged,
+        format!("@charset \"utf-8\";\n/* License. */\n/* {TAG} site:story/Pack */\n.late {{ color: red; }}\n")
+    );
+    assert_eq!(untag_code(&tagged, "site.css", "site:story/Pack"), sheet);
+}
+
+#[test]
 fn a_failed_tag_write_puts_the_link_back() {
     let mut disk = Memory::with(&[
         ("site/hemp/process/Reserve.xml", PROCESS),
@@ -464,8 +496,8 @@ fn a_code_tag_is_a_line_of_its_own() {
         "{both}"
     );
     assert_eq!(tag_code(&both, "pack.rs", "site:process/Pick", None), both);
-    assert_eq!(untag_code(&both, "site:process/Pick"), tagged);
-    assert_eq!(untag_code(&tagged, "site:process/Reserve"), rust);
+    assert_eq!(untag_code(&both, "pack.rs", "site:process/Pick"), tagged);
+    assert_eq!(untag_code(&tagged, "pack.rs", "site:process/Reserve"), rust);
     // a .qvue writes an HTML comment
     let qvue = tag_code(
         "<template>\n    <div/>\n</template>\n",
@@ -486,8 +518,11 @@ fn a_code_tag_is_a_line_of_its_own() {
         both,
         format!("<#-- {TAG} site:outline/Papers site:process/Send -->\n{fancy}")
     );
-    assert_eq!(untag_code(&both, "site:process/Send"), tagged);
-    assert_eq!(untag_code(&tagged, "site:outline/Papers"), fancy);
+    assert_eq!(untag_code(&both, "Note.print.html.fancy", "site:process/Send"), tagged);
+    assert_eq!(
+        untag_code(&tagged, "Note.print.html.fancy", "site:outline/Papers"),
+        fancy
+    );
     let include = tag_code(
         "<?xml version=\"1.0\"?>\n<!--\nLicense.\n-->\n<widgets/>\n",
         "Lines.xml",

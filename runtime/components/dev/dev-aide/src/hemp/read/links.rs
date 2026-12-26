@@ -101,7 +101,7 @@ pub(crate) fn incoming_links(
                         node.attr("type").unwrap_or_default(),
                         node.attr("ref").and_then(|value| qualified(value, &other.component)),
                     ));
-                } else if node.name == "activity" {
+                } else if node.name == "activity" || node.attr("actors").is_some() {
                     named.push((
                         "detail",
                         node.attr("detail").and_then(|value| qualified(value, &other.component)),
@@ -234,7 +234,7 @@ fn get_links(
             None => Some(&*outline),
         };
         if let Some(node) = node {
-            if node.name == "activity" {
+            if node.name == "activity" || node.attr("actors").is_some() {
                 for token in node.attr("actors").unwrap_or_default().split_whitespace() {
                     let (owner, name) = token.split_once(':').unwrap_or((&set.component, token));
                     outgoing.push(json!({

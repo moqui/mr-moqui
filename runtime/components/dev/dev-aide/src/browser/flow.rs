@@ -333,7 +333,7 @@ pub(crate) fn dangling_kind(ref_type: &str, target: &str) -> String {
     for link in registry::rows_of_ref_type(ref_type) {
         match link.to {
             Target::Hemp(kinds) | Target::Artifact(kinds) => named.extend(kinds),
-            Target::File => named.push(index::hemp::FILE_KIND),
+            Target::File | Target::Page => named.push(index::hemp::FILE_KIND),
             Target::Any => {}
         }
     }

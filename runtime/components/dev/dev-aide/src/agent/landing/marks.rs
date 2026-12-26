@@ -142,7 +142,7 @@ pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark>
         ArtifactKind::Skill => runs("is what agents are told"),
         // a page, a style or a setting of one of the apps
         _ if path.starts_with("/crates/") && !ends(&[".md"]) => runs("is built into moqui or one of its apps"),
-        ArtifactKind::Data | ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Other => None,
+        ArtifactKind::Data | ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Doc | ArtifactKind::Other => None,
     }
 }
 
@@ -244,7 +244,7 @@ pub(super) fn live<'a>(files: impl Iterator<Item = (&'a [RootComponent], &'a Fil
             ArtifactKind::Conf => conf += 1,
             ArtifactKind::Data => data += 1,
             ArtifactKind::Script if file.path.split('/').any(|part| part == "test") => {}
-            ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Other => {}
+            ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Doc | ArtifactKind::Other => {}
             _ => runs += 1,
         }
     }

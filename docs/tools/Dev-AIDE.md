@@ -1284,8 +1284,8 @@ runtime of that tree with all that its conf names, so run one only where you wou
     component or package, with the count of the others. A link to a file of the framework's crates is one where there
     is no checkout.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
-  - `hemp.changed`: the activity of a `designs`, `analysed`, `tests` or `reviews` link says something else than when the
-    link was made or last confirmed. The link's `pin` (`pin="1a2b3c4d"`, `moqui_devkit::hemp::pin`) is the first 8 hex
+  - `hemp.changed`: the activity of a `designs`, `analysed`, `tests`, `reviews` or `serves` link says something else than
+    when the link was made or last confirmed. The link's `pin` (`pin="1a2b3c4d"`, `moqui_devkit::hemp::pin`) is the first 8 hex
     digits of a hash of the activity's actors, condition and action; its spacing, a final period, an actor's component,
     its phase and its place in the story are not in it. The warning is a mark, never a state: read the activity, and
     confirm the link when it still fits. A link with no pin is not reported, nor is one of a review's round before its
@@ -1293,18 +1293,22 @@ runtime of that tree with all that its conf names, so run one only where you wou
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
     not allowed from its item, its target in the wrong attribute (`ref`, `artifact`, `file`), or a `pin` on a type that
     takes none.
-  - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
-    in a writable component and has no tag naming the item. Writable are the site components, every component while
+  - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`, `documents`)
+    whose target is in a writable component and has no tag naming the item. Writable are the site components, every component while
     the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
     `dev-aide@developed-default` (every component, unless it is false or the server is shared),
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
-  - `hemp.unlinked`: a tag in a file the index reads (not a component's file read only for its tags) naming an item with
-    no link to the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag
+  - `hemp.unlinked`: a tag in a file the index reads, or in a page of the documentation (not a component's other files
+    read only for their tags, its style sheets among them), naming an item with no link to the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag
     above the feature made for it (`covers_items` on the registry's `spec` row).
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
+  - `hemp.secret`: a deployment plan has what looks like a password, a key or a token (`moqui_devkit::hemp::secret`): an
+    address with a password in it, a named secret with its value (`password: ...`), a private key, or a long run of
+    letters and digits. The warning names the item and what it looks like, never the text. A plan says where a secret is
+    kept, not what it is.
   - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
     stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
 

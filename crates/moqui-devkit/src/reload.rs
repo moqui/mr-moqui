@@ -65,6 +65,9 @@ pub enum ArtifactKind {
     Hemp,
     /// A board of a component's HEMP set: Excalidraw JSON in `hemp/board/`, or a layout sketch in `hemp/outline/`.
     Board,
+    /// A page of a component's documentation (`docs/**/*.md`, but plans): nothing reloads, the artifact index reads its
+    /// HEMP tags again.
+    Doc,
     Other,
 }
 
@@ -79,7 +82,7 @@ impl ArtifactKind {
             Self::Rest => 4,
             Self::Screen | Self::ScreenExtend | Self::ScreenText | Self::Script => 5,
             Self::Skill => 6,
-            Self::Data | Self::Client | Self::Hemp | Self::Board | Self::Other => 7,
+            Self::Data | Self::Client | Self::Hemp | Self::Board | Self::Doc | Self::Other => 7,
         }
     }
 }
@@ -375,7 +378,7 @@ fn classify(factory: &ExecutionContextFactory, path: &Path) -> Option<FileReload
         }
         ArtifactKind::Data => file.summary = "data file: load it to apply".into(),
         ArtifactKind::Client => file.summary = "open pages reload".into(),
-        ArtifactKind::Hemp | ArtifactKind::Board => {
+        ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Doc => {
             file.summary = "nothing to reload: the artifact index reads it again".into();
         }
         _ => {}
@@ -425,6 +428,7 @@ pub fn kind_of(component: &str, relative: &Path) -> ArtifactKind {
         "screen" | "template" => ArtifactKind::ScreenText,
         "skill" if name.ends_with(".md") || name == "aliases.json" => ArtifactKind::Skill,
         "data" => ArtifactKind::Data,
+        "docs" if crate::index::hemp::is_doc_page(&text) => ArtifactKind::Doc,
         _ if name.ends_with(".js") || name.ends_with(".groovy") => ArtifactKind::Script,
         _ => ArtifactKind::Other,
     }

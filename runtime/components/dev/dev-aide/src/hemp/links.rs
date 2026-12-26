@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
-use moqui_devkit::index::{self, hemp::code_location};
+use moqui_devkit::index;
+use moqui_devkit::index::hemp::{code_location, page_location, written_page};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
@@ -203,13 +204,20 @@ pub(crate) fn link_allowed(
                 )));
             }
         }
+        (registry::Target::Page, LinkTarget::File(path)) => {
+            if page_location("", path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a page: a Markdown file of a component's docs/, but plans"
+                )));
+            }
+        }
         (to, _) => {
             return Err(LibError::new(format!(
                 "a {name} link takes {}",
                 match to {
                     registry::Target::Hemp(_) => "ref",
                     registry::Target::Artifact(_) => "artifact",
-                    registry::Target::File => "file",
+                    registry::Target::File | registry::Target::Page => "file",
                     registry::Target::Any => "ref or artifact",
                 }
             )))
@@ -222,7 +230,17 @@ pub(crate) fn link_allowed(
 // Adding and removing a link, on a file's text.
 
 /// The children an item's links come after, in the schema's order (a review item's links come first).
-const BEFORE_LINKS: &[&str] = &["description", "text", "shows", "interaction", "response"];
+const BEFORE_LINKS: &[&str] = &[
+    "description",
+    "condition",
+    "action",
+    "text",
+    "reason",
+    "check",
+    "shows",
+    "interaction",
+    "response",
+];
 
 /// The element of the item `id`, or the root for `None`.
 fn item_node<'a>(outline: &'a OutlineNode, id: Option<&str>) -> Result<&'a OutlineNode, LibError> {
@@ -244,7 +262,13 @@ fn is_link_to(link: &OutlineNode, name: &str, target: &LinkTarget, component: &s
         },
         LinkTarget::Artifact(id) => link.attr("artifact").map(str::trim) == Some(id.as_str()),
         LinkTarget::File(path) => {
-            link.attr("file").map(|have| have.trim().trim_start_matches('/')) == Some(path.trim_start_matches('/'))
+            let Some(have) = link.attr("file").map(str::trim) else {
+                return false;
+            };
+            // a page may be written with its component or without it
+            have.trim_start_matches('/') == path.trim_start_matches('/')
+                || page_location(component, have)
+                    .is_some_and(|page| page_location(component, path).as_ref() == Some(&page))
         }
     }
 }
@@ -283,7 +307,11 @@ pub(crate) fn add_link_text(
     let value = match target {
         // a reference into this component is written without it (§3.1)
         LinkTarget::Ref(value) => qualified(value, component).map_or_else(|| value.clone(), |r| written(&r, component)),
-        _ => value.to_string(),
+        // and so is a page of it
+        LinkTarget::File(path) => {
+            page_location(component, path).map_or_else(|| path.clone(), |page| written_page(component, &page))
+        }
+        LinkTarget::Artifact(_) => value.to_string(),
     };
     let xml = format!("<link type=\"{}\" {attribute}=\"{}\"/>", attr(name), attr(&value));
     let last_link = node.children.iter().rposition(|child| child.name == "link");
@@ -411,6 +439,14 @@ pub(crate) fn set_objectives_text(
 // ---------------------------------------------------------------------------------------------------------------------
 // The rewrite of links and tags to what moved (§3.2).
 
+/// The `file` of a `documents` link in a file of the component `from` as one of the component `to` writes it, or `None`
+/// when it is the same: a page is named by its path in its own component's files only. `link` is the `<link>` element.
+pub(crate) fn moved_page(link: &OutlineNode, from: &str, to: &str) -> Option<String> {
+    let have = link.attr("file").filter(|_| link.attr("type") == Some("documents"))?;
+    let moved = written_page(to, &page_location(from, have)?);
+    (moved != have).then_some(moved)
+}
+
 /// Where moved or renamed items went: each pair from an old reference to its new one, both with their component. A
 /// pair without an id is a file's: every item of the old file is at the new file with its id.
 #[derive(Clone, Debug, Default)]
@@ -490,8 +526,8 @@ pub(crate) fn remapped_actors(actors: &str, component: &str, remap: &Remap) -> S
 }
 
 /// `text`, a HEMP XML file of `component`, with every reference `remap` moves rewritten: links' `ref`, activities'
-/// `detail` and `actors`, and the artifact the file is named for (an analysis's story, an experience story's actor).
-/// `None` when nothing in it moved.
+/// `detail`, the `actors` of activities and of a deployment's steps, and the artifact the file is named for (an
+/// analysis's story, an experience story's actor). `None` when nothing in it moved.
 ///
 /// # Errors
 ///
@@ -535,7 +571,7 @@ pub(crate) fn rewrite_xml(text: &str, component: &str, remap: &Remap) -> Result<
                     set(node, "ref", to);
                 }
             }
-            "activity" => {
+            "activity" | "step" => {
                 if let Some(to) = node.attr("detail").and_then(|value| remapped(value, component, remap)) {
                     set(node, "detail", to);
                 }
@@ -777,7 +813,7 @@ pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
                 );
                 return found;
             }
-            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts"]
+            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts", ".fancy", ".css", ".md"]
                 .iter()
                 .any(|extension| name.ends_with(extension));
             if tagged_kind && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("hemp:")) {
