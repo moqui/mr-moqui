@@ -10884,12 +10884,12 @@
                     queue.changes = rules.loaded(queue.changes);
                     due = behind = reread = more;
                     if (!more) wanted = null;
-                    if (moqui.watch) moqui.watch.cursorBack();
                 } else {
                     behind = false;
                     if (wanted && !(vm.apart(wanted) && around === pageMade())) { wanted = null; reread = false; }
                     if (queue.changes.length) stale = true;
                 }
+                if (moqui.watch) moqui.watch.cursorBack();
                 run();
             },
             leftBy(vm) { if (host === vm) { host = null; since = Date.now(); quiet = 0; watch(); } }
@@ -11253,7 +11253,9 @@
             keep() {
                 const scroll = this.$refs.scroll;
                 const at = root.document.activeElement;
-                const free = !at || at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu");
+                // a form that went had it, and gets it back (moqui.watch.cursorBack)
+                const taken = !!(moqui.watch && moqui.watch.cursor);
+                const free = !taken && (!at || at === root.document.body || this.$el.contains(at) || !!at.closest(".q-dialog, .q-menu"));
                 keptLanes.forEach((kept, list) => { if (Date.now() - kept.at > formFocus.MS) keptLanes.delete(list); });
                 keptLanes.set(this.queue.id, { at: Date.now(), left: scroll.scrollLeft, top: scroll.scrollTop,
                     key: this.focusedStep() || ((this.again || this.dialog.open) && free ? this.backKey : "") });

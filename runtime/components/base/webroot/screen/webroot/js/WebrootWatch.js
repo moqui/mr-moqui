@@ -66,6 +66,21 @@
         }
         return part;
     };
+    // A rich text is typed in an element with no name: the hidden input beside it has the field's. Its caret is the way to the node it is
+    // in and how far in that, since a caret counted in characters would leave an empty line.
+    const editorField = (el) => { const box = el.isContentEditable && el.closest(".m-text-area-editor, .m-rich-text"); return box ? box.querySelector("input[type=hidden][name]") : null; };
+    const caretIn = (el) => {
+        const { focusNode, focusOffset } = root.getSelection();
+        const way = [];
+        if (!el.contains(focusNode)) return { way, at: 0 };
+        for (let node = focusNode; node !== el; node = node.parentNode) way.unshift(Array.from(node.parentNode.childNodes).indexOf(node));
+        return { way, at: focusOffset };
+    };
+    const caretTo = (el, { way, at }) => {
+        let node = el;
+        way.every((step) => { const next = node.childNodes[step]; node = next || node; return !!next; });
+        root.getSelection().collapse(node, Math.min(at, node.nodeType === 3 ? node.length : node.childNodes.length));
+    };
     // the same form of the same place, maybe made again
     const sameForm = (a, b) => a === b || (nameOf(a) === nameOf(b) && a.coEdit === b.coEdit && boxOf(a) === boxOf(b));
     // The containers a form is in, with what they show. Two of them are the same when they show the same, or are both where the page has
@@ -1169,8 +1184,10 @@
             const doc = root.document;
             const el = doc.activeElement;
             const form = el && el.closest ? watch.formOf(el) : null;
-            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", box: form ? boxOf(form) : "", field: form ? el.getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
+            const editor = form && editorField(el);
+            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
+            if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice, which goes
             if (!at.field && moqui.focusBack && el && el.closest && !el.closest(".m-watch-notice")) moqui.focusBack.keep(el);
             return at;
@@ -1182,7 +1199,8 @@
             let held = 0;
             const focus = (tries) => {
                 const form = watch.forms().find((one) => nameOf(one) === at.form && boxOf(one) === at.box);
-                const el = form && watch.control(form, at.field);
+                const named = form && watch.control(form, at.field);
+                const el = named && at.caret ? named.parentElement.querySelector("[contenteditable=true]") : named;
                 const now = root.document.activeElement;
                 const later = () => { if (tries) setTimeout(() => focus(tries - 1), 50); };
                 if (!el || !el.focus) { later(); return; }
@@ -1190,6 +1208,7 @@
                 const free = !now || now === root.document.body || !now.isConnected || now.closest("[data-float-body]") || (again && el.closest(".q-dialog") === now.closest(".q-dialog"));
                 if (!free) return;
                 el.focus({ preventScroll: true });
+                if (at.caret) caretTo(el, at.caret);
                 if (typeof at.from === "number") try { el.setSelectionRange(at.from, at.to); } catch (_) { /* as above */ }
                 if (again) later();
             };
