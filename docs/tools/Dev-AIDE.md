@@ -253,8 +253,11 @@ place. Move to, on a row of an outline's elements and fields, puts it first in a
   the alternate flow of a deleted activity does not go back into it.
 - A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
   among periods, a cut-over step among steps. An element that is a heading of the list Fields goes after the one above it, in
-  that one's section. A list read before someone's save is refused as any write is. A deleted item is
-  restored before it moves. An item dropped where it is writes nothing.
+  that one's section; put before all others it is the first of its own, and a message says so when it was that already. A
+  list read before someone's save is refused as any write is. A deleted item is restored before it moves. An item dropped
+  where it is writes nothing.
+- A paragraph break has no id. It is known by its number among the story's breaks, which stays when an activity is moved past
+  it, so several quick moves beside one are saved as they show. A period is known by its place.
 - The row before is always the one that the page shows. A page leaves deleted rows out, so an item put after the row that is
   shown before it stays where it is, also in another lane, whatever is hidden between them.
 - The lanes show no levels, so they name only the row before, and what the step goes under follows from that: after an activity

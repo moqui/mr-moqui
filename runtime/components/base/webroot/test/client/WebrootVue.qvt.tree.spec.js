@@ -101,6 +101,39 @@ feature("a tree whose rows come as they open keeps them while it is read again, 
     },
 })
 
+feature("keys pressed while the rows of a level are asked for wait their turn, and a parent closed by then has its rows read before each move; with no URL for them the page has all there are", {
+    expect() {
+        const row = (text) => ({ id: text.split(" ")[0], up: text.split(" ")[1] || "", name: text })
+        const page = lanesPage({ view: "tree", deep: true, rows: ["p", "b", "c", "p1 p", "p2 p"].map(row) })
+        press("p", "ArrowDown")
+        for (const keys of ["Tab", "Alt+ArrowUp", "ArrowDown"]) page.press(keys)
+        assert.deepEqual([told().rows, page.evaluate(() => asked)], ["p1 b1 c1", ["under p"]])
+        page.evaluate(() => load())
+        page.waitFor(() => tree() === "p1 p12 b2 p22 c1")
+        assert.deepEqual(told(), { rows: "p1 p12 b2 p22 c1", focus: "p2", sent: ["b 1 p p2"] })
+        press("c", "ArrowUp")
+        page.press("ArrowDown")
+        page.press("Tab")
+        press("p", "ArrowLeft")
+        const next = (ids) => {
+            answer(true)
+            page.evaluate((all) => { vm.rows.find((one) => one.id === "b").up = "p"; return load(all) }, ids)
+            page.waitFor(() => loads.length === 1)
+            page.evaluate(() => load())
+        }
+        next(["p", "c", "p1", "p2", "b"])
+        page.waitFor(() => sent.length === 2)
+        next(["p", "c", "p1", "b", "p2"])
+        page.waitFor(() => sent.length === 3)
+        assert.deepEqual(told(), { rows: "p1", focus: "p", sent: ["b 1 p p2", "b 2 p p1", "c 3 p p2"] })
+        lanesPage({ view: "tree", rows: ["a", "b", "a1 a"].map(row) })
+        press("a1", "ArrowDown")
+        page.press("Tab")
+        page.waitFor(() => sent.length === 1)
+        assert.deepEqual(told(), { rows: "a1 a12 b2", focus: "b", sent: ["b 1 a a1"] })
+    },
+})
+
 feature("a dialog of a row or a step stays open while the list is read again; lanes alone in a dialog are read with it", {
     expect() {
         for (const view of ["tree", "lanes"]) {

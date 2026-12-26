@@ -114,7 +114,7 @@ function ids(value) {
     return list.map(item => String(item == null ? "" : item).trim()).filter(item => item && item !== "null")
 }
 
-// The activities of ids: a break's or a period's key (@4) is no activity.
+// The activities of ids: a break's or a period's key (@b2, @4) is no activity.
 function activityIds(value) {
     return ids(value).filter(id => !id.startsWith("@"))
 }
@@ -381,7 +381,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.commitCount = named.length
         out.commitsText = named.length ? named.length + (named.length === 1 ? " commit" : " commits") : ""
         out.briefText = brief(row.text)
-        // the row's key as a dialog id may hold it (@2.1 is a break's)
+        // the row's key as a dialog id may hold it (@b2 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
         // as a step of the story's lanes: its first actor is its lane, and any other row is a line across them
         const actors = ids(row.actors).map(id => ownId(id, answer.component))

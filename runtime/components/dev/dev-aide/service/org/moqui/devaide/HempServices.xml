@@ -19,16 +19,17 @@ along with this software (see the LICENSE.md file). If not, see
 
     A set is named by `component` (the default site component when empty) and, where a component is in more than one
     root (a worktree), `rootId`. A story by `story`: its name (FulfilOrder), or story/FulfilOrder. A row of a story by its
-    key: an activity's id, or @ and its element path for a break or a period (@4, @2.1), as get#HempStory gives it. An
-    item anywhere by `reference`: story/FulfilOrder#a7k2, or my-site:requirements#r2k9 with its component.
+    key: an activity's id, @b and its number among the story's breaks for a break (@b2), or @ and its element path for a
+    period (@4), as get#HempStory gives it. An item anywhere by `reference`: story/FulfilOrder#a7k2, or
+    my-site:requirements#r2k9 with its component.
 
     Every write answers `saved` (each file's rootId, path and hash, or removed), `problems` (the save pipeline's for
     each file, the hemp.* checks and the HEMP links the change broke among them, each with its file) and `restart`; a
     refusal (a loop of detailed stories, an actor still named, a link the registry does not allow, a file changed since
     it was read) is an error message, and nothing is written. A write takes `hash`, the file's hash as the screen read it
     (get#HempStory answers it): when given, a file changed since is refused ("changed since it was read; reload"), so an
-    operation never applies to rows the screen did not show. A row by position (@4) names only a break, a period or a
-    supporting document, never an activity. -->
+    operation never applies to rows the screen did not show. A row by position (@4) names only a period or a supporting
+    document, never an activity. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ===== Reading ===== -->
