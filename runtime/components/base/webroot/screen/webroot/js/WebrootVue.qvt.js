@@ -3649,7 +3649,7 @@
                 const acknowledgeDraft = this.mWizard && this.mWizard.captureDraftSubmit ? this.mWizard.captureDraftSubmit(this) : null;
                 root.fetch(target, init).then((response) => {
                     arrived = true;
-                    root_.loading--;
+                    root_.loading = Math.max(0, root_.loading - 1);
                     const disposition = response.headers.get("Content-Disposition");
                     if (response.ok && disposition && (disposition.indexOf("attachment") !== -1 || disposition.indexOf("inline") !== -1)) {
                         root_.getCsrfToken(response);
@@ -3678,7 +3678,7 @@
                         this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
-                    if (!arrived) root_.loading--;
+                    if (!arrived) root_.loading = Math.max(0, root_.loading - 1);
                     if (shared) shared(false);
                     // a refused save: the user fixes it and saves again at once (a good one keeps its button off for 3 s)
                     if (button) enableButton(button);
@@ -3694,7 +3694,8 @@
             submitRefused(err) {
                 moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 });
                 if (err && err.json) err = Object.assign({}, err, { json: moqui.placeFieldErrors(this, err.json) });
-                moqui.handleLoadError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
+                // it has taken back what it counted itself, and the page may be loading
+                moqui.handleAjaxError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
                 if (this.mWizard) this.mWizard.stepRefused(this);
             },
             // sent: the values the form was submitted with
@@ -7163,7 +7164,8 @@
                     rootVm_.currentLoadRequest = null;
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
-                    rootVm_.loading--;
+                    // none when another load failed meanwhile, which counts from nothing again
+                    rootVm_.loading = Math.max(0, rootVm_.loading - 1);
                 }, undefined, load, this);
                 if (!given) rootVm_.currentLoadRequest = request;
                 return true;
