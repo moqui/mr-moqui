@@ -1001,7 +1001,8 @@ sets of the same kind. They follow these rules:
   is made.
 - An interface whose protocol is written in `crates/` links the services beside it with `implements` and the crate file
   with `code` (§3.4), which is for finding: it does not make the interface's activities implemented.
-- The server packages leave `hemp/` out, as they do `test/`, `plan/` and `plans/`.
+- The server packages and the desktop app carry `hemp/` (H40). The framework level, the small runtime inside every binary,
+  leaves it out.
 
 The applications have sets too, each in its own repository: mr-mantle, mr-marble, mr-boss and mr-pass. For them:
 - mr-mantle's set is the library of business processes. Its stories and actors are those of a common company, in the
