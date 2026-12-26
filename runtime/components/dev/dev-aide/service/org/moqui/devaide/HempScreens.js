@@ -346,7 +346,8 @@ function editorRows(answer, editable, filtered, commits) {
         out.laneActor = actors[0] || ""
         out.laneName = actors.length ? nameOf(actors[0]) : ""
         out.withActors = joined(actors.slice(1).map(nameOf))
-        out.stepText = row.kind === "activity" ? out.number + ". " + (row.action || "") : ""
+        const when = String(row.condition || "").replace(/[\s,]+$/, "")
+        out.stepText = row.kind === "activity" ? out.number + ". " + (when ? when + ", " : "") + (row.action || "") : ""
         out.lineKind = row.kind === "activity" ? "" : row.kind
         out.next = (row.leads || []).map(lead => ({id: lead.key, style: lead.alternate ? "dotted" : ""}))
         out.pageLinks = pageLinks(row.pages, answer.component, answer.rootId)

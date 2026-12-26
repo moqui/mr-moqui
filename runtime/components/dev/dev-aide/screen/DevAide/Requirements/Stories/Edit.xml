@@ -506,7 +506,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </row-selection>
                 <view-tree key-fields="key" parent-field="parentKey" child-count-field="childCount" max-level="3"
                         transition="placeRow" move-condition="mayWrite &amp;&amp; !filtered"/>
-                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" card-fields="stepCondition,withActors,stepState"
+                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" card-fields="withActors,stepState"
                         badge-field="stepChanged" divider-field="lineKind" next-field="next" transition="placeStep"
                         create-screen="AddActivity?fromLanes=Y" create-title="Add an activity" move-condition="mayWrite &amp;&amp; !filtered"/>
 
@@ -554,25 +554,25 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="${page.url}" url-type="plain" text="${page.name}" link-type="anchor" condition="page.url"/>
                         <label text="${page.name}" condition="!page.url"/>
                     </widgets></section-iterate></default-field></field>
-                <!-- a step's card in the lanes: its number and action, which opens its detailed story, when it happens, who else does it, its
-                     state and the mark Changed since; and what a line across the lanes says -->
-                <field name="laneActor" hide="true"><default-field title="Lane"><display text="${laneName || ''}"/></default-field></field>
-                <field name="stepText" hide="true">
+                <!-- a step's card in the lanes: its number, condition and action, which open its detailed story, who else does it, its
+                     state and the mark Changed since; and what a line across the lanes says (in no column, below) -->
+                <field name="laneActor"><default-field title="Lane"><display text="${laneName || ''}"/></default-field></field>
+                <field name="stepText">
                     <conditional-field condition="detailUrl" title="Step"><link url="${detailUrl}" url-type="plain" text="${stepText}" link-type="anchor"
                             tooltip="Open its detailed story ${detailText}"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
-                <field name="stepCondition" from="condition" hide="true"><default-field title="When"><display/></default-field></field>
-                <field name="withActors" hide="true"><default-field title="With"><display/></default-field></field>
-                <field name="stepState" from="stateLabel" hide="true"><default-field title="State"><display/></default-field></field>
-                <field name="stepChanged" from="changed || ''" hide="true">
+                <field name="withActors"><default-field title="With"><display/></default-field></field>
+                <field name="stepState" from="stateLabel"><default-field title="State"><display/></default-field></field>
+                <field name="stepChanged" from="changed || ''">
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
                     <default-field title="Changed"><display text=""/></default-field></field>
-                <field name="lineKind" hide="true">
+                <field name="lineKind">
                     <conditional-field condition="rowKind == 'period'" title="Line"><display text="Period: ${period}"/></conditional-field>
                     <conditional-field condition="rowKind == 'supporting'" title="Line"><display text="Supporting document: ${text}"/></conditional-field>
-                    <default-field title="Line"><display text="(paragraph break)"/></default-field></field>
+                    <conditional-field condition="rowKind == 'break'" title="Line"><display text="(paragraph break)"/></conditional-field>
+                    <default-field title="Line"><display text=""/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
                     <conditional-field condition="editable" title="Save"><submit/></conditional-field>
@@ -613,6 +613,22 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                 </default-field></field>
 
+                <!-- the list's and the tree's columns: all but the lanes' own fields -->
+                <columns>
+                    <column><field-ref name="number"/></column>
+                    <column><field-ref name="period"/></column>
+                    <column><field-ref name="actorIds"/></column>
+                    <column><field-ref name="conditionText"/></column>
+                    <column><field-ref name="actionText"/></column>
+                    <column><field-ref name="phase"/></column>
+                    <column><field-ref name="stateLabel"/></column>
+                    <column><field-ref name="changedMark"/></column>
+                    <column><field-ref name="detailText"/></column>
+                    <column><field-ref name="commitsText"/></column>
+                    <column><field-ref name="pagesText"/></column>
+                    <column><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
+                </columns>
                 <columns type="mobile">
                     <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
                     <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
