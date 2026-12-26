@@ -21,6 +21,11 @@
                 <section-iterate name="ItemTags" list="tags" entry="tag"><widgets><label text="#${tag}"/></widgets></section-iterate>
             </default-field></field>
             <field name="amount" show-total="sum"><default-field title="Amount"><display/></default-field></field>
+            <field name="tagLines"><default-field title="Tag lines">
+                <section-iterate name="ItemTagLines" list="tags" entry="tag"><widgets>
+                    <container><link url="." text="Tag ${tag}" link-type="anchor"/><label text="of ${itemId}" condition="itemId == 'I1'"/></container>
+                </widgets></section-iterate>
+            </default-field></field>
         </form-list>
         <form-list name="BareList" list="itemList" skip-form="true" skip-header="true">
             <field name="itemName"><default-field title="Name Text"><display/></default-field></field>

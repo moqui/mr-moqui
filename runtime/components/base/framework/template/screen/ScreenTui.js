@@ -201,6 +201,12 @@ const $addPart = ($parts, $start, $piece) => {
         for (const $part of $piece) $addPart($parts, $start, $part);
         return;
     }
+    // a container that a section of the cell wrote (a line for each row of a section-iterate): its widgets, as those of a
+    // container that stands in the cell by itself
+    if ($piece.t === "container") {
+        $addPart($parts, $start, $piece.c);
+        return;
+    }
     if (typeof $piece === "object") {
         $parts.push($piece);
         return;

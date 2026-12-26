@@ -50,6 +50,9 @@ feature("the tui document of list links, headers, cells, totals, markup and a bo
         // a section-iterate cell holds its entries
         JSON.stringify(items.rows[0].cells[1]).includes("#red") && JSON.stringify(items.rows[0].cells[1]).includes("#blue")
         JSON.stringify(items.rows[1].cells[1]).includes("#green")
+        // one whose entries are containers holds the widgets of each, which the client draws a line each
+        items.rows[0].cells[3].map((part) => part.t + " " + part.text) == ["link Tag red", "text of I1", "link Tag blue", "text of I1"]
+        items.rows[1].cells[3].t == "link" && items.rows[1].cells[3].text == "Tag green"
         // the show-total row is marked, holds the total and nothing in the other columns, and is not counted
         items.rows.length == 3
         items.rows[2].total == true
