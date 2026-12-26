@@ -322,6 +322,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroup artifactGroupId="GitRepositories" description="All git repositories"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="GitRepositories" artifactName=".*" nameIsPattern="Y"
             artifactTypeEnumId="AT_GIT_REPOSITORY" inheritAuthz="N"/>
+    <!-- every repository a git mirror set made (GitMirrorSet), for an authorization of a user group to clone them; no group has
+        one until an administrator gives it, so only administrators see them -->
+    <moqui.security.ArtifactGroup artifactGroupId="GitMirrorSetRepositories" description="Repositories of the git mirror sets"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="GitMirrorSetRepositories" artifactName="MIRROR_.*" nameIsPattern="Y"
+            artifactTypeEnumId="AT_GIT_REPOSITORY" inheritAuthz="N"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="GitRepositoriesADMIN" userGroupId="ADMIN"
             artifactGroupId="GitRepositories" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.security.UserPermission userPermissionId="LOAD_RUNNER" description="Tools: Load testing (run load scripts against this or an allowed server)"/>

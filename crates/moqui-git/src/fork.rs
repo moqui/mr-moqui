@@ -229,7 +229,7 @@ impl GitProvider {
         let head = opened
             .store
             .read_ref(&super::ops::branch_ref(&opened.definition.branch))?;
-        self.remember_head(repository_id, head, None);
+        self.remember_head(repository_id, head);
         self.copy_lfs_rows(source_id, repository_id)?;
         self.refresh(repository_id);
         Ok(refs.len())

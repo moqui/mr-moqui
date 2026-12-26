@@ -108,7 +108,7 @@ impl<'a> Walk<'a> {
         }
         let mut commits = HashMap::new();
         let scanned = self.store.scan_commits(&mut |id, data| {
-            commits.insert(id, ops::parse_commit(&id, data)?);
+            commits.insert(id, ops::commit_of(self.store, &id, data)?);
             Ok(commits.len() < PRELOAD_MAX)
         })?;
         if scanned {
@@ -129,7 +129,7 @@ impl<'a> Walk<'a> {
             }
         }
         match self.store.find(id)? {
-            Some((Kind::Commit, data)) => Ok(Some(ops::parse_commit(id, &data)?)),
+            Some((Kind::Commit, data)) => Ok(Some(ops::commit_of(self.store, id, &data)?)),
             // a hidden parent the repository does not have: a shallow repository's boundary
             None if hidden => Ok(None),
             None => Err(Error::new(format!("git commit {id} is missing"))),

@@ -39,7 +39,8 @@ pub(crate) mod db;
 pub(crate) mod delta;
 pub(crate) mod diff;
 pub(crate) mod events;
-pub(crate) mod fetch_refs;
+pub(crate) mod fetch_due;
+mod fetch_refs;
 pub(crate) mod file_commit;
 pub(crate) mod fork;
 pub(crate) mod fs;
@@ -311,6 +312,10 @@ pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
 /// What pushes, fetches and collections leave of a repository, apart from its row (plans/archive/Data-Model-Review.md D4).
 pub(crate) const GIT_REPOSITORY_STATE: &str = "moqui.resource.GitRepositoryState";
 
+/// The mirror sets in use, and which repositories are in each (docs/interfaces/Git-Hosting.md, Mirror sets).
+pub(crate) const GIT_MIRROR_SET: &str = "moqui.resource.GitMirrorSet";
+pub(crate) const GIT_MIRROR_SET_REPOSITORY: &str = "moqui.resource.GitMirrorSetRepository";
+
 /// The state rows (`GitRepositoryState`) of `ids`, by repository id: none for a repository nothing changed yet.
 pub(crate) fn repository_states(
     entity: &EntityFacade,
@@ -397,9 +402,51 @@ pub(crate) struct Definition {
     pub archived: bool,
     /// The root of the fork network this repository is in (`forkNetworkId`): its own id on the root.
     pub network: Option<String>,
+    /// For a `remote` repository, what its fetches bring.
+    pub fetching: Fetching,
+}
+
+/// A mirror's fetch settings on its row, and what its state says of the fetches so far.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fetching {
+    pattern: String,
+    depth: Option<i64>,
+    /// `fetchedDepth`: the depth of the last fetch that worked.
+    fetched_depth: Option<u32>,
+    /// `remoteBranch`: the remote's default branch, when a fetch gave the row its branch.
+    remote_branch: Option<String>,
+    fail_count: i64,
+    /// The mirror set that made the repository.
+    mirror_set: Option<String>,
+}
+
+impl Fetching {
+    fn of(row: &EntityValue, state: Option<&EntityValue>) -> Self {
+        let of_state = |name: &str| state.and_then(|state| long(state.get(name)));
+        Self {
+            pattern: text(row.get("fetchRefPattern")).unwrap_or_default(),
+            depth: long(row.get("fetchDepth")),
+            fetched_depth: of_state("fetchedDepth").and_then(|depth| u32::try_from(depth).ok()),
+            remote_branch: state.and_then(|state| text(state.get("remoteBranch"))),
+            fail_count: of_state("fetchFailCount").unwrap_or(0),
+            mirror_set: text(row.get("mirrorSetId")),
+        }
+    }
 }
 
 impl Definition {
+    /// What a fetch of this mirror brings. The branch follows the remote's default one while the row names none, or
+    /// still names the one a fetch gave it.
+    fn mirror_options(&self) -> Result<fs::MirrorOptions, Error> {
+        let options = fs::MirrorOptions::parse(&self.fetching.pattern, self.fetching.depth)
+            .map_err(|why| Error::new(format!("git repository {}: {why}", self.id)))?;
+        Ok(fs::MirrorOptions {
+            follow_head: !self.branch_explicit || self.fetching.remote_branch.as_ref() == Some(&self.branch),
+            fetched_depth: self.fetching.fetched_depth,
+            ..options
+        })
+    }
+
     /// The id the objects of a `db` repository are stored under: the root of its fork network, else its own.
     pub(crate) fn objects_id(&self) -> &str {
         self.network.as_deref().unwrap_or(&self.id)
@@ -445,6 +492,8 @@ struct Inner {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// The mirrors this process fetches now ([`GitProvider::fetch_turn`]).
     fetching: Mutex<HashSet<String>>,
+    /// When the job's last fetch of a mirror set's repository ended ([`fetch_due`]).
+    last_set_fetch: Mutex<Option<std::time::Instant>>,
     /// The runs of each repository's gitECA post events take turns, so they run one change at a time, in order.
     event_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// When each repository's refs last changed (milliseconds): a push of commits dated in the past still changes the
@@ -555,6 +604,7 @@ impl GitProvider {
                 changing: Mutex::new(Changing::default()),
                 locks: Mutex::new(HashMap::new()),
                 fetching: Mutex::new(HashSet::new()),
+                last_set_fetch: Mutex::new(None),
                 event_locks: Mutex::new(HashMap::new()),
                 updated: Mutex::new(HashMap::new()),
                 objects: std::sync::OnceLock::new(),
@@ -704,6 +754,7 @@ impl GitProvider {
             },
             archived: text(row.get("archivedDate")).is_some(),
             network: text(row.get("forkNetworkId")),
+            fetching: Fetching::of(&row, state.as_ref()),
         })
     }
 
@@ -962,7 +1013,7 @@ impl GitProvider {
         )?;
         if let Some(id) = made {
             self.log_protected_write(repo, id);
-            self.remember_head(&repo.definition.id, Some(id), None);
+            self.remember_head(&repo.definition.id, Some(id));
             if let Some(prior) = prior {
                 let old = prior
                     .iter()
@@ -990,19 +1041,54 @@ impl GitProvider {
         moqui_lib::sync::lock(&self.inner.updated).get(repository_id).copied()
     }
 
-    /// Set `headCommitId` and `lastUpdateDate` (and the fetch outcome, when given) on a repository's state
-    /// (`GitRepositoryState`). A failure is logged: the commit, push or fetch it describes already happened.
-    fn remember_head(&self, repository_id: &str, head: Option<ObjectId>, fetch: Option<Option<&str>>) {
+    /// Set `headCommitId` and `lastUpdateDate` on a repository's state (`GitRepositoryState`). A failure is logged: the
+    /// commit, push or fetch it describes already happened.
+    fn remember_head(&self, repository_id: &str, head: Option<ObjectId>) {
+        self.remember_head_and(repository_id, head, |_| {});
+    }
+
+    /// [`Self::remember_head`] with the other fields `more` sets.
+    fn remember_head_and(&self, repository_id: &str, head: Option<ObjectId>, more: impl FnOnce(&mut EntityValue)) {
         self.write_row(repository_id, |row| {
             row.set(
                 "headCommitId",
                 head.map_or(Value::Null, |id| Value::string(id.to_string())),
             );
-            if let Some(error) = fetch {
-                row.set("lastFetchDate", moqui_core::user::now_effective_value());
-                row.set("lastFetchError", error.map_or(Value::Null, Value::string));
+            more(row);
+        });
+    }
+
+    /// Record a fetch of the mirror `definition` on its state: when it was, and how it ended. One that failed counts
+    /// toward the wait before the next.
+    fn remember_fetch(&self, definition: &Definition, head: Option<ObjectId>, outcome: &Result<Option<String>, &str>) {
+        self.remember_head_and(&definition.id, head, |row| {
+            row.set("lastFetchDate", moqui_core::user::now_effective_value());
+            // what a rule declined is the fetch's error, though the rest was fetched
+            let error = match outcome {
+                Ok(declined) => declined.as_deref(),
+                Err(error) => Some(*error),
+            };
+            row.set("lastFetchError", error.map_or(Value::Null, Value::string));
+            if outcome.is_ok() {
+                row.set("fetchFailCount", Value::I64(0));
+                row.set("fetchedDepth", Value::I64(definition.fetching.depth.unwrap_or(0)));
+            } else {
+                row.set(
+                    "fetchFailCount",
+                    Value::I64(definition.fetching.fail_count.saturating_add(1)),
+                );
             }
         });
+    }
+
+    /// The remote's default branch becomes that of a mirror that follows it.
+    fn follow_remote_branch(&self, definition: &Definition, branch: &str) {
+        if definition.branch != branch || !definition.branch_explicit {
+            self.set_default_branch(&definition.id, branch);
+        }
+        if definition.fetching.remote_branch.as_deref() != Some(branch) {
+            self.write_row(&definition.id, |row| row.set("remoteBranch", Value::string(branch)));
+        }
     }
 
     /// Set only `lastUpdateDate`: refs changed, the default branch did not.
@@ -1010,8 +1096,8 @@ impl GitProvider {
         self.write_row(repository_id, |_| {});
     }
 
-    /// Name the default branch of a repository whose row named none, after the first push to it: the branch on the
-    /// repository's row (its configuration), the change on its state.
+    /// Name the default branch of a repository whose row named none, after the first push to it or the first fetch of a
+    /// mirror: the branch on the repository's row (its configuration), the change on its state.
     fn set_default_branch(&self, repository_id: &str, branch: &str) {
         let named = (|| -> Result<(), Error> {
             let _rows = rows_guard();
@@ -1438,8 +1524,10 @@ impl GitProvider {
             source: "fetch",
             transport: "internal",
             user_id: moqui_core::user::current_user_id().ok().flatten(),
+            no_events: definition.fetching.mirror_set.is_some(),
             ..Default::default()
         };
+        let options = definition.mirror_options()?;
         // the pre events of source fetch, when a rule listens: on the fetched objects, before a branch or tag moves
         let mut gate = |store: &fs::FsStore, before: &[(String, ObjectId)], changes: &[store::RefChange]| {
             let refs: Vec<events::RefUpdate> = changes
@@ -1490,8 +1578,8 @@ impl GitProvider {
                 &url,
                 &definition.branch,
                 &definition.credentials,
-                true,
-                if events::pre_listening("fetch") {
+                Some(&options),
+                if !origin.no_events && events::pre_listening("fetch") {
                     Some(&mut gate)
                 } else {
                     None
@@ -1528,7 +1616,10 @@ impl GitProvider {
                     format!("declined: {}", refs.join("; "))
                 });
                 let record = || {
-                    self.remember_head(repository_id, fetched.head, Some(declined.as_deref()));
+                    self.remember_fetch(&definition, fetched.head, &Ok(declined.clone()));
+                    if let Some(branch) = &fetched.default_branch {
+                        self.follow_remote_branch(&definition, branch);
+                    }
                     if let Ok(repo) = self.repo(repository_id) {
                         self.record_update(
                             repository_id,
@@ -1554,74 +1645,11 @@ impl GitProvider {
                     .ok()
                     .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)).ok().flatten());
                 self.kept(repository_id, || {
-                    self.remember_head(repository_id, current, Some(Some(err.message())));
+                    self.remember_fetch(&definition, current, &Err(err.message()));
                 });
                 Err(err)
             }
         }
-    }
-
-    /// Fetch every `remote` repository whose `fetchIntervalMinutes` has passed since its last fetch. A failing
-    /// repository is recorded on its row and logged, and the others are still fetched. (fetched, failed) ids.
-    pub fn fetch_due(&self) -> Result<(Vec<String>, Vec<String>), Error> {
-        let entity = self.entity()?;
-        // one member of a cluster fetches at a time; another's pass that finds it held leaves this one to it
-        let Some(_pass) = lease::try_take(&entity, "fetch-due", lease::TTL)? else {
-            tracing::debug!("the git mirror fetches are being made by another cluster member");
-            return Ok((Vec::new(), Vec::new()));
-        };
-        let rows_authz = rows_guard();
-        let rows = entity
-            .find(GIT_REPOSITORY)?
-            .eq("repositoryKind", Value::string("remote"))
-            .list()?;
-        drop(rows_authz);
-        // when each was last fetched is its state's
-        let ids: Vec<String> = rows.iter().filter_map(|row| text(row.get("repositoryId"))).collect();
-        let states = repository_states(&entity, &ids)?;
-        let now = jiff::Timestamp::now().as_millisecond();
-        let (mut fetched, mut failed) = (Vec::new(), Vec::new());
-        for row in rows.iter() {
-            let Some(id) = text(row.get("repositoryId")) else {
-                continue;
-            };
-            let Some(interval) = long(row.get("fetchIntervalMinutes")).filter(|minutes| *minutes > 0) else {
-                continue;
-            };
-            if states
-                .get(&id)
-                .and_then(|state| millis(state.get("lastFetchDate")))
-                .is_some_and(|last| last + interval * 60_000 > now)
-            {
-                continue;
-            }
-            if let Some(url) = untrusted_host_remote(row) {
-                // once a repository and URL in the process, not each pass
-                if lock_set(&SKIPPED_HOST_REMOTES).insert((id.clone(), url.clone())) {
-                    tracing::error!(
-                        repository = %id,
-                        "git fetch skipped: its remoteUrl {} is not https and was not stored by a holder of \
-                         GIT_REPOSITORY_ADMIN or the system (trustedRemoteUrl, Git.eecas.xml); such a holder saves it \
-                         again",
-                        moqui_core::outbound::redacted(&url)
-                    );
-                }
-                failed.push(id);
-                continue;
-            }
-            if lock_set(&self.inner.fetching).contains(&id) {
-                tracing::debug!(repository = %id, "a fetch of it that a person started is running");
-                continue;
-            }
-            match self.fetch(&id) {
-                Ok(_) => fetched.push(id),
-                Err(err) => {
-                    tracing::error!(repository = %id, "git fetch failed: {err}");
-                    failed.push(id);
-                }
-            }
-        }
-        Ok((fetched, failed))
     }
 
     /// Make a repository ready: create the bare repository of a `local` kind, fetch a `remote` one. A `db` repository
@@ -1791,7 +1819,7 @@ impl GitProvider {
             };
             // a source the caller named that is not there, or refuses, is their refusal; the repository's own
             // remoteUrl is its configuration, a fault
-            fs::fetch(&path, &source, &definition.branch, credentials, false, None, &|| Ok(())).map_err(|err| {
+            fs::fetch(&path, &source, &definition.branch, credentials, None, None, &|| Ok(())).map_err(|err| {
                 if from_caller {
                     err
                 } else {
@@ -1903,7 +1931,7 @@ impl GitProvider {
             )));
         }
         drop(_turn);
-        self.remember_head(repository_id, Some(head), None);
+        self.remember_head(repository_id, Some(head));
         if current != Some(head) {
             let change = store::RefChange {
                 name,

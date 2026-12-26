@@ -334,7 +334,7 @@ impl GitProvider {
             }
             let head_ref = ops::branch_ref(&repo.definition.branch);
             if let Some(change) = changes.iter().find(|change| change.name == head_ref) {
-                self.remember_head(repository_id, change.new, None);
+                self.remember_head(repository_id, change.new);
             }
             self.record_update(repository_id, &origin, store, &prior, &changes);
             Ok(())

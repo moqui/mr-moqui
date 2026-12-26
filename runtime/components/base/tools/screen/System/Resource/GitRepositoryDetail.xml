@@ -30,6 +30,9 @@ along with this software (see the LICENSE.md file). If not, see
             <script>delete updateMap.repositoryPath; delete updateMap.repositoryPathKey</script>
             <if condition="!accessToken"><script>delete updateMap.accessToken</script></if>
             <if condition="clearAccessToken == 'Y'"><set field="updateMap.accessToken" from="null"/></if>
+            <service-call name="org.moqui.git.GitServices.check#GitFetchOptions" in-map="{fetchDepth:fetchDepth, fetchRefPattern:fetchRefPattern}" out-map="checked"/>
+            <iterate list="checked.problemList ?? []" entry="problem"><message error="true">${problem}</message></iterate>
+            <if condition="ec.message.hasError()"><return/></if>
             <service-call name="update#moqui.resource.GitRepository" in-map="updateMap"/>
         </actions>
         <default-response url="."/>
@@ -104,6 +107,14 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="fetchIntervalMinutes"><default-field title="Fetch Every (minutes)"
                             tooltip="For a remote repository: fetch#AllGitRepositories fetches it when this long has passed; never when empty">
                         <text-line size="6"/></default-field></field>
+                    <field name="fetchDepth"><conditional-field condition="isRemote" title="Depth (commits)"
+                            tooltip="Only the last commits of each branch and tag are kept; the full history when empty">
+                        <text-line size="6" input-type="number"/></conditional-field></field>
+                    <field name="fetchRefPattern"><conditional-field condition="isRemote" title="Branches and Tags"
+                            tooltip="Patterns separated by commas: main, refs/tags/v*, or HEAD for the default branch; every branch and tag when empty">
+                        <text-line size="40"/></conditional-field></field>
+                    <field name="mirrorSetId"><conditional-field condition="gitRepository?.mirrorSetId" title="Mirror Set">
+                        <link text="${gitRepository.mirrorSetId}" url="../MirrorSetDetail" link-type="anchor" parameter-map="{mirrorSetId:gitRepository.mirrorSetId}"/></conditional-field></field>
                     <field name="pipelinesEnabled"><default-field title="Pipelines"
                             tooltip="Whether pushes run the pipelines of ci.xml; when empty they do, but not for a drive's or wiki space's repository">
                         <drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>

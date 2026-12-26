@@ -15,7 +15,8 @@
 //! A bare repository on disk, through gitoxide: the `local` kind (written to) and the `remote` kind (a mirror that
 //! only fetch changes). Every gix call for a repository on disk is in this file.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -64,6 +65,13 @@ impl FsStore {
 
     fn local(&self) -> gix::Repository {
         self.repo.to_thread_local()
+    }
+
+    /// Where the history was cut, when it was.
+    fn shallow(&self) -> Result<Option<gix::shallow::Commits>, Error> {
+        self.local()
+            .shallow_commits()
+            .map_err(|err| git_error("cannot read the shallow file of", &self.path, err))
     }
 
     /// One transaction for `edits`: all are made, or none when a ref moved or another write failed.
@@ -116,6 +124,19 @@ impl GitStore for FsStore {
             Ok(None) => Ok(None),
             Err(err) => Err(git_error(&format!("cannot read object {id} of"), &self.path, err)),
         }
+    }
+
+    /// Read from the `shallow` file, which gix reads again when it has changed.
+    fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
+        Ok(self
+            .shallow()?
+            .is_some_and(|commits| commits.iter().any(|commit| commit == id)))
+    }
+
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        Ok(self
+            .shallow()?
+            .map_or_else(Vec::new, |commits| commits.iter().copied().collect()))
     }
 
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {
@@ -577,6 +598,139 @@ pub(crate) struct FetchOutcome {
     pub changes: Vec<RefChange>,
     /// The branches and tags a [`FetchGate`] refused, each with why: they stay as they were.
     pub refused: Vec<(String, String)>,
+    /// The branch the remote's `HEAD` names, when it was asked ([`MirrorOptions::follow_head`]) and is mirrored.
+    pub default_branch: Option<String>,
+}
+
+/// What of the remote a mirror keeps, and how much of its history. The default is every branch and tag, whole.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MirrorOptions {
+    /// Full names and patterns with one `*` of the branches and tags kept (`refs/heads/main`, `refs/tags/v*`): every
+    /// one when empty and `head` is not set.
+    pub refs: Vec<String>,
+    /// The branch the remote's `HEAD` names is kept too, whatever its name.
+    pub head: bool,
+    /// Ask what branch the remote's `HEAD` names, for a mirror whose row names none.
+    pub follow_head: bool,
+    /// The last commits kept of each branch and tag, as of each fetch; all of them when `None`.
+    pub depth: Option<NonZeroU32>,
+    /// The depth of the last fetch that worked, 0 for all of the history; `None` when that is not known. While it is
+    /// `depth` a fetch that finds every ref where the mirror has it brings nothing.
+    pub fetched_depth: Option<u32>,
+}
+
+impl MirrorOptions {
+    /// The options a `fetchRefPattern` and a `fetchDepth` give: comma-separated patterns as a push mirror's
+    /// `refPattern`, with no `from:to`, and `HEAD` for the remote's default branch.
+    ///
+    /// # Errors
+    ///
+    /// When a pattern is not of branches or tags, or names another place for them.
+    pub(crate) fn parse(pattern: &str, depth: Option<i64>) -> Result<Self, String> {
+        let separator = |ch: char| ch == ',' || ch.is_whitespace();
+        let entries: Vec<&str> = pattern.split(separator).filter(|entry| !entry.is_empty()).collect();
+        let (head, named): (Vec<&str>, Vec<&str>) = entries.into_iter().partition(|entry| *entry == "HEAD");
+        let refs = if named.is_empty() {
+            Vec::new()
+        } else {
+            let mut refs = Vec::new();
+            for map in crate::mirror::mirror_maps(&named.join(","))? {
+                if map.from != map.to {
+                    return Err(format!(
+                        "{}:{} gives a branch or tag another name, which a mirror's fetch does not",
+                        map.from, map.to
+                    ));
+                }
+                refs.push(map.from);
+            }
+            refs
+        };
+        let depth = match depth {
+            None | Some(0) => None,
+            Some(depth) => Some(
+                u32::try_from(depth)
+                    .ok()
+                    .filter(|depth| *depth < i32::MAX as u32)
+                    .and_then(NonZeroU32::new)
+                    .ok_or_else(|| format!("a depth is a number of commits, not {depth}"))?,
+            ),
+        };
+        Ok(Self {
+            refs,
+            head: !head.is_empty(),
+            depth,
+            ..Self::default()
+        })
+    }
+
+    fn asks_head(&self) -> bool {
+        self.head || self.follow_head
+    }
+
+    /// The refspecs of the fetch: each pattern into [`INCOMING`], and `HEAD` with no place of its own.
+    fn specs(&self) -> Vec<String> {
+        let all: Vec<String> = MIRRORED.iter().map(|prefix| format!("{prefix}*")).collect();
+        let refs = if self.refs.is_empty() && !self.head {
+            &all
+        } else {
+            &self.refs
+        };
+        let mut specs: Vec<String> = refs
+            .iter()
+            .map(|name| format!("+{name}:{INCOMING}{}", name.trim_start_matches("refs/")))
+            .collect();
+        if self.asks_head() {
+            specs.push("HEAD".to_string());
+        }
+        specs
+    }
+
+    /// How deep to fetch into `store`: `HEAD` and the rest to `depth`; all of what an earlier depth cut when there is
+    /// none any more.
+    fn shallow(&self, store: &FsStore) -> Result<gix::remote::fetch::Shallow, Error> {
+        use gix::remote::fetch::Shallow;
+        Ok(match self.depth {
+            Some(depth) => Shallow::DepthAtRemote(depth),
+            None if self.reshapes() && store.shallow()?.is_some() => Shallow::undo(),
+            None => Shallow::NoChange,
+        })
+    }
+
+    /// Whether the history kept is to become another length than the last fetch left it, as far as that is known.
+    fn reshapes(&self) -> bool {
+        self.fetched_depth != Some(self.depth.map_or(0, NonZeroU32::get))
+    }
+}
+
+/// A ref's full name and what it points to.
+type NamedRef = (String, ObjectId);
+
+/// The branches and tags of the remote a mirror keeps, from what its fetch was told of the remote's refs, and the branch
+/// its `HEAD` names.
+fn remote_refs(map: &gix::remote::fetch::RefMap, options: &MirrorOptions) -> (Vec<NamedRef>, Option<NamedRef>) {
+    use gix::protocol::handshake::Ref;
+    let mut head = None;
+    let mut refs = std::collections::BTreeMap::new();
+    for mapping in &map.mappings {
+        let gix::remote::fetch::refmap::Source::Ref(reference) = &mapping.remote else {
+            continue;
+        };
+        let (name, Some(id), _) = reference.unpack() else {
+            continue;
+        };
+        let (name, id) = (name.to_string(), id.to_owned());
+        if name == "HEAD" {
+            if let Ref::Symbolic { target, .. } = reference {
+                head = Some((target.to_string(), id)).filter(|(target, _)| target.starts_with("refs/heads/"));
+            }
+        } else if MIRRORED.iter().any(|prefix| name.starts_with(prefix)) {
+            refs.insert(name, id);
+        }
+    }
+    if let Some((name, id)) = head.as_ref().filter(|_| options.head) {
+        refs.insert(name.clone(), *id);
+    }
+    (refs.into_iter().collect(), head)
 }
 
 /// Asked by a mirror's fetch once the remote's objects are in the store and before a branch or tag moves, with the
@@ -626,11 +780,16 @@ impl Staging {
             packed.push_str(&format!("{id} {name}\n"));
         }
         std::fs::write(path.join("packed-refs"), packed).map_err(failed)?;
+        // where the mirror's history was cut: the fetch says so to the remote, and changes it here
+        let shallow = mirror.path.join(SHALLOW);
+        if shallow.is_file() {
+            std::fs::copy(&shallow, path.join(SHALLOW)).map_err(failed)?;
+        }
         let store = FsStore::open(&path)?;
         Ok(Self { path, store })
     }
 
-    /// Move the packs the fetch wrote to the mirror, each index after its pack.
+    /// Move the packs the fetch wrote to the mirror, each index after its pack, and where its history is cut now.
     fn keep(&self, mirror: &FsStore) -> Result<(), Error> {
         let to = mirror.path.join("objects").join("pack");
         let failed = |err: std::io::Error| git_error("cannot keep a fetch in", &to, err);
@@ -647,6 +806,12 @@ impl Staging {
                 std::fs::rename(&file, to.join(name)).map_err(failed)?;
             }
         }
+        let (from, to) = (self.path.join(SHALLOW), mirror.path.join(SHALLOW));
+        if from.is_file() {
+            std::fs::rename(&from, &to).map_err(failed)?;
+        } else if to.is_file() {
+            std::fs::remove_file(&to).map_err(failed)?;
+        }
         Ok(())
     }
 }
@@ -659,7 +824,10 @@ impl Drop for Staging {
     }
 }
 
-/// The refs a mirror keeps: every branch and tag.
+/// The file of a repository that names the commits its history was cut at.
+const SHALLOW: &str = "shallow";
+
+/// The refs a mirror may keep: branches and tags.
 const MIRRORED: [&str; 2] = ["refs/heads/", "refs/tags/"];
 
 fn mirrored_refs(store: &FsStore) -> Result<Vec<(String, ObjectId)>, Error> {
@@ -803,8 +971,8 @@ fn watched_transport(
 }
 
 /// Fetch `url` into the bare repository at `path` (created when it is not there), replacing local refs with the
-/// remote's: a remote repository is a mirror. With `mirror` every branch and tag is fetched and a local one the remote
-/// no longer has is deleted (gix does not prune); without it only `branch`, for an import. A mirror's refs are fetched
+/// remote's: a remote repository is a mirror. With `mirror` the branches and tags of its [`MirrorOptions`] are fetched
+/// and a local one that is not among them now is deleted (gix does not prune); without it only `branch`, for an import. A mirror's refs are fetched
 /// under [`INCOMING`] first, and a local branch or tag changes only when the `gate`, if any, passes that change, and
 /// once `fence` passes right before the refs are written: the fetch itself is a long network read, and a cluster
 /// member whose lease lapsed during it writes nothing (`Lease::check`). It ends with an error past [`FetchLimits`].
@@ -813,7 +981,7 @@ pub(crate) fn fetch(
     url: &str,
     branch: &str,
     credentials: &Credentials,
-    mirror: bool,
+    mirror: Option<&MirrorOptions>,
     gate: Option<FetchGate<'_>>,
     fence: &dyn Fn() -> Result<(), Error>,
 ) -> Result<FetchOutcome, Error> {
@@ -829,10 +997,10 @@ pub(crate) fn fetch(
             moqui_core::outbound::redacted(url)
         )));
     }
-    if mirror {
+    if mirror.is_some() {
         Staging::clear(&store)?;
     }
-    let staging = if mirror && moqui_core::resource::malware::is_on() {
+    let staging = if mirror.is_some() && moqui_core::resource::malware::is_on() {
         Some(Staging::beside(&store, branch, &before)?)
     } else {
         None
@@ -858,13 +1026,13 @@ pub(crate) fn fetch(
         None => url.to_string(),
     };
     let url = fetched.as_str();
-    let specs: Vec<String> = if mirror {
-        MIRRORED
-            .iter()
-            .map(|prefix| format!("+{prefix}*:{INCOMING}{}*", prefix.trim_start_matches("refs/")))
-            .collect()
-    } else {
-        vec![format!("+refs/heads/{branch}:refs/heads/{branch}")]
+    let specs: Vec<String> = match mirror {
+        Some(options) => options.specs(),
+        None => vec![format!("+refs/heads/{branch}:refs/heads/{branch}")],
+    };
+    let shallow = match mirror {
+        Some(options) => options.shallow(fetched_to)?,
+        None => gix::remote::fetch::Shallow::NoChange,
     };
     // the address that was checked, never where a `url.<base>.insteadOf` of the machine's git configuration sends it
     let web = remote.filter(RemoteUrl::is_web);
@@ -943,12 +1111,26 @@ pub(crate) fn fetch(
         }
         _ => Ok(None),
     });
+    // the refs the remote has, and whether anything was asked of it beyond them: not when the mirror is as they are
     let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &stop, |interrupt| {
-        connection
-            .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
-            .and_then(|prepare| prepare.receive(gix::progress::Discard, interrupt))
+        let prepare = connection.prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())?;
+        let found = mirror
+            .map(|options| remote_refs(prepare.ref_map(), options))
+            .unwrap_or_default();
+        let current = |options: &MirrorOptions| {
+            let mut had = before.clone();
+            had.sort();
+            !options.reshapes() && had == found.0
+        };
+        if mirror.is_some_and(current) {
+            return Ok(found);
+        }
+        prepare
+            .with_shallow(shallow)
+            .receive(gix::progress::Discard, interrupt)
+            .map(|_| found)
     });
-    let outcome = outcome.map_err(|err| {
+    let (incoming, remote_head) = outcome.map_err(|err| {
         let shown = moqui_core::outbound::redacted(url);
         if let Some(passed) = &passed {
             return Error::new(format!("fetching {shown} was ended: {passed}"));
@@ -967,31 +1149,21 @@ pub(crate) fn fetch(
         Error::of_kind(fetch_error_kind(&err), text)
     })?;
     let mut refused = Vec::new();
-    if mirror {
-        let remote_names: HashSet<String> = outcome
-            .ref_map
-            .remote_refs
-            .iter()
-            .map(|reference| reference.unpack().0.to_string())
-            .collect();
+    if mirror.is_some() {
+        let remote_names: HashSet<&str> = incoming.iter().map(|(name, _)| name.as_str()).collect();
         let staged = fetched_to.list_refs(INCOMING)?;
-        // what the remote has now (a ref left under INCOMING by a fetch cut short is not one of them)
-        let incoming: Vec<(String, ObjectId)> = staged
-            .iter()
-            .filter_map(|(name, id)| Some((format!("refs/{}", name.strip_prefix(INCOMING)?), *id)))
-            .filter(|(name, _)| remote_names.contains(name))
-            .collect();
         let mut changes: Vec<RefChange> = before
             .iter()
-            .filter(|(name, _)| !remote_names.contains(name))
+            .filter(|(name, _)| !remote_names.contains(name.as_str()))
             .map(|(name, id)| RefChange {
                 name: name.clone(),
                 old: Some(*id),
                 new: None,
             })
             .collect();
+        let had: HashMap<&str, ObjectId> = before.iter().map(|(name, id)| (name.as_str(), *id)).collect();
         for (name, id) in incoming {
-            let old = before.iter().find(|(known, _)| *known == name).map(|(_, id)| *id);
+            let old = had.get(name.as_str()).copied();
             if old != Some(id) {
                 changes.push(RefChange {
                     name,
@@ -1048,8 +1220,12 @@ pub(crate) fn fetch(
         }
     }
     let after = mirrored_refs(&store)?;
+    let default_branch = remote_head
+        .filter(|(name, _)| after.iter().any(|(kept, _)| kept == name))
+        .and_then(|(name, _)| name.strip_prefix("refs/heads/").map(str::to_string));
     Ok(FetchOutcome {
-        head: store.read_ref(&super::ops::branch_ref(branch))?,
+        head: store.read_ref(&super::ops::branch_ref(default_branch.as_deref().unwrap_or(branch)))?,
+        default_branch,
         changes: ref_changes(&before, &after),
         before,
         refused,

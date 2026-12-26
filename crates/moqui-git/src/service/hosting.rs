@@ -231,7 +231,8 @@ fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out 
     ]))
 }
 
-/// `find#GitRepositories`: the repositories the user may view, by id, paged; archived ones only when asked. Out:
+/// `find#GitRepositories`: the repositories the user may view, by id, paged; archived ones and those a mirror set made
+/// only when asked. Out:
 /// `repositoryList`, `repositoryListCount`.
 fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let wanted: Vec<String> = list_param(parameters, "repositoryIdList");
@@ -239,6 +240,9 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let kind = text(parameters, "repositoryKind");
     let archived_only = flag(parameters, "archivedOnly");
     let include_archived = archived_only || flag(parameters, "includeArchived");
+    // the mirrors of the mirror sets, hundreds of them, are given to who asks for them or names one
+    let mirror_set = text(parameters, "mirrorSetId");
+    let include_sets = mirror_set.is_some() || !wanted.is_empty() || flag(parameters, "includeMirrorSets");
     let rows = {
         let _rows = rows_guard();
         let mut find = facade.find(GIT_REPOSITORY)?.order_by("repositoryId", false);
@@ -250,6 +254,11 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         if let Some(kind) = &kind {
             find = find.eq("repositoryKind", Value::string(kind));
+        }
+        if let Some(mirror_set) = &mirror_set {
+            find = find.eq("mirrorSetId", Value::string(mirror_set));
+        } else if !include_sets {
+            find = find.condition(Condition::is_null("mirrorSetId"));
         }
         find.list()?
     };
@@ -331,6 +340,7 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ("archivedDate", field_value(row, "archivedDate")),
                 ("defaultMergeMethodEnumId", field_value(row, "defaultMergeMethodEnumId")),
                 ("remoteUrl", shown_remote_url(row, &id)),
+                ("mirrorSetId", field_value(row, "mirrorSetId")),
                 ("openMergeRequestCount", Value::I64(open.get(&id).copied().unwrap_or(0))),
             ])
         })

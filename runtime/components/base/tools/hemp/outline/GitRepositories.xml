@@ -17,6 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Resource.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Resource/GitRepositoryList.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Resource/GitRepositoryDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/MirrorSetList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/MirrorSetDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/MirrorSetOptions.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Resource/Trash.xml"/>
     <section id="snrye" title="Git repositories">
         <element id="evttd" kind="table" label="Git Repositories">
@@ -58,6 +61,36 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitRefList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitCommitList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitUpdateList"/>
+        </element>
+    </section>
+    <section id="smset" title="Mirror sets">
+        <element id="emsls" kind="table" label="Mirror Sets">
+            <shows>each list of repositories a component names, how many it has, and how many of one in use are
+                fetched, failed or waiting</shows>
+            <interaction>one chosen, or Add</interaction>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="designs" ref="framework:story/GitHosting#axwo1"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/MirrorSetList.xml#MirrorSetList"/>
+        </element>
+        <element id="emsop" kind="form" label="Options">
+            <interaction>how often the repositories are refreshed, the wait between fetches, how much history and
+                which branches are kept, where the clones go and how much disk stays free</interaction>
+            <response>the repositories are fetched in the background, one at a time</response>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/MirrorSetOptions.xml#MirrorSetOptions"/>
+        </element>
+        <element id="emsrp" kind="table" label="Repositories">
+            <shows>where each is fetched from, its last fetch and what went wrong with it</shows>
+            <interaction>one chosen, only the failed or waiting ones shown, all fetched now, the set paused or
+                resumed</interaction>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/MirrorSetDetail.xml#MirrorSetRepositoryList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/MirrorSetDetail.xml#ListedRepositoryList"/>
+        </element>
+        <element id="emsre" kind="form" label="Remove">
+            <interaction>whether the repositories go too, or stay as mirrors of their own</interaction>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/MirrorSetDetail.xml#RemoveMirrorSet"/>
         </element>
     </section>
     <section id="sphob" title="Trash">

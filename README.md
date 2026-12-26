@@ -87,8 +87,8 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
 - **Maps.** A Maps app with saved views and map providers, a local map beside any address, and optional Overture data
   for places, buildings and address matching ([Maps](docs/tools/Maps.md)).
 - **Files and sync.** CalDAV, CardDAV, WebDAV and SFTP for phones and desktop apps ([Sync](docs/interfaces/Sync.md)).
-- **Git hosting and CI.** Repositories over HTTPS and SSH with merge requests, and pipelines on Docker or Podman
-  runners ([Git-Hosting](docs/interfaces/Git-Hosting.md), [Pipelines](docs/interfaces/Pipelines.md)).
+- **Git hosting and CI.** Repositories over HTTPS and SSH with merge requests, mirrors of whole lists of repositories (what
+  MR Moqui is built from, among others), and pipelines on Docker or Podman runners ([Git-Hosting](docs/interfaces/Git-Hosting.md), [Pipelines](docs/interfaces/Pipelines.md)).
 - **Agents and models.** The Assist drawer, whose writes wait for the user's approval, an MCP server and client, an
   A2A server and client, and an OpenAI-compatible gateway ([Assist](docs/ai/Assist.md), [MCP](docs/ai/MCP.md),
   [A2A](docs/ai/A2A.md), [Gateway](docs/ai/Gateway.md)); coding agents on conversations

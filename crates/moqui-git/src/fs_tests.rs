@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     deny_internal, fetch, fetched_from, guarded_options, network_scheme, operator_ssh, pin_ssh, pinned_ssh_command,
-    remote_of, ssh_command_of, Credentials, FsStore, DENY_INTERNAL,
+    remote_of, ssh_command_of, Credentials, FsStore, MirrorOptions, DENY_INTERNAL,
 };
 
 fn repo(name: &str) -> (std::path::PathBuf, gix::Repository) {
@@ -148,7 +148,7 @@ fn a_fetch_goes_to_the_address_checked_whatever_the_git_configuration_rewrites()
         &format!("{base}r.git"),
         "main",
         &Credentials::default(),
-        true,
+        Some(&MirrorOptions::default()),
         None,
         &|| Ok(()),
     )
@@ -307,10 +307,18 @@ fn with_internal_addresses_allowed_a_fetch_reaches_no_link_local_one() {
     let dir = std::env::temp_dir().join(format!("moqui-git-link-local-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let fetched = |url: &str| {
-        fetch(&dir, url, "main", &Credentials::default(), true, None, &|| Ok(()))
-            .err()
-            .map(|err| err.to_string())
-            .unwrap_or_default()
+        fetch(
+            &dir,
+            url,
+            "main",
+            &Credentials::default(),
+            Some(&MirrorOptions::default()),
+            None,
+            &|| Ok(()),
+        )
+        .err()
+        .map(|err| err.to_string())
+        .unwrap_or_default()
     };
     for url in [
         "https://169.254.169.254/r.git",
@@ -419,7 +427,7 @@ fn under_the_guard_only_a_network_address_is_fetched() {
             "file:///srv/r.git",
             "main",
             &Credentials::default(),
-            true,
+            Some(&MirrorOptions::default()),
             None,
             &|| Ok(()),
         )
@@ -488,7 +496,7 @@ fn a_fetch_error_says_not_found_or_unauthorized() {
             username: None,
             token: token.map(str::to_string),
         };
-        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(())).expect_err("the fetch fails");
+        let err = fetch(&dir, url, branch, &credentials, None, None, &|| Ok(())).expect_err("the fetch fails");
         let _ = std::fs::remove_dir_all(&dir);
         (err.kind(), err.to_string())
     };

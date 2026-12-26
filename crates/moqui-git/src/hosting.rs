@@ -575,7 +575,7 @@ impl GitProvider {
         if results.iter().any(Result::is_ok) {
             let branch_ref = ops::branch_ref(&repo.definition.branch);
             match writes.iter().find(|write| write.name == branch_ref) {
-                Some(write) => self.remember_head(repository_id, write.new, None),
+                Some(write) => self.remember_head(repository_id, write.new),
                 None => self.remember_update(repository_id),
             }
             if repo.definition.kind != RepositoryKind::Db {

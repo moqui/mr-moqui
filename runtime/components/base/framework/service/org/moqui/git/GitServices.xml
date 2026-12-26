@@ -58,12 +58,25 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories"
             transaction="ignore">
         <description>Fetch every remote kind repository whose fetchIntervalMinutes has passed since its lastFetchDate
-            (for the fetch_AllGitRepositories_frequent ServiceJob). A repository that fails has its error recorded and
-            logged, and the others are still fetched.</description>
+            (for the fetch_AllGitRepositories_frequent ServiceJob), then those of the mirror sets that are due, one at a
+            time with each set's waitSeconds between them (docs/interfaces/Git-Hosting.md, Mirror sets). A repository that
+            fails has its error recorded and logged, and is due again after 15 minutes, doubled for each failure more up to
+            its interval; the others are still fetched. A pass starts fetches for git-server queue-pass-seconds and leaves
+            the rest for the next run; one at a time across a cluster.</description>
         <out-parameters>
             <parameter name="fetchedIds" type="List"/>
             <parameter name="failedIds" type="List"/>
         </out-parameters>
+    </service>
+    <service verb="check" noun="GitFetchOptions" type="rust" location="moqui_git::service::check_fetch_options">
+        <description>What is wrong with a mirror's fetchDepth, fetchRefPattern or localPath, as its first fetch would find
+            it: for a form, before the row is written. Writes and fetches nothing.</description>
+        <in-parameters>
+            <parameter name="fetchDepth"/>
+            <parameter name="fetchRefPattern"/>
+            <parameter name="localPath"/>
+        </in-parameters>
+        <out-parameters><parameter name="problemList" type="List"><description>Texts; empty when nothing is</description></parameter></out-parameters>
     </service>
     <!-- Push mirrors: moqui.resource.GitRepositoryMirror (docs/interfaces/Git-Hosting.md, Push mirrors) -->
     <service verb="store" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::store_mirror">
@@ -75,8 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
             user or username, hostKeyFingerprint) needs the credential again in the same call, or clearCredential. Who
             gives the credential (or makes the mirror) is credentialUserId. A push of a mirror whose giver no longer has
             the delete right pauses it (enabled N) without using the credential, unless it was stored with
-            authorization disabled (storedAuthzDisabled). Needs the delete right on the repository (as its webhooks
-            do), or authorization disabled.</description>
+            authorization disabled (storedAuthzDisabled). Refused for a repository with a fetchDepth, whose history is not
+            whole. Needs the delete right on the repository (as its webhooks do), or authorization disabled.</description>
         <in-parameters>
             <parameter name="mirrorId"/>
             <parameter name="repositoryId" required="true"/>
@@ -591,20 +604,23 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="GitRepositories" type="rust" location="moqui_git::service::hosting::find_repositories">
         <description>The repositories the current user may view, by id, paged. Archived ones are left out unless
-            includeArchived (or archivedOnly).</description>
+            includeArchived (or archivedOnly), and those a mirror set made (GitMirrorSetServices) unless
+            includeMirrorSets, mirrorSetId or repositoryIdList asks for them.</description>
         <in-parameters>
             <parameter name="repositoryIdList" type="List"><description>Only these (a project's repositories)</description></parameter>
             <parameter name="text"><description>In the id, path or description</description></parameter>
             <parameter name="repositoryKind"/>
             <parameter name="includeArchived" type="Boolean" default="false"/>
             <parameter name="archivedOnly" type="Boolean" default="false"/>
+            <parameter name="includeMirrorSets" type="Boolean" default="false"/>
+            <parameter name="mirrorSetId"><description>Only those this mirror set made</description></parameter>
             <parameter name="pageIndex" type="Integer" default="0"/>
             <parameter name="pageSize" type="Integer" default="20"/>
             <parameter name="pageNoLimit" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="repositoryList" type="List"><description>Maps: repositoryId, repositoryPath, description, repositoryKind,
-                branch, headCommitId, lastUpdateDate, archivedDate, defaultMergeMethodEnumId, remoteUrl,
+                branch, headCommitId, lastUpdateDate, archivedDate, defaultMergeMethodEnumId, remoteUrl, mirrorSetId,
                 openMergeRequestCount</description></parameter>
             <parameter name="repositoryListCount" type="Integer"/>
             <parameter name="pageIndex" type="Integer"/>

@@ -1833,6 +1833,7 @@ fn a_fetch_unshallows_only_commits_its_readers_read() {
             peeled: None,
         }],
         review: Vec::new(),
+        shallow: Vec::new(),
     };
     let readable: HashSet<gix::ObjectId> = [visible, tip].into_iter().collect();
     let wanted = |ids: &[gix::ObjectId]| -> Result<HashSet<gix::ObjectId>, moqui_core::context::Error> {
@@ -1932,6 +1933,7 @@ fn a_v0_negotiation_walks_history_once_for_haves_that_add_nothing() {
             })
             .collect(),
         review: Vec::new(),
+        shallow: Vec::new(),
     };
     let wanted = |ids: &[gix::ObjectId]| -> Result<HashSet<gix::ObjectId>, moqui_core::context::Error> {
         Ok(ids.iter().copied().collect())

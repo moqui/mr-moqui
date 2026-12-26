@@ -93,6 +93,9 @@ pub(crate) fn change_type(store: &dyn GitStore, old: Option<ObjectId>, new: Opti
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UpdateOrigin {
     pub source: &'static str,
+    /// The change is recorded in the push log and runs no rule: a mirror set's fetch brings the history of a project
+    /// nobody here works in, tens of thousands of commits of it at once.
+    pub no_events: bool,
     pub transport: &'static str,
     pub user_id: Option<String>,
     pub remote_address: Option<String>,
@@ -565,10 +568,8 @@ impl GitProvider {
                 )
             })
             .collect();
-        if self
-            .write_update(repository_id, origin, prior, &refs, "pending")
-            .is_none()
-        {
+        let status = if origin.no_events { "none" } else { "pending" };
+        if self.write_update(repository_id, origin, prior, &refs, status).is_none() || origin.no_events {
             return;
         }
         self.schedule_after_commit(repository_id);

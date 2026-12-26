@@ -198,7 +198,7 @@ fn a_slow_remote_is_fetched_over_ssh() {
     )
     .unwrap();
     let url = format!("ssh://git@127.0.0.1{}", theirs.display());
-    let fetched = fetch(&ours, &url, "main", &Credentials::default(), false, None, &|| Ok(()));
+    let fetched = fetch(&ours, &url, "main", &Credentials::default(), None, None, &|| Ok(()));
     assert!(fetched.is_ok(), "{:?}", fetched.err());
     assert_eq!(
         FsStore::init(&ours, "main")

@@ -131,11 +131,13 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 |---|---|
 | `repositoryId` | The first segment of the location |
 | `repositoryKind` | `db`, `local`, or `remote` (below) |
-| `branch` | The branch read and written; `main` when empty |
+| `branch` | The branch read and written; `main` when empty, and for `remote` the remote's default branch, from its first fetch |
 | `localPath` | The bare repository of a `local` or `remote` kind: a name under `runtime/git`, or an absolute path under a root `git-server@repository-roots` lists; `runtime/git/<repositoryId>` when empty. Set by a holder of `GIT_REPOSITORY_ADMIN` |
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
 | `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty. A fetch from another server, or as another user, needs the token given again: the stored one is cleared (a repository renamed or moved on its server keeps it) |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |
+| `fetchDepth`, `fetchRefPattern` | For `remote`: the last commits kept of each branch and tag ([Mirrors with a depth](../interfaces/Git-Hosting.md#mirrors-with-a-depth)), and which of them are fetched (`main, refs/tags/v*`, `HEAD` for the default branch); all when empty |
+| `mirrorSetId` | The [mirror set](../interfaces/Git-Hosting.md#mirror-sets) that made it; empty for one a person made |
 | `lastFetchDate`, `lastFetchError`, `headCommitId` | Written by fetches and commits, on the repository's state (`GitRepositoryState`, with `lastUpdateDate`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`), not its row; `GitRepositoryAndState` reads both |
 
 - **`db`**: objects and refs are `GitObject` and `GitRef` rows, an object kept as a pack keeps it: the zlib stream of
@@ -160,7 +162,7 @@ an error in the message facade, as for any service.
 | Service | |
 |---|---|
 | `fetch#GitRepository(repositoryId)` | Fetch a `remote` repository now. Needs the delete right on it, or authorization disabled. A fetch from another server, an import's too, ends with an error after `git-server` `remote-fetch-max-seconds` (7200) or once its pack passes `remote-fetch-max-bytes` (8 GiB); 0 is no limit. It has no transaction, as the network and a malware scan take their time, but for the one that records its outcome; a second fetch while one runs is refused at once |
-| `fetch#AllGitRepositories` | Fetch each `remote` repository whose `fetchIntervalMinutes` has passed; a failure is recorded on that row and logged, and the others are still fetched. The `fetch_AllGitRepositories_frequent` ServiceJob runs it every 5 minutes |
+| `fetch#AllGitRepositories` | Fetch each `remote` repository whose `fetchIntervalMinutes` has passed, then those of the mirror sets at each set's pace; a failure is recorded on that row and logged, the repository is tried again after 15 minutes and then after twice as long each time, and the others are still fetched. The `fetch_AllGitRepositories_frequent` ServiceJob runs it every 5 minutes |
 | `init#GitRepository(repositoryId, contentRepository)` | Create a `local` bare repository; fetch a `remote` one; nothing for `db`. With `contentRepository`, `setup#GitLfs` too, with its update right |
 | `setup#GitLfs(repositoryId, patterns)` | Keep files matching `patterns` (images, video, audio, PDFs and archives when empty) in Git LFS: a commit of `.gitattributes`. A `git://` write of such a file stores it as a content blob behind an LFS pointer, and reads give the content ([Git-Hosting](../interfaces/Git-Hosting.md#large-files-git-lfs)) |
 | `gc#GitRepositories(repositoryId, dryRun)`, `fsck#GitRepository(repositoryId)` | Collect and repack `db` repositories; check every object ([Git-Hosting](../interfaces/Git-Hosting.md#storage-of-db-repositories)) |
@@ -191,7 +193,7 @@ wiki services are below, "Wiki pages".
 - **Transports.** HTTPS is built in (reqwest on rustls). A `file://` or local-path URL in a fetch runs the system
   `git-upload-pack`, and an `ssh://` URL the system `ssh`; import from a local repository directory or another
   `git://` repository needs neither, as it copies objects directly.
-- **Mirrors** fetch every branch and tag and drop the refs the remote dropped; `git://` locations read the row's branch.
+- **Mirrors** fetch every branch and tag, or those `fetchRefPattern` names, and drop the refs the remote dropped; `git://` locations read the row's branch.
 - SHA-1 repositories only. No submodules or signed commits. Git LFS objects are fetched by git-lfs clients from this
   server; a `remote` mirror does not fetch the LFS objects of the repository it mirrors.
 - The `git` cargo feature of `moqui-core` (on by default, off in the browser build) links gitoxide. Without it the

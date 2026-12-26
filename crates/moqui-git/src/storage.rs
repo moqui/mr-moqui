@@ -193,6 +193,7 @@ fn delete_rows_of(entity: &EntityFacade, repository_id: &str) -> Result<(), Erro
         GIT_COMMIT_PUSH,
         // what its pushes, fetches and collections left (D4)
         super::GIT_REPOSITORY_STATE,
+        super::GIT_MIRROR_SET_REPOSITORY,
     ] {
         delete_where(entity, name, &of_repository)?;
     }

@@ -566,9 +566,15 @@ fn a_remote_repository_is_a_read_only_mirror_kept_by_fetch() {
 
     resources.write_bytes("git://source/doc.md", b"v2\n").unwrap();
     // a fence that fails right before the refs move (a lease lost during the network read) moves none
-    let fenced = fs::fetch(&mirror, &url, "main", &fs::Credentials::default(), true, None, &|| {
-        Err(moqui_core::context::Error::new("GitLeaseLost: fenced"))
-    })
+    let fenced = fs::fetch(
+        &mirror,
+        &url,
+        "main",
+        &fs::Credentials::default(),
+        Some(&fs::MirrorOptions::default()),
+        None,
+        &|| Err(moqui_core::context::Error::new("GitLeaseLost: fenced")),
+    )
     .unwrap_err();
     assert!(fenced.message().starts_with("GitLeaseLost"), "{fenced}");
     assert_eq!(

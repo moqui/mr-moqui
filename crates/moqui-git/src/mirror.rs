@@ -47,6 +47,11 @@ pub(crate) const RIGHT: &str = "delete";
 /// The notification topic of a mirror's first failure after a success.
 pub(crate) const FAILURE_TOPIC: &str = "GitMirrorFailure";
 
+/// Why a repository that [`GitProvider::keeps_part_of_history`] is not pushed.
+pub(crate) const PART_OF_HISTORY: &str =
+    "this repository keeps only the last commits of its branches and tags (its fetch \
+     depth), and another server takes a push of whole history only: clear the depth and fetch it first";
+
 /// The service the queue runs a mirror's push on.
 pub(crate) const RUN_SERVICE: &str = "org.moqui.git.GitServices.run#GitRepositoryMirrors";
 
@@ -163,6 +168,19 @@ fn kept_text(text: &str) -> String {
 }
 
 impl GitProvider {
+    /// Whether the repository has only the last commits of its branches and tags, or will at its next fetch
+    /// (`fetchDepth`): no server takes a push of commits whose parents are missing.
+    pub(crate) fn keeps_part_of_history(&self, repository_id: &str) -> Result<bool, Error> {
+        let definition = self.definition(repository_id)?;
+        if definition.fetching.depth.is_some_and(|depth| depth > 0) {
+            return Ok(true);
+        }
+        // one never fetched has no store to ask
+        Ok(definition.kind != crate::RepositoryKind::Db
+            && definition.path.join("HEAD").is_file()
+            && !self.repo(repository_id)?.store.shallow_commits()?.is_empty())
+    }
+
     fn mirror_row(&self, mirror_id: &str) -> Result<Option<EntityValue>, Error> {
         let _rows = rows_guard();
         Ok(self
@@ -371,6 +389,9 @@ impl GitProvider {
         let credential = row.secret_text("credential")?;
         if self.entity()?.sim_active() {
             return Err(Error::new("push mirror denied because sim mode is active"));
+        }
+        if self.keeps_part_of_history(repository_id)? {
+            return Err(Error::new(PART_OF_HISTORY));
         }
         let repo = self.repo(repository_id)?;
         let local: Vec<_> = repo

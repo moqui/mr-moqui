@@ -17,6 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Git Repositories" default-menu-index="2">
 
+    <!-- Y: with the repositories the mirror sets made, hundreds of them, which Mirror Sets shows by set -->
+    <parameter name="includeMirrorSets"/>
+
     <transition name="gitRepositoryDetail" method="get"><default-response url="../GitRepositoryDetail"/></transition>
     <!-- a content repository keeps its media in Git LFS from the start -->
     <transition name="createGitRepository" method="post">
@@ -33,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- with each one's state (head, last fetch: GitRepositoryState) -->
         <entity-find entity-name="moqui.resource.GitRepositoryAndState" list="gitRepositoryList">
             <search-form-inputs default-order-by="repositoryId"/>
+            <econdition field-name="mirrorSetId" operator="is-null" ignore="includeMirrorSets == 'Y'"/>
         </entity-find>
     </actions>
     <widgets>
@@ -58,6 +62,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <link url="." text="Show Mirror Sets' Repositories" condition="includeMirrorSets != 'Y'" parameter-map="{includeMirrorSets:'Y'}"/>
+        <link url="." text="Hide Mirror Sets' Repositories" condition="includeMirrorSets == 'Y'" parameter-map="{includeMirrorSets:'N'}"/>
         <!-- hemp: tools:outline/GitRepositories#evttd -->
         <form-list name="GitRepositoryList" list="gitRepositoryList" skip-form="true" header-dialog="false">
             <field name="repositoryId">

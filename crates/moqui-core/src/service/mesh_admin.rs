@@ -2001,6 +2001,9 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     // its state (D4), guarded with it: what pushes, fetches and collections leave
     "GitRepositoryState",
     "GitRepositoryMirror",
+    // what it lists is fetched from other servers, onto this one's disk
+    "GitMirrorSet",
+    "GitMirrorSetRepository",
     "NamedLock",
     "GitCiEnvironment",
     "GitRunnerPool",

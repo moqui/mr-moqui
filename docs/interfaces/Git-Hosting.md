@@ -84,9 +84,12 @@ The kinds of repository behave as they do for `git://` locations:
   pack holds them; a clone copies them into its pack as they are ([Storage](#storage-of-db-repositories)). Large files
   are best kept in [Git LFS](#large-files-git-lfs).
 - **`remote`**: a read-only mirror; it can be cloned and fetched, a push is refused. A fetch of the mirror takes every
-  branch and tag and drops the ones the remote dropped. It follows no redirect: the error says where the `remoteUrl`
+  branch and tag, or those its `fetchRefPattern` names, and drops the ones the remote dropped. Its default branch is the
+  remote's until its row names another. It follows no redirect: the error says where the `remoteUrl`
   redirects to, to store that one. An ssh remote is read as a component's is
-  ([Component-Deploy](../tools/Component-Deploy.md#deploying-from-git)).
+  ([Component-Deploy](../tools/Component-Deploy.md#deploying-from-git)). With a `fetchDepth` it keeps only the last commits
+  of each branch and tag ([Mirrors with a depth](#mirrors-with-a-depth)). Lists of them are kept as
+  [mirror sets](#mirror-sets).
 
 A repository is created on the Git Repositories tools screen (System, Resources), by
 `mantle.work.GitServices.create#ProjectRepository` from a project's Repositories tab, or as a `GitRepository` row.
@@ -944,6 +947,85 @@ authorization disabled):
   and 30 minutes for the push, its report at most 1 MiB. Over SSH the same: the refs at most 32 MiB, the report at
   most 1 MiB, 30 minutes for the whole command (each read at most 120 seconds), and at most 64 KiB of its stderr kept.
   Refused in sim mode.
+
+### Mirror sets
+
+A component lists git repositories worth having a copy of in `git-mirrors.xml` at its root
+(`mr-git-mirrors.xsd`). Each list is a **mirror set**: the System application shows those of every component (System,
+Resources, Mirror Sets), and adding one makes a `remote` repository of each entry. The framework's file has what MR Moqui is
+built from: its own repositories and forks, the sources of its crates and browser libraries, PostgreSQL, Chromium, the Rust and
+Node.js toolchains and others. It mirrors source repositories, not package registries: `cargo` and `npm` still download from
+theirs.
+
+```xml
+<git-mirrors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-git-mirrors.xsd">
+    <mirror-set name="postgres" title="PostgreSQL" fetch-interval-minutes="10080" description="The database and its vector extension.">
+        <repository url="https://github.com/postgres/postgres"/>
+        <repository url="https://github.com/pgvector/pgvector"/>
+    </mirror-set>
+</git-mirrors>
+```
+
+The lists that come from lock files are written by `./moq mirror-sets` ([Build-Test](../Build-Test.md#mirror-sets)). A file that does not
+parse is logged and named on the screen, and the others are used.
+
+The set's options are chosen when it is added and can be changed later. An entry's `depth`, `refs`, `wait-seconds` and
+`fetch-interval-minutes` are what they start with:
+
+| Option | |
+|---|---|
+| Refresh every | How often each repository is fetched again; never: once only |
+| Wait between fetches | Seconds from the end of one fetch to the start of the next (10), for refreshes too |
+| Depth | The last commits kept of each branch and tag; the full history when empty |
+| Branches and tags | Patterns as a push mirror's (`main`, `refs/tags/v*`), and `HEAD` for the remote's default branch; all when empty |
+| Directory | Where the clones go, as `<directory>/<host>/<owner>/<name>.git`: `runtime/git`, or an absolute path under a root of `git-server@repository-roots`, such as a larger disk. It stays as it was when the set was added |
+| Keep free | No fetch starts while the disk of the clones has less free (20 GB); the set says so |
+
+- **The fetches** are the `fetch_AllGitRepositories_frequent` job's, every 5 minutes, and one starts when a set is added. Each
+  pass fetches the mirrors people made first, then the sets', one at a time across all sets and taking turns between them, those
+  never fetched first. It starts fetches for `git-server` `queue-pass-seconds` (300) and leaves the rest due, so a long list goes
+  on after a restart. A failed fetch is tried again after 15 minutes, then after twice as long each time, up to the interval.
+- **What one repository is in.** A URL that two sets name is one repository, in both. One that a person mirrored before is
+  in the set and stays as they made it.
+- **Their ids and paths.** `MIRROR_<number>`, and `mirror/<host>/<owner>/<name>`, so a machine takes its clones from here with
+  one line for each host:
+
+  ```bash
+  git config --global url."https://git.example.com/git/mirror/github.com/".insteadOf "https://github.com/"
+  ```
+
+- **Who sees them.** Administrators. To let a user group clone them, give it `view` on the artifact group
+  `GitMirrorSetRepositories`. `find#GitRepositories`, and the lists built on it, leave them out unless asked
+  (`includeMirrorSets`, `mirrorSetId`).
+- **No rules run.** A fetch of a set's repository raises no gitECA events: the commits of thousands of strangers are no work of
+  the users here. A mirror made by hand raises them.
+- **Following the file.** Each day `sync#MirrorSets` adds the repositories a set's file gained and marks those it lost, which stay
+  and are still fetched. To leave one repository out of a set, archive it: one that is deleted is made again.
+- **Removing a set** keeps its repositories as mirrors like any other, or deletes them when asked: never one a person made, and
+  one that another set has goes to that set. A clone outside the runtime directory stays on the disk, and a set added again
+  over its old directory takes the clones up, so they outlive the database.
+
+`org.moqui.git.GitMirrorSetServices` (`MirrorSets.js`), each for a holder of `GIT_REPOSITORY_ADMIN`:
+
+| Service | |
+|---|---|
+| `find#MirrorSets` | → `mirrorSetList`, `problemList`: every set, those in use with their options and counts |
+| `get#MirrorSet` | `mirrorSetId`, or `componentName` and `setName` → `mirrorSet`, `repositoryList` |
+| `store#MirrorSet` | The same, with the options → `mirrorSetId`, `addedCount`, `problemList`: add a set or change its options. An option left out is the file's, or stays; 0 (for the patterns `*`) is none |
+| `fetch#MirrorSet`, `pause#MirrorSet` | `mirrorSetId`: fetch each repository now, at the set's pace; stop the fetches or let them go on (`paused`) |
+| `sync#MirrorSets` | The daily job → `addedCount`, `droppedCount` |
+| `delete#MirrorSet` | `mirrorSetId`, `deleteRepositories` → `deletedCount`, `keptCount`, `directoryKeptList` |
+
+A first fetch larger than `git-server` `remote-fetch-max-bytes` (8 GiB) or longer than `remote-fetch-max-seconds` (7200) ends
+with an error: raise them for it, or give the set a depth.
+
+#### Mirrors with a depth
+
+A mirror whose `fetchDepth` is N keeps the last N commits of each branch and tag, as `git fetch --depth N` does, and is kept at N
+by each fetch. A clone of it is shallow too, over every protocol version. When the mirror's history was cut anew since a clone was
+made, that clone fetches with `git fetch --update-shallow`. Another depth is taken with the next fetch, and none makes the
+history whole. A lower one, or a pattern that names fewer branches, frees no disk until the clone is deleted and fetched again,
+as mirrors are not collected. A repository with a depth has no push mirrors, since other servers refuse history with a cut.
 
 ### Fetching refs
 

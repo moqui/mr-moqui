@@ -109,9 +109,13 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("repositoryId is required");
         return none();
     };
-    let Some(_provider) = administered(&repository_id) else {
+    let Some(provider) = administered(&repository_id) else {
         return none();
     };
+    if provider.keeps_part_of_history(&repository_id)? {
+        add_error(mirror::PART_OF_HISTORY);
+        return none();
+    }
     let existing = match text(parameters, "mirrorId") {
         Some(id) => match mirror_row(facade, &id)? {
             Some(row) if field(&row, "repositoryId").as_deref() == Some(repository_id.as_str()) => Some(row),

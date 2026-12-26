@@ -661,7 +661,8 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 
 | Service | |
 |---|---|
-| `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
+| `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `includeMirrorSets`, `mirrorSetId`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
+| `GitMirrorSetServices.find#MirrorSets`, `store#MirrorSet` | Lists of repositories kept as mirrors ([Git-Hosting, Mirror sets](../interfaces/Git-Hosting.md#mirror-sets)) |
 | `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId`. A fetch may take minutes: call it with no transaction in place |
 | `GitServices.get#GitRefs` | `repositoryId*`, `refType` → `defaultBranch`, `headCommitId`, `refList` |
 | `GitServices.get#GitLog` | `repositoryId*`, `revision`, `path`, `afterCommitId`, `limit` → `commitList`, `hasMore` |

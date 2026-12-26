@@ -107,6 +107,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="accessToken" type="text-medium" encrypt="true"><description>HTTPS password or token for fetch</description></field>
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
             fetches this repository when this long has passed since the last fetch; never when empty</description></field>
+        <field name="fetchDepth" type="number-integer"><description>For remote: only the last so many commits of each
+            branch and tag are kept, as of each fetch; all of the history when empty or 0. A clone of the mirror is
+            shallow there too.</description></field>
+        <field name="fetchRefPattern" type="text-long"><description>For remote: comma separated patterns of the branches
+            and tags kept (refs/heads/*, main, refs/tags/v*), and HEAD for the remote's default branch; every branch and
+            tag when empty</description></field>
+        <field name="mirrorSetId" type="id"><description>The mirror set that made this repository, whose pace and
+            pauses its fetches follow (GitMirrorSet); empty for one made by a person. Its fetches run no gitECA rules, and
+            find#GitRepositories leaves it out unless asked.</description></field>
         <!-- pushMirrorRemoteId, pushMirrorRefs, lastPushMirrorDate and lastPushMirrorError are gone with push#GitMirror: a
             push mirror is a GitRepositoryMirror row, the one mechanism (plans/archive/Data-Model-Review.md, fault B9) -->
         <!-- headCommitId, lastUpdateDate, lastFetchDate, lastFetchError, objectCount, storedBytes, lastGcDate and
@@ -138,6 +147,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="ForkNetwork" related="moqui.resource.GitRepository">
             <key-map field-name="forkNetworkId" related="repositoryId"/></relationship>
         <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
+        <relationship type="one-nofk" related="moqui.resource.GitMirrorSet"/>
+        <index name="GIT_REPO_MIRROR_SET"><index-field name="mirrorSetId"/></index>
         <index name="GIT_REPO_NETWORK"><index-field name="forkNetworkId"/></index>
         <index name="GIT_REPO_FORK_OF"><index-field name="forkOfRepositoryId"/></index>
         <seed-data>
@@ -159,6 +170,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastFetchDate" type="date-time"/>
         <field name="lastFetchError" type="text-long"><description>Why the last fetch of a remote kind failed; empty after
             one that worked</description></field>
+        <field name="fetchFailCount" type="number-integer"><description>Fetches that failed in a row since the last that
+            worked: the job tries again after 15 minutes, then twice as long each time, up to the interval</description></field>
+        <field name="fetchedDepth" type="number-integer"><description>The fetchDepth of the last fetch that worked, 0 for
+            all of the history</description></field>
+        <field name="remoteBranch" type="text-medium"><description>For a remote whose row named no branch: the remote's
+            default branch, as its last fetch set it on the row. While the row's branch is still this one it follows the
+            remote's.</description></field>
         <field name="objectCount" type="number-integer"><description>For db: GitObject rows after the last
             gc#GitRepositories</description></field>
         <field name="storedBytes" type="number-integer"><description>For db: bytes of objectData after the last
@@ -177,6 +195,72 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="repositoryId"/></member-entity>
         <alias-all entity-alias="REPO"><exclude field="accessToken"/></alias-all>
         <alias-all entity-alias="RST"><exclude field="repositoryId"/></alias-all>
+    </view-entity>
+    <entity entity-name="GitMirrorSet" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
+        <description>A mirror set in use: a list of repositories a component's git-mirrors.xml names, kept as remote
+            repositories with the options chosen here (store#MirrorSet, docs/interfaces/Git-Hosting.md Mirror sets). The
+            fetch job fetches its repositories one at a time with a wait between them. No Java counterpart.</description>
+        <field name="mirrorSetId" type="id" is-pk="true"/>
+        <field name="componentName" type="text-medium"><description>The component whose git-mirrors.xml has the set</description></field>
+        <field name="setName" type="text-medium"><description>The set's name in that file</description></field>
+        <field name="fetchIntervalMinutes" type="number-integer"><description>How often each repository is fetched again;
+            when empty each is fetched once</description></field>
+        <field name="fetchDepth" type="number-integer"><description>GitRepository.fetchDepth of its repositories</description></field>
+        <field name="fetchRefPattern" type="text-long"><description>GitRepository.fetchRefPattern of its repositories</description></field>
+        <field name="waitSeconds" type="number-integer"><description>The seconds from the end of one fetch to the start of
+            the next; 10 when empty</description></field>
+        <field name="directory" type="text-medium"><description>Where its clones are, as [host]/[owner]/[name].git: an
+            absolute path under a root git-server@repository-roots lists; each under runtime/git when empty</description></field>
+        <field name="minFreeGb" type="number-integer"><description>No fetch starts while the disk of the clones has less
+            than so many GB (10^9 bytes) free; 0 or empty: no limit</description></field>
+        <field name="paused" type="text-indicator"><description>Y: its repositories are not fetched by the job</description></field>
+        <field name="fetchRequestedDate" type="date-time"><description>When fetch#MirrorSet asked for every repository to be
+            fetched: each not fetched since is due</description></field>
+        <field name="heldReason" type="text-long"><description>Why the job last started no fetch of it (the disk is
+            nearly full); empty when it may</description></field>
+        <field name="createdByUserId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="many" related="moqui.resource.GitMirrorSetRepository" short-alias="repositories">
+            <key-map field-name="mirrorSetId"/></relationship>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <index name="GIT_MIRROR_SET_NAME" unique="true"><index-field name="componentName"/><index-field name="setName"/></index>
+    </entity>
+    <entity entity-name="GitMirrorSetRepository" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
+        <description>A repository of a mirror set. One repository is in every set whose file names its URL.</description>
+        <field name="mirrorSetId" type="id" is-pk="true"/>
+        <field name="repositoryId" type="id" is-pk="true"/>
+        <field name="url" type="text-medium"><description>The URL as the set's file has it</description></field>
+        <field name="droppedDate" type="date-time"><description>When the set's file was found not to name it any more; it is
+            kept and fetched all the same</description></field>
+        <relationship type="one" related="moqui.resource.GitMirrorSet"/>
+        <!-- no foreign key: delete#GitRepository removes this row first -->
+        <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
+        <index name="GIT_MSET_REPO"><index-field name="repositoryId"/></index>
+    </entity>
+    <view-entity entity-name="GitMirrorSetRepositoryAndState" package="moqui.resource">
+        <description>A repository of a mirror set with its row and state, for the lists of the set. ownerMirrorSetId is the
+            set that made it, empty for a mirror a person made.</description>
+        <member-entity entity-alias="GMSR" entity-name="moqui.resource.GitMirrorSetRepository"/>
+        <member-entity entity-alias="REPO" entity-name="moqui.resource.GitRepository" join-from-alias="GMSR">
+            <key-map field-name="repositoryId"/></member-entity>
+        <member-entity entity-alias="RST" entity-name="moqui.resource.GitRepositoryState" join-from-alias="GMSR" join-optional="true">
+            <key-map field-name="repositoryId"/></member-entity>
+        <alias-all entity-alias="GMSR"/>
+        <alias entity-alias="REPO" name="ownerMirrorSetId" field="mirrorSetId"/>
+        <alias entity-alias="REPO" name="repositoryPath"/>
+        <alias entity-alias="REPO" name="description"/>
+        <alias entity-alias="REPO" name="branch"/>
+        <alias entity-alias="REPO" name="localPath"/>
+        <alias entity-alias="REPO" name="fetchDepth"/>
+        <alias entity-alias="REPO" name="fetchIntervalMinutes"/>
+        <alias entity-alias="REPO" name="archivedDate"/>
+        <alias entity-alias="RST" name="headCommitId"/>
+        <alias entity-alias="RST" name="lastUpdateDate"/>
+        <alias entity-alias="RST" name="lastFetchDate"/>
+        <alias entity-alias="RST" name="lastFetchError"/>
+        <alias entity-alias="RST" name="fetchFailCount"/>
     </view-entity>
     <entity entity-name="GitRepositoryPathRedirect" package="moqui.resource" use="nontransactional">
         <description>A path a repository had before it was renamed or moved (set#GitRepositoryPath): git over HTTP, SSH

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The git mirror sets: lists of repositories in the components' git-mirrors.xml, kept as read-only mirrors with one set of
+    options (docs/interfaces/Git-Hosting.md, Mirror sets). Every service is an operation of MirrorSets.js, which has the
+    rules and the reasons, and needs GIT_REPOSITORY_ADMIN, or authorization disabled. No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="find" noun="MirrorSets">
+        <description>Every mirror set the components have, those in use with their options and how far their fetches are, and
+            those in use whose file has them no more.</description>
+        <out-parameters>
+            <parameter name="mirrorSetList" type="List"><description>Maps: componentName, setName, title, description, inFile,
+                inUse, listedCount (its file's repositories), fetchIntervalMinutes, fetchDepth, fetchRefPattern, waitSeconds,
+                minFreeGb, directory (of one not in use, what it would start with); of one in use mirrorSetId, paused,
+                heldReason, fetchRequestedDate, createdDate, repositoryCount, fetchedCount, waitingCount (never fetched),
+                failedCount, archivedCount, droppedCount (not in the file any more)</description></parameter>
+            <parameter name="problemList" type="List"><description>A text for each file or set that cannot be read</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('find', {}))</script></actions>
+    </service>
+    <service verb="get" noun="MirrorSet">
+        <description>One mirror set, by mirrorSetId or by componentName and setName, with its repositories.</description>
+        <in-parameters>
+            <parameter name="mirrorSetId"/>
+            <parameter name="componentName"/>
+            <parameter name="setName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="mirrorSet" type="Map"><description>As one of find#MirrorSets</description></parameter>
+            <parameter name="repositoryList" type="List"><description>Of a set in use, the fields of
+                moqui.resource.GitMirrorSetRepositoryAndState with state (fetched, waiting, failed or archived) and madeBySet
+                (false: it was mirrored before, or another set made it); of another, url and description</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('get', {mirrorSetId, componentName, setName}))</script></actions>
+    </service>
+    <service verb="store" noun="MirrorSet" transaction-timeout="1800">
+        <description>Use a mirror set (componentName and setName): a mirror for each repository of its file, fetched by the
+            fetch job one at a time; or change the options of one in use (mirrorSetId, or its names), for the repositories it
+            made. A repository mirrored already, by a person or another set, is in the set too and stays as it is. A clone that
+            is in its place on the disk is taken up. An option left out is the file's for a new set, and stays as it is for one
+            in use.</description>
+        <in-parameters>
+            <parameter name="mirrorSetId"/>
+            <parameter name="componentName"/>
+            <parameter name="setName"/>
+            <parameter name="fetchIntervalMinutes" type="Integer"><description>How often each repository is fetched; 0: once</description></parameter>
+            <parameter name="fetchDepth" type="Integer"><description>The last commits kept of each branch and tag; 0: all</description></parameter>
+            <parameter name="fetchRefPattern"><description>GitRepository.fetchRefPattern; *: every branch and tag</description></parameter>
+            <parameter name="waitSeconds" type="Integer"><description>Between the fetches; 10 for a new set</description></parameter>
+            <parameter name="minFreeGb" type="Integer"><description>No fetch starts with less free on the disk; 20 for a new set, 0: no limit</description></parameter>
+            <parameter name="directory"><description>Where the clones go, as [host]/[owner]/[name].git: an absolute path under a
+                root of git-server@repository-roots; runtime/git when empty. Of a new set only</description></parameter>
+            <parameter name="startFetches" type="Boolean" default="true"><description>Start the fetch job now, not with its next run</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="mirrorSetId"/>
+            <parameter name="addedCount" type="Integer"/>
+            <parameter name="problemList" type="List"><description>A text for each repository left out</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('store', {mirrorSetId, componentName, setName, fetchIntervalMinutes, fetchDepth, fetchRefPattern, waitSeconds, minFreeGb, directory, startFetches}))</script></actions>
+    </service>
+    <service verb="pause" noun="MirrorSet">
+        <description>Stop the job's fetches of a mirror set, or with paused false let them go on. A fetch that runs ends.</description>
+        <in-parameters>
+            <parameter name="mirrorSetId" required="true"/>
+            <parameter name="paused" type="Boolean" default="true"/>
+            <parameter name="startFetches" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="mirrorSetId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('pause', {mirrorSetId, paused, startFetches}))</script></actions>
+    </service>
+    <service verb="fetch" noun="MirrorSet">
+        <description>Have every repository of a mirror set fetched now, whatever its interval, at the set's pace.</description>
+        <in-parameters>
+            <parameter name="mirrorSetId" required="true"/>
+            <parameter name="startFetches" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="mirrorSetId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('fetch', {mirrorSetId, startFetches}))</script></actions>
+    </service>
+    <service verb="sync" noun="MirrorSets" transaction-timeout="3600">
+        <description>Bring each mirror set in use up to date with its file (the sync_GitMirrorSets_daily ServiceJob): a
+            repository the file gained is added, and one it lost is marked (droppedDate) and goes on being fetched. Nothing is
+            deleted. A set whose component or file is not there is left as it is.</description>
+        <out-parameters>
+            <parameter name="addedCount" type="Integer"/>
+            <parameter name="droppedCount" type="Integer"/>
+            <parameter name="problemList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('sync', {}))</script></actions>
+    </service>
+    <service verb="delete" noun="MirrorSet" transaction-timeout="3600">
+        <description>Stop using a mirror set. The repositories it made stay as mirrors like those a person makes, or with
+            deleteRepositories are deleted (delete#GitRepository, each in a transaction of its own). One another set in use has
+            goes to that set, and one the set did not make is left as it is. A clone outside the runtime directory stays on the
+            disk, where the set finds it when it is added again.</description>
+        <in-parameters>
+            <parameter name="mirrorSetId" required="true"/>
+            <parameter name="deleteRepositories" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="deletedCount" type="Integer"/>
+            <parameter name="keptCount" type="Integer"/>
+            <parameter name="directoryKeptList" type="List"><description>The clones left on the disk</description></parameter>
+            <parameter name="problemList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/git/MirrorSets.js').execute('remove', {mirrorSetId, deleteRepositories}))</script></actions>
+    </service>
+</services>

@@ -172,6 +172,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="fetch_AllGitRepositories_frequent" description="Fetch remote Git repository mirrors"
             serviceName="org.moqui.git.GitServices.fetch#AllGitRepositories" cronExpression="0 0/5 * * * ?" paused="N"
             errorHistoryOnly="Y"/>
+    <!-- The repositories each git mirror set in use gained or lost with its component's git-mirrors.xml, daily -->
+    <moqui.service.job.ServiceJob jobName="sync_GitMirrorSets_daily" description="Bring git mirror sets up to date with their files"
+            serviceName="org.moqui.git.GitMirrorSetServices.sync#MirrorSets" cronExpression="0 40 2 * * ?" paused="N"/>
     <!-- Runs the gitECA post events of git updates left pending (a full git pool, a restart); each runs soon after its
         push, fetch or write as a rule, so this usually finds nothing -->
     <moqui.service.job.ServiceJob jobName="process_PendingGitUpdates_frequent" description="Run pending gitECA events"

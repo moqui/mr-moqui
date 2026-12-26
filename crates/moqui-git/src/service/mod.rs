@@ -60,6 +60,7 @@ mod wiki_tests;
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     rust_service!(map, fetch_repository)?;
     rust_service!(map, fetch_all_repositories)?;
+    rust_service!(map, check_fetch_options)?;
     rust_service!(map, init_repository)?;
     rust_service!(map, export_repository)?;
     rust_service!(map, import_repository)?;
@@ -211,6 +212,36 @@ fn fetch_repository(
             Ok(BTreeMap::new())
         }
     }
+}
+
+/// `check#GitFetchOptions`: what is wrong with a mirror's `fetchDepth`, `fetchRefPattern` or `localPath`, as its first
+/// fetch would find it. Out: `problemList`, texts; empty when nothing is.
+fn check_fetch_options(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> hosting::Out {
+    let Some((provider, _)) = provider_and_id(parameters, false) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut problems = Vec::new();
+    let depth = match text(parameters, "fetchDepth").map(|depth| depth.parse::<i64>()) {
+        None => None,
+        Some(Ok(depth)) => Some(depth),
+        Some(Err(_)) => {
+            problems.push("a depth is a whole number of commits".to_string());
+            None
+        }
+    };
+    let pattern = text(parameters, "fetchRefPattern").unwrap_or_default();
+    if let Err(why) = crate::fs::MirrorOptions::parse(&pattern, depth) {
+        problems.push(why);
+    }
+    if let Some(path) = text(parameters, "localPath") {
+        if let Err(err) = provider.path_of("(new)", Some(path)) {
+            problems.push(err.to_string());
+        }
+    }
+    Ok(out([(
+        "problemList",
+        Value::List(problems.into_iter().map(Value::string).collect()),
+    )]))
 }
 
 /// `fetch#AllGitRepositories`: fetch every remote mirror whose interval has passed. A failure is recorded on that

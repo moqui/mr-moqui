@@ -428,6 +428,33 @@ fn mirrors_are_capped_and_a_pass_of_the_queue_is_bounded_by_time() {
     assert_eq!((pushed.len(), failed.len()), (0, 2), "{failed:?}");
 }
 
+/// A repository with a fetch depth has no push mirror, and one it had before is not pushed: its commits' parents are
+/// missing.
+#[test]
+fn a_repository_with_a_fetch_depth_is_not_pushed() {
+    let fixture = fixture("mirror-depth", r#"<git-server webhook-private-network="true"/>"#);
+    define(&fixture, "src", "local");
+    write(&fixture, "src", "one\n");
+    let base = http_server(fixture.context.factory());
+    let url = format!("{base}/git/none.git");
+    let parameters = [("repositoryId", s("src")), ("url", s(&url))];
+    let stored = ok(&fixture, WRITER, &git("store#GitRepositoryMirror"), &parameters);
+    let id = get(&stored, "mirrorId").to_string();
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let mut row = moqui_core::entity::EntityValue::make(&fixture.entity, crate::GIT_REPOSITORY).unwrap();
+        row.set("repositoryId", s("src"));
+        row.set("fetchDepth", Value::I64(1));
+        row.update(&fixture.entity).unwrap();
+    }
+    let (_, errors) = call(&fixture, WRITER, &git("store#GitRepositoryMirror"), &parameters);
+    assert!(errors.contains("keeps only the last commits"), "{errors}");
+    let (_, _) = internal(&fixture, WRITER, &git("run#GitRepositoryMirrors"), &[]);
+    let error = field(&mirror(&fixture, &id), "lastError");
+    assert!(error.contains("keeps only the last commits"), "{error}");
+}
+
 /// An edit keeps what it leaves out or sends null; `clearRefPattern` empties the patterns and `clearCredential` the
 /// username and credential, as a null parameter is not told from an absent one.
 #[test]

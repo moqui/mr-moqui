@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- One git mirror set: what its file lists, and of one in use its options and each repository with its last fetch
+    (org.moqui.git.GitMirrorSetServices; docs/interfaces/Git-Hosting.md, Mirror sets). -->
+<!-- hemp: tools:outline/GitRepositories -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Mirror Set" default-menu-include="false">
+
+    <parameter name="mirrorSetId"/>
+    <parameter name="componentName"/>
+    <parameter name="setName"/>
+    <!-- waiting, failed, archived or dropped: only those -->
+    <parameter name="state"/>
+
+    <transition name="mirrorSetOptions" method="get" read-only="true"><default-response url="../MirrorSetOptions"/></transition>
+    <transition name="gitRepositoryDetail" method="get"><default-response url="../GitRepositoryDetail"/></transition>
+    <transition name="fetchMirrorSet" method="post">
+        <actions>
+            <service-call name="org.moqui.git.GitMirrorSetServices.fetch#MirrorSet" in-map="{mirrorSetId:mirrorSetId}"/>
+            <if condition="!ec.message.hasError()"><message type="success">Each repository is fetched in the background, one at a time</message></if>
+        </actions>
+        <default-response url="."><parameter name="mirrorSetId"/></default-response>
+        <error-response url="."><parameter name="mirrorSetId"/></error-response></transition>
+    <transition name="pauseMirrorSet" method="post">
+        <service-call name="org.moqui.git.GitMirrorSetServices.pause#MirrorSet" in-map="{mirrorSetId:mirrorSetId, paused:paused == 'Y'}"/>
+        <default-response url="."><parameter name="mirrorSetId"/></default-response></transition>
+    <transition name="removeMirrorSet" method="post">
+        <actions>
+            <service-call name="org.moqui.git.GitMirrorSetServices.delete#MirrorSet" out-map="removed"
+                    in-map="{mirrorSetId:mirrorSetId, deleteRepositories:deleteRepositories == 'Y'}"/>
+            <if condition="!ec.message.hasError()">
+                <message type="success">Mirror set removed: ${removed.deletedCount} repositories deleted, ${removed.keptCount} kept</message>
+                <if condition="removed.directoryKeptList?.length"><message type="info">${removed.directoryKeptList.length} clones outside the runtime directory stay on the disk</message></if>
+                <iterate list="removed.problemList ?? []" entry="problem"><message type="warning">${problem}</message></iterate>
+            </if>
+        </actions>
+        <default-response url="../MirrorSetList"/>
+        <error-response url="."><parameter name="mirrorSetId"/></error-response></transition>
+
+    <actions>
+        <service-call name="org.moqui.git.GitMirrorSetServices.get#MirrorSet" out-map="found"
+                in-map="{mirrorSetId:mirrorSetId, componentName:componentName, setName:setName}"/>
+        <set field="mirrorSet" from="found.mirrorSet"/>
+        <set field="listedList" from="Array.from(found.repositoryList ?? [])"/>
+        <if condition="mirrorSet == null"><return/></if>
+        <script><![CDATA[
+            const say = (template, values) => ec.resource.expand(template, '', values)
+            titleText = ec.l10n.localize(mirrorSet.title)
+            descriptionText = mirrorSet.description ? ec.l10n.localize(mirrorSet.description) : ''
+            const every = {60: 'every hour', 360: 'every 6 hours', 1440: 'every day', 10080: 'every week', 43200: 'every 30 days'}[mirrorSet.fetchIntervalMinutes]
+            optionsText = [
+                mirrorSet.fetchIntervalMinutes == null ? ec.l10n.localize('fetched once') : every ? ec.l10n.localize(every)
+                    : say('every ${minutes} minutes', {minutes: mirrorSet.fetchIntervalMinutes}),
+                say('${seconds} seconds between fetches', {seconds: mirrorSet.waitSeconds}),
+                mirrorSet.fetchDepth == null ? ec.l10n.localize('full history') : say('the last ${depth} commits', {depth: mirrorSet.fetchDepth}),
+                mirrorSet.fetchRefPattern == null ? ec.l10n.localize('every branch and tag') : mirrorSet.fetchRefPattern,
+                say('clones in ${directory}', {directory: mirrorSet.directory ?? 'runtime/git'}),
+                mirrorSet.minFreeGb ? say('${gigabytes} GB kept free', {gigabytes: mirrorSet.minFreeGb}) : null,
+            ].filter((part) => part).join(' · ')
+            countList = mirrorSet.inUse ? [
+                {key: '', text: say('All ${number}', {number: mirrorSet.repositoryCount})},
+                {key: 'fetched', number: mirrorSet.fetchedCount, text: say('Fetched ${number}', {number: mirrorSet.fetchedCount})},
+                {key: 'waiting', number: mirrorSet.waitingCount, text: say('Waiting ${number}', {number: mirrorSet.waitingCount})},
+                {key: 'failed', number: mirrorSet.failedCount, text: say('Failed ${number}', {number: mirrorSet.failedCount})},
+                {key: 'archived', number: mirrorSet.archivedCount, text: say('Archived ${number}', {number: mirrorSet.archivedCount})},
+                {key: 'dropped', number: mirrorSet.droppedCount, text: say('Not in the file ${number}', {number: mirrorSet.droppedCount})},
+            ].filter((one) => one.key === '' || one.number) : []
+            const stateText = {fetched: 'Fetched', waiting: 'Waiting', failed: 'Failed', archived: 'Archived'}
+            repositoryList = listedList.filter((row) => !state || row.state === state || (state === 'dropped' && row.droppedDate != null))
+                .map((row) => Object.assign({}, row, {stateText: row.state ? ec.l10n.localize(stateText[row.state]) : '',
+                    noteText: [row.droppedDate != null ? ec.l10n.localize('not in the file any more') : null,
+                        mirrorSet.inUse && !row.madeBySet ? ec.l10n.localize('mirrored apart from this set') : null].filter((part) => part).join(', ')}))
+        ]]></script>
+    </actions>
+    <widgets>
+        <section name="Set" condition="mirrorSet != null"><widgets>
+            <label type="h5" text="${titleText}"/>
+            <label type="p" text="${descriptionText}" condition="descriptionText"/>
+            <label type="p" style="m-muted" text="${optionsText}"/>
+            <section name="NotInFile" condition="!mirrorSet.inFile"><widgets>
+                <label type="p" text="The component ${mirrorSet.componentName} has this set no more. Its repositories are still fetched."/></widgets></section>
+            <section name="Held" condition="mirrorSet.inUse &amp;&amp; !mirrorSet.paused &amp;&amp; mirrorSet.heldReason"><widgets>
+                <label type="p" style="text-negative" text="No fetch starts: ${mirrorSet.heldReason}"/></widgets></section>
+            <section name="Paused" condition="mirrorSet.inUse &amp;&amp; mirrorSet.paused"><widgets>
+                <label type="p" style="text-negative" text="Paused: no fetch starts until it is resumed"/></widgets></section>
+            <container style="q-gutter-xs q-mb-sm">
+                <dynamic-dialog id="MirrorSetOptionsDialog" button-text="${mirrorSet.inUse ? 'Change Options' : 'Add'}" title="${titleText}" transition="mirrorSetOptions"
+                        parameter-map="{mirrorSetId:mirrorSet.mirrorSetId, componentName:mirrorSet.componentName, setName:mirrorSet.setName}"/>
+                <link url="fetchMirrorSet" text="Fetch Now" condition="mirrorSet.inUse &amp;&amp; !mirrorSet.paused" parameter-map="{mirrorSetId:mirrorSet.mirrorSetId}"/>
+                <link url="pauseMirrorSet" text="Pause" condition="mirrorSet.inUse &amp;&amp; !mirrorSet.paused" parameter-map="{mirrorSetId:mirrorSet.mirrorSetId, paused:'Y'}"/>
+                <link url="pauseMirrorSet" text="Resume" condition="mirrorSet.inUse &amp;&amp; mirrorSet.paused" parameter-map="{mirrorSetId:mirrorSet.mirrorSetId, paused:'N'}"/>
+                <container-dialog id="RemoveMirrorSetDialog" button-text="Remove" condition="mirrorSet.inUse">
+                    <label type="p" text="The set is no longer brought up to date with its file. Its repositories stay as mirrors of their own, or go with it."/>
+                    <!-- hemp: tools:outline/GitRepositories#emsre -->
+                    <form-single name="RemoveMirrorSet" transition="removeMirrorSet">
+                        <field name="mirrorSetId" from="mirrorSet.mirrorSetId"><default-field><hidden/></default-field></field>
+                        <field name="deleteRepositories" from="'N'"><default-field title="Delete Repositories"
+                                tooltip="Deletes each repository this set made and no other set has, for good. A clone outside the runtime directory stays on the disk.">
+                            <check><option key="Y" text=" "/></check></default-field></field>
+                        <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the mirror set?"/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <section name="InUse" condition="mirrorSet.inUse"><widgets>
+                <container style="q-gutter-xs q-mb-sm">
+                    <section-iterate name="Counts" list="countList" entry="one"><widgets>
+                        <link url="." text="${one.text}" btn-type="${(state || '') === one.key ? 'primary' : 'default'}"
+                                parameter-map="{mirrorSetId:mirrorSet.mirrorSetId, state:one.key}"/></widgets></section-iterate>
+                </container>
+                <!-- hemp: tools:outline/GitRepositories#emsrp -->
+                <form-list name="MirrorSetRepositoryList" list="repositoryList" skip-form="true">
+                    <field name="repositoryId"><default-field title="ID">
+                        <link text="${repositoryId}" url="gitRepositoryDetail" link-type="anchor" parameter-map="{repositoryId:repositoryId}"/></default-field></field>
+                    <field name="url"><default-field title="Fetched From"><display/></default-field></field>
+                    <field name="stateText"><default-field title="State"><display/></default-field></field>
+                    <field name="lastFetchDate"><default-field title="Last Fetch"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                    <field name="lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>
+                    <field name="noteText"><default-field title="Note"><display/></default-field></field>
+                </form-list>
+            </widgets><fail-widgets>
+                <!-- hemp: tools:outline/GitRepositories#emsrp -->
+                <form-list name="ListedRepositoryList" list="repositoryList" skip-form="true">
+                    <field name="url"><default-field title="Fetched From"><display/></default-field></field>
+                    <field name="description"><default-field title="For"><display/></default-field></field>
+                </form-list>
+            </fail-widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

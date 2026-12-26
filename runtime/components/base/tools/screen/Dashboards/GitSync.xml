@@ -37,7 +37,7 @@
         try { syncs=(ec.service.sync().name('org.moqui.report.ReportServices.list#DefinitionGitSyncs').call().syncs || [])
             .map(sync=>Object.assign({},sync,{lastPushText:stamp(sync.lastPushDate),lastPullText:stamp(sync.lastPullDate)})) }
         catch (error) { allowed=false;ec.message.clearErrors() }
-        repositories=ec.entity.find('moqui.resource.GitRepository').disableAuthz().orderBy('repositoryId').list()
+        repositories=ec.entity.find('moqui.resource.GitRepository').condition('mirrorSetId',null).disableAuthz().orderBy('repositoryId').list()
     ]]></script></actions>
     <widgets>
         <section name="NotAllowed" condition="!allowed"><widgets>

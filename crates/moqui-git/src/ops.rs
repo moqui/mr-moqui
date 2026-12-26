@@ -105,10 +105,20 @@ pub(crate) fn read_tree(store: &dyn GitStore, id: &ObjectId) -> Result<Tree, Err
 }
 
 pub(crate) fn read_commit(store: &dyn GitStore, id: &ObjectId) -> Result<CommitInfo, Error> {
-    parse_commit(id, &object(store, id, Kind::Commit)?)
+    commit_of(store, id, &object(store, id, Kind::Commit)?)
 }
 
-/// The commit `id` whose content is `data`.
+/// The commit `id` of `store` whose content is `data`, with no parents where the store's history was cut
+/// ([`GitStore::is_shallow`]): those are not there to be read.
+pub(crate) fn commit_of(store: &dyn GitStore, id: &ObjectId, data: &[u8]) -> Result<CommitInfo, Error> {
+    let mut commit = parse_commit(id, data)?;
+    if !commit.parents.is_empty() && store.is_shallow(id)? {
+        commit.parents.clear();
+    }
+    Ok(commit)
+}
+
+/// The commit `id` whose content is `data`, with the parents it names; [`commit_of`] knows which the store has not.
 pub(crate) fn parse_commit(id: &ObjectId, data: &[u8]) -> Result<CommitInfo, Error> {
     let commit =
         gix::objs::CommitRef::from_bytes(data, HASH).map_err(|err| Error::new(format!("git commit {id}: {err}")))?;
@@ -422,7 +432,11 @@ pub(crate) fn commit_details(store: &dyn GitStore, id: &ObjectId) -> Result<Comm
     Ok(CommitDetails {
         id: *id,
         tree: commit.tree(),
-        parents: commit.parents().collect(),
+        parents: if store.is_shallow(id)? {
+            Vec::new()
+        } else {
+            commit.parents().collect()
+        },
         author: commit.author().map_or_else(|_| Signature::unknown(), Signature::of),
         committer: commit.committer().map_or_else(|_| Signature::unknown(), Signature::of),
         message: commit.message.to_str_lossy().into_owned(),
@@ -539,7 +553,7 @@ pub(crate) fn walk_steps(store: &dyn GitStore, start: ObjectId, steps: &[Step]) 
             let Some((Kind::Commit, data)) = store.find(&current)? else {
                 return Ok(None);
             };
-            match parse_commit(&current, &data)?.parents.get(index) {
+            match commit_of(store, &current, &data)?.parents.get(index) {
                 Some(parent) => current = *parent,
                 None => return Ok(None),
             }

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The options of a git mirror set, in a dialog: to add one, with those its file starts it with, or to change one in use
+    (org.moqui.git.GitMirrorSetServices.store#MirrorSet). -->
+<!-- hemp: tools:outline/GitRepositories -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Mirror Set Options" default-menu-include="false" standalone="true">
+
+    <parameter name="mirrorSetId"/>
+    <parameter name="componentName"/>
+    <parameter name="setName"/>
+
+    <!-- an empty field is no limit here, where the service takes one left out as the file's or the one before -->
+    <transition name="storeMirrorSet" method="post">
+        <actions>
+            <service-call name="org.moqui.git.GitMirrorSetServices.store#MirrorSet" out-map="stored" in-map="{mirrorSetId:mirrorSetId,
+                componentName:componentName, setName:setName, fetchIntervalMinutes:fetchIntervalMinutes || 0, fetchDepth:fetchDepth || 0,
+                fetchRefPattern:fetchRefPattern || '*', waitSeconds:waitSeconds || 0, minFreeGb:minFreeGb || 0, directory:directory}"/>
+            <if condition="!ec.message.hasError()">
+                <if condition="mirrorSetId"><message type="success">Options saved</message>
+                    <else><message type="success">${stored.addedCount} repositories added. They are fetched one at a time in the background.</message></else></if>
+                <iterate list="stored.problemList ?? []" entry="problem"><message type="warning">${problem}</message></iterate>
+                <set field="mirrorSetId" from="stored.mirrorSetId"/>
+            </if>
+        </actions>
+        <default-response url="../MirrorSetDetail"><parameter name="mirrorSetId"/></default-response>
+        <error-response url="../MirrorSetDetail"><parameter name="mirrorSetId"/><parameter name="componentName"/><parameter name="setName"/></error-response>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.git.GitMirrorSetServices.get#MirrorSet" out-map="found"
+                in-map="{mirrorSetId:mirrorSetId, componentName:componentName, setName:setName}"/>
+        <set field="mirrorSet" from="found.mirrorSet"/>
+        <script><![CDATA[
+            intervalList = [[0, 'Never: once only'], [60, 'Hour'], [360, '6 hours'], [1440, 'Day'], [10080, 'Week'], [43200, '30 days']]
+                .map(([key, text]) => ({key: String(key), text: ec.l10n.localize(text)}))
+            const now = mirrorSet?.fetchIntervalMinutes
+            if (now && !intervalList.some((one) => one.key === String(now)))
+                intervalList.push({key: String(now), text: ec.resource.expand('${minutes} minutes', '', {minutes: now})})
+        ]]></script>
+    </actions>
+    <widgets>
+        <!-- hemp: tools:outline/GitRepositories#emsop -->
+        <form-single name="MirrorSetOptions" map="mirrorSet" transition="storeMirrorSet">
+            <field name="mirrorSetId"><default-field><hidden/></default-field></field>
+            <field name="componentName"><default-field><hidden/></default-field></field>
+            <field name="setName"><default-field><hidden/></default-field></field>
+            <field name="fetchIntervalMinutes" from="String(mirrorSet?.fetchIntervalMinutes ?? 0)"><default-field title="Refresh Every">
+                <drop-down><list-options list="intervalList" key="${key}" text="${text}"/></drop-down></default-field></field>
+            <field name="waitSeconds"><default-field title="Wait Between Fetches (seconds)"
+                    tooltip="From the end of one fetch to the start of the next, so a long list does not press the servers it is from">
+                <text-line size="6" input-type="number"/></default-field></field>
+            <field name="fetchDepth"><default-field title="Depth (commits)"
+                    tooltip="The last commits of each branch and tag; the full history when empty">
+                <text-line size="6" input-type="number"/></default-field></field>
+            <field name="fetchRefPattern"><default-field title="Branches and Tags"
+                    tooltip="Patterns separated by commas: main, refs/tags/v*, or HEAD for the default branch; every branch and tag when empty">
+                <text-line size="40"/></default-field></field>
+            <field name="directory">
+                <conditional-field condition="mirrorSet?.inUse" title="Directory"><display text="${mirrorSet.directory ?? 'runtime/git'}"/></conditional-field>
+                <default-field title="Directory" tooltip="runtime/git when empty, or an absolute path under a root that git-server repository-roots lists, such as a larger disk">
+                    <text-line size="50"/></default-field></field>
+            <field name="minFreeGb"><default-field title="Keep Free (GB)" tooltip="No fetch starts with less free on the disk of the clones">
+                <text-line size="6" input-type="number"/></default-field></field>
+            <field name="submitButton"><default-field title="${mirrorSet?.inUse ? 'Save' : 'Add'}"><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

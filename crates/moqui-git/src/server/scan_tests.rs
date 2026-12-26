@@ -310,7 +310,16 @@ fn a_fetch_and_its_record_need_no_transaction_to_last() {
     let path = fixture.dir.join("mirror.git");
     let off = moqui_core::context::ExecutionContextFactory::test_context();
     let _off = off.enter();
-    crate::fs::fetch(&path, &url, "main", &credentials, true, None, &|| Ok(())).unwrap();
+    crate::fs::fetch(
+        &path,
+        &url,
+        "main",
+        &credentials,
+        Some(&crate::fs::MirrorOptions::default()),
+        None,
+        &|| Ok(()),
+    )
+    .unwrap();
     assert!(!left.exists());
 }
 

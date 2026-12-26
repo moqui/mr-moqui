@@ -643,6 +643,14 @@ impl GitStore for Quarantine<'_> {
         }
     }
 
+    fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
+        self.base.is_shallow(id)
+    }
+
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        self.base.shallow_commits()
+    }
+
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {
         match self.find_in_pack(id)? {
             Some((_, data)) => Ok(Some(data.len() as u64)),

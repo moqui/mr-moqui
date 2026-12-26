@@ -107,6 +107,14 @@ impl GitStore for Overlay<'_> {
         self.base.find(id)
     }
 
+    fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
+        self.base.is_shallow(id)
+    }
+
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        self.base.shallow_commits()
+    }
+
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {
         if let Some((_, data)) = moqui_lib::sync::lock(&self.written).get(id) {
             return Ok(Some(data.len() as u64));
