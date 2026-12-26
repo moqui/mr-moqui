@@ -189,7 +189,7 @@ fn rejected_stream_login_keys_count_toward_the_client_ban() {
 }
 
 /// SEC-WEB-81: a rate limit and a path rule apply to the screen path a request reached, not only the path it came with:
-/// a token route's transition with extra path after it (`/tk/<token>/files/x` is `/tk/<token>/files`), and a screen
+/// a transition that takes extra path (`/menuData/apps` is `/menuData`), and a screen
 /// through the FOP servlet (`/fop/apps/tools` is `/apps/tools`); a transition through the FOP servlet is not found.
 #[test]
 fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
@@ -213,6 +213,7 @@ fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
         <web-protection>
             <rate-limit name="all" enabled="false"/>
             <rate-limit name="files" path="/tk/*/files" requests="1" seconds="60" burst="1"/>
+            <rate-limit name="menus" path="/menuData" requests="1" seconds="60" burst="1"/>
             <path-rule name="tools" action="deny" path="/apps/tools/**"/>
         </web-protection>
     </webapp></webapp-list>"#;
@@ -223,9 +224,16 @@ fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
     };
     let (status, _, body) = send("GET", &format!("/tk/{token}/files"), "203.0.113.70");
     assert_eq!(status, 200, "{body}");
-    let (status, headers, body) = send("GET", &format!("/tk/{token}/files/x"), "203.0.113.70");
+    // a transition that takes no extra path is not reached with one
+    let (status, _, body) = send("GET", &format!("/tk/{token}/files/x"), "203.0.113.70");
+    assert_eq!(status, 404, "{body}");
+    let (status, headers, body) = send("GET", &format!("/tk/{token}/files?path=x"), "203.0.113.70");
     assert_eq!(status, 429, "{body}");
     assert!(header(&headers, "retry-after").is_some(), "{headers:?}");
+    let (status, _, body) = send("GET", "/menuData/apps", "203.0.113.73");
+    assert_ne!(status, 429, "{body}");
+    let (status, _, body) = send("GET", "/menuData/qapps", "203.0.113.73");
+    assert_eq!(status, 429, "{body}");
     // the screen through the FOP servlet meets the rule of the screen
     let (status, _, body) = send("GET", "/fop/apps/tools", "203.0.113.71");
     assert_eq!(status, 404, "{body}");

@@ -105,6 +105,10 @@ pub(crate) struct Document {
     vision: bool,
     pub(crate) views: Vec<&'static str>,
     /// Where a reader may write, in a process of its own; none in the server, whose readers make their own.
+    #[cfg_attr(
+        not(feature = "sqlite"),
+        expect(dead_code, reason = "a SQLite file's reader alone writes")
+    )]
     pub(crate) scratch: Option<std::path::PathBuf>,
 }
 

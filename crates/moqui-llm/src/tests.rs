@@ -1314,6 +1314,8 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::video::check_video",
         "moqui_llm::video::get_video_model",
         "moqui_llm::video::make_video_file",
+        "moqui_llm::helpers::container::get_local_helper",
+        "moqui_llm::helpers::container::switch_local_helper",
         "moqui_llm::helpers::get_ml_helpers",
         "moqui_llm::helpers::manage_ml_helper",
         "moqui_llm::helpers::refresh_ml_helpers",

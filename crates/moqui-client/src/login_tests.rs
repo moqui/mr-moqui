@@ -172,8 +172,7 @@ fn a_sign_out_asks_the_server_to_revoke_the_key() {
         let (head, body) = request.split_once("\r\n\r\n").unwrap();
         assert!(head.starts_with("POST /rest/logout HTTP/1.1\r\n"), "{head}");
         assert!(
-            head.lines()
-                .any(|line| line.to_ascii_lowercase() == "login_key: the-key"),
+            head.lines().any(|line| line.eq_ignore_ascii_case("login_key: the-key")),
             "{head}"
         );
         assert_eq!(body, "revokeLoginKey=true");

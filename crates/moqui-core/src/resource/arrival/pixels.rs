@@ -203,7 +203,7 @@ fn is_heif(head: &[u8]) -> bool {
     let others = head.get(16..end.min(head.len())).unwrap_or_default();
     head.get(8..12)
         .into_iter()
-        .chain(others.chunks_exact(4))
+        .chain(others.as_chunks::<4>().0.iter().map(|brand| brand.as_slice()))
         .any(|brand| BRANDS.contains(&brand))
 }
 

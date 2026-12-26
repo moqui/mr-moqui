@@ -922,7 +922,7 @@ fn say_floor(factory: &Arc<ExecutionContextFactory>, agent_leg: &str) {
                     guard.remove(agent_leg);
                     return;
                 }
-                guard = wait_timeout(&signal, guard, Duration::from_secs(1)).0;
+                guard = wait_timeout(signal, guard, Duration::from_secs(1)).0;
             }
         };
         say(agent_leg, &id, &line);

@@ -21,9 +21,8 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-channels/src/providers/sinch.rs` | mac, hash | Checks the HMAC-SHA256 of Sinch's webhooks |
 | `crates/moqui-channels/src/providers/telnyx.rs` | sign, hash | Checks the Ed25519 signature of Telnyx's webhooks |
 | `crates/moqui-channels/src/providers/twilio.rs` | mac, hash | Checks the HMAC-SHA1 of Twilio's webhooks, as Twilio defines it |
-| `crates/moqui-client/src/lan.rs` | certificate | The app's TLS to its server on the local network, by the pinned key |
 | `crates/moqui-client/src/mesh/line.rs` | mac, hash | The proof on a line an app sends through a mesh radio (HMAC-SHA256) |
-| `crates/moqui-client/src/socket.rs` | certificate | The TLS of the app's sockets |
+| `crates/moqui-client/src/pins.rs` | certificate | The TLS of the app's requests and sockets to its server, by the OS's trust store and the keys a build may pin |
 | `crates/moqui-core/src/cluster/mod.rs` | certificate, hash | The certificate the members of a cluster share (ECDSA P-256) |
 | `crates/moqui-core/src/google_auth.rs` | sign | Signs a Google service account's token (RSA, SHA-256) |
 | `crates/moqui-core/src/listeners/members.rs` | mac, hash | The MAC of a listener change told to the other members |

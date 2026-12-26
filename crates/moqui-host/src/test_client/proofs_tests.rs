@@ -386,9 +386,9 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
                     missing.push(format!("{id}: no test {name}"));
                 }
             }
-            // a proof of PASS's, BOSS's or Marble's follows its own word, to the next proof
+            // a proof of an application's, or of Mantle's, follows its own word, to the next proof
             for part in proof.split("; ").filter(|part| {
-                !["mr-pass", "mr-boss", "mr-marble"]
+                !["mr-pass", "mr-boss", "mr-marble", "mr-mantle"]
                     .iter()
                     .any(|application| part.contains(application))
             }) {
