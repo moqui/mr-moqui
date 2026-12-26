@@ -427,6 +427,7 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/polyfill-rs/is_terminal_polyfill" for="is_terminal_polyfill"/>
         <repository url="https://github.com/polyfill-rs/once_cell_polyfill" for="once_cell_polyfill"/>
         <repository url="https://github.com/PolyMeilex/rfd" for="rfd"/>
+        <repository url="https://github.com/portable-network-archive/liblzma-rs" for="liblzma,liblzma-sys"/>
         <repository url="https://github.com/proptest-rs/proptest" for="proptest"/>
         <repository url="https://github.com/psychon/x11rb" for="x11rb,x11rb-protocol"/>
         <repository url="https://github.com/pyfisch/httpdate" for="httpdate"/>
