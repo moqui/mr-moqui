@@ -146,11 +146,13 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a section, element or field dragged to another place, an element to another section and a field to another element
-         too: it goes under parentKey after previousSiblingId, first when that is empty -->
+         too: it goes under parentKey after previousSiblingId, first when that is empty. The headings of the list Fields are
+         elements, put after one another in their sections: the first of the list goes first in its own (inFields) -->
     <transition name="placeItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .place('outline', outline, {component, rootId, hash, itemId: id, parentId: parentKey, previousSiblingId})
+                .place('outline', outline, {component, rootId, hash, itemId: id, previousSiblingId,
+                    parentId: inFields == 'Y' && !parentKey && !previousSiblingId ? undefined : parentKey})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -530,6 +532,19 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                                 </form-single>
                             </container-dialog>
+                            <container-dialog id="MoveElement_${domId}" button-text="Move to" title="Move ${label} to another section" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="MoveElement" transition="placeItem">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="id"><default-field><hidden/></default-field></field>
+                                    <field name="previousSiblingId" from="''"><default-field><hidden/></default-field></field>
+                                    <field name="parentKey"><default-field title="Section" tooltip="It is put first there"><drop-down allow-empty="false">
+                                        <list-options list="sectionOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Move"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
                             <container-dialog id="ElementActivities_${domId}" button-text="Activities" title="The activities ${label} is based on" condition="!removed">
                                 <label type="p" text="${designsText}"/>
                                 <section name="ElementActivitiesWrite" condition="mayWrite"><widgets>
@@ -651,7 +666,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="FieldList" condition="fieldRows.length"><widgets>
                 <!-- hemp: dev-aide:outline/Outlines#e6pwc -->
                 <form-list name="FieldRows" list="fieldRows" skip-form="true" paginate="false" views="tree">
-                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <hidden-parameters><parameter name="inFields" value="Y"/><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                         <parameter name="outline" from="pageParams.outline"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
                     <view-tree key-fields="id" parent-field="parentKey" child-count-field="childCount" max-level="2" transition="placeItem" move-condition="mayWrite"/>
                     <field name="labelText">
@@ -673,6 +688,19 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="label"><default-field title="Label"><text-line size="40"/></default-field></field>
                                     <field name="description"><default-field title="Description"><text-area rows="2" cols="60"/></default-field></field>
                                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <container-dialog id="MoveField_${domId}" button-text="Move to" title="Move ${label} to another element" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="MoveField" transition="placeItem">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="id"><default-field><hidden/></default-field></field>
+                                    <field name="previousSiblingId" from="''"><default-field><hidden/></default-field></field>
+                                    <field name="parentKey"><default-field title="Element" tooltip="It is put first there"><drop-down allow-empty="false">
+                                        <list-options list="elementOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Move"><submit/></default-field></field>
                                 </form-single>
                             </container-dialog>
                             <container-dialog id="FieldMaps_${domId}" button-text="Data mapping" title="The entity fields ${label} maps to" condition="!removed &amp;&amp; mayWrite">

@@ -393,8 +393,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="itemId" required="true"><description>The item's id; a story's row by its key (get#HempStory),
                 as parentId and previousSiblingId are.</description></parameter>
             <parameter name="parentId"><description>What it goes under: a period, or an activity for its alternate flow; a
-                section for an element, an element for a field. Empty: at the top. Not given: worked out from
-                previousSiblingId.</description></parameter>
+                section for an element, an element for a field. Empty: at the top; an element or a field after another
+                one goes in what that is in. Not given: worked out from previousSiblingId, and with neither, what an
+                outline's item is in stays.</description></parameter>
             <parameter name="previousSiblingId"><description>The item it goes after there. Empty: the first.</description></parameter>
             <parameter name="actor"><description>For an activity: the actor who becomes its first, in the same change. It takes
                 the place of the first, the others stay, and it is named once. Empty takes out the only

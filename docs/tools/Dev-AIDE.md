@@ -240,7 +240,7 @@ steps of a process outline, a test scenario and a deployment plan, a plan's envi
 system interface and the style rules of a graphic design. They are views of a form-list (`view-tree`, `max-level="1"` where
 the list is flat), and all post to `place#HempItem` (`src/hemp/place/`): the file with its hash as read, the item, what it
 goes under (`parentId`) and the row it goes after (`previousSiblingId`). The arrows (Move up, Move down) use the same code for one
-place.
+place. Move to, on a row of an outline's elements and fields, puts it first in another section or element, without a drag.
 
 - Only the item changes its place. Its lines move as they are written, with the comment and the tag above it, and an activity
   with the alternate flow that follows it; ids, links, pins, line ends and deleted items stay. Only a row that goes to
@@ -250,7 +250,8 @@ place.
   on the other side of the item, and a second alternate flow of one activity becomes part of the first. A step taken out of
   the alternate flow of a deleted activity does not go back into it.
 - A place that means nothing is refused, with where the item may go: an element in a section, a field in an element, a period
-  among periods, a cut-over step among steps. A list read before someone's save is refused as any write is. A deleted item is
+  among periods, a cut-over step among steps. An element that is a heading of the list Fields goes after the one above it, in
+  that one's section. A list read before someone's save is refused as any write is. A deleted item is
   restored before it moves. An item dropped where it is writes nothing.
 - The row before is always the one that the page shows. A page leaves deleted rows out, so an item put after the row that is
   shown before it stays where it is, also in another lane, whatever is hidden between them.
