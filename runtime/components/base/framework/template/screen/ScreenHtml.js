@@ -2290,9 +2290,9 @@
         const treeCfg = (() => {
             if (!viewTree) return "null";
             const names = (text) => String(text || "").split(",").map((name) => name.trim()).filter((name) => name);
-            const known = { list: true, board: !!child(node, "view-board"), calendar: !!child(node, "view-calendar"), tree: true };
+            const known = { list: true, board: !!child(node, "view-board"), calendar: !!child(node, "view-calendar"), tree: true, lanes: !!child(node, "view-lanes") };
             const named = names(attr(node, "views")).filter((kind, index, all) => known[kind] && all.indexOf(kind) === index);
-            const views = named.length ? named : ["list"].concat(known.board ? ["board"] : [], known.calendar ? ["calendar"] : [], ["tree"]);
+            const views = named.length ? named : ["list"].concat(known.board ? ["board"] : [], known.calendar ? ["calendar"] : [], ["tree"], known.lanes ? ["lanes"] : []);
             const hiddenKey = fields.find((field) => { const dflt = child(field, "default-field"); return dflt && child(dflt, "hidden"); });
             const selection = child(node, "row-selection");
             const firstShown = fields.find((field) => !S.listFieldHiddenWidget(field));

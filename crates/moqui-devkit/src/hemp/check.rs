@@ -20,8 +20,8 @@
 //!   checks (an activity with no actor, "System" as an actor, an action starting with a verb the book replaces).
 //! - [`link_problems`] and [`loop_problems`], over an index ([`DocIndex`]: the memory index of `moqui check`, the rows
 //!   of a server): a link or tag to nothing or to something removed, into a component not loaded, through an alias, to
-//!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a loop of detailed
-//!   stories.
+//!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a link whose activity
+//!   changed since its pin, a loop of detailed stories.
 //! - [`check_components`], the command line's run of both over the components asked for, in the framework's
 //!   checkout with the tags in its crates' Rust.
 //!
@@ -34,6 +34,7 @@ use std::path::Path;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::node::MNode;
 
+use super::pin::is_changed;
 use super::registry::{self, Tag, Target};
 use super::{owner, Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::{DocIndex, MemorySource};
@@ -58,8 +59,12 @@ pub const ALIAS: &str = "hemp.alias";
 pub const UNVERIFIABLE: &str = "hemp.unverifiable";
 /// A link whose target is of a kind its type does not point to.
 pub const KIND: &str = "hemp.kind";
-/// A link of a type not allowed from its item, or with its target in the wrong attribute.
+/// A link of a type not allowed from its item, with its target in the wrong attribute, or with a pin its type does not
+/// take.
 pub const TYPE: &str = "hemp.type";
+/// A link whose activity says something else than when the link was made or last confirmed: its pin does not match
+/// ([`super::pin`]).
+pub const CHANGED: &str = "hemp.changed";
 /// An idea marked incorporated that names no activity.
 pub const IDEA: &str = "hemp.idea";
 /// An activity with no actor.
@@ -108,7 +113,13 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     (
         TYPE,
         Severity::Warning,
-        "a link of a type not allowed from its item, or with its target in the wrong attribute",
+        "a link of a type not allowed from its item, with its target in the wrong attribute, or with a pin its type does \
+         not take",
+    ),
+    (
+        CHANGED,
+        Severity::Warning,
+        "a link's activity says something else than when the link was made or last confirmed",
     ),
     (IDEA, Severity::Warning, "an idea marked incorporated names no activity"),
     (NO_ACTOR, Severity::Warning, "an activity has no actor"),
@@ -176,15 +187,20 @@ pub fn file_problems(path: &str, location: &str, component: &str, text: &str) ->
     }
     for dropped in &checked.dropped {
         let rule = match dropped.dropped {
-            Dropped::Type | Dropped::Attribute => TYPE,
+            Dropped::Type | Dropped::Attribute | Dropped::Pin => TYPE,
             Dropped::Target => BROKEN,
+        };
+        let left_out = if dropped.dropped == Dropped::Pin {
+            "remove the pin"
+        } else {
+            "the link is left out"
         };
         problems.push(problem(
             path,
             dropped.line,
             dropped.column,
             rule,
-            format!("{}: the link is left out", dropped.message),
+            format!("{}: {left_out}", dropped.message),
         ));
     }
     if let Ok(root) = MNode::parse_text(path, text) {
@@ -527,6 +543,23 @@ impl Links<'_> {
         ))
     }
 
+    /// The link `entry` from `item` to the activity `target`, when that says something else than the link's pin.
+    fn changed(&self, entry: &RefEntry, item: &ArtifactRow, target: &ArtifactRow) -> Option<Problem> {
+        is_changed(entry.pin.as_deref(), indexed::pin_of(target)).then(|| {
+            problem(
+                &entry.path,
+                entry.line,
+                entry.column,
+                CHANGED,
+                format!(
+                    "{} was changed since {} was linked to it or last confirmed: read what it says now, and when the \
+                     link still fits, confirm it (Still fits in Dev AIDE, or moqui check --hemp --repin {})",
+                    target.name, item.name, item.name
+                ),
+            )
+        })
+    }
+
     /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`. An item is linked by its file's link
     /// of a type the registry declares to cover its items ([`registry::LinkType::covers_items`]): a scenario's `spec`
     /// link covers the tag of each step above the feature made for it (§3.4). No other link covers an item.
@@ -622,10 +655,10 @@ fn article(word: &str) -> &'static str {
 
 /// The problems of the HEMP links and tags from `from` (HEMP items and files, and artifacts carrying tags) in `source`:
 /// broken, not verifiable (one warning per owner and file, [`collapse`]), through an alias, of a kind the type does not
-/// point to, a built-for link with no tag in a writable component ([`Scope::writable`]), and a tag with no link (on an
-/// artifact of a file the index reads or a crate's file, not a component's `file:` one read only for its tags, whose
-/// functions' tags name what links to their services). An index that cannot be read gives
-/// what was found before.
+/// point to, changed since its pin, a built-for link with no tag in a writable component ([`Scope::writable`]), and a
+/// tag with no link (on an artifact of a file the index reads or a crate's file, not a component's `file:` one read only
+/// for its tags, whose functions' tags name what links to their services). An index that cannot be read gives what was
+/// found before.
 #[must_use]
 pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<'_>) -> Vec<Problem> {
     let by_id: HashMap<&str, &ArtifactRow> = from.iter().map(|artifact| (artifact.id.as_str(), artifact)).collect();
@@ -678,6 +711,7 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
             if removed {
                 continue;
             }
+            found.extend(links.changed(entry, item, target).map(|problem| (problem, None)));
         }
         let problem = if entry.ref_type == TAG_REF_TYPE {
             target
@@ -972,6 +1006,20 @@ pub fn upstream_locked(factory: &ExecutionContextFactory) -> bool {
         value => value == "true",
     };
     !developed && setting("allow-upstream-edits") != "true"
+}
+
+/// The components whose HEMP files the command line may write (`moqui check --hemp --pin`): every loaded one while the
+/// conf does not lock the upstream ones ([`upstream_locked`]), else those of [`writable_components`].
+#[must_use]
+pub fn unlocked_components(factory: &ExecutionContextFactory) -> HashSet<String> {
+    if upstream_locked(factory) {
+        return writable_components(factory);
+    }
+    factory
+        .components()
+        .iter()
+        .map(|component| component.name.clone())
+        .collect()
 }
 
 /// Whether `artifact` is a tagged Rust file of the framework's crates.

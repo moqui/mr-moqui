@@ -45,6 +45,7 @@ use moqui_lib::xml_edit::OutlineNode;
 use serde_json::{json, Value as Json};
 
 use super::built::{self, Built, ContextFiles, Files, Text};
+use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::items::{add_item, new_file_text, opt, set_attribute, Edit};
 use super::links::has_link;
@@ -374,7 +375,8 @@ pub(crate) fn spec_files(dir: &Path) -> Vec<SpecFile> {
     found
 }
 
-/// A scenario as a row of the list: its name, title, story (with its component and title), live step count, its specs
+/// A scenario as a row of the list: its name, title, story (with its component and title), live step count, how many of
+/// its steps' links are changed since, its specs
 /// (each index id with its path in the component and whether it is there), and its hash.
 fn scenario_row(catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineNode, hash: &str) -> Json {
     let story = outline
@@ -424,6 +426,7 @@ fn scenario_row(catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineN
         "stepCount": outline.children.iter()
             .filter(|node| node.name == "step" && node.attr("removed") != Some("true")).count(),
         "specs": specs, "specText": spec_text,
+        "changed": Changed::of(&Now::default(), catalog, outline, &set.component).all(),
     })
 }
 
@@ -520,6 +523,7 @@ fn get_scenarios(
             .flat_map(|text| tagged_references(&text).into_iter().map(|(_, reference)| reference))
             .collect();
         let has_spec = !tags.is_empty();
+        let changed = Changed::of(&Now::default(), &catalog, &outline, &set.component);
         let mut live = Vec::new();
         let mut removed = Vec::new();
         for node in outline.children.iter().filter(|node| node.name == "step") {
@@ -540,7 +544,7 @@ fn get_scenarios(
                 "tests": tests, "testsText": if sentences.is_empty() { "none yet".to_string() } else { super::join_sentences(&sentences) },
                 "inSpec": tags.contains(&reference),
                 "inSpecText": if !has_spec { "" } else if tags.contains(&reference) { "yes" } else { "not yet" },
-                "removed": is_removed,
+                "removed": is_removed, "changed": changed.item(id),
             });
             if is_removed {
                 removed.push(row);

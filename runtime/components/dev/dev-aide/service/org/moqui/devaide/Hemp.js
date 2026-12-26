@@ -349,7 +349,8 @@ function rowOf([name, role, text, path]) {
 }
 
 // Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
-// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed, and its screen's url
+// gains count, countText, coverageText, changedText (its links that are changed since, "" for none), splitText (the count by
+// component, for a site) and dimmed, and its screen's url
 // carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts;
 // an Idea to Incorporate has none of its own, and its count is the Requirement Statement's line of ideas not yet
 // incorporated.
@@ -366,6 +367,7 @@ function withCounts(rows, hemp) {
             count: card.count == null ? "" : String(card.count),
             countText: card.countText || ideas,
             coverageText: card.coverageText || "",
+            changedText: card.changedText || "",
             splitText: card.splitText || "",
             dimmed: !!card.dimmed
         })

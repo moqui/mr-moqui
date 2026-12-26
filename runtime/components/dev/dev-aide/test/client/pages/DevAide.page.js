@@ -149,7 +149,8 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     // the counts join the cards by name; a card with no screen opens its book section
     const cards = pure.hempCards(map, [
         { name: "Process Story", url: "", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
-            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition" },
+            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition",
+            changedText: "1 activity changed since" },
         { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" },
         { name: "Graphic Design", dimmed: true, bookUrl: "/qapps/dev/Book/User-Interface-Design.md#graphic-design" }
     ]);
@@ -157,6 +158,7 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.equal(story.url, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
     assert.equal(story.roleName, "Business Analyst");
     assert.equal(story.countText, "2 stories, 11 activities");
+    assert.equal(story.changedText, "1 activity changed since");
     assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
     assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
 });

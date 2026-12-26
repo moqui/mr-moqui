@@ -22,9 +22,10 @@ along with this software (see the LICENSE.md file). If not, see
     ADMIN_CONNECTION_MANAGE: the services check them, and every refusal comes back as a reason shown here. The shared parts
     are template/ConnectionParts.xml, which an app's own connection screen includes too.
     For the instance administrator (README, "Mounting the administration screens"): RawRemote, for a remote system, the
-    remote's record changed directly, as the Message Remotes screen this one replaced did: any field of it, its stored
-    credentials and keys among them, and the values its enumerations are mapped to. No kind's rule, test or review applies
-    there, so each of its transitions carries raw() as its condition and an app that shows a connection takes in only
+    remote's record changed directly, as the Message Remotes screen this one replaced did: any field of it but its passwords
+    and shared secrets, which NativeConnection takes, and the values its enumerations are mapped to. A stored private key is
+    never shown: one entered replaces it, and none entered keeps it, unless its removal is ticked or an address or sign-in it
+    is used with changes in the same save, which clears it (Security.eecas.xml SystemMessageRemoteSecretMoves). No kind's rule, test or review applies there, so each of its transitions carries raw() as its condition and an app that shows a connection takes in only
     storeConnection, testConnection and setEnabled. -->
 <!-- hemp: tools:outline/Connections -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -46,7 +47,18 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
     <transition name="updateMessageRemote" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
-        <service-call name="update#moqui.service.message.SystemMessageRemote"/>
+        <actions>
+            <set field="remoteValues" from="Object.assign({}, ec.web.parameters)"/>
+            <!-- the form shows no stored key, so an empty one is "keep it", unless its removal is ticked -->
+            <script><![CDATA[
+                if (!remoteValues.privateKey) {
+                    if (remoteValues.removePrivateKey === 'Y') remoteValues.privateKey = null
+                    else delete remoteValues.privateKey
+                }
+                delete remoteValues.removePrivateKey
+            ]]></script>
+            <service-call name="update#moqui.service.message.SystemMessageRemote" in-map="remoteValues"/>
+        </actions>
         <default-response url="."/>
     </transition>
     <!-- The enumeration catalog spans every component. Search it only when the mapping dialog asks. -->
@@ -119,7 +131,7 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <label text="Instance administrator" type="h6" style="q-mt-md q-mb-none"/>
                 <label type="p" style="text-caption m-muted"
-                        text="The remote's record, changed directly: no rule of its kind, test or review applies, and its stored credentials and keys are shown. Use the configuration above where it offers the change."/>
+                        text="The remote's record, changed directly: no rule of its kind, test or review applies. Its stored private key is not shown. Use the configuration above where it offers the change."/>
                 <container-row>
                     <row-col md="6">
                         <container-box>
@@ -170,7 +182,13 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="componentDelimiter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="escapeCharacter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="publicKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
-                                    <field name="privateKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
+                                    <field name="privateKey" from="''"><default-field tooltip="${systemMessageRemote.privateKey ? 'One is stored. Leave empty to keep it; a change of the send or receive URL, the username, the send authentication or the signature header clears it unless it is entered again.' : 'None is stored.'}"><text-area cols="100" maxlength="4000"/></default-field></field>
+                                    <field name="removePrivateKey" from="null">
+                                        <conditional-field condition="systemMessageRemote.privateKey" title=" ">
+                                            <check><option key="Y" text="Remove the stored key"/></check>
+                                        </conditional-field>
+                                        <default-field><ignored/></default-field>
+                                    </field>
                                     <field name="remotePublicKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
                                     <field name="submitButton"><default-field title="Update remote"><submit/></default-field></field>
                                 </form-single>

@@ -55,13 +55,15 @@ along with this software (see the LICENSE.md file). If not, see
                     <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
                 <field name="countText"><default-field title="Count"><display/></default-field></field>
                 <field name="coverageText"><default-field title="Coverage"><display/></default-field></field>
+                <!-- its links to activities that say something else since (src/overview.rs) -->
+                <field name="changedText" hide="!phaseHemp.changed"><default-field title="Changed"><status-chip text="${changedText}" color="warning" icon="sym_o_history"/></default-field></field>
                 <field name="text"><default-field title="What it is"><display/></default-field></field>
                 <field name="role"><default-field title="Made by"><display/></default-field></field>
                 <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
                         tooltip="${name} in the HEMP book"/></default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="role"/></column>
-                    <column><field-ref name="coverageText"/><field-ref name="text"/><field-ref name="about"/></column>
+                    <column><field-ref name="coverageText"/><field-ref name="changedText"/><field-ref name="text"/><field-ref name="about"/></column>
                 </columns>
             </form-list>
             <container id="HempPhaseFoot" style="q-mt-md">
@@ -125,6 +127,74 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-list>
                 <label type="p" text="The first 50 are shown." style="m-muted" condition="designersMore"/>
             </widgets></section>
+        </widgets></section>
+
+        <!-- the Changed since dialog of an activity, or of an item or file made from activities (each opener's Changed.xml):
+            the links whose activity says something else than when the link was made or last confirmed (its pin, plans/Dev-HEMP.md
+            3.3; get#HempChangedLinks, which reads the story's history, so only here and never for a list): for each activity
+            the sentence as it was beside the sentence as it is, then what was made from it, each with Still fits, which
+            confirms the link (template/HempTransitions.xml stillFits). linkCarry holds the parameters of the screen the
+            dialog is of, which its writes post back. What differs is struck out in the old sentence and bold in the new
+            one, in square brackets where text has no styles (the terminal). -->
+        <!-- hemp: dev-aide:outline/ChangedLinks -->
+        <section name="HempChanged"><actions>
+            <script><![CDATA[
+                const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .changedLinks(component, rootId, reference)
+                changedError = found.error
+                changedSummary = found.summary
+                changedGroups = found.groups
+                changedAll = found.all
+                changedParams = Object.assign({component, rootId}, linkCarry || {})
+                changedStyled = ['qvt', 'html', 'html-print', 'vuet'].includes(sri.getRenderMode())
+                ]]></script>
+        </actions><widgets>
+            <label type="p" text="${changedSummary}" style="text-subtitle1"/>
+            <label type="p" text="${changedError}" style="text-negative" condition="changedError"/>
+            <label type="p" text="Nothing is changed since: each activity says what it said when the link was made or last confirmed." style="m-muted"
+                    condition="!changedError &amp;&amp; !changedGroups.length"/>
+            <label type="p" text="The activity was reworded after a link to it was made or last confirmed. Still fits confirms the link. Where what was made from it no longer fits, change that first."
+                    condition="changedGroups.length" style="m-muted"/>
+            <link url="stillFits" text="All still fit" link-type="hidden-form" btn-type="primary" condition="changedAll" id="ChangedAllFit"
+                    tooltip="Confirms every link below that you may write" parameter-map="Object.assign({stillLinks: changedAll}, changedParams)"/>
+            <section-iterate name="ChangedGroups" list="changedGroups" entry="changedGroup"><widgets>
+                <container style="q-mt-md">
+                    <link url="${changedGroup.activityUrl}" url-type="plain" text="${changedGroup.activity}" link-type="anchor"
+                            condition="changedGroup.activityUrl" tooltip="The activity in its story"/>
+                    <section name="ChangedWas" condition="changedGroup.was"><widgets>
+                        <label type="p" text="As it was, in the version of ${changedGroup.wasDay}" style="text-caption text-weight-medium q-mb-none"/>
+                        <section name="ChangedWasStyled" condition="changedStyled"><widgets>
+                            <container style="q-mb-sm"><section-iterate name="ChangedWasParts" list="changedGroup.wasParts" entry="part"><widgets>
+                                <label type="span" text="${part.text}" style="${part.changed ? 'text-strike text-weight-bold' : ''}"/>
+                            </widgets></section-iterate></container>
+                        </widgets></section>
+                        <label type="p" text="${changedGroup.wasText}" condition="!changedStyled"/>
+                    </widgets></section>
+                    <label type="p" text="What it said then is not in the versions of its story that were read." style="m-muted" condition="!changedGroup.was"/>
+                    <label type="p" text="As it is" style="text-caption text-weight-medium q-mb-none"/>
+                    <section name="ChangedNowStyled" condition="changedStyled"><widgets>
+                        <container style="q-mb-sm"><section-iterate name="ChangedNowParts" list="changedGroup.nowParts" entry="part"><widgets>
+                            <label type="span" text="${part.text}" style="${part.changed ? 'text-weight-bold' : ''}"/>
+                        </widgets></section-iterate></container>
+                    </widgets></section>
+                    <label type="p" text="${changedGroup.nowText}" condition="!changedStyled"/>
+                    <form-list name="ChangedLinks" list="changedGroup.links" skip-form="true" paginate="false">
+                        <field name="name"><default-field title="Made from it"><display/></default-field></field>
+                        <field name="note"><default-field title="Kind"><display/></default-field></field>
+                        <field name="fit" align="right" priority="1"><default-field title="">
+                            <container style="row no-wrap justify-end items-center">
+                                <link url="${openUrl}" url-type="plain" text="Open" link-type="anchor" condition="openUrl"/>
+                                <link url="stillFits" text="Still fits" link-type="hidden-form" disable-condition="readOnly"
+                                        disable-message="This component cannot be written here"
+                                        parameter-map="Object.assign({linkFrom: from, linkType: type, linkTo: to, seen: seen}, changedParams)"/>
+                            </container></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="name"/><field-ref name="note"/></column>
+                            <column><field-ref name="fit"/></column>
+                        </columns>
+                    </form-list>
+                </container>
+            </widgets></section-iterate>
         </widgets></section>
 
         <!-- a Links dialog (Statements/Links, BusinessCase/Links, Experience/Links): the activities an item links to with

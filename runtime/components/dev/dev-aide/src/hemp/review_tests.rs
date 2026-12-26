@@ -251,9 +251,13 @@ fn a_time_is_written_in_utc_to_the_second() {
 #[test]
 fn the_filters_pass_by_mark_acceptance_and_text() {
     let row = json!({"support": "supported", "accepted": "", "activityText": "Packer packs it.", "note": ""});
-    assert!(passes(&row, "", "", ""));
-    assert!(passes(&row, "supported", "open", "PACKS"));
-    assert!(!passes(&row, "unmarked", "", ""));
-    assert!(!passes(&row, "", "accepted", ""));
-    assert!(!passes(&row, "", "", "ships"));
+    assert!(passes(&row, "", "", false, ""));
+    assert!(passes(&row, "supported", "open", false, "PACKS"));
+    assert!(!passes(&row, "unmarked", "", false, ""));
+    assert!(!passes(&row, "", "accepted", false, ""));
+    assert!(!passes(&row, "", "", false, "ships"));
+    // only those whose activity is changed since
+    assert!(!passes(&row, "", "", true, ""));
+    let row = json!({"support": "", "accepted": "", "activityText": "Packer packs it.", "note": "", "changed": 1});
+    assert!(passes(&row, "", "", true, ""));
 }

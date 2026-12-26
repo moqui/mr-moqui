@@ -157,6 +157,17 @@ into the other components and says how many are theirs. The state of each activi
 and implemented (chapters 4 to 7), shows on its row and filters the rows; and the commits that deliver an activity,
 those whose message names it in an `Activity:` line, are listed on its row.
 
+Stories change after designs were made from them. Each link from a design, an analysis, a test or a review to an activity
+remembers what the activity said (its `pin`), so when an activity is reworded its row says **Changed since** with how many
+links were made from the earlier words. The mark opens the sentence as it was with the sentence as it is, and the links.
+Read both. **Still fits** confirms a link as the activity reads now; where the design no longer fits, open it and change it
+first. The mark also shows on the design itself, on a test scenario's step, on a review's item and on the Overview's
+cards. It never changes an activity's state. An actor renamed or an activity moved in Dev AIDE marks nothing, since what
+the activity says is the same. An actor renamed in another repository or on another branch does mark the links to its
+activities once you pull or merge it, since the names in the sentences are not the ones the links remember. They are
+confirmed together with `moqui check --hemp --repin <component>:actors#<Actor>`, which leaves an activity that says
+something else too.
+
 ## Requirement statement and idea to incorporate
 
 When writing stories it is common for ideas to come up that don’t easily fit in the story, but need to be represented

@@ -372,7 +372,7 @@
             return Object.assign({}, card, {
                 roleName: roles[card.role] ? roles[card.role].name : "",
                 fill: roles[card.role] ? roles[card.role].fill : "", ink: roles[card.role] ? roles[card.role].ink : "",
-                countText: row.countText || "", coverageText: row.coverageText || "", splitText: row.splitText || "",
+                countText: row.countText || "", coverageText: row.coverageText || "", changedText: row.changedText || "", splitText: row.splitText || "",
                 dimmed: !!row.dimmed, url: row.url || row.bookUrl || "", bookUrl: row.bookUrl || "", hasScreen: !!row.url
             });
         });

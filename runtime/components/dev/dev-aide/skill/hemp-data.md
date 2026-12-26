@@ -23,7 +23,7 @@ designs' fields to the entity model, and extend the model where nothing fits. Th
    Mechanisms.", "Task has a priority.". Write them by the story's flow, then file each under its concept:
    `component://<component>/hemp/data-statement/<Concept>.xml` (`<data-concept title="...">`, a `<statement>` with its
    `<text>` and a `designs` link to each activity it comes from). An id is `d` and four random lowercase letters or
-   digits, unique in the file.
+   digits, unique in the file. Write no `pin` on a link you add, the server does, and leave those that are there.
 3. Map: `artifact` find and `describe` the entities (upstream ones too: Mantle has most concepts). A design's field
    gets a `<link type="maps" artifact="field:<entity>.<field>"/>` in its outline or interface file: usage, so no tag,
    and an upstream field is named freely. A statement that an existing field already holds says so in its text, as the

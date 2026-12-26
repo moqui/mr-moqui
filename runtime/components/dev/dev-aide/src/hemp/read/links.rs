@@ -67,6 +67,7 @@ pub(crate) fn incoming_links(
     skip: &dyn Fn(&str, &str) -> bool,
 ) -> Result<Vec<Json>, LibError> {
     let mut incoming: Vec<Json> = Vec::new();
+    let now = crate::hemp::changed::Now::default();
     for other in &catalog.sets {
         for file in crate::hemp::hemp_files(other) {
             if skip(&other.component, &file) {
@@ -118,9 +119,9 @@ pub(crate) fn incoming_links(
                     }
                 }
                 for (kind, reference) in named {
-                    if !reference.as_ref().is_some_and(matches) {
+                    let Some(reference) = reference.filter(|reference| matches(reference)) else {
                         continue;
-                    }
+                    };
                     let from = Reference {
                         component: Some(other.component.clone()),
                         path: crate::hemp::file_ref(&file).to_string(),
@@ -129,6 +130,7 @@ pub(crate) fn incoming_links(
                     incoming.push(json!({
                         "type": kind, "from": from.to_string(), "summary": catalog.summary(&from),
                         "component": other.component, "path": other.relative(&file), "line": node.line,
+                        "changed": now.differs(catalog, node.attr(PIN), &reference),
                     }));
                 }
             }

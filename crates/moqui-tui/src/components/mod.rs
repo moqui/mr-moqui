@@ -30,6 +30,7 @@ mod calc;
 mod calendar;
 mod chart;
 mod code;
+mod lanes;
 mod map;
 pub(crate) mod report;
 mod report_editor;
@@ -277,6 +278,7 @@ inventory::submit! { Registered(&report::ReportPanel) }
 inventory::submit! { Registered(&report::ReportDashboard) }
 inventory::submit! { Registered(&report::TraceWaterfall) }
 inventory::submit! { Registered(&report::LogTail) }
+inventory::submit! { Registered(&lanes::Lanes) }
 inventory::submit! { Registered(&report::ReportPlaylist) }
 inventory::submit! { Registered(&report_editor::ReportDefinitionEditor) }
 inventory::submit! { Registered(&report_editor::ReportQueryEditor) }
@@ -382,6 +384,7 @@ mod tests {
                 "calendar",
                 "chart",
                 "code",
+                "lanes",
                 "log-tail",
                 "map",
                 "report-dashboard",

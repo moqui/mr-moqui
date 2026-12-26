@@ -397,6 +397,7 @@ fn resolving_names_fields_entity_auto_and_anchors() {
             operation: String::new(),
             origin: String::new(),
             origin_hash: String::new(),
+            pin: None,
         };
         resolver.resolve(&mut row, &|_| false);
         row.to_id
@@ -970,6 +971,7 @@ fn mounts_override_items_and_directories_and_up_needs_one_parent() {
         operation: String::new(),
         origin: ORIGIN_DIRECTORY.to_string(),
         origin_hash: String::new(),
+        pin: None,
     };
     resolver.resolve(&mut lone, &|_| false);
     assert!(!lone.resolved, "{lone:?}");

@@ -32,7 +32,7 @@
 //    holds: name_display, and mqOpt_{form}_{field}_{sub}_{widget} for the options of a widget;
 //  - a link that the user may not use is still written (the server refuses the request), and no icon comes from the theme;
 //  - include-screen is written inline. A form-list writes the find dialog, saved finds, the exports, a multi form, the column picker,
-//    row-selection, the first/second/last rows, aggregated sub-rows, the board and calendar views (a card slot over the row's scope),
+//    row-selection, the first/second/last rows, aggregated sub-rows, the board, calendar and lanes views (a card or lane slot over the row's scope),
 //    the tree view (a tree slot over the row's scope) and the peek pane; their data comes with the form request.
 (function (T, S) {
     "use strict";
@@ -1526,7 +1526,7 @@
                 attrs["form-location"] = name;
                 attrs["find-action"] = sri.staticUrl("formSaveFind", "transition").path;
             }
-            // the board and calendar views over the rows the list fetches
+            // the views over the rows the list fetches
             const views = viewsOf(n, cols);
             if (views) Object.assign(attrs, views.attrs);
             w("<m-static-form-list" + A(attrs) + ">");
@@ -2076,16 +2076,17 @@
 
         // ---- form-list views ----
 
-        // The views of a form-list, as ScreenQvt.js writes them, for m-static-form-list: the board's, calendar's and tree's settings (the
+        // The views of a form-list, as ScreenQvt.js writes them, for m-static-form-list: the board's, calendar's, tree's and lanes' settings (the
         // transitions as paths of this screen, the key fields, color-map), the peek pane's, and a card slot over the row's scope with the
         // title, badge and card fields written as the row slot writes their cells. The rows are the ones the list fetches; the columns of a
-        // status board and the colors of a status calendar are asked of the root screen's listViewColumns transition by the browser. null
-        // without a view element or a peek-url.
+        // status board and the colors of a status calendar are asked of the root screen's listViewColumns transition by the browser; a lane
+        // takes its title from lane-labels or its rows. null without a view element or a peek-url.
         const viewsOf = (n, cols) => {
             const board = first(n, "view-board");
             const calendar = first(n, "view-calendar");
             const tree = first(n, "view-tree");
-            if (!board && !calendar && !tree && !at(n, "peek-url")) return null;
+            const lanes = first(n, "view-lanes");
+            if (!board && !calendar && !tree && !lanes && !at(n, "peek-url")) return null;
             const of = (el, name) => (el ? at(el, name) : "");
             const names = (text) => String(text || "").split(",").map((name) => name.trim()).filter((name) => name);
             const literal = (el, name) => {
@@ -2130,25 +2131,28 @@
             };
             const withTitles = (literal) => literal.replace(/'@@(\d+)@@'/g, (whole, index) => exprs[Number(index)]);
             // a view's transition: with move-condition an expression the template evaluates over the scope, the path when it holds, else null
-            const movePath = (el) => {
-                const found = path(of(el, "transition"));
+            const movePath = (el, name = "transition") => {
+                const found = path(of(el, name));
                 if (!found || !of(el, "move-condition")) return found;
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
+                return "@@" + (exprs.length - 1) + "@@";
+            };
+            // an attribute that is one ${} expression, which the template evaluates over the scope (null when it fails); null for another text
+            const wholeExpression = (el, name) => {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(of(el, name));
+                if (!whole) return null;
+                exprs.push("(() => { try { return " + X(whole[1], el, name) + "; } catch { return null; } })()");
                 return "@@" + (exprs.length - 1) + "@@";
             };
             // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
             // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
             // are not expanded (noted, as column-order's are); null when not given
-            const columnLabels = (el) => {
-                const text = of(el, "column-labels");
-                if (!text) return null;
-                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
-                if (whole) {
-                    exprs.push("(() => { try { return " + X(whole[1], el, "column-labels") + "; } catch { return null; } })()");
-                    return "@@" + (exprs.length - 1) + "@@";
-                }
+            const columnLabels = (el, name = "column-labels") => {
+                if (!of(el, name)) return null;
+                const whole = wholeExpression(el, name);
+                if (whole) return whole;
                 const out = {};
-                names(literal(el, "column-labels")).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                names(literal(el, name)).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
                     const title = pair.slice(pair.indexOf(":") + 1).trim();
                     if (!title) return;
                     exprs.push("ec.l10n.localize(" + sq(title) + ")");
@@ -2201,13 +2205,40 @@
                 listName: at(n, "list") || null, transition: movePath(tree), parameters: {}
             } : null;
             if (treeCfg && of(tree, "confirm-move") === "true") treeCfg.confirmMove = true;
-            const peekKeys = keyFields(tree || board || calendar || n);
+            if (treeCfg && Number(of(tree, "max-level")) > 0) treeCfg.maxLevel = Number(of(tree, "max-level"));
+            const stepTitle = of(lanes, "card-title-field") || titleName;
+            // what a change of the lanes posts too, over the scope: the parameters of its transition (or of its screen) that have a value,
+            // and the list's hidden-parameters
+            const hidden = lanes ? hiddenEntries(n) : null;
+            const posts = (name) => {
+                const found = of(lanes, name) ? sri.staticUrl(of(lanes, name), "transition") : null;
+                const given = found ? targetOf(lanes, withInline(found, found.parameters)) : null;
+                if (!given && !hidden) return {};
+                exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
+                return "@@" + (exprs.length - 1) + "@@";
+            };
+            const text = (name) => { if (!of(lanes, name)) return null; exprs.push(textOf(lanes, name)); return "@@" + (exprs.length - 1) + "@@"; };
+            const lanesCfg = lanes ? {
+                laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
+                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null,
+                laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
+                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts("transition"),
+                linkTransition: movePath(lanes, "link-transition"), linkParameters: posts("link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
+                linkScreen: movePath(lanes, "link-screen"), linkScreenParameters: of(lanes, "link-screen") ? posts("link-screen") : null,
+                createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"),
+                createParameters: posts(of(lanes, "create-screen") ? "create-screen" : "create-transition"), createTitle: text("create-title")
+            } : null;
+            if (lanesCfg && of(lanes, "lane-labels")) lanesCfg.laneLabels = columnLabels(lanes, "lane-labels");
+            const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;
+            const peekKeys = keyFields(tree || board || calendar || lanes || n);
             const peekCfg = at(n, "peek-url") && peekKeys.length ? { url: path(at(n, "peek-url")), parameters: {}, keyField: peekKeys[0] } : null;
             return {
                 attrs: { ":views": js_(names(of(n, "views"))), ":board": boardCfg ? withTitles(js_(boardCfg)) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null,
-                    ":tree": treeCfg ? withTitles(js_(treeCfg)) : null, ":peek": peekCfg ? js_(peekCfg) : null,
+                    ":tree": treeCfg ? withTitles(js_(treeCfg)) : null, ":lanes": lanesCfg ? withTitles(js_(lanesCfg)) : null, ":peek": peekCfg ? js_(peekCfg) : null,
                     "views-location": String(base === "#" ? "" : base).replace(/^\/(apps|qapps)(?=\/|$)/, "") + "#" + at(n, "name") },
-                titleName, badgeName: of(board, "badge-field"), cardNames: cardNames.filter((name) => byName[name]), byName, board, calendar, treeLists: tree ? treeLists : null
+                card: board || calendar ? { titleName, badgeName: of(board, "badge-field"), cardNames: cardNames.filter((name) => byName[name]) } : null,
+                step: lanes ? { titleName: stepTitle, badgeName: of(lanes, "badge-field") || of(board, "badge-field"), cardNames: stepNames.filter((name) => byName[name]) } : null,
+                byName, treeLists: tree ? treeLists : null
             };
         };
         // the tree slot (view-tree) over a row's scope, which holds mqTree, the tree's props: the row's cells as the row slot writes them, in
@@ -2237,9 +2268,14 @@
             pop();
             w("</template>");
         };
-        // the card slot: each part the field's cell (as the row slot writes it, outside a form), else its value
-        const cardSlot = (n, v) => {
-            w('<template v-slot:card="_ctx">');
+        // the card slot, and the lane slot of a view-lanes: each part of v the field's cell (as the row slot writes it, outside a form), else
+        // its value
+        const cardSlots = (n, views) => {
+            if (views && views.card) cardSlot(n, "card", Object.assign({ byName: views.byName }, views.card));
+            if (views && views.step) cardSlot(n, "lane", Object.assign({ byName: views.byName }, views.step));
+        };
+        const cardSlot = (n, slot, v) => {
+            w("<template v-slot:" + slot + '="_ctx">');
             push();
             Object.assign(st, { inRow: true, inForm: false, inCard: true, fieldForm: at(n, "name") + "_card", owner: "" });
             const cell = (name) => {
@@ -2317,7 +2353,7 @@
             if (flags.columns) {
                 columnSlots(n, cols, headerFields, flags, cfg);
                 if (cfg.selection) selectionSlot(cfg.selection);
-                if (opened.views && (opened.views.board || opened.views.calendar)) cardSlot(n, opened.views);
+                cardSlots(n, opened.views);
                 w("</m-static-form-list>\n");
                 pop();
                 return;
@@ -2388,7 +2424,7 @@
             });
             if (subLists.length) subSlots(subLists);
             if (cfg.selection) selectionSlot(cfg.selection);
-            if (opened.views && (opened.views.board || opened.views.calendar)) cardSlot(n, opened.views);
+            cardSlots(n, opened.views);
             if (opened.views && opened.views.treeLists) treeSlot(n, cfg, opened);
             w("</m-static-form-list>\n");
             pop();

@@ -111,6 +111,7 @@ fn reference(from: &str, ref_type: &str, to: &str) -> RefRow {
         operation: String::new(),
         origin: String::new(),
         origin_hash: String::new(),
+        pin: None,
     }
 }
 

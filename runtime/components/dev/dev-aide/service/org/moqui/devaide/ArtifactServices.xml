@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
             references for its cards: for a HEMP item or file what it came from toward requirements, what it led to toward
             implementation (through its designs, the screens, entities and services built), and the boards it is drawn on;
             for any other artifact the design items naming it (Designed by) and its boards. Each side is the trace's one
-            step, bounded.</description>
+            step, bounded. A reference's other says changed where its link is changed since (get#ArtifactTrace).</description>
         <in-parameters>
             <parameter name="artifactId" required="true"/>
             <parameter name="toward"><description>requirements or implementation: a HEMP item's one side only, from one
@@ -112,7 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="center" type="Map"/>
             <parameter name="rows" type="List"><description>Maps: the artifact as the browser shows it with label, step,
-                stepText, how, removed and mark.</description></parameter>
+                stepText, how, removed, mark, and changed (reached by a link that is changed since: its activity was
+                reworded after the link was made or last confirmed).</description></parameter>
             <parameter name="links" type="List"><description>Maps: state, toward, from, refType, target, component, where,
                 path, line.</description></parameter>
             <parameter name="truncated" type="Boolean"/>

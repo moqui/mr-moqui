@@ -1133,7 +1133,7 @@ fn node_wants_pass_through(
 /// only by the list views, which read the fields they name), the form's fields and their `_display` texts, the
 /// `client-context` of its `row-actions`, and what `m-static-form-list` and the list views read of a row outside the
 /// template: [`ROW_CLIENT_READS`], the row's availability key, its row-selection id field, and the fields its views
-/// name (`view-board`, `view-calendar`, `view-tree`), with their `_display` texts.
+/// name (`view-board`, `view-calendar`, `view-tree`, `view-lanes`), with their `_display` texts.
 fn row_names(reads: &BTreeSet<String>, node: &MNode) -> BTreeSet<String> {
     let mut names = reads.clone();
     names.extend(ROW_CLIENT_READS.iter().map(|name| (*name).to_string()));
@@ -1143,7 +1143,13 @@ fn row_names(reads: &BTreeSet<String>, node: &MNode) -> BTreeSet<String> {
         .iter()
         .filter_map(|field| field.attribute("name"))
         .collect();
-    for element in ["row-selection", "view-board", "view-calendar", "view-tree"] {
+    for element in [
+        "row-selection",
+        "view-board",
+        "view-calendar",
+        "view-tree",
+        "view-lanes",
+    ] {
         for found in node.children_named(element) {
             for (attribute, value) in found.attributes() {
                 if attribute.ends_with("-field") || attribute.ends_with("-fields") {

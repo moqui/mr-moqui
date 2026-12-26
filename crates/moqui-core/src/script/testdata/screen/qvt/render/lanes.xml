@@ -1,0 +1,35 @@
+<screen require-authentication="false">
+    <transition name="move"><default-response type="none"/></transition>
+    <transition name="link"><default-response type="none"/></transition>
+    <transition name="add"><default-response type="none"/></transition>
+    <actions>
+        <set field="stepList" from="[
+            {stepId: 'S1', actor: 'Buyer', name: 'Ask {{now}}', next: ['S2', {id: 'S3', label: 'Or', style: 'dotted'}]},
+            {stepId: null, actor: null, name: 'a row that adds one'},
+            {stepId: 'P', period: 'The next day', name: 'x'},
+            {stepId: 'S2', actor: 'Seller', name: 'Offer', next: 'S3, S1', before: 'S1'},
+            {stepId: 'S3', actor: 'Buyer', name: 'Order', next: null}]"/>
+        <set field="mayChange" from="true"/>
+    </actions>
+    <widgets>
+        <form-list name="Story" list="stepList" views="lanes,list" skip-form="true" paginate="false">
+            <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
+            <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" lane-labels="Bank:The bank" parameter-name="toActor" card-title-field="name" card-fields="actor"
+                    badge-field="stepId" divider-field="period" next-field="next" previous-field="before" key-fields="stepId" transition="move" link-transition="link"
+                    link-label-name="linkName" link-screen="add" create-transition="add" create-title="Add a status" move-condition="mayChange"/>
+            <field name="stepId"><default-field title="No."><display/></default-field></field>
+            <field name="name"><default-field title="Step"><display/></default-field></field>
+            <field name="actor"><default-field title="Actor"><display/></default-field></field>
+        </form-list>
+        <form-list name="Fixed" list="stepList" views="lanes,list" skip-form="true" paginate="false">
+            <view-lanes lane-field="actor" next-field="next" key-fields="stepId" transition="move" link-transition="link" link-screen="add" create-transition="add" create-screen="add"
+                    move-condition="!mayChange"/>
+            <field name="name"><default-field><display/></default-field></field>
+        </form-list>
+        <form-list name="Flat" list="stepList" views="tree" skip-form="true" paginate="false">
+            <view-tree parent-field="parentId" max-level="1" transition="move"/>
+            <field name="stepId"><default-field><hidden/></default-field></field>
+            <field name="name"><default-field><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

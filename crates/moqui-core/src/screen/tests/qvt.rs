@@ -2187,6 +2187,60 @@ fn form_list_views_and_the_markdown_view() {
     assert!(text.contains("See [the spec](spec/One)"), "{text}");
 }
 
+/// The lanes of a form-list (`view-lanes`): its settings, the arrows of a row as one list of `{id, label, style}` however they
+/// are given, and a `lane_{index}` slot for each row that is a step (it has a key and is no divider). With a false
+/// `move-condition` nothing changes there. `view-tree max-level` is the tree's deepest level.
+#[test]
+fn form_list_lanes_are_the_rows_as_steps_with_their_arrows() {
+    let out = check("lanes", &[]);
+    let story = part_of(&out, r#"<m-list-views id="Story_views""#, ">\n");
+    for expected in [
+        r#":views="['lanes','list']""#,
+        "'laneField':'actor','titleField':'name','keyFields':['stepId'],'nextField':'next','previousField':'before','dividerField':'period'",
+        "'laneOrder':['Buyer','Seller','Bank']",
+        "'parameterName':'toActor'",
+        "'transition':'/move','parameters':{'storyId':'ST'}",
+        "'linkTransition':'/link'",
+        "'linkLabelName':'linkName'",
+        "'linkScreen':'/add','linkScreenParameters':{'storyId':'ST'}",
+        "'createTransition':'/add'",
+        "'createTitle':'Add a status'",
+        "'laneLabels':{'Bank':'The bank'}",
+        "'next':[{'id':'S2'},{'id':'S3','label':'Or','style':'dotted'}]",
+        "'next':[{'id':'S3'},{'id':'S1'}]",
+        "'before':[{'id':'S1'}]",
+        r#"shown="lanes""#,
+    ] {
+        assert!(story.contains(expected), "{expected} in {story}");
+    }
+    let steps = part_of(
+        &out,
+        r#"<m-list-views id="Story_views""#,
+        r#"<m-list-views id="Fixed_views""#,
+    );
+    let slots: Vec<usize> = (0..5)
+        .filter(|index| steps.contains(&format!("<template v-slot:lane_{index}>")))
+        .collect();
+    assert_eq!(slots, [0, 3, 4], "{out}");
+    let fixed = part_of(&out, r#"<m-list-views id="Fixed_views""#, ">\n");
+    for gone in ["/move", "/link", "/add"] {
+        assert!(!fixed.contains(gone), "{gone} in {fixed}");
+    }
+    let flat = part_of(&out, r#"<m-list-views id="Flat_views""#, ">\n");
+    assert!(flat.contains("'maxLevel':1"), "{flat}");
+    // a view's rows alone, and html, which shows the list
+    let rows = render_path("lanes", "", &[("moquiListRows", "Fixed.lanes")]);
+    assert!(
+        rows.starts_with(r#"<m-list-view-rows view="lanes""#) && rows.matches("<template v-slot:lane_").count() == 4,
+        "{rows}"
+    );
+    let html = render_mode("lanes", "", "html", &[]);
+    assert!(
+        html.contains("a row that adds one") && !html.contains("m-list-views"),
+        "{html}"
+    );
+}
+
 /// A request for the rows of one view of a list answers those alone: its values and settings and a slot for each row, with the
 /// forms of the rows' links, and nothing else of the page. A view the list does not have, or a form the page does not, is an error.
 #[test]

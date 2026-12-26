@@ -315,7 +315,7 @@ fn save_conf_file(
 
 /// Write `text` to `path` through a file beside it renamed over it, so a reader never sees half a file; the file keeps
 /// its permissions. Until it has those, only this user reads the new one.
-fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())

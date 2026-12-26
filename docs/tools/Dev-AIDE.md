@@ -146,7 +146,9 @@ list). The overlap and gap cards count each activity's own analysis by the rule 
 that several analysis items name counts as the partial overlap, else the gap, else the overlap. The list also gives the
 counted activities by their derived state ("3 gap, 2 designed, 1 overlap"), the state a story's rows show. One with no
 `hemp/` set shows zeros and "start with a Process Story". While the index is being built, the designs' links count as
-written and the index's own counts wait.
+written and the index's own counts wait. A card with links that are [changed since](#changed-since) says how many
+beside its count ("3 links changed since"; the Process Story's, the activities with such a link), and Coverage and the
+list the total with the reviews'.
 
 | Card | Count | Coverage line |
 | --- | --- | --- |
@@ -190,8 +192,8 @@ the screens make of the answers).
   story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
   component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
-  activities with Restore; filters on actor and text (and the state, where the rows have one); a time flow's period
-  column, Add period and Remove period; a Commits column with the commits that deliver each activity
+  activities with Restore; filters on actor and text (and the state and the links changed since, where there are any);
+  a time flow's period column, Add period and Remove period; a Commits column with the commits that deliver each activity
   (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
   `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD,
   once per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes
@@ -241,6 +243,46 @@ interaction, not applicable, functionally supported and accepted (the newest rev
 analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
 The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
 not built, nothing built can be verified and a link counts as written.
+
+### Changed since
+
+An activity is reworded after a design, a test or a review was made from it. Nothing is broken, and the derived state
+stays, but someone should read the two again. So each `designs`, `analysed`, `tests` and `reviews` link keeps a **pin**:
+the first 8 hex digits of a hash of what its activity said when the link was made or last confirmed (its actors,
+condition and action; [The command line](#the-command-line), `hemp.changed`). A link whose activity has another pin now
+is **changed since**. It is a mark beside the state, never one, and a link with no pin is reported nowhere.
+
+- **The mark.** Changed since, an icon and the words, with how many links where there may be several: on an activity's row
+  in the story editor and in Overlaps and Gaps, on an outline and its elements, a process outline, a system interface, a
+  data statement, an activity of the statements' story flow (for a statement made from it), an overlap or gap description, a scenario and its steps, and an item of a review's current round. The
+  Trace and the Browser's cards mark what they reached by such a link. The story editor and the Implementation Review
+  filter by it. The Overview and the phase pages count it.
+- **Its dialog** (`Changed.xml` below each of those screens, `template/HempParts.xml` HempChanged;
+  `get#HempChangedLinks`) shows for each activity the sentence as it was above the sentence as it is, and below them what
+  was made from it. The words that differ are struck out in the old sentence and bold in the new one; in the terminal
+  they are in square brackets. The old sentence comes from the git history of the story's file, merged branches
+  included: the newest version that has the link's pin, from at most 60 versions, followed through the earlier references
+  (`was`) of the activity and its file, a rename not committed yet too. The day shown is that version's. The history is
+  read when the dialog opens, never for a list. A worktree reads its own branch. In a root with no git, or where no
+  version read says it, the dialog says so and shows the sentence as it is.
+- **Still fits** (`confirm#HempLinks`) writes the pin of the sentence the dialog showed, and is refused when the activity was
+  reworded again meanwhile. All still fit confirms every link shown that the user may write, in one change set.
+- **Who writes pins.** Every HEMP write goes through `src/hemp/changes.rs`, which gives a new link its pin (`src/hemp/pins.rs`),
+  whatever pin the line was written with: one copied from another link, which stays, has that one's. Only a link that the
+  same change set takes from one place and writes at another keeps the pin it had to the same activity, so an old change
+  is not confirmed unseen: its item has a new id or goes to another file, or its file is written anew under another name.
+  An agent's proposal gets its pins by the same
+  rule when it is offered, before it is approved. For links written by hand, and for a set that had none, there is `moqui
+  check --hemp --pin`.
+- **A rename.** Rename, Move, Move to and Make a detailed story renew the pins that matched before, in the same change set
+  and in every set the user may write, since they change the names in a sentence and not what it says; one that did not
+  match stays changed since. A sentence that a user edits renews none. An actor renamed in another repository or on
+  another branch marks the links to its activities when it is pulled or merged: `moqui check --hemp --repin
+  my-site:actors#Packer` renews those that its rename alone changed.
+- **An earlier reference.** A link that still names its activity, or its activity's story, by an earlier reference (`was`;
+  `hemp.alias` in the check) counts for the derived state, the Overview and this mark as one to where the activity is now
+  (`src/hemp/present.rs`).
+- **A review's earlier rounds** are records of what was reviewed then: their links are not compared, and get no pin.
 
 ### User Interface Design
 
@@ -569,7 +611,7 @@ it in the background at start, and each reload or pull updates the files it chan
     actors, the items and file it is in, and further every requirement and high-level activity above it) and toward
     implementation what it led to (its overlap or gap, outline elements, data statements, process outlines,
     interfaces, scenario steps and reviews with their files, and through them every screen, entity and service the
-    trace reaches), with the boards it is drawn on in a card under the center. The sides are the trace's one step each
+    trace reaches; what a link that is [changed since](#changed-since) joins is marked), with the boards it is drawn on in a card under the center. The sides are the trace's one step each
     way and those further reaches (`moqui_devkit::hemp::trace`, at most 200 artifacts each, a side cut at that saying
     so in its heading); what the trace reached only as a neighbour's part (an element's fields) is left to Trace. A
     link to nothing is a row marked broken or not verifiable and a deleted item one marked removed; a row expands
@@ -1242,8 +1284,15 @@ runtime of that tree with all that its conf names, so run one only where you wou
     component or package, with the count of the others. A link to a file of the framework's crates is one where there
     is no checkout.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
+  - `hemp.changed`: the activity of a `designs`, `analysed`, `tests` or `reviews` link says something else than when the
+    link was made or last confirmed. The link's `pin` (`pin="1a2b3c4d"`, `moqui_devkit::hemp::pin`) is the first 8 hex
+    digits of a hash of the activity's actors, condition and action; its spacing, a final period, an actor's component,
+    its phase and its place in the story are not in it. The warning is a mark, never a state: read the activity, and
+    confirm the link when it still fits. A link with no pin is not reported, nor is one of a review's round before its
+    last: it records what was reviewed then.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
-    not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
+    not allowed from its item, its target in the wrong attribute (`ref`, `artifact`, `file`), or a `pin` on a type that
+    takes none.
   - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
     in a writable component and has no tag naming the item. Writable are the site components, every component while
     the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
@@ -1261,6 +1310,14 @@ runtime of that tree with all that its conf names, so run one only where you wou
 
   In the framework's checkout, with no paths or a path at or in `crates/`, it checks the tags in `crates/*/src/**/*.rs`
   too (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`) by the same rules.
+- **`moqui check --hemp --pin [paths]`** checks nothing: it writes a pin on each link of those components that takes one
+  and has none. It never changes a pin that is there, so a second run writes nothing. **`moqui check --hemp --repin
+  <reference>`** confirms links that `hemp.changed` reports, once someone read the activities again: a design, an
+  analysis, a scenario or a review, or an item of one (`my-site:outline/Pack#e3m9`), confirms its own changed links, and
+  an activity (`my-site:story/FulfilOrder#a7k2`) every changed link to it in the components loaded. An actor that was
+  renamed (`my-site:actors#Packer`) renews the links that its rename alone changed: those whose pin is of the sentence
+  with an earlier id of the actor (`was`) that no other actor has now, one renamed actor at a time. Give `--repin` again for another. Both write the `pin` attribute alone, a file once, print what they wrote by file, and leave a component
+  that the upstream lock keeps read only as it is.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
 - **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
@@ -1271,8 +1328,8 @@ runtime of that tree with all that its conf names, so run one only where you wou
   exits 1. It goes toward implementation from a HEMP item or file and toward requirements from anything else
   (`--toward requirements|implementation` says which), holds at most `--limit` artifacts (500) and says when it was
   truncated. It prints the artifacts grouped by step (requirements; stories and activities; designs; implementation and
-  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
-  broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
+  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), the links
+  whose activity changed since, and the broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
   over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
   /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
   index of those loaded components' files, and names each file by its `component://` location.

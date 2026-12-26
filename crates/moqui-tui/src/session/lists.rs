@@ -340,12 +340,13 @@ impl Session {
             "board" => "Board",
             "calendar" => "Calendar",
             "tree" => "Tree",
+            "lanes" => "Lanes",
             _ => "List",
         };
         self.set_message(format!("{name} view · v for the next"), false);
     }
 
-    /// Each list with views as its chosen view: the list itself, or the board, calendar or tree component of its rows. A list
+    /// Each list with views as its chosen view: the list itself, or the board, calendar, tree or lanes component of its rows. A list
     /// that shows a view is put aside, and comes back when the list is chosen again.
     pub(super) fn apply_views(&mut self) {
         let stash = &mut self.view_lists;
@@ -378,6 +379,7 @@ fn swap_views(nodes: &mut [Node], chosen: &BTreeMap<String, String>, stash: &mut
                     "board" => &views.board,
                     "calendar" => &views.calendar,
                     "tree" => &views.tree,
+                    "lanes" => &views.lanes,
                     _ => return None,
                 };
                 let mut props = props.clone();

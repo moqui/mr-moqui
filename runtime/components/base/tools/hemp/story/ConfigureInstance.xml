@@ -37,6 +37,11 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>When a field is no longer used</condition>
         <action>ends it, and brings it back with its values when it was still needed</action>
     </activity>
+    <activity id="apz7w" actors="framework:Administrator">
+        <condition>If the business's records are to move otherwise than a component's status flow lets them</condition>
+        <action>makes a copy of the flow, and adds which other status can follow which; taking one out of the copy, or
+            keeping it for a permission there, closes it only for the requests that are on the copy</action>
+    </activity>
     <break/>
     <activity id="a9v82" actors="framework:Administrator">
         <action>changes a configuration file after reviewing what the change does</action>

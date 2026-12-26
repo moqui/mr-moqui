@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="List as steps" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The lanes of a list (form-list view-lanes) and a flat list whose rows change places (view-tree max-level), on
+        any screen that has them (docs/ui/Qvt-Client.md, Lanes).</description>
+    <link type="code" file="screen/webroot/js/WebrootVue.qvt.js"/>
+    <section id="sh4pn" title="Lanes">
+        <element id="ew8dz" kind="table" label="Steps">
+            <shows>a column for each lane with its title, and the steps below each other in order, each in its lane</shows>
+            <interaction>step dragged to a lane or place, or moved with the keys or its menu</interaction>
+            <response>the step is there at once and then saved, each after the one before; or it goes back with the reason, and those
+                after it</response>
+            <link type="designs" ref="story/FindTheWay#aq7mv"/>
+        </element>
+        <element id="ek3vd" kind="label" label="Saving">
+            <shows>that changes are being saved, when they take longer than a moment, and how many were not saved when one was refused
+                or the user left</shows>
+            <link type="designs" ref="story/FindTheWay#aq7mv"/>
+        </element>
+        <element id="ec2ry" kind="link" label="Arrow">
+            <shows>which step leads to which, dotted for another way, with its name</shows>
+            <interaction>arrow drawn from a step to another, clicked, or edited in a screen of its own</interaction>
+            <response>the arrow is added, renamed, changed or removed</response>
+            <link type="designs" ref="story/FindTheWay#aq7mv"/>
+        </element>
+        <element id="et6kb" kind="button" label="Add a step">
+            <interaction>a title, a lane and the step before it given</interaction>
+            <response>the step is in that lane at that place; or the form stays, to be sent again from the list as it is</response>
+            <link type="designs" ref="story/FindTheWay#aq7mv"/>
+        </element>
+    </section>
+    <section id="sj9xc" title="Order">
+        <element id="ez5tf" kind="table" label="Rows">
+            <interaction>row dragged before or after another, or moved with the keys</interaction>
+            <response>the row is there, or goes back with the reason</response>
+            <link type="designs" ref="story/FindTheWay#ak3wd"/>
+        </element>
+    </section>
+</screen-outline>

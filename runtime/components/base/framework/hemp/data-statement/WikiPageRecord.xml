@@ -38,9 +38,11 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageLink"/>
     </statement>
     <statement id="df4d5">
-        <text>Document edited by several has its editors and its state until it is saved as a version.</text>
+        <text>Document edited by several has its editors, the agents at work on it, and its state until it is saved as a
+            version.</text>
         <link type="designs" ref="story/FilesAndPages#ahdfj"/>
         <link type="implements" artifact="entity:moqui.resource.CollabDocument"/>
         <link type="implements" artifact="entity:moqui.resource.CollabDocumentEditor"/>
+        <link type="implements" artifact="entity:moqui.resource.CollabDocumentAgent"/>
     </statement>
 </data-concept>

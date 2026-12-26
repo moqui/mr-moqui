@@ -25,7 +25,7 @@ and `book/User-Interface-Design.md#screen-flow-and-menu-structure` (`source` `co
 3. Write `component://<component>/hemp/outline/<Screen>.xml` (`<screen-outline title="...">`, the title without spaces
    as its name): `<section>`s in the screen's order, each with `<element>`s (`kind` label, link, button, form, table or
    field, and a `label`) holding `<shows>`, `<interaction>` and `<response>`, at least one `<link type="designs"
-   ref="story/<Story>#<id>"/>` each, and a form's or table's `<field>`s, named for what the activity records or
+   ref="story/<Story>#<id>"/>` each (write no `pin` on a link you add, the server does, and leave those that are there), and a form's or table's `<field>`s, named for what the activity records or
    reviews. A response that opens another screen links its outline (`type="target"`). Functional only: no fonts,
    colours or sizes. An id is `s`, `e` or `f` and four random lowercase letters or digits, unique in the file.
 4. Answer with the outline and the activities it designs. Never make a layout sketch and never write a board's JSON

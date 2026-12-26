@@ -76,6 +76,8 @@ pub(crate) struct Neighbour {
     pub side: Side,
     pub id: String,
     pub how: Vec<String>,
+    /// A link that joins it is changed since ([`Graph::changed`]).
+    pub changed: bool,
 }
 
 /// A link on a side whose target is no artifact: `broken` (its component is loaded) or `not verifiable`.
@@ -174,6 +176,18 @@ impl<'a> Graph<'a> {
         ways
     }
 
+    /// Whether a link by which the trace reached `id` is changed since: its activity says something else than when the link
+    /// was made or last confirmed ([`TraceEdge::changed`]).
+    pub(crate) fn changed(&self, id: &str) -> bool {
+        let Some(mine) = self.depth.get(id).copied() else {
+            return false;
+        };
+        self.edges_at.get(id).into_iter().flatten().any(|edge| {
+            let other = if edge.from == id { &edge.to } else { &edge.from };
+            edge.changed && self.depth.get(other.as_str()).is_some_and(|at| *at <= mine)
+        })
+    }
+
     /// Whether the trace reached `id` as a high-level activity, by its `detail` link to a story on the way.
     fn details(&self, id: &str) -> bool {
         self.edges_at
@@ -232,6 +246,7 @@ fn walked_in(center: &str, graph: &Graph<'_>) -> Vec<Neighbour> {
             side,
             id: node.id.clone(),
             how,
+            changed: graph.changed(&node.id),
         });
     }
     out
@@ -274,6 +289,7 @@ pub(crate) fn unwalked(center: &str, own: &[(Direction, RefEntry)]) -> Vec<Neigh
                 side,
                 id: other,
                 how: vec![way(&entry.ref_type)],
+                changed: false,
             }),
         }
     }
@@ -381,13 +397,14 @@ pub(crate) fn row_of(node: &TraceNode) -> ArtifactRow {
 
 /// The references of one side for the browser, in `get#Refs`'s shape so its sections group them as any others: one
 /// per way the neighbour is joined, its artifact as `other` (`show` makes it as the browser shows an artifact, with
-/// its url), named by [`label`] and marked `removed` for a tombstone.
+/// its url), named by [`label`] and marked `removed` for a tombstone, `changed` where its link is changed since.
 pub(crate) fn side_refs(neighbours: &[(Neighbour, ArtifactRow)], show: &dyn Fn(&ArtifactRow) -> Json) -> Vec<Json> {
     let mut out = Vec::new();
     for (neighbour, row) in neighbours {
         let mut other = show(row);
         other["shortName"] = json!(label(&row.kind, &row.short_name, &row.summary));
         other["removed"] = json!(is_removed(row));
+        other["changed"] = json!(neighbour.changed);
         let ways = if neighbour.how.is_empty() {
             vec![String::new()]
         } else {
@@ -485,6 +502,7 @@ pub(crate) fn groups(
             for how in neighbour.how {
                 push_way(&mut known.0.how, how);
             }
+            known.0.changed |= neighbour.changed;
         } else if let Some(row) = row {
             found.push((neighbour, row));
         }
@@ -528,6 +546,7 @@ pub(crate) fn groups(
                     side: Side::Requirements,
                     id: designer.id,
                     how,
+                    changed: false,
                 },
                 row,
             ));
@@ -611,7 +630,7 @@ fn step_text(step: i64) -> String {
 
 /// The whole trace from a center both ways (`up` toward requirements, `down` toward implementation) as one list by
 /// step, the farthest requirement first and the farthest implementation last: each node once, with its step, how it
-/// was reached and whether it is a tombstone.
+/// was reached, whether by a link that is changed since, and whether it is a tombstone.
 pub(crate) fn trace_rows(up: Option<&Trace>, down: Option<&Trace>, show: &dyn Fn(&ArtifactRow) -> Json) -> Vec<Json> {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut rows: Vec<(i64, usize, Json)> = Vec::new();
@@ -633,6 +652,7 @@ pub(crate) fn trace_rows(up: Option<&Trace>, down: Option<&Trace>, show: &dyn Fn
             shown_row["how"] = json!(graph.how(&node.id).join(", "));
             shown_row["removed"] = json!(node.removed);
             shown_row["mark"] = json!(if node.removed { "removed" } else { "" });
+            shown_row["changed"] = json!(graph.changed(&node.id));
             rows.push((step, rows.len(), shown_row));
         }
     }

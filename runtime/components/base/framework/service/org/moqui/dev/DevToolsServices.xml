@@ -224,7 +224,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="trace" type="Map"><description>start (and starts, for a file's artifacts), toward, nodes
                 (id, kind, name, component, path, line, summary, depth, removed), edges (from, to, refType, path, line,
-                and was when the link resolved through the target's earlier reference), unverifiable, broken, files
+                was when the link resolved through the target's earlier reference, and changed when its activity says
+                something else than when the link was made or last confirmed), unverifiable, broken, files
                 (linked files with no tag), counts by kind and truncated; each file as its component:// location.</description></parameter>
             <parameter name="candidates" type="List"><description>For a name that is no artifact's id, in place of the
                 trace: the artifacts its text matches best, to choose from.</description></parameter>

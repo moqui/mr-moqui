@@ -117,6 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
                 storyText: row.storyTitle ? row.storyTitle + ' (' + row.story + ')' : row.story || '',
                 stepsText: row.stepCount == 1 ? '1 step' : (row.stepCount || 0) + ' steps', specText: row.specText || 'no spec yet'}))
             storyOptions = (found.stories || []).map(story => ({value: story.name, label: story.title + (story.title != story.name ? ' (' + story.name + ')' : '')}))
+            anyChanged = (hasScenario ? found.steps || [] : scenarioRows).some(row => row.changed)
             scenarioHash = shown.hash || ''
             // a step that tests one activity opens it in its story (HEMP-UI-004); several are each opened from Activities
             stepRows = (found.steps || []).map(step => Object.assign({}, step, {stepId: step.id, briefText: lib.brief(step.text),
@@ -168,9 +169,14 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: name}"/></default-field></field>
                 <field name="storyText"><default-field title="Story"><display/></default-field></field>
                 <field name="stepsText"><default-field title="Steps"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it tests was reworded since" transition="Changed"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="specText"><default-field title="Spec"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="storyText"/></column>
+                    <column><field-ref name="title"/><field-ref name="storyText"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stepsText"/><field-ref name="specText"/></column>
                 </columns>
             </form-list>
@@ -219,7 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <parameter name="scenario" from="scenarioName"/><parameter name="hash" from="scenarioHash"/></hidden-parameters>
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
-                <field name="text">
+                <field name="text" priority="1">
                     <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="60"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
                 <field name="submitButton">
@@ -229,6 +235,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="testsUrl" title="Tests"><link url="${testsUrl}" url-type="plain" text="${testsText}" link-type="anchor"
                             tooltip="The activity in its story"/></conditional-field>
                     <default-field title="Tests"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it tests was reworded since" transition="Changed"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="inSpecText"><default-field title="In the spec" tooltip="Whether the spec has a feature tagged with this step"><display/></default-field></field>
                 <field name="rowActions" align="right"><default-field title="">
                     <container style="row no-wrap justify-end items-center">
@@ -244,7 +255,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                 </default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="testsText"/></column>
+                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="testsText"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="submitButton"/><field-ref name="inSpecText"/><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>

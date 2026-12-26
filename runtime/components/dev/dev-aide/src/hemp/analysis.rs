@@ -30,6 +30,7 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use serde_json::{json, Value as Json};
 
+use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::links::{
@@ -479,10 +480,10 @@ fn check_upstream(context: &Context, existing: &[String]) -> Result<(), LibError
 }
 
 // hemp: dev-aide:outline/ExistingSystem
-/// `get#HempAnalysis`: the Existing System of a story (§7.1): its live activities in order, each with its derived state
-/// and the analysis items naming it; the analysis file's items with their activities' sentences and their upstream
-/// artifacts; the component's stories for the picker; the analysis file's path and hash (empty before its first item)
-/// and the story's hash.
+/// `get#HempAnalysis`: the Existing System of a story (§7.1): its live activities in order, each with its derived
+/// state, how many links to it are changed since and the analysis items naming it; the analysis file's items with their
+/// activities' sentences and their upstream artifacts; the component's stories for the picker; the analysis file's path
+/// and hash (empty before its first item) and the story's hash.
 fn get_analysis(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -528,19 +529,36 @@ fn get_analysis(
     let all_rows = super::read::story_rows(&story_outline, &set.component, &|token| {
         catalog.actor_name(&set.component, token)
     });
-    let given = super::state::story_of_rows(&set.component, &path, &all_rows);
+    let given = super::state::story_of_rows(
+        &set.component,
+        &path,
+        story_outline.attr("was").unwrap_or_default(),
+        &all_rows,
+    );
     let mut rows: Vec<Row> = all_rows
         .into_iter()
         .filter(|row| row.kind == "activity" && !row.removed)
         .collect();
     let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, Some(&given));
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
-    with_states(&mut rows, &set.component, &path, &states);
+    let pins = super::changed::Pins::new(&loaded_sets);
+    with_states(&mut rows, &set.component, &path, &states, &pins);
     let analysis = read_file(&context, &set, &analysis_path)?;
-    let items = match &analysis {
-        Some(loaded) => analysis_items(&outline_of(&loaded.text)?, &set.component),
-        None => Vec::new(),
+    let (items, changed) = match &analysis {
+        Some(loaded) => {
+            let outline = outline_of(&loaded.text)?;
+            (
+                analysis_items(&outline, &set.component),
+                Changed::of(&Now::default(), &catalog, &outline, &set.component),
+            )
+        }
+        None => (Vec::new(), Changed::default()),
     };
+    // where the activities that an item names are now: it may name one by an earlier reference
+    let named: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| item.activities.iter().map(|to| catalog.present_text(to)).collect())
+        .collect();
     let reference_of = |id: &str| format!("{}:{story}#{id}", set.component);
     let row_json: Vec<Json> = rows
         .iter()
@@ -549,12 +567,14 @@ fn get_analysis(
             let reference = reference_of(&row.id);
             let naming: Vec<&AnalysisItem> = items
                 .iter()
-                .filter(|item| !item.removed && item.activities.contains(&reference))
+                .zip(&named)
+                .filter(|(item, named)| !item.removed && named.contains(&reference))
+                .map(|(item, _)| item)
                 .collect();
             json!({
                 "number": index + 1, "id": row.id, "reference": reference, "sentence": row.sentence,
                 "text": row.text, "actorNames": row.actor_names, "detail": row.detail_reference,
-                "depth": row.depth, "state": row.state, "stateText": row.state_text,
+                "depth": row.depth, "state": row.state, "stateText": row.state_text, "changed": row.changed,
                 "itemIds": naming.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
                 "analysisText": super::join_sentences(naming.iter().map(|item| if item.text.is_empty() {
                     item.kind.text().to_string()
@@ -567,9 +587,9 @@ fn get_analysis(
         .collect();
     let item_json: Vec<Json> = items
         .iter()
-        .map(|item| {
-            let activities: Vec<Json> = item
-                .activities
+        .zip(&named)
+        .map(|(item, named)| {
+            let activities: Vec<Json> = named
                 .iter()
                 .map(|reference| {
                     let number = rows
@@ -598,7 +618,7 @@ fn get_analysis(
                     .filter_map(|reference| reference.strip_prefix(&format!("{}:{story}#", set.component)))
                     .collect::<Vec<_>>(),
                 "activities": activities, "activityNumbers": numbers.join(", "),
-                "existing": item.existing,
+                "existing": item.existing, "changed": changed.item(&item.id),
             })
         })
         .collect();

@@ -97,6 +97,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="file" type="xs:string"><xs:annotation><xs:documentation>A code file: one of the
                 component by its path there (src/hemp/story.rs, service/demo/PublicText.js), or a Rust file of the
                 framework's crates (crate://moqui-host/src/smtp.rs).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="pin">
+                <xs:annotation><xs:documentation>What the activity said when the link was made or last confirmed: the
+                    first 8 hex digits of a hash of its actors, condition and action. When the activity says something
+                    else now, the link is "changed since", until someone confirms that it still fits. Only the links made
+                    from an activity have one: designs, analysed, tests and reviews. Written by Dev AIDE and by moqui
+                    check --hemp --pin; a link with no pin is not reported.</xs:documentation></xs:annotation>
+                <xs:simpleType>
+                    <xs:restriction base="xs:string"><xs:pattern value="[0-9a-f]{8}"/></xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 

@@ -34,7 +34,7 @@ use crate::{script, web};
 pub(super) const PARAMETER: &str = "moquiListRows";
 
 /// The views a form-list may have (mr-xml-form.xsd, `views`).
-const VIEWS: [&str; 4] = ["list", "board", "calendar", "tree"];
+const VIEWS: [&str; 5] = ["list", "board", "calendar", "tree", "lanes"];
 
 /// The form and the view a request asks the rows of.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -79,6 +79,8 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="analysisHash" from="analysis.hash || ''"/>
         <set field="activityRows" from="analysis.rows || []"/>
         <set field="itemRows" from="analysis.items || []"/>
+        <set field="anyChanged" from="activityRows.some((row) => row.changed)" type="Boolean"/>
+        <set field="anyItemChanged" from="itemRows.some((row) => row.changed)" type="Boolean"/>
         <!-- the story's live activities, and those a description still names that were deleted since, so an edit keeps them -->
         <set field="activityOptions" from="activityRows.map((row) => ({key: row.id, text: row.number + '. ' + row.text})).concat(
             itemRows.flatMap((item) => (item.activities || []).filter((activity) => activity.number == null &amp;&amp; (item.activityIds || []).includes(activity.id)))
@@ -133,14 +135,19 @@ along with this software (see the LICENSE.md file). If not, see
                     </action>
                 </row-selection>
                 <field name="number"><default-field title="#"><display/></default-field></field>
-                <field name="text"><default-field title="Activity"><display/></default-field></field>
+                <field name="text" priority="1"><default-field title="Activity"><display/></default-field></field>
                 <field name="stateText"><default-field title="State">
                     <status-chip text="${stateText}" color="${stateColor}"/>
                 </default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${id}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="{component: componentShown, rootId: rootId, story: storyShown, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="analysisText"><default-field title="Overlap or gap"><display text="${analysisText || 'not described'}"/></default-field></field>
                 <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="text"/></column>
+                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stateText"/><field-ref name="analysisText"/></column>
                 </columns>
             </form-list>
@@ -154,7 +161,12 @@ along with this software (see the LICENSE.md file). If not, see
                     </row-actions>
                     <field name="activityNumbers"><default-field title="Activities"><display text="${activityNumbers || 'none'}"/></default-field></field>
                     <field name="kindText"><default-field title="Kind"><display text="${kindText}${removed ? ' (deleted)' : ''}"/></default-field></field>
-                    <field name="text"><default-field title="Description"><display/></default-field></field>
+                    <field name="text" priority="1"><default-field title="Description"><display/></default-field></field>
+                    <field name="changedMark" hide="!anyItemChanged" priority="1">
+                        <conditional-field condition="changed" title="Changed"><dynamic-dialog id="ItemChanged_${id}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                parameter-map="{component: componentShown, rootId: rootId, story: storyShown, reference: reference}"/></conditional-field>
+                        <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream screens and services"><display/></default-field></field>
                     <field name="actions"><default-field title="">
                         <container-dialog id="ExistingSystemEdit_${id}" button-text="Edit" title="Edit the description" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}">
@@ -201,7 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="activityNumbers"/><field-ref name="kindText"/></column>
+                        <column><field-ref name="activityNumbers"/><field-ref name="kindText"/><field-ref name="changedMark"/></column>
                         <column><field-ref name="text"/><field-ref name="actions"/></column>
                     </columns>
                 </form-list>

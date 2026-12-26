@@ -1040,21 +1040,13 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .body--dark .m-wizard-nav { border-top-color:rgba(255,255,255,0.14); }
 .m-stack-crumbs { font-size:0.95rem; }
 
-/* form-list views (style-guide §3.6, §3.7, §3.15, §8.2; m-list-views): the view switch above the list; in the board, calendar and
-   tree the list's rows are hidden, and its nav row and a head with find fields stay, so the filters, saved finds and pages still apply */
+/* form-list views (style-guide §3.6, §3.7, §3.15, §8.2; m-list-views): the view switch above the list; in the board, calendar,
+   tree and lanes the list's rows are hidden, and its nav row and a head with find fields stay, so the filters, saved finds and pages still apply */
 .m-list-views { min-width:0; }
 .m-list-views-bar { margin:4px 0 -4px; gap:4px; }
-.m-list-views--board .m-list-views-list .tbody, .m-list-views--calendar .m-list-views-list .tbody, .m-list-views--tree .m-list-views-list .tbody { display:none; }
-.m-list-views--board .m-list-views-list .thead:not(:has(.form-header-field)),
-    .m-list-views--calendar .m-list-views-list .thead:not(:has(.form-header-field)),
-    .m-list-views--tree .m-list-views-list .thead:not(:has(.form-header-field)) { display:none; }
-.m-list-views--board .m-list-views-list .q-table__container, .m-list-views--calendar .m-list-views-list .q-table__container,
-    .m-list-views--tree .m-list-views-list .q-table__container { margin-bottom:4px; }
-.m-list-views--board .m-list-views-list .table ~ .form-list-nav-row, .m-list-views--calendar .m-list-views-list .table ~ .form-list-nav-row,
-    .m-list-views--tree .m-list-views-list .table ~ .form-list-nav-row { display:none; }
-.m-list-views--board .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)),
-    .m-list-views--calendar .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)),
-    .m-list-views--tree .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)) { display:none; }
+.m-list-views:is(.m-list-views--board, .m-list-views--calendar, .m-list-views--tree, .m-list-views--lanes) .m-list-views-list :is(.tbody, .thead:not(:has(.form-header-field)),
+    .table ~ .form-list-nav-row, .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field))) { display:none; }
+.m-list-views:is(.m-list-views--board, .m-list-views--calendar, .m-list-views--tree, .m-list-views--lanes) .m-list-views-list .q-table__container { margin-bottom:4px; }
 /* the peek pane (form-list peek-url, style-guide §3.8): the views and a pane at the right with a separator to drag, the pane in view as
    the page scrolls; a peeked row is the list's selected row, a peeked card outlined */
 .m-list-views-body { min-width:0; align-items:flex-start; }
@@ -1132,6 +1124,67 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-board-col > .m-board-empty { order:1; }
 .m-board-col > .m-board-cards { order:2; }
 .m-board--dragging .m-board-card { cursor:grabbing; }
+/* the lanes (view-lanes): the steps in a box that scrolls both ways under the lanes' titles, a line each in the column of its lane; the
+   arrows one layer over the lanes' tint and under the cards, one that goes back up in the primary color; the line where a step picked up
+   would go. On a phone the steps are below each other and there is no box. */
+.m-list-lanes { --m-lanes-bg:var(--m-page-bg); min-width:0; }
+.q-card .m-list-lanes { --m-lanes-bg:var(--m-panel-bg); }
+.m-lanes-bar { gap:4px; min-height:32px; }
+.m-lanes-lifted { min-width:0; font-size:calc(13px * var(--m-fs-small-scale)); }
+/* while changes wait to be saved: over the view's top right corner, or the page's while that is out of view, taking no room */
+.m-lanes-saving { position:sticky; top:60px; z-index:5; height:0; display:flex; justify-content:flex-end; align-items:flex-start; pointer-events:none; }
+.m-lanes-saving > div { margin-top:4px; padding:3px 10px; border:1px solid var(--m-border); border-radius:12px; background:var(--m-panel-bg); font-size:calc(12px * var(--m-fs-small-scale)); }
+.m-lanes-linked .q-item { padding:6px 0; }
+.m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
+.m-lanes-sheet { min-width:100%; position:relative; }
+.m-lanes-heads { display:grid; position:sticky; top:0; z-index:4; background:var(--m-lanes-bg); }
+.m-lanes-head { font-weight:500; line-height:1.25; padding:4px 4px 4px 10px; min-height:36px; min-width:0; border-radius:6px 6px 0 0; background:color-mix(in srgb, var(--m-text) 7%, var(--m-lanes-bg)); }
+.m-lanes-head--target { box-shadow:inset 0 -2px 0 var(--q-primary); }
+.m-lanes-title { min-width:0; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
+.m-lanes-canvas { display:grid; position:relative; row-gap:26px; padding:18px 0 24px; align-items:center; }
+.m-lanes-band { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--m-text) 3.5%, transparent); pointer-events:none; }
+.m-lanes-band--target { background:color-mix(in srgb, var(--q-primary) 9%, transparent); }
+.m-lanes-arrows { position:absolute; left:0; top:0; overflow:visible; color:color-mix(in srgb, var(--m-text) 58%, var(--m-lanes-bg)); pointer-events:none; }
+.m-lanes-line { fill:none; stroke:currentColor; stroke-width:1.5; }
+.m-lanes-point { fill:currentColor; }
+.m-lanes-arrow--dotted .m-lanes-line { stroke-dasharray:2 4; stroke-linecap:round; stroke-width:2; }
+.m-lanes-arrow--up { color:var(--m-link); }
+.m-lanes-arrow--off { opacity:0.35; }
+.m-lanes-arrow--on .m-lanes-line { stroke-width:2.5; }
+.m-lanes-hit { fill:none; stroke:transparent; stroke-width:12; pointer-events:stroke; cursor:pointer; }
+.m-lanes-label { fill:currentColor; stroke:var(--m-lanes-bg); stroke-width:4px; stroke-linejoin:round; paint-order:stroke; font-size:calc(11.5px * var(--m-fs-small-scale)); pointer-events:auto; cursor:pointer; }
+.m-lanes-drawn { z-index:3; }
+.m-lanes-draw { fill:none; stroke:var(--q-primary); stroke-width:2; stroke-dasharray:5 4; }
+.m-lanes-divider { grid-column:1 / -1; position:relative; z-index:1; display:flex; align-items:center; gap:8px; color:var(--m-text-muted); font-weight:500; pointer-events:none; }
+.m-lanes-divider > span { position:sticky; left:0; background:var(--m-lanes-bg); padding:0 8px; border-radius:4px; }
+.m-lanes-divider::after { content:''; flex:1; height:1px; background:var(--m-border); }
+.m-lane-card { position:relative; z-index:1; min-width:0; display:flex; flex-direction:column; justify-content:center; }
+.m-lane-card--menu .m-card-head, .m-lane-card--menu > .m-card-title { padding-right:18px; }
+/* a field with no value says nothing of a step */
+.m-lane-card .m-card-field:has(.m-card-value .form-group > span:only-child:is(:empty, :has(> span:only-child:empty))) { display:none; }
+.m-lane-card--moves { cursor:grab; user-select:none; -webkit-touch-callout:none; }
+.m-lane-card:focus { outline:none; }
+.m-lane-card:focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }
+.m-lane-card--lifted { opacity:0.45; }
+.m-board-card.m-lane-card--over { border-color:var(--q-primary); box-shadow:0 0 0 2px var(--q-primary); }
+.m-lane-menu { position:absolute; top:3px; right:2px; }
+.m-lane-port { position:absolute; right:-9px; bottom:-9px; width:20px; height:20px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:var(--m-panel-bg); color:var(--m-link);
+    border:1px solid color-mix(in srgb, var(--m-link) 55%, transparent); cursor:crosshair; touch-action:none; }
+.m-lane-port:hover { background:var(--q-primary); color:#fff; }
+@media (hover:hover) and (pointer:fine) {
+    .m-lane-menu, .m-lane-port { opacity:0; transition:opacity 120ms ease; }
+    .m-lane-card:hover :is(.m-lane-menu, .m-lane-port), .m-lane-card:focus-within :is(.m-lane-menu, .m-lane-port), .m-lane-menu:focus-visible { opacity:1; }
+}
+.m-list-lanes--moving .m-lane-card, .m-list-lanes--linking .m-lane-card { user-select:none; }
+.m-lane-ghost { position:fixed; z-index:9000; margin:0; pointer-events:none; box-shadow:0 6px 18px rgba(0,0,0,0.3); cursor:grabbing; }
+.m-lanes-mark { position:absolute; z-index:2; height:4px; border-radius:2px; background:var(--q-primary); pointer-events:none; }
+.m-list-lanes--phone .m-lanes-scroll { max-height:none; overflow:visible; }
+.m-list-lanes--phone .m-lanes-canvas { display:flex; flex-direction:column; align-items:stretch; row-gap:18px; padding:4px 0; }
+.m-lane-leads { margin-top:4px; font-size:calc(12px * var(--m-fs-small-scale)); }
+.m-lane-lead { gap:4px; min-width:0; color:var(--m-text-muted); }
+.m-lane-lead--dotted { font-style:italic; }
+.m-lane-on { position:absolute; left:50%; bottom:-17px; margin-left:-8px; }
+@media print { .m-lanes-scroll { max-height:none; overflow:visible; } }
 /* a card: the title (the title field's cell, whose link opens the record), a tinted badge, then two to four fields with their labels */
 .m-card-head { gap:6px; align-items:flex-start; }
 .m-card-title { font-weight:500; min-width:0; flex:1 1 auto; word-break:break-word; line-height:1.3; }

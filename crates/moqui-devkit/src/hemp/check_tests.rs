@@ -288,6 +288,67 @@ fn a_scenarios_spec_link_covers_the_tags_of_its_steps() {
     );
 }
 
+/// A link whose activity says something else than its pin is changed since, one with no pin is not reported, and one to
+/// a tombstone is broken and nothing else. A pin on a type that takes none is a problem of the link's type.
+#[test]
+fn a_link_is_changed_since_when_its_activity_no_longer_says_what_its_pin_has() {
+    let packs = crate::hemp::pin::Said::new("Packer", "", "packs the shipment").pin();
+    let outline = format!(
+        r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <link type="designs" ref="story/FulfilOrder#a7k2" pin="{packs}"/>
+    <link type="designs" ref="story/FulfilOrder#a6al" pin="{packs}"/>
+    <link type="designs" ref="story/FulfilOrder#a9m4" pin="{packs}"/>
+    <link type="target" ref="outline/Pack" pin="{packs}"/>
+</element><element id="e4aa">
+    <link type="designs" ref="story/FulfilOrder#a6al"/>
+</element></section></screen-outline>"#
+    );
+    // of a review only the last round's: the one before is a record of what was reviewed then
+    let round = |id: &str| {
+        format!(
+            r#"<round><item id="{id}"><link type="reviews" ref="story/FulfilOrder#a6al" pin="{packs}"/></item></round>"#
+        )
+    };
+    let review = format!(
+        "<implementation-review story=\"story/FulfilOrder\">\n{}\n{}\n</implementation-review>",
+        round("v1aa"),
+        round("v2aa")
+    );
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (ArtifactKind::Hemp, "my-site", "hemp/outline/Pack.xml", &outline),
+        (ArtifactKind::Hemp, "my-site", "hemp/review/FulfilOrder.xml", &review),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.broken", "Pack.xml", 4),
+            ("hemp.changed", "FulfilOrder.xml", 3),
+            ("hemp.changed", "Pack.xml", 3),
+        ],
+        "{problems:#?}"
+    );
+    let changed = problems
+        .iter()
+        .find(|problem| problem.rule == CHANGED && problem.message.contains("outline/Pack"))
+        .map_or("", |problem| problem.message.as_str());
+    assert!(
+        changed.starts_with("my-site:story/FulfilOrder#a6al was changed since my-site:outline/Pack#e3m9 ")
+            && changed.contains("--repin my-site:outline/Pack#e3m9"),
+        "{changed}"
+    );
+    let text = file_problems(
+        "Pack.xml",
+        "component://my-site/hemp/outline/Pack.xml",
+        "my-site",
+        &outline,
+    );
+    assert_eq!(rules(&text), [("hemp.type", "Pack.xml", 5)]);
+    assert!(message(&text, TYPE).ends_with("remove the pin"), "{text:?}");
+}
+
 /// Only `spec` covers its file's items (`covers_items`): a process step's tag on the service its outline implements, and
 /// an outline element's tag on its outline's prototype screen, each stay unlinked, the element's tag on a form it links
 /// not.

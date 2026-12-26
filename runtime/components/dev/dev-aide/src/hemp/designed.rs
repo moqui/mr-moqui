@@ -232,6 +232,7 @@ mod tests {
             operation: String::new(),
             origin: String::new(),
             origin_hash: String::new(),
+            pin: None,
         }
     }
 

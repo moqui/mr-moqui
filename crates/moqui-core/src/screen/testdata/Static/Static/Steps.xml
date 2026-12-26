@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A list as lanes (view-lanes) and one as a flat tree (view-tree max-level), sent as a static template. -->
+<screen require-authentication="false" server-static="qvt" default-menu-title="Steps">
+    <parameter name="storyId"/>
+    <transition name="move"><default-response type="none"/></transition>
+    <transition name="link"><parameter name="mapId"/><default-response type="none"/></transition>
+    <actions>
+        <set field="actorList" from="['Seller', 'Buyer', 'Bank']"/>
+        <set field="stepList" from="[{stepId: 'S1', actor: 'Buyer', name: 'Asks', next: 'S2', unshown: 'x'}, {stepId: 'S2', actor: 'Seller', name: 'Offers'}]"/>
+    </actions>
+    <widgets>
+        <form-list name="StepForm" list="stepList" views="lanes,list" skip-form="true" paginate="false">
+            <hidden-parameters><parameter name="storyId" from="storyId"/></hidden-parameters>
+            <view-lanes lane-field="actor" lane-order="${actorList}" next-field="next" key-fields="stepId" transition="move" link-transition="link" link-screen="../Land"
+                    create-screen="../Land" create-title="Add ${storyId}"/>
+            <field name="name"><default-field title="Step"><display/></default-field></field>
+        </form-list>
+        <form-list name="FlatForm" list="stepList" views="tree,list" skip-form="true" paginate="false">
+            <view-tree parent-field="parentId" key-fields="stepId" max-level="1" transition="move"/>
+            <field name="name"><default-field title="Step"><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

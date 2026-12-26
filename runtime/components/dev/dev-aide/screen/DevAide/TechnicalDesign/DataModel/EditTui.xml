@@ -108,6 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
             const built = guided.entityEdit(entity, (element) => {
                 added = ops.addFieldSpec(element, entity.entityName, {kind, words: fieldWords, name: fieldName, type: fieldType, after: afterField,
                     related: relatedEntity, values: fieldValues, title: fieldTitle, description, isPk: isPk === 'true', notNull: notNull === 'true',
+                    // of the view's seed file: the buffer's (entity.seedFile) has no component
+                    component: entity.view?.seedFile?.component,
                     extension: !(entity.edit && entity.edit.inPlace)})
                 return added.name ? added.ops : []
             })

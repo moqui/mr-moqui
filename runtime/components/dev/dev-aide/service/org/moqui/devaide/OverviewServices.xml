@@ -46,6 +46,10 @@ along with this software (see the LICENSE.md file). If not, see
                 rows' state, plans/Dev-HEMP.md 3.6), least advanced first, only the states some activity has. Maps:
                 state, stateText, count.</description></parameter>
             <parameter name="statesText"><description>The same in words: "5 gap, 2 overlap".</description></parameter>
+            <parameter name="changed" type="Integer"><description>How many links to activities are changed since of every
+                design, analysis, scenario and review counted (HempServices.get#HempChangedLinks); a card has its own
+                (changed, and changedText in words), the Process Story's the activities with such a link.</description></parameter>
+            <parameter name="changedText"><description>The same in words: "3 links changed since"; empty for none.</description></parameter>
             <parameter name="components" type="List"/>
         </out-parameters>
     </service>

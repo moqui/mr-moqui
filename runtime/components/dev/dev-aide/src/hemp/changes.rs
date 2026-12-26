@@ -24,6 +24,9 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
+use super::links::{rewrite_everywhere, Remap};
+use super::pins::{self, Roots};
+use super::Set;
 use crate::audit::{self, Write};
 use crate::workspace::{json_value, sha256, Context};
 
@@ -117,14 +120,52 @@ fn serial() -> &'static std::sync::Mutex<()> {
 
 // hemp: dev-aide:process/ChangeSetCommit
 /// Write `changes`, all or none, into an answer: `saved` (each file's root, path and hash, or `removed`), `problems`
-/// (each save's, with its file), and `restart`.
+/// (each save's, with its file), and `restart`. Every link to an activity it adds gets its pin here ([`pins`]).
 ///
 /// # Errors
 ///
 /// Returns an error naming the file when a file may not be written, changed since it was read, is there already, or
 /// fails to save; the files written before it are put back.
 pub(crate) fn commit(context: &Context, changes: Vec<FileChange>) -> Result<moqui_core::native::Parameters, LibError> {
+    commit_remapped(context, changes, &Remap::default())
+}
+
+/// Write `changes` of an operation on `of` that moves or renames what `remap` says, with what follows from it, as one
+/// change set: every link and tag that names it rewritten ([`rewrite_everywhere`]; `ids` are the index ids of the items
+/// moved), and the pin of every link that matched its activity before renewed ([`pins`]). The answer is [`commit`]'s with
+/// `skipped`, the files that would change too and that the user may not write.
+///
+/// # Errors
+///
+/// As [`commit`].
+pub(crate) fn commit_moved(
+    context: &Context,
+    of: &Set,
+    mut changes: Vec<FileChange>,
+    remap: &Remap,
+    ids: &[String],
+) -> Result<moqui_core::native::Parameters, LibError> {
+    let own: Vec<(String, String)> = changes
+        .iter()
+        .map(|change| (change.root_id.clone(), change.relative.clone()))
+        .collect();
+    let rewrites = rewrite_everywhere(context, of, remap, ids, &own)?;
+    changes.extend(rewrites.changes);
+    let mut skipped = rewrites.skipped;
+    let renewed = pins::renew(context, of, &changes, remap, &mut skipped)?;
+    changes.extend(renewed);
+    let mut out = commit_remapped(context, changes, remap)?;
+    out.insert("skipped".into(), json_value(&skipped));
+    Ok(out)
+}
+
+fn commit_remapped(
+    context: &Context,
+    mut changes: Vec<FileChange>,
+    remap: &Remap,
+) -> Result<moqui_core::native::Parameters, LibError> {
     let _serial = moqui_lib::sync::lock(serial());
+    pins::settle(&Roots::new(context), &mut changes, remap)?;
     // every file checked before any is written
     for change in &changes {
         let root = context.root(&change.root_id)?;

@@ -98,6 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             outlineRows = (found.files || []).map(row => Object.assign({}, row, {
                 activitiesText: row.activitiesText || 'none yet', implementsText: row.implementsText || 'not built yet',
                 stepsText: row.itemCount == 1 ? '1 step' : (row.itemCount || 0) + ' steps'}))
+            anyChanged = outlineRows.some(row => row.changed)
             outlineHash = shown.hash || ''
             stepRows = (found.items || []).map(item => Object.assign({}, item, {stepId: item.id, briefText: lib.brief(item.text),
                 domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
@@ -135,9 +136,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="trigger"><default-field title="Trigger"><display/></default-field></field>
                 <field name="stepsText"><default-field title="Steps"><display/></default-field></field>
                 <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="implementsText"><default-field title="Built as"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="trigger"/></column>
+                    <column><field-ref name="title"/><field-ref name="trigger"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stepsText"/><field-ref name="implementsText"/></column>
                 </columns>
             </form-list>
@@ -151,6 +157,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
                 <dynamic-dialog id="OutlineLinks" button-text="Activities" title="The activities this process designs" transition="Links"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, linkType: 'designs'}"/>
+                <dynamic-dialog id="OutlineChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
+                        title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
                 <dynamic-dialog id="OutlineBuilt" button-text="Built as" title="The service or ECA rule this process became" transition="Built"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, builtHash: outlineHash}"/>
                 <container-dialog id="EditOutlineDialog" button-text="Edit" type="default" disable-condition="!mayWrite"
