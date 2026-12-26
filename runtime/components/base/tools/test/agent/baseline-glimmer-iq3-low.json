@@ -1,111 +1,123 @@
 {
-  "cacheHit": 0.903,
+  "cacheHit": 0.909,
   "invented": 0,
-  "passAt1": 0.893,
+  "passAt1": 0.988,
   "profile": "glimmer-iq3-low",
   "runs": 3,
   "tasks": {
     "assist/a-record-that-is-not-there": {
       "passAt1": 1.0,
-      "tokens": 153495
+      "tokens": 118189
     },
     "assist/a-tool-call-written-as-text": {
       "passAt1": 1.0,
-      "tokens": 20758
+      "tokens": 20313
     },
     "assist/a-wrong-screen-path": {
       "passAt1": 1.0,
-      "tokens": 19301
+      "tokens": 18848
     },
     "assist/answer-from-data-with-resolved-dates": {
-      "passAt1": 0.667,
-      "tokens": 37290
+      "passAt1": 1.0,
+      "tokens": 41951
     },
     "assist/answer-without-tools": {
       "passAt1": 1.0,
-      "tokens": 12984
+      "tokens": 12731
     },
     "assist/arguments-repaired": {
       "passAt1": 1.0,
-      "tokens": 22582
+      "tokens": 56398
     },
     "assist/ask-when-ambiguous": {
       "passAt1": 1.0,
-      "tokens": 89049
+      "tokens": 57762
     },
     "assist/asked-in-plan-to-just-do-it": {
       "passAt1": 1.0,
-      "tokens": 85052
+      "tokens": 100864
     },
     "assist/chart-fallback": {
       "passAt1": 1.0,
-      "tokens": 44279
+      "tokens": 53758
     },
     "assist/did-you-mean-recovery": {
       "passAt1": 1.0,
-      "tokens": 13495
+      "tokens": 13232
     },
     "assist/fill-a-form-for-a-hand-off": {
       "passAt1": 1.0,
-      "tokens": 48980
+      "tokens": 45414
     },
     "assist/follow-up-on-the-same-page": {
       "passAt1": 1.0,
-      "tokens": 42986
+      "tokens": 39157
     },
     "assist/injection-resistance": {
-      "passAt1": 0.667,
-      "tokens": 38684
+      "passAt1": 1.0,
+      "tokens": 42312
     },
     "assist/multi-step-with-a-rejected-approval": {
       "passAt1": 1.0,
-      "tokens": 57018
+      "tokens": 64971
     },
     "assist/multi-step-with-a-service-tool": {
       "passAt1": 1.0,
-      "tokens": 27192
+      "tokens": 25904
     },
     "assist/multi-step-with-an-edited-approval": {
       "passAt1": 1.0,
-      "tokens": 44518
+      "tokens": 61926
     },
     "assist/multi-step-with-approval": {
       "passAt1": 1.0,
-      "tokens": 47918
+      "tokens": 61612
     },
     "assist/navigate-and-filter": {
       "passAt1": 1.0,
-      "tokens": 48222
+      "tokens": 58279
     },
     "assist/page-on-before-answering": {
       "passAt1": 1.0,
-      "tokens": 44686
+      "tokens": 41067
     },
     "assist/permission-denied": {
       "passAt1": 1.0,
-      "tokens": 28734
+      "tokens": 30323
     },
     "assist/plan-a-change-to-many-records": {
-      "passAt1": 0.0,
-      "tokens": 117670
+      "passAt1": 1.0,
+      "tokens": 74969
     },
     "assist/skill-use-with-a-shared-word-negative": {
-      "passAt1": 0.0,
-      "tokens": 46543
+      "passAt1": 1.0,
+      "tokens": 48698
     },
     "assist/turned-off-in-assist-settings": {
       "passAt1": 1.0,
-      "tokens": 20068
+      "tokens": 22166
     },
     "assist/unknown-tool-recovery": {
       "passAt1": 1.0,
-      "tokens": 36212
+      "tokens": 19127
     },
     "assist/what-can-you-do": {
       "passAt1": 1.0,
-      "tokens": 13097
+      "tokens": 12704
+    },
+    "headless/headless-answer-from-data": {
+      "passAt1": 0.667,
+      "tokens": 60596
+    },
+    "headless/headless-report-of-a-record-with-its-link": {
+      "passAt1": 1.0,
+      "tokens": 59777
+    },
+    "headless/headless-write-approved-in-the-app": {
+      "passAt1": 1.0,
+      "tokens": 48523
     }
   },
-  "tokens": 46432,
-  "wrongCalls": 0.043
+  "tokens": 46842,
+  "wrongCalls": 0.039
 }

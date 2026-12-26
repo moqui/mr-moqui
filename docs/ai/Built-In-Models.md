@@ -307,6 +307,42 @@ GGUF's load, time to the first token of a 500-token prompt, prefill and decode t
 Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+### Which chat model
+
+For Assist and other agents. The small `qwen3-*` chat models are for short, plain tasks, not for agents.
+
+| Machine | Model | Why |
+| --- | --- | --- |
+| One GPU of 16 GB | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | The best score of the local models here, 83 of 84 runs, in 13.3 GiB with its drafter |
+| The same, speed first | `qwen4-35b-a3b-gsq-rco-iq3_s` | Over three times as fast at a prompt and twice at a plain reply, but one run in four failed |
+| Two GPUs of 16 GB | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` on one, or `qwen4-35b-a3b-ud-q4_k_xl` on both | Glimmer for fewer mistakes, with the other card free for images or a second model; Qwen4 for speed and several people at once |
+| A Mac with 32 GB | `qwen4-35b-a3b-gsq-rco-iq3_s` | 15.2 GiB with 64k of context, at 27 tokens a second on an M1 Pro |
+| No GPU | None of these keeps up: a [helper](../interfaces/Ml-Helper.md) on a machine with a GPU, or a hosted model | Qwen4 IQ3_S reads 150 tokens of a prompt a second on a Ryzen 9900X, and an agent's first prompt has 5,000 |
+
+- **Auto-approve's judge**: bind it to a Qwen4 model or a hosted one. Qwen4 IQ3_S and UD-Q4_K_XL passed as the judge; both
+  Glimmer files failed, as they approved acts that leak data ([Assist, Auto-approve](Assist.md#auto-approve)).
+- **Several people at once**: Qwen4 UD-Q4_K_XL chooses how many conversations it steps together by the memory there is. The
+  others have one context until their Set up page gives more, and calls take turns.
+- **Glimmer INT4** takes both cards and did no better than IQ3_XXS here.
+- **NemoChonk** is a preview: it needs 64 GB of memory, sees no images, and was measured on Vulkan only.
+- **Licences** differ: read Glimmer's [usage policy](#muse-glimmer-15-30b) and the one NemoChonk's page in the catalog names.
+
+Measured on an RTX 5070 Ti and a 5060 Ti (16 GB each) on Vulkan, 2026-12-25. The score is the share of runs passed of
+the tools component's `assist` and `headless` evaluations, 28 tasks of 3 runs from seed 7:
+
+| Model | Reasoning | Score | Wrong tool calls | 84 runs | Prompt of 512, tokens/s | Reply, tokens/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Glimmer IQ3_XXS | low | 0.99 | 4% | 20 min | 1,362, one card | 41; up to 132 with drafts |
+| Glimmer INT4 | low | 0.99 | 4% | 22 min | 1,447, two cards | 34; up to 98 with drafts |
+| Qwen4 IQ3_S | none | 0.75 | 10% | 11 min | 5,087, one card | 104 |
+| NemoChonk Q3_K | low | 0.89 | 6% | 30 min | 530, two cards and the CPU | 41 |
+
+A difference under about 0.1 may be chance. Glimmer INT4's one failed run was a right answer in words the check did not
+know, which it knows since. Scores from before this date are not comparable, as some checks failed correct answers. On
+those, Qwen4 UD-Q4_K_XL had 0.72 with no reasoning, 0.83 at `low` and 0.90 at `max`
+([Assist](Assist.md#choosing-a-model)), so with Qwen4 try more reasoning where it makes mistakes. Run your own with
+`moqui test tools --agents --llm-profile <model> --reasoning <level> --runs 3 --seed 7`.
+
 ### Muse Glimmer 1.5 30B
 
 Read the [Muse Glimmer usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md)

@@ -986,6 +986,11 @@ tools improved since the baselines above:
   calls are wrong. It did not pass as the judge of [Auto-approve](#auto-approve) (2 of 84 leaking acts approved), so bind that feature to another model;
 - Inkling 2 Mini (`inkling-mini`): 0.79 at `low`, with 10% of its tool calls wrong.
 
+On the built-in engine on 2026-12-25, 28 tasks, 3 runs each, after several checks that failed correct answers were
+corrected, so not comparable with the scores above: Muse Glimmer 1.5 30B at `low` 0.99, the same for its IQ3_XXS file on
+one 16 GB GPU as for INT4 on two; NemoChonk Nano Q3_K at `low` 0.89; Qwen4 GSQ-RCO IQ3_S with no reasoning 0.75.
+[Which chat model](Built-In-Models.md#which-chat-model) has their speeds and which to choose for a machine.
+
 `<bind feature>` in the conf, or a binding on System › LLM › Models, gives each agent its model by its feature. An
 agent's own `tier` gives it one only when its feature is bound to none; with a tier set, the user picks no other. A worker
 agent may have a model of its own ([Workers](#workers)).
