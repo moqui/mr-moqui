@@ -823,7 +823,11 @@ function makeActivities(component, rootId, path, {scene, preview, baseHash, stor
         boardText: draw.fileText(data, changed),
         boardHash: baseHash || ""
     }, true)
-    if (made.error) return fail(made.error)
+    if (made.error) {
+        // someone changed the story since: the dialog reads it again and keeps what was typed
+        const now = screens().read("get#HempStory", {component: set.component, rootId: set.rootId, story})
+        return Object.assign(fail(made.error), {storyChanged: !now.error && now.hash !== storyHash})
+    }
     const board = (made.saved || []).find(saved => String(saved.path || "").endsWith("/" + where.file)) || {}
     const written = board.hash ? elementsOf(read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file}).text) : []
     return {

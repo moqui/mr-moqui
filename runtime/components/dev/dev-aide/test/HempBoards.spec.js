@@ -417,8 +417,9 @@ feature("notes become activities in the order of the board, each linked to its o
                 )
             )
         // a story that changed since it was read, and a board that did, are left as they are, both of them
-        make("", {storyHash: "0"}).error.includes("changed since it was read")
-        make("0").conflict == true
+        const refused = make("", {storyHash: "0"})
+        refused.error.includes("changed since it was read") && refused.storyChanged == true
+        make("0").conflict == true && make("", {previousSiblingId: "nosuch"}).storyChanged == false
         story() == before && board() == null
         const made = make("")
         !made.error && made.ids.length == 3 && made.skipped == ["Packs it"]
