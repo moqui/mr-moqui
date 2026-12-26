@@ -842,7 +842,7 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/facebook/react" for="react,react-dom,scheduler"/>
         <repository url="https://github.com/fb55/entities" for="entities"/>
         <repository url="https://github.com/floating-ui/floating-ui" for="@floating-ui/core,@floating-ui/dom,@floating-ui/react-dom,@floating-ui/utils"/>
-        <repository url="https://github.com/fontsource/font-files" for="@fontsource-variable/atkinson-hyperlegible-mono,@fontsource-variable/atkinson-hyperlegible-next,@fontsource-variable/noto-sans,@fontsource-variable/noto-sans-arabic,@fontsource-variable/noto-sans-devanagari,@fontsource-variable/noto-sans-jp,@fontsource-variable/noto-sans-kr,@fontsource-variable/noto-sans-sc,@fontsource-variable/noto-sans-tc,@fontsource-variable/orbitron,@fontsource/arimo,@fontsource/barlow,@fontsource/noto-sans" depth="1"/>
+        <repository url="https://github.com/fontsource/font-files" for="@fontsource-variable/atkinson-hyperlegible-mono,@fontsource-variable/atkinson-hyperlegible-next,@fontsource-variable/noto-sans,@fontsource-variable/noto-sans-arabic,@fontsource-variable/noto-sans-devanagari,@fontsource-variable/noto-sans-jp,@fontsource-variable/noto-sans-kr,@fontsource-variable/noto-sans-sc,@fontsource-variable/noto-sans-tc,@fontsource-variable/orbitron,@fontsource/arimo,@fontsource/barlow,@fontsource/noto-sans" depth="1" refs="HEAD"/>
         <repository url="https://github.com/FortAwesome/Font-Awesome" for="font-awesome"/>
         <repository url="https://github.com/frenic/csstype" for="csstype"/>
         <repository url="https://github.com/fsevents/fsevents" for="fsevents"/>
