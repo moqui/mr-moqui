@@ -316,7 +316,10 @@ feature("each XML block of the appendix is a part of one of the example componen
             "data-statement/Task.xml",
             "data-statement/Project.xml",
             "outline/GroupTasksByMilestone.xml"
-        ].map(name => flat(ec.resource.getLocationText("component://example/hemp/" + name)))
+        ].map(name =>
+            // the appendix shows the links as a person writes them, with no pin, which the server adds
+            flat(ec.resource.getLocationText("component://example/hemp/" + name)).replace(/ pin="[0-9a-f]+"/g, "")
+        )
         const examples = book().chapter("Examples.md").text
         blocks = [...examples.matchAll(/```xml\n([\s\S]*?)\n```/g)].map(match => flat(match[1]))
         unmatched = blocks.filter(block => !files.some(file => file.includes(block))).map(block => block.split("\n")[0])
