@@ -1304,8 +1304,9 @@ runtime of that tree with all that its conf names, so run one only where you wou
   and has none. It never changes a pin that is there, so a second run writes nothing. **`moqui check --hemp --repin
   <reference>`** confirms links that `hemp.changed` reports, once someone read the activities again: a design, an
   analysis, a scenario or a review, or an item of one (`my-site:outline/Pack#e3m9`), confirms its own changed links, and
-  an activity (`my-site:story/FulfilOrder#a7k2`) every changed link to it in the components loaded. Give `--repin` again
-  for another. Both write the `pin` attribute alone, a file once, print what they wrote by file, and leave a component
+  an activity (`my-site:story/FulfilOrder#a7k2`) every changed link to it in the components loaded. An actor that was
+  renamed (`my-site:actors#Packer`) renews the links that its rename alone changed: those whose pin is of the sentence
+  with an earlier id of the actor (`was`), one renamed actor at a time. Give `--repin` again for another. Both write the `pin` attribute alone, a file once, print what they wrote by file, and leave a component
   that the upstream lock keeps read only as it is.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.

@@ -450,7 +450,8 @@ In the framework's checkout, with no paths or a path at or in crates/, the tags 
 none, and never changes one that is there. --hemp --repin REF confirms links that hemp.changed reports,
 once someone read the activities again: REF a design, an analysis, a scenario or a review, or an item of
 one (my-site:outline/Pack#e3m9), its own changed links; REF an activity (my-site:story/FulfilOrder#a7k2),
-every changed link to it in the components loaded. Both write the pin attribute alone, print what they
+every changed link to it in the components loaded; REF an actor that was renamed (my-site:actors#Packer),
+the links that its rename alone changed, for a rename that came by a pull or a merge. Both write the pin attribute alone, print what they
 wrote by file, and leave a component the upstream lock keeps read only as it is.
 
 --agreement asks the repository's group server whether the next commit's author (git's user.email) has

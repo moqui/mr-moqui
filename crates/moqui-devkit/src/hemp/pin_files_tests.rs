@@ -115,6 +115,38 @@ fn the_command_pins_what_has_none_and_confirms_what_changed() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// An actor renamed by a pull: the links the rename alone changed are renewed, one whose activity says something else
+/// too is not.
+#[test]
+fn an_actors_reference_renews_what_its_rename_alone_changed() {
+    let dir = std::env::temp_dir().join(format!("moqui-hemp-renamed-{}", std::process::id()));
+    let dir = dir.as_path();
+    let pin = |actors: &str, action: &str| Said::new(actors, "", action).pin();
+    let packs = pin("Packer Checker", "packs the shipment");
+    let weighed = pin("Packer", "weighed it");
+    let actors = r#"<actors><actor name="Packing Clerk" was="Packer"/><actor name="Checker"/></actors>"#;
+    let story = STORY
+        .replacen("\"Packer\"", "\"PackingClerk Checker\"", 1)
+        .replace("\"Packer\"", "\"PackingClerk\"");
+    let outline = OUTLINE
+        .replace("#a7k2\"", &format!("#a7k2\" pin=\"{packs}\""))
+        .replace("#a8wn\"", &format!("#a8wn\" pin=\"{weighed}\""));
+    let files = [
+        ("my-site", "actors.xml", actors),
+        ("my-site", "story/Fulfil.xml", story.as_str()),
+        ("my-site", "outline/Pack.xml", outline.as_str()),
+    ];
+    let index = set_in(dir, &files);
+    let plan = changed_of(&index, "my-site:actors#PackingClerk").unwrap();
+    assert!(write_plan(&plan, &|_| true).failed.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("my-site/hemp/outline/Pack.xml")).unwrap(),
+        outline.replace(&packs, &pin("PackingClerk Checker", "packs the shipment"))
+    );
+    assert!(changed_of(&index, "my-site:actors#Checker").is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_file_changed_since_it_was_read_is_not_pinned_by_line_alone() {
     let file = FilePins {

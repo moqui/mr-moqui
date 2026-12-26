@@ -14,18 +14,19 @@
 
 //! The pins of the files of the sets loaded, for the command line (plans/Dev-HEMP.md §3.5): `moqui check --hemp --pin`
 //! gives each link that has none its pin ([`missing`]), and `--repin` confirms the links of a design, an analysis, a
-//! scenario or a review that changed since, or every one to an activity ([`changed_of`]). Both are read from the memory
-//! index and written by [`write_plan`]: each file once, the pins alone, and none of a component the caller may not write.
+//! scenario or a review that changed since, or every one to an activity, and renews those that an actor's rename alone
+//! changed ([`changed_of`]). They are read from the memory index and written by [`write_plan`]: each file once, the pins
+//! alone, and none of a component the caller may not write.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use moqui_lib::error::Error;
-use moqui_lib::xml_edit;
+use moqui_lib::xml_edit::{self, OutlineNode};
 
-use super::pin::is_changed;
-use super::{pinned, registry};
-use crate::index::hemp::pin_of;
+use super::pin::{is_changed, Said};
+use super::{pinned, registry, Reference};
+use crate::index::hemp::{aliases_of, pin_of};
 use crate::index::{exact_ids, ArtifactRow, MemoryIndex, RefRow};
 
 /// A pin to write on a link: where the link is, the pin, and the references of its item and its activity.
@@ -120,13 +121,81 @@ pub fn missing(index: &MemoryIndex, components: &[String]) -> PinPlan {
     plan
 }
 
-/// The new pins of the links that changed since and that `reference` confirms: of an activity, every link to it in the
-/// sets of the index; of any other HEMP item or file, its own and those of the items in it. A link with no pin is not
-/// among them: it is not known to have changed.
+/// The new pins of the links to the activities of the actor `actor` that only its rename changed: each link whose pin is
+/// that of the activity's sentence as it is with one of the actor's earlier ids (its `was`). A rename in Dev AIDE renews
+/// them itself; this is for one that came with a pull or a merge.
 ///
 /// # Errors
 ///
-/// Returns an error when `reference` names nothing in the index, or a story, whose activities are confirmed each.
+/// Returns an error when the actor has no earlier id, or a story does not read.
+fn renamed_actor(index: &MemoryIndex, actor: &ArtifactRow) -> Result<PinPlan, Error> {
+    let id_of = |reference: &str| Reference::parse(reference).and_then(|reference| reference.id);
+    let was: Vec<String> = aliases_of(actor).into_iter().filter_map(id_of).collect();
+    let (Some(id), false) = (id_of(&actor.name), was.is_empty()) else {
+        return Err(Error::new(format!("{} was not renamed: it has no was", actor.name)));
+    };
+    let artifacts = by_id(index);
+    let mut stories = HashMap::new();
+    // the pins each of its activities had with an earlier id
+    let mut before: HashMap<&str, Vec<String>> = HashMap::new();
+    for (path, row) in &index.refs {
+        if row.ref_type != "hemp-actor" || row.to_id.as_deref() != Some(actor.id.as_str()) {
+            continue;
+        }
+        if !stories.contains_key(path) {
+            let text = std::fs::read_to_string(path).map_err(|err| Error::new(format!("{path}: {err}")))?;
+            stories.insert(path, xml_edit::outline(&text)?);
+        }
+        let activity = artifacts.get(row.from.as_str()).and_then(|from| id_of(&from.name));
+        let node = activity.and_then(|activity| activity_node(&stories[path], &activity));
+        let Some(said) = node.map(Said::of_outline) else {
+            continue;
+        };
+        let pins = was.iter().map(|was| {
+            let with = |named: &String| if *named == id { was.clone() } else { named.clone() };
+            Said {
+                actors: said.actors.iter().map(with).collect(),
+                ..said.clone()
+            }
+            .pin()
+        });
+        before.entry(row.from.as_str()).or_default().extend(pins);
+    }
+    let mut plan = PinPlan::default();
+    for (path, row) in &index.refs {
+        let (Some(pin), Some(to)) = (&row.pin, row.to_id.as_deref()) else {
+            continue;
+        };
+        if !registry::is_pinned(&row.ref_type) || !before.get(to).is_some_and(|pins| pins.contains(pin)) {
+            continue;
+        }
+        let from = artifacts.get(row.from.as_str());
+        if let (Some(from), Some((to, now))) = (from, artifacts.get(to).and_then(|to| Some((to, pin_of(to)?)))) {
+            if is_changed(Some(pin), Some(now)) {
+                plan.add(path, row, from, to, now);
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// The activity `id` under `node`.
+fn activity_node<'a>(node: &'a OutlineNode, id: &str) -> Option<&'a OutlineNode> {
+    if node.name == "activity" && node.attr("id") == Some(id) {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| activity_node(child, id))
+}
+
+/// The new pins of the links that changed since and that `reference` confirms: of an activity, every link to it in the
+/// sets of the index; of an actor, those to its activities that its rename alone changed ([`renamed_actor`]); of any
+/// other HEMP item or file, its own and those of the items in it. A link with no pin is not among them: it is not known
+/// to have changed.
+///
+/// # Errors
+///
+/// Returns an error when `reference` names nothing in the index, a story, whose activities are confirmed each, or an
+/// actor that was not renamed.
 pub fn changed_of(index: &MemoryIndex, reference: &str) -> Result<PinPlan, Error> {
     let artifacts = by_id(index);
     let start = exact_ids(reference)
@@ -143,6 +212,9 @@ pub fn changed_of(index: &MemoryIndex, reference: &str) -> Result<PinPlan, Error
         return Err(Error::new(format!(
             "{reference} is a story: name one of its activities ({reference}#...), or the design to confirm"
         )));
+    }
+    if start.kind == "actor" {
+        return renamed_actor(index, start);
     }
     // a file's artifacts are in file order, so a parent is before its children
     let mut own: HashSet<&str> = HashSet::from([start.id.as_str()]);

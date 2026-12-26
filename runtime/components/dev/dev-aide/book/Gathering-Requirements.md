@@ -162,8 +162,11 @@ remembers what the activity said (its `pin`), so when an activity is reworded it
 links were made from the earlier words. The mark opens the sentence as it was with the sentence as it is, and the links.
 Read both. **Still fits** confirms a link as the activity reads now; where the design no longer fits, open it and change it
 first. The mark also shows on the design itself, on a test scenario's step, on a review's item and on the Overview's
-cards. It never changes an activity's state. A renamed actor or a moved activity marks nothing, since what the activity
-says is the same.
+cards. It never changes an activity's state. An actor renamed or an activity moved in Dev AIDE marks nothing, since what
+the activity says is the same. An actor renamed in another repository or on another branch does mark the links to its
+activities once you pull or merge it, since the names in the sentences are not the ones the links remember. They are
+confirmed together with `moqui check --hemp --repin <component>:actors#<Actor>`, which leaves an activity that says
+something else too.
 
 ## Requirement statement and idea to incorporate
 
