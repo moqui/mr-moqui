@@ -60,10 +60,10 @@ function problemText(problem) {
 function write(noun, parameters) {
     const out = call(noun, parameters)
     if (ec.message.hasError()) {
-        // a write given the hash a screen read: the page answers the file as it is now
+        // a write given the hash a screen read, which may show the file as it was still
         if (String(ec.message.getErrorsString() || "").includes("changed since it was read"))
             ec.message.addMessage(
-                "Someone saved a change to it first: it is shown again as it is now; make your change again",
+                "Someone saved a change to it first: load the page again if it does not show it, then make your change again",
                 "warning"
             )
         return out
