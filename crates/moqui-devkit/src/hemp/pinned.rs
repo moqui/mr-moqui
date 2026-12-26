@@ -43,8 +43,9 @@ pub struct PinLink {
     pub target: Reference,
     /// Its pin as written.
     pub pin: Option<String>,
-    /// It is in a tombstone: no link of its item any more, kept for Restore.
-    pub removed: bool,
+    /// It is a record: in a tombstone (kept for Restore), or in a review's round before its last. It gets no pin, and the
+    /// one it has is compared with nothing.
+    pub record: bool,
 }
 
 impl PinLink {
@@ -55,7 +56,7 @@ impl PinLink {
 }
 
 /// The links of a HEMP file of `component` that take a pin, from its outline, in file order: the ones the index reads
-/// (§3.3), and those of its tombstones, marked.
+/// (§3.3), and those of its tombstones, marked as records, as those of a review's earlier rounds are.
 #[must_use]
 pub fn links_of(outline: &OutlineNode, component: &str) -> Vec<PinLink> {
     let mut found = Vec::new();
@@ -66,7 +67,7 @@ pub fn links_of(outline: &OutlineNode, component: &str) -> Vec<PinLink> {
             item: None,
             kind: file.kind,
             named: true,
-            removed: false,
+            record: false,
         };
         collect(outline, &at, &mut found);
     }
@@ -82,10 +83,15 @@ struct At<'a> {
     kind: &'static str,
     /// The item has an id: one without cannot be named, and the index leaves its links out.
     named: bool,
-    removed: bool,
+    record: bool,
 }
 
 fn collect(node: &OutlineNode, at: &At<'_>, found: &mut Vec<PinLink>) {
+    let last_round = node
+        .children
+        .iter()
+        .rfind(|child| child.name == registry::ROUND)
+        .map(|child| &child.path);
     for child in &node.children {
         if child.name == "link" {
             if at.named {
@@ -94,7 +100,12 @@ fn collect(node: &OutlineNode, at: &At<'_>, found: &mut Vec<PinLink>) {
             continue;
         }
         let Some(item) = registry::item_of_element(at.root, &child.name) else {
-            collect(child, at, found);
+            let earlier = child.name == registry::ROUND && last_round != Some(&child.path);
+            let inside = At {
+                record: at.record || earlier,
+                ..at.clone()
+            };
+            collect(child, &inside, found);
             continue;
         };
         let id = match item.prefix {
@@ -106,7 +117,7 @@ fn collect(node: &OutlineNode, at: &At<'_>, found: &mut Vec<PinLink>) {
             named: id.is_some(),
             item: id,
             kind: item.kind,
-            removed: at.removed || child.attr("removed") == Some("true"),
+            record: at.record || child.attr("removed") == Some("true"),
             ..at.clone()
         };
         collect(child, &inside, found);
@@ -124,7 +135,7 @@ fn pin_link(link: &OutlineNode, at: &At<'_>) -> Option<PinLink> {
         name: row.name,
         target: Reference::parse(link.attr("ref")?)?.qualified(at.component),
         pin: written_pin(link.attr(PIN)).map(str::to_string),
-        removed: at.removed,
+        record: at.record,
     })
 }
 
@@ -203,7 +214,7 @@ pub fn settle(
             .position(|prior| prior.same(link.item.as_deref(), link.name, &link.target))
             .map(|at| earlier.swap_remove(at));
         let wanted = match (&link.pin, &prior) {
-            (None, None) if link.removed => None,
+            (None, None) if link.record => None,
             (None, None) => (known.now)(&link.target),
             (Some(_), None) => link.pin.clone(),
             (pin, Some(prior)) => pin

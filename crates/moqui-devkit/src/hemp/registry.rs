@@ -502,6 +502,10 @@ pub fn rows_of_ref_type(ref_type: &str) -> impl Iterator<Item = &'static LinkTyp
     LINKS.iter().filter(move |link| link.ref_type == ref_type)
 }
 
+/// The element of a round of an implementation review. The links of a round before the last are a record of what was
+/// reviewed then: they keep their pins, which are compared with nothing.
+pub const ROUND: &str = "round";
+
 /// Whether the links of a reference type carry a pin ([`LinkType::pinned`]); every row of a type agrees.
 pub fn is_pinned(ref_type: &str) -> bool {
     rows_of_ref_type(ref_type).any(|link| link.pinned)

@@ -68,7 +68,7 @@ fn the_links_that_take_a_pin_are_those_the_index_reads_of_a_type_that_has_one() 
                 link.item.as_deref(),
                 link.target.to_string(),
                 link.pin.as_deref(),
-                link.removed,
+                link.record,
             )
         })
         .collect();
@@ -89,6 +89,25 @@ fn the_links_that_take_a_pin_are_those_the_index_reads_of_a_type_that_has_one() 
     let process = r#"<process-outline><link type="designs" ref="story/Fulfil#a7k2"/><step id="t1aa"><link type="code" file="a.rs"/></step></process-outline>"#;
     let links = links_of(&outline(process).unwrap(), "my-site");
     assert_eq!((links.len(), links[0].item.as_deref()), (1, None));
+    // a review's earlier rounds are records of what was reviewed then: they get no pin
+    let round = |id: &str| {
+        format!("<round><item id=\"{id}\"><link type=\"reviews\" ref=\"story/Fulfil#a7k2\"/></item></round>")
+    };
+    let review = format!(
+        "<implementation-review story=\"story/Fulfil\">{}{}</implementation-review>",
+        round("v1aa"),
+        round("v2aa")
+    );
+    let links = links_of(&outline(&review).unwrap(), "my-site");
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (link.item.as_deref(), link.record))
+            .collect::<Vec<_>>(),
+        [(Some("v1aa"), true), (Some("v2aa"), false)]
+    );
+    let now = [("my-site:story/Fulfil#a7k2", "aaaaaaaa")];
+    assert_eq!(settled(None, &review, &[], &now), [(1, "aaaaaaaa".to_string())]);
 }
 
 #[test]

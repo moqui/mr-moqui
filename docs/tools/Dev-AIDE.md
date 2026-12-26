@@ -1246,7 +1246,8 @@ runtime of that tree with all that its conf names, so run one only where you wou
     link was made or last confirmed. The link's `pin` (`pin="1a2b3c4d"`, `moqui_devkit::hemp::pin`) is the first 8 hex
     digits of a hash of the activity's actors, condition and action; its spacing, a final period, an actor's component,
     its phase and its place in the story are not in it. The warning is a mark, never a state: read the activity, and
-    confirm the link when it still fits. A link with no pin is not reported.
+    confirm the link when it still fits. A link with no pin is not reported, nor is one of a review's round before its
+    last: it records what was reviewed then.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
     not allowed from its item, its target in the wrong attribute (`ref`, `artifact`, `file`), or a `pin` on a type that
     takes none.

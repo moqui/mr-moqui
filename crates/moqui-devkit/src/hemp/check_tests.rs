@@ -303,18 +303,37 @@ fn a_link_is_changed_since_when_its_activity_no_longer_says_what_its_pin_has() {
     <link type="designs" ref="story/FulfilOrder#a6al"/>
 </element></section></screen-outline>"#
     );
+    // of a review only the last round's: the one before is a record of what was reviewed then
+    let round = |id: &str| {
+        format!(
+            r#"<round><item id="{id}"><link type="reviews" ref="story/FulfilOrder#a6al" pin="{packs}"/></item></round>"#
+        )
+    };
+    let review = format!(
+        "<implementation-review story=\"story/FulfilOrder\">\n{}\n{}\n</implementation-review>",
+        round("v1aa"),
+        round("v2aa")
+    );
     let index = index_of(&[
         ACTORS,
         STORY,
         (ArtifactKind::Hemp, "my-site", "hemp/outline/Pack.xml", &outline),
+        (ArtifactKind::Hemp, "my-site", "hemp/review/FulfilOrder.xml", &review),
     ]);
     let problems = problems_of(&index);
     assert_eq!(
         rules(&problems),
-        [("hemp.broken", "Pack.xml", 4), ("hemp.changed", "Pack.xml", 3)],
+        [
+            ("hemp.broken", "Pack.xml", 4),
+            ("hemp.changed", "FulfilOrder.xml", 3),
+            ("hemp.changed", "Pack.xml", 3),
+        ],
         "{problems:#?}"
     );
-    let changed = message(&problems, CHANGED);
+    let changed = problems
+        .iter()
+        .find(|problem| problem.rule == CHANGED && problem.message.contains("outline/Pack"))
+        .map_or("", |problem| problem.message.as_str());
     assert!(
         changed.starts_with("my-site:story/FulfilOrder#a6al was changed since my-site:outline/Pack#e3m9 ")
             && changed.contains("--repin my-site:outline/Pack#e3m9"),

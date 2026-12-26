@@ -31,6 +31,10 @@ pub const PIN_LENGTH: usize = 8;
 /// The attribute of a `<link>` that has its pin.
 pub const PIN: &str = "pin";
 
+/// What the index keeps in place of the pin of a link that is a record, whether it has one or not: one of a review's
+/// earlier round ([`super::registry::ROUND`]). It is compared with nothing.
+pub const RECORD: &str = "-";
+
 /// What an activity says: its actors, its condition and its action, as its sentence shows them. Its `detail`, phase,
 /// period, notes and place in the story are not in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -146,10 +150,10 @@ pub fn written_pin(written: Option<&str>) -> Option<&str> {
 }
 
 /// Whether a link pinned `written` (`None`: it has no pin) to an activity whose pin is `now` (`None`: it is not there,
-/// or removed) is changed since: only when both are known and differ.
+/// or removed) is changed since: only when both are known and differ, and the link is no [`RECORD`].
 #[must_use]
 pub fn is_changed(written: Option<&str>, now: Option<&str>) -> bool {
-    matches!((written_pin(written), now), (Some(written), Some(now)) if written != now)
+    matches!((written_pin(written), now), (Some(written), Some(now)) if written != now && written != RECORD)
 }
 
 #[cfg(test)]

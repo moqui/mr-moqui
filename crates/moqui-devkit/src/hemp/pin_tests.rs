@@ -78,4 +78,5 @@ fn a_link_is_changed_only_when_its_pin_and_its_activitys_are_known_and_differ() 
     assert!(!is_changed(None, Some("1a2b3c4d")));
     assert!(!is_changed(Some(""), Some("1a2b3c4d")));
     assert!(!is_changed(Some("1a2b3c4d"), None));
+    assert!(!is_changed(Some(RECORD), Some("1a2b3c4d")));
 }

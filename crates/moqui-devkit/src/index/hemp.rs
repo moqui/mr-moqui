@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, HashMap};
 use moqui_lib::node::MNode;
 
 use super::extract::{join_marks, split_marks, ArtifactRow, FileIndex, FileInfo, RefRow, ToKind};
-use crate::hemp::pin::{written_pin, Said, PIN};
+use crate::hemp::pin::{written_pin, Said, PIN, RECORD};
 use crate::hemp::{self, registry, Reference};
 use crate::ArtifactKind;
 
@@ -354,6 +354,7 @@ fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool
         root: file.root,
         reference,
         file_aliases,
+        record: false,
         dropped: Vec::new(),
     };
     walk.children(&root, &file_id, file.kind, true);
@@ -410,6 +411,8 @@ struct Walk<'a> {
     reference: Reference,
     /// The file's earlier references (its root's `was`), each with its component.
     file_aliases: Vec<String>,
+    /// In a review's round before its last: its links are records, whose pins are compared with nothing ([`RECORD`]).
+    record: bool,
     /// The links left out, for the check ([`checked_xml`]).
     dropped: Vec<DroppedLink>,
 }
@@ -417,6 +420,11 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// The items among `node`'s children, and with `links` its links, made in the item `from` of the kind `from_kind`.
     fn children(&mut self, node: &MNode, from: &str, from_kind: &str, links: bool) {
+        // the rounds of a review yet to come: a round with one after it is a record
+        let mut rounds = node
+            .child_iter()
+            .filter(|child| child.has_name(registry::ROUND))
+            .count();
         for child in node.child_iter() {
             let element = child.name();
             if element == "link" {
@@ -431,6 +439,12 @@ impl Walk<'_> {
                     // an item with no id cannot be named: its own links are left out, the items in it kept
                     None => self.children(&child, from, from_kind, false),
                 },
+                None if element == registry::ROUND => {
+                    rounds -= 1;
+                    self.record = rounds > 0;
+                    self.children(&child, from, from_kind, links);
+                    self.record = false;
+                }
                 None => self.children(&child, from, from_kind, links),
             }
         }
@@ -621,6 +635,7 @@ impl Walk<'_> {
                 let pin = node.attribute(PIN);
                 let pin = written_pin(pin.as_deref());
                 match (pin, self.rows.index.refs.last_mut()) {
+                    (_, Some(row)) if link.pinned && self.record => row.pin = Some(RECORD.to_string()),
                     (Some(pin), Some(row)) if link.pinned => row.pin = Some(pin.chars().take(PIN_KEPT).collect()),
                     (Some(_), _) => self.drop(
                         node,

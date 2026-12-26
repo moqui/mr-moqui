@@ -303,7 +303,8 @@ pub struct RefRow {
     pub origin: String,
     /// The hash of the file it was read from ([`super::hash_of`]).
     pub origin_hash: String,
-    /// The pin of a HEMP link as written ([`crate::hemp::pin`]), of a type that carries one.
+    /// The pin of a HEMP link as written ([`crate::hemp::pin`]), of a type that carries one; of a link that is a record,
+    /// [`crate::hemp::pin::RECORD`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
 }
