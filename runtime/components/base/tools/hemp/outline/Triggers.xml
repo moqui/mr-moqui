@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerList.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/WatchList.xml"/>
     <section id="s18dc" title="Triggers">
         <element id="ey43k" kind="table" label="Triggers">
             <shows>each trigger with its agent, what starts it, whether it is paused and whether it stopped after
@@ -74,6 +75,17 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/FollowAgents#a0d9c"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#EventList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#RunList"/>
+        </element>
+    </section>
+    <section id="s7wke" title="Watches">
+        <element id="ew3hq" kind="table" label="Watches">
+            <shows>what kinds of things agents watch for changes, for whom, since when and until when, how many changes
+                there were and how many the agent was told; never which page or record it is</shows>
+            <interaction>End chosen on one</interaction>
+            <response>the watch is over; its agent is not told</response>
+            <link type="designs" ref="story/FollowAgents#aw7tc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WatchList.xml#WatchList"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Triggers/WatchList.xml#stopWatch:post"/>
         </element>
     </section>
 </screen-outline>
