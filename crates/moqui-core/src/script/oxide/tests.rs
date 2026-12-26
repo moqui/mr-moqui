@@ -854,6 +854,27 @@ fn the_deadline_does_not_stop_the_runtimes_start() {
     assert!(nested.is_err(), "the nested script ran past its deadline: {nested:?}");
 }
 
+/// OWASP ASVS v5.0.0-1.3.12: a match that backtracks without end stops with an error that the script catches and goes on
+/// after, with no deadline set, and one that reads a long text through does not.
+#[test]
+fn a_pattern_that_backtracks_without_end_is_stopped() -> Result<(), Error> {
+    clear_context_stack();
+    push_context_frame();
+    let stopped = value(
+        "(() => { try { return /^(a+)+$/.test('a'.repeat(60) + '!') } catch (e) { return e.name + ': ' + e.message } })()",
+    )?;
+    assert_eq!(
+        stopped,
+        Value::string("InternalError: regular expression takes too many steps")
+    );
+    // the control: the same script after it, and scans of 8 MB that find nothing, or what is at the end
+    let long = "(() => { const text = 'one two, <b>three</b> '.repeat(400000); \
+                return [/\\bfour\\b/.test(text), /<[^>]*>[^<]*!$/.test(text), /two.*three<\\/b> $/.test(text), \
+                    text.replace(/<[^>]*>/g, '').length].join() })()";
+    assert_eq!(value(long)?, Value::string("false,false,true,6000000"));
+    Ok(())
+}
+
 /// The globals the host shims make on oxide are read-only, as QuickJS makes them: an assignment throws, in sloppy code
 /// too, and the global keeps its value for the later scripts.
 #[test]

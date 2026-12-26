@@ -31,6 +31,11 @@ pub(crate) mod trace;
 pub mod untrusted;
 pub(crate) mod walker;
 
+/// The most steps one match of a script's `RegExp` may take, about a second of them; past it the match throws an error the
+/// script may catch (OWASP ASVS v5.0.0-1.3.12). A pattern that backtracks without end took its thread until the script's
+/// deadline, if there was one. A scan takes a few steps for each character, so a match goes through many megabytes.
+pub(crate) const REGEXP_STEPS: u64 = 200_000_000;
+
 pub use run::{declare_thread_stack, spawn_script_thread, ReleaseScope};
 
 pub(crate) use actions::run_actions_at;

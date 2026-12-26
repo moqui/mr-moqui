@@ -50,7 +50,7 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 19 | 2 | 3 | 1 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 20 | 2 | 3 | 0 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
 | [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 24 | 5 | 1 | 1 | 0 |
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 11 | 2 | 1 | 0 | 2 |
@@ -67,7 +67,7 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 14 | 3 | 4 | 0 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 4 | 0 | 0 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
-| **All** | 345 | 236 | 47 | 32 | 15 | 15 |
+| **All** | 345 | 237 | 47 | 32 | 14 | 15 |
 
 ## Running the proofs
 

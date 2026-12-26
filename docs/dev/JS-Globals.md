@@ -66,7 +66,8 @@ The engine is quickjs-oxide. It has the ECMAScript built-ins: `Object`, `Array`,
 `Iterator`, the typed arrays, `ArrayBuffer`, `DataView`, the error classes, `encodeURIComponent` and the rest, and
 explicit resource management (`using`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`,
 `Symbol.dispose`). Strings have `normalize(form)` (`"NFC"` by default, `"NFD"`, `"NFKC"`, `"NFKD"`), and a regular
-expression with the `u` flag has the Unicode properties (`\p{L}`, `\p{M}`, `\p{Nd}`). The framework adds these (`script/oxide/builtins.rs`), which a script may replace as it may any
+expression with the `u` flag has the Unicode properties (`\p{L}`, `\p{M}`, `\p{Nd}`). One match takes 200 million steps at most, about a
+second, and then throws an `InternalError`; a pattern somebody else wrote belongs in `StringUtilities.regexTest`. The framework adds these (`script/oxide/builtins.rs`), which a script may replace as it may any
 built-in:
 
 | Built-in | |
