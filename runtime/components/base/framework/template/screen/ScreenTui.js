@@ -1564,7 +1564,13 @@ try {
         // the lanes (view-lanes): the steps with their lane, their own title, badge and fields (the board's when it names none), the keys a move
         // posts and the steps each leads to; a row with no key is no step
         const vl = (name) => (viewLanes ? attr(viewLanes, name) : "");
-        const stepFields = namesOf(vl("card-fields")).length ? namesOf(vl("card-fields")) : boardFields.length ? boardFields : calendarFields;
+        // a link that asks first (a Remove) does something and says nothing of the step: it is in the list view
+        const asksFirst = (name) => {
+            const dflt = fieldByName[name] ? child(fieldByName[name], "default-field") : null;
+            const link = dflt ? child(dflt, "link") : null;
+            return !!link && !!attr(link, "confirmation");
+        };
+        const stepFields = (namesOf(vl("card-fields")).length ? namesOf(vl("card-fields")) : boardFields.length ? boardFields : calendarFields).filter((name) => !asksFirst(name));
         const stepBadge = vl("badge-field") || vb("badge-field");
         const stepKeys = namesOf(vl("key-fields")).length ? namesOf(vl("key-fields")) : hiddenKeys.length ? hiddenKeys : [selectIdField || viewTitle];
         const laneField = vl("lane-field");

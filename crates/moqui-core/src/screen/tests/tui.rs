@@ -2698,10 +2698,11 @@ fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
         <widgets>
             <form-list name="Steps" list="stepList" views="lanes,list" paginate="false" skip-form="true">
                 <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
-                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" card-fields="owner" next-field="next"
+                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" card-fields="owner,remove" next-field="next"
                     previous-field="before" key-fields="stepId" transition="move"/>
                 <field name="name"><default-field title="Step"><display/></default-field></field>
                 <field name="owner"><default-field title="Owner"><display/></default-field></field>
+                <field name="remove"><default-field title=""><link url="move" text="Take out" confirmation="Take it out?"/></default-field></field>
             </form-list>
         </widgets>
     </screen>"#;
@@ -2757,6 +2758,10 @@ fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
     for expected in ["Asks", "Buyer", "Offers", "Bo", "Orders"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
+    assert!(
+        !text.contains("Take out"),
+        "what removes a step is in the list view: {text}"
+    );
 }
 
 fn render_in(label: &str, mode: &str, xml: &str) -> RenderOutput {

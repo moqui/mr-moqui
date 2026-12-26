@@ -48,32 +48,19 @@ struct Read<'a> {
     rows: Vec<Row<'a>>,
 }
 
-/// Where a step picked up goes: the lane, and the place among the rows it is put before (their number: at the end).
+/// The step picked up and where it goes: the lane, and the place among the rows it is put before (their number: at the end).
+/// The state has them as the step's id, the lane's value and the id of the row before, since the rows may be read again
+/// meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Lift {
+    step: usize,
     lane: usize,
     at: usize,
 }
 
-fn lift_of(state: &ComponentState) -> Option<Lift> {
-    let number = |name: &str| {
-        state
-            .local
-            .get(name)
-            .and_then(Value::as_u64)
-            .and_then(|n| usize::try_from(n).ok())
-    };
-    Some(Lift {
-        lane: number("lane")?,
-        at: number("place")?,
-    })
-}
-
-fn set_lift(state: &mut ComponentState, lift: Option<Lift>) {
-    state.local = lift.map_or(
-        Value::Null,
-        |lift| serde_json::json!({"lane": lift.lane, "place": lift.at}),
-    );
+/// Whether a step is picked up, whatever became of it.
+fn is_lifted(state: &ComponentState) -> bool {
+    state.local.get("lifted").is_some()
 }
 
 fn read<'a>(props: &'a Value, state: &'a ComponentState) -> Read<'a> {
@@ -108,7 +95,47 @@ fn read<'a>(props: &'a Value, state: &'a ComponentState) -> Read<'a> {
 }
 
 impl Read<'_> {
-    /// The highlighted step: the one at the state's place, else the first step after it, else the last before it.
+    /// The step picked up in the rows as they are now; none when it, its lane or the row before its place is not there.
+    fn lift(&self, state: &ComponentState) -> Option<Lift> {
+        let text = |name: &str| state.local.get(name).map(|value| text_of(Some(value)));
+        let step = self.step_of(&text("lifted")?)?;
+        let lane = text("lane")?;
+        let after = text("after")?;
+        Some(Lift {
+            step,
+            lane: match self.lanes.iter().position(|(value, _)| *value == lane) {
+                Some(index) => index,
+                None if self.lanes.is_empty() => 0,
+                None => return None,
+            },
+            at: if after.is_empty() {
+                0
+            } else {
+                self.rows.iter().position(|row| row.id == after)? + 1
+            },
+        })
+    }
+
+    fn set_lift(&self, state: &mut ComponentState, lift: Lift) {
+        state.local = serde_json::json!({
+            "lifted": self.rows[lift.step].id,
+            "lane": self.lanes.get(lift.lane).map_or("", |(value, _)| value.as_str()),
+            "after": self.previous(lift.step, lift.at),
+        });
+    }
+
+    fn step_of(&self, id: &str) -> Option<usize> {
+        self.rows.iter().position(|row| row.id == id && row.divider.is_empty())
+    }
+
+    /// The highlighted step: the one picked up or just moved, else the one at the state's place.
+    fn highlighted(&self, state: &ComponentState) -> Option<usize> {
+        let held = state.local.get("lifted").or_else(|| state.local.get("moved"));
+        held.and_then(|id| self.step_of(&text_of(Some(id))))
+            .or_else(|| self.current(state.at))
+    }
+
+    /// The step at a place, else the first after it, else the last before it.
     fn current(&self, at: usize) -> Option<usize> {
         let step = |index: &usize| self.rows.get(*index).is_some_and(|row| row.divider.is_empty());
         (at..self.rows.len())
@@ -134,14 +161,15 @@ impl Read<'_> {
             .map_or(String::new(), |index| self.rows[index].id.clone())
     }
 
-    /// The steps `row` leads to as texts, less a plain arrow to the very next step: the order says that one.
-    fn next_texts(&self, row: &Row<'_>) -> Vec<String> {
+    /// The steps `row` leads to as texts, and whether a plain arrow goes to the very next step, which is a mark and no text.
+    fn next_texts(&self, row: &Row<'_>) -> (Vec<String>, bool) {
         let entries = row
             .value
             .get("next")
             .and_then(Value::as_array)
             .map_or(&[] as &[Value], Vec::as_slice);
-        entries
+        let mut goes_on = false;
+        let texts = entries
             .iter()
             .filter_map(|entry| {
                 let id = text_of(entry.get("id"));
@@ -152,6 +180,7 @@ impl Read<'_> {
                 let label = text_of(entry.get("label"));
                 let dotted = text_of(entry.get("style")) == "dotted";
                 if target.number == row.number + 1 && label.is_empty() && !dotted {
+                    goes_on = true;
                     return None;
                 }
                 let arrow = if dotted { "⇢" } else { "→" };
@@ -162,7 +191,8 @@ impl Read<'_> {
                 };
                 Some(format!("{arrow} {name}{} {}", target.number, target.title))
             })
-            .collect()
+            .collect();
+        (texts, goes_on)
     }
 }
 
@@ -197,12 +227,12 @@ impl Component for Lanes {
             .and_then(Value::as_array)
             .map(|names| names.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
-        let current = read.current(state.at);
-        let lift = lift_of(state).filter(|_| current.is_some());
+        let current = read.highlighted(state);
+        let lift = read.lift(state);
         let mut lines = Vec::new();
-        if let (Some(lift), Some(moved)) = (lift, current) {
+        if let Some(lift) = lift {
             lines.push(vec![Span::new(
-                fit(&format!("Move {}", read.rows[moved].title), width),
+                fit(&format!("Move {}", read.rows[lift.step].title), width),
                 Role::Info,
             )]);
             let lanes = if read.lanes.len() > 1 { "←/→ lane · " } else { "" };
@@ -210,14 +240,14 @@ impl Component for Lanes {
                 fit(&format!("{lanes}↑/↓ place · Enter moves · Esc cancels"), width),
                 Role::Muted,
             )]);
-            debug_assert!(lift.at <= read.rows.len());
         }
         let place_line = |lift: Lift| -> Line {
             let lane = read.lanes.get(lift.lane).map_or("", |(_, label)| label.as_str());
+            // the whole name: the column may cut it to where lanes look alike
             let text = if lane.is_empty() {
                 "  ▸  here".to_string()
             } else {
-                format!("  ▸  {}  here", fit(lane, lane_width.max(1)))
+                format!("  ▸  {lane}  here")
             };
             vec![Span::new(fit(&text, width), Role::Info).reverse()]
         };
@@ -233,7 +263,9 @@ impl Component for Lanes {
                 .bold()]);
                 continue;
             }
-            let mut line = vec![Span::new(format!("{:>3}  ", row.number), Role::Muted)];
+            let (leads, goes_on) = read.next_texts(row);
+            let on = if goes_on { '↓' } else { ' ' };
+            let mut line = vec![Span::new(format!("{:>3}{on} ", row.number), Role::Muted)];
             if lane_width > 0 {
                 let label = read.lanes.get(row.lane).map_or("", |(_, label)| label.as_str());
                 line.push(Span::new(format!("{}  ", fit(label, lane_width)), Role::Primary));
@@ -270,7 +302,7 @@ impl Component for Lanes {
             if !facts.is_empty() {
                 lines.push(under(&facts.join(" · ")));
             }
-            lines.extend(read.next_texts(row).iter().map(|text| under(text)));
+            lines.extend(leads.iter().map(|text| under(text)));
         }
         if let Some(lift) = lift.filter(|lift| lift.at >= read.rows.len()) {
             lines.push(place_line(lift));
@@ -282,28 +314,35 @@ impl Component for Lanes {
         // the rows are read from a copy, so the state can change while they are in hand
         let seen = state.clone();
         let read = read(props, &seen);
-        let current = read.current(state.at)?;
+        let lifted = read.lift(&seen);
+        if is_lifted(&seen) && lifted.is_none() {
+            state.local = Value::Null;
+            return Some(vec![Act::Message(
+                "The list has changed: the step was not moved.".to_string(),
+            )]);
+        }
+        let current = read.highlighted(&seen)?;
         state.at = current;
-        if let Some(mut lift) = lift_of(&seen) {
+        state.local = Value::Null;
+        if let Some(mut lift) = lifted {
             let lanes = read.lanes.len().max(1);
             match press.key {
                 Key::Left => lift.lane = (lift.lane + lanes - 1) % lanes,
                 Key::Right | Key::Tab => lift.lane = (lift.lane + 1) % lanes,
-                // before and after the step itself are one place
-                Key::Up => lift.at = lift.at.saturating_sub(if lift.at == current + 1 { 2 } else { 1 }),
+                // before and after the step itself are one place, the one before it (Read::lift)
+                Key::Up => lift.at = lift.at.saturating_sub(1),
                 Key::Down => lift.at = (lift.at + if lift.at == current { 2 } else { 1 }).min(read.rows.len()),
                 Key::Home => lift.at = 0,
                 Key::End => lift.at = read.rows.len(),
-                Key::Escape | Key::F(12) => {
-                    set_lift(state, None);
-                    return Some(Vec::new());
-                }
+                Key::Escape | Key::F(12) => return Some(Vec::new()),
                 Key::Enter | Key::Char('m') => {
-                    set_lift(state, None);
                     let row = &read.rows[current];
-                    if lift.lane == row.lane && (lift.at == current || lift.at == current + 1) {
+                    if lift.lane == row.lane && lift.at == current {
                         return Some(Vec::new());
                     }
+                    // the highlight stays on it where it is by then
+                    state.at = 0;
+                    state.local = serde_json::json!({ "moved": row.id });
                     let mut fields = texts(props.get("moveFields"));
                     fields.extend(texts(row.value.get("keys")));
                     let lane = prop(props, "moveLane", "");
@@ -321,7 +360,7 @@ impl Component for Lanes {
                 }
                 _ => {}
             }
-            set_lift(state, Some(lift));
+            read.set_lift(state, lift);
             return Some(Vec::new());
         }
         match press.key {
@@ -335,12 +374,13 @@ impl Component for Lanes {
                 if prop(props, "move", "").is_empty() {
                     return Some(vec![Act::Message("These steps do not move.".to_string())]);
                 }
-                set_lift(
+                read.set_lift(
                     state,
-                    Some(Lift {
+                    Lift {
+                        step: current,
                         lane: read.rows[current].lane,
                         at: current,
-                    }),
+                    },
                 );
             }
             Key::Enter => {
@@ -401,22 +441,78 @@ mod tests {
     }
 
     fn shown(state: &ComponentState) -> Vec<String> {
-        Lanes.lines(&props(), state, 60, false).iter().map(line_text).collect()
+        shown_at(&props(), state, 60)
+    }
+
+    fn shown_at(props: &Value, state: &ComponentState, width: u16) -> Vec<String> {
+        Lanes.lines(props, state, width, false).iter().map(line_text).collect()
     }
 
     #[test]
     fn steps_are_listed_in_order_with_their_lane_and_where_they_lead() {
         let lines = shown(&ComponentState::default());
         assert!(
-            lines[0].contains("1  Sales Rep   Enter the order"),
-            "the plain arrow to the next step is not written: {lines:?}"
+            lines[0].contains("1↓ Sales Rep   Enter the order"),
+            "the plain arrow to the next step is a mark: {lines:?}"
         );
-        assert!(lines[1].contains("2  Warehouse   Pick the goods 2"), "{lines:?}");
+        assert!(lines[1].contains("2↓ Warehouse   Pick the goods 2"), "{lines:?}");
         assert_eq!(lines[2].trim(), "2 h");
-        // a plain arrow to the next step is said by the order; the way back has its name and is dotted
+        // the way back has its name and is dotted; the last step leads nowhere
         assert_eq!(lines[3].trim(), "⇢ Short: 1 Enter the order");
         assert!(lines[4].starts_with("── Weekly"), "{lines:?}");
         assert!(lines[5].contains("3  Accounting  Send the invoice"), "{lines:?}");
+    }
+
+    /// The rows read again while a step is picked up: it is found by its id, and put down when it is gone.
+    #[test]
+    fn a_step_picked_up_is_the_same_one_in_rows_read_again() {
+        let press =
+            |props: &Value, state: &mut ComponentState, key| Lanes.key(props, state, &KeyPress::plain(key), false);
+        let first = props();
+        let mut state = ComponentState::default();
+        press(&first, &mut state, Key::Down);
+        press(&first, &mut state, Key::Char('m'));
+        press(&first, &mut state, Key::Left);
+        press(&first, &mut state, Key::End);
+
+        // a row came in above it: the place is after the same row still, and the lane's whole name shows in a narrow window
+        let mut more = props();
+        more["lanes"][0]["label"] = "Sales Representative".into();
+        let added = serde_json::json!({"id": "n", "title": "Take the call", "lane": "rep"});
+        more["rows"].as_array_mut().unwrap().insert(0, added);
+        let lines = shown_at(&more, &state, 40);
+        assert!(lines[0].starts_with("Move Pick the goods"), "{lines:?}");
+        assert!(
+            lines.last().unwrap().contains("Sales Representative  here"),
+            "{lines:?}"
+        );
+        let mut moved = state.clone();
+        let acts = press(&more, &mut moved, Key::Enter).unwrap();
+        let [Act::Post { fields, .. }] = acts.as_slice() else {
+            panic!("{acts:?}");
+        };
+        assert_eq!([&fields["stepId"], &fields["previousSiblingId"]], ["b", "c"]);
+        // the highlight is on it where it is once it has moved
+        let rows = more["rows"].as_array_mut().unwrap();
+        let step = rows.remove(2);
+        rows.push(step);
+        assert_eq!(press(&more, &mut moved, Key::Down), None, "the last step");
+
+        // fewer rows: it is gone, or the row it goes after is
+        for left in [1, 2] {
+            let mut fewer = props();
+            fewer["rows"].as_array_mut().unwrap().truncate(left);
+            let mut state = state.clone();
+            let lines = shown_at(&fewer, &state, 60);
+            assert!(lines[0].contains("Enter the order"), "no move is shown: {lines:?}");
+            let acts = press(&fewer, &mut state, Key::Enter).unwrap();
+            assert!(matches!(acts.as_slice(), [Act::Message(_)]), "{acts:?}");
+            assert_eq!(
+                press(&fewer, &mut state, Key::Char('m')),
+                Some(Vec::new()),
+                "it was put down"
+            );
+        }
     }
 
     #[test]

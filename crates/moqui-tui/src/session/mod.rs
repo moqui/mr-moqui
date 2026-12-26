@@ -2337,11 +2337,15 @@ impl Session {
         let app_changed = app_root(&model.screen.path) != app_root(self.path());
         let path_changed = model.screen.path != self.path();
         // a code editor of the same screen keeps its cursor, scroll and undo; it starts over when its text is not its own
-        // (another file), as Editor::of decides
-        let kept_editors: Vec<(String, crate::components::ComponentState)> = if navigate && !path_changed {
+        // (another file), as Editor::of decides. Lanes whose step was just moved keep the highlight on it
+        let kept_states: Vec<(String, crate::components::ComponentState)> = if navigate && !path_changed {
             self.components
                 .iter()
-                .filter(|(id, _)| self.index.components.get(*id).is_some_and(|info| info.name == "code"))
+                .filter(|(id, state)| {
+                    self.index.components.get(*id).is_some_and(|info| {
+                        info.name == "code" || (info.name == "lanes" && state.local.get("moved").is_some())
+                    })
+                })
                 .map(|(id, state)| (id.clone(), state.clone()))
                 .collect()
         } else {
@@ -2428,8 +2432,13 @@ impl Session {
                 }
             }
         }
-        for (id, state) in kept_editors {
-            if self.index.components.get(&id).is_some_and(|info| info.name == "code") {
+        for (id, state) in kept_states {
+            if self
+                .index
+                .components
+                .get(&id)
+                .is_some_and(|info| matches!(info.name.as_str(), "code" | "lanes"))
+            {
                 self.components.insert(id, state);
             }
         }

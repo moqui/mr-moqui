@@ -462,9 +462,10 @@ moves a card through the board's transition as a drag does in the browser; the c
 dates; the tree is the page's rows as an indented outline under their parents, `-` before an open row with children and
 `+` before a closed one, its roll-ups right-aligned (Left and Right close and open a row; the browser's levels fetched
 on open and its moves are not in the terminal yet). The lanes are the steps in order, each with its number, its lane, its
-fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to); `m` picks a step up,
-Left and Right choose its lane, Up and Down its place, Enter posts the move and Escape leaves it. Its arrows and new steps are
-changed in the browser. `v` goes to the next view.
+fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to), but a plain arrow to the
+next step, which is the `↓` after its number. `m` picks a step up, Left and Right choose its lane, Up and Down its place, Enter posts
+the move and Escape leaves it; the highlight stays on the step. A step picked up in a list that is read again without it is put down.
+Its arrows and new steps are changed in the browser. `v` goes to the next view.
 
 A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
