@@ -51,6 +51,7 @@ class Code:
         self.places = tracked()
         self.texts = {}
         self._words = self._services = None
+        self._made, self._beside = {}, {}
 
     def find(self, name):
         """The tracked files a document's file name may mean: its path's end, else its parts in order (a shortened path)."""
@@ -92,8 +93,17 @@ class Code:
         transition whose name ends as a file's does (`DocumentExport.json`)."""
         if self._words is None:
             self._read_all()
-        quoted = re.compile(rf"""["'/]{re.escape(name.rsplit("/", 1)[-1])}["']""")
-        return any(quoted.search(text) for text in self.texts.values())
+        name = name.rsplit("/", 1)[-1]
+        if name not in self._made:
+            quoted = re.compile(rf"""["'/]{re.escape(name)}["']""")
+            self._made[name] = any(name in text and quoted.search(text) for text in self.texts.values())
+        return self._made[name]
+
+    def beside(self, name, path):
+        """Whether the file at `path` has `name`."""
+        if (name, path) not in self._beside:
+            self._beside[name, path] = in_text(name, self.text(path))
+        return self._beside[name, path]
 
     def word(self, name):
         if self._words is None:
@@ -110,8 +120,8 @@ def in_text(name, text):
     service = SERVICE.match(name)
     if service:
         verb, noun = service.groups()
-        return f"{verb}#{noun}" in text or bool(re.search(rf'verb="{verb}"[^>]*?noun="{noun}"', text))
-    return bool(re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text))
+        return f"{verb}#{noun}" in text or noun in text and bool(re.search(rf'verb="{verb}"[^>]*?noun="{noun}"', text))
+    return name in text and bool(re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text))
 
 
 def ranges(text):
@@ -159,7 +169,7 @@ def check(document, code):
                 strict = strict and "," not in between
                 # a service is defined in XML, whatever script or screen it is named beside; its own check is below
                 elsewhere = service and ("." in value or not beside[0].endswith(".xml"))
-                if beside[1] and not elsewhere and not any(in_text(value, code.text(path)) for path in beside[1]):
+                if beside[1] and not elsewhere and not any(code.beside(value, path) for path in beside[1]):
                     if strict:
                         report(f"{value} is not in {beside[0]}")
                     elif not service and not code.word(value):
