@@ -64,7 +64,7 @@ window.drag=(from,to,kind)=>{const at=(el)=>{const box=el.getBoundingClientRect(
 let app=null,apps=0,refused='';
 window.begin=(kind)=>{
     if(app)app.unmount();
-    Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();
+    Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();moqui.formsSending.clear();
     document.querySelectorAll('.q-notification').forEach((note)=>note.remove());
     // another address for each, so that none has the changes of the one before
     const at='/x/Items'+(++apps);

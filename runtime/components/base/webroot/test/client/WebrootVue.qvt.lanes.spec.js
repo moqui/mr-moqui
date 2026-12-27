@@ -319,6 +319,8 @@ feature("with the lanes as the only view a refused form has the page load once, 
             page.waitFor(() => !!held.length)
             // the page, due since the first, waits while the cursor is in the field
             page.evaluate((good) => { if (!good) document.activeElement.blur(); held.pop()(good); return true }, ok)
+            // the form is not sent again before it has its answer
+            page.waitFor(() => !moqui.formsSending.size)
         }
         save("", true)
         page.allowProblems(/Not there/)
