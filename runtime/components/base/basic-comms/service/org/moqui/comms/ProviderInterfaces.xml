@@ -223,7 +223,8 @@ along with this software (see the LICENSE.md file). If not, see
             (docs/tools/Comms.md, Rooms). Registered in a component's conf (screen-facade shell-providers) and asked by the
             notification socket when a page joins and again every 35 seconds: 60 seconds after the last good answer the page is
             out. Unlike the other providers of a conf it runs as the user with authorization on. Of the others there nothing is
-            asked: a zone the answer gives as full shows this user everyone shown in it.</description>
+            asked: a zone the answer gives as full shows this user everyone shown in it. No trace is kept of a call, and all it
+            logs is at debug, as it is of a person and a place.</description>
         <in-parameters>
             <parameter name="place" required="true"><description>The whole name, {provider}/{name}</description></parameter>
             <parameter name="name" required="true"><description>What the component calls it, as the page gave it: check it</description></parameter>

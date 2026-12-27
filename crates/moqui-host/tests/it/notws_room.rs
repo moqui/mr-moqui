@@ -13,14 +13,13 @@
  */
 
 //! People in one place on the notification socket, with a component's service, real sockets and a database (docs/tools/Comms.md,
-//! Rooms): they see each other move while a notification comes through, one without the grant is not let in, and where anyone was
-//! is in no table and no line of the log.
+//! Rooms): they see each other move while a notification comes through, one without the grant is not let in, who signs out is out,
+//! and where anyone was is in no table and no line of the log, also when the service fails and says it.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
 
-use std::fmt::Write as _;
 use std::net::{SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moqui_core::driver::DbConnection;
@@ -33,6 +32,9 @@ use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
 
 /// Found nowhere else, so that a search finds whatever kept it.
 const PLACE: &str = "gate/hall-q7x9";
+/// The places whose service fails, by a throw and by an error message, each with the place and the person in its text; it
+/// writes a line of its own as well.
+const FAILS: [&str; 2] = ["gate/throws-q7x9", "gate/errs-q7x9"];
 const WAIT: Duration = Duration::from_secs(10);
 
 const CONF: &str = r#"<screen-facade><shell-providers>
@@ -43,7 +45,13 @@ const SERVICES: &str = r#"<services>
     <service verb="admit" noun="Person">
         <implements service="org.moqui.comms.ProviderInterfaces.socket#Room"/>
         <actions><script><![CDATA[
-            admitted = name == "hall-q7x9"
+            if (name != "hall-q7x9") {
+                const text = `no ${place} for ${ec.user.username}`
+                ec.logger.warn("a line of its own: " + text)
+                if (name.startsWith("throws")) throw new Error(text)
+                ec.message.addError(text)
+            }
+            admitted = true
             shown = true
             figure = {body: "round"}
             bounds = [0, 0, 10, 10]
@@ -63,34 +71,8 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// Keeps each line of the log above debug.
-struct Lines(Arc<Mutex<Vec<String>>>);
-
-impl tracing::Subscriber for Lines {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() <= tracing::Level::INFO
-    }
-    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-    fn event(&self, event: &tracing::Event<'_>) {
-        struct Text(String);
-        impl tracing::field::Visit for Text {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                let _ = write!(self.0, "{}={value:?} ", field.name());
-            }
-        }
-        let mut text = Text(String::new());
-        event.record(&mut text);
-        self.0.lock().unwrap().push(text.0);
-    }
-    fn enter(&self, _span: &tracing::span::Id) {}
-    fn exit(&self, _span: &tracing::span::Id) {}
-}
-
-fn socket_of(address: SocketAddr, username: &str) -> Ws {
+/// A socket of `username`, signed in for it, and the session it stands on.
+fn socket_of(address: SocketAddr, username: &str) -> (Ws, String) {
     let form = format!("username={username}&password=moqui");
     let form_type = [("Content-Type", "application/x-www-form-urlencoded")];
     let request = crate::common::http_request("POST", "/rest/login", &form_type, &form);
@@ -100,7 +82,8 @@ fn socket_of(address: SocketAddr, username: &str) -> Ws {
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
         .find_map(|(_, value)| value.split(';').next()?.trim().strip_prefix("moqui.session="))
-        .expect("a session cookie");
+        .expect("a session cookie")
+        .to_string();
     let uri: tungstenite::http::Uri = format!("ws://{address}/notws").parse().unwrap();
     let request = ClientRequestBuilder::new(uri).with_header("Cookie", format!("moqui.session={session}"));
     let (mut socket, _) = connect(request).unwrap();
@@ -108,7 +91,7 @@ fn socket_of(address: SocketAddr, username: &str) -> Ws {
         tcp.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     }
     send(&mut socket, "subscribe:ALL");
-    socket
+    (socket, session)
 }
 
 fn send(socket: &mut Ws, text: &str) {
@@ -149,8 +132,10 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     if !crate::common::own_process() {
         return;
     }
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    tracing::subscriber::set_global_default(Lines(Arc::clone(&lines))).unwrap();
+    // the server's own log, each line above debug
+    moqui_host::logging::install_without_console();
+    let lines = moqui_host::logging::tap_at(100_000, tracing::Level::INFO);
+    moqui_host::set_recheck_for_tests(Duration::from_secs(1));
     let files = [
         (
             "components/addon/roomgate/component.xml",
@@ -178,10 +163,17 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         }
     }
     // as a page writes them, with the family's own member first
-    let join = |at: f64| format!(r#"{{"room":"join","place":"{PLACE}","at":[{at},2],"turn":0,"no":1}}"#);
-    let mut ada = socket_of(address, "room.ada");
-    let mut bob = socket_of(address, "room.bob");
-    let mut cy = socket_of(address, "room.cy");
+    let join_in =
+        |place: &str, at: f64| format!(r#"{{"room":"join","place":"{place}","at":[{at},2],"turn":0,"no":1}}"#);
+    let join = |at: f64| join_in(PLACE, at);
+    let (mut ada, _) = socket_of(address, "room.ada");
+    let (mut bob, bobs) = socket_of(address, "room.bob");
+    let (mut cy, _) = socket_of(address, "room.cy");
+    for place in FAILS {
+        send(&mut ada, &join_in(place, 1.0));
+        let left = next(&mut ada, "left", is("left"));
+        assert_eq!((&left["place"], &left["why"]), (&json!(place), &json!("refused")));
+    }
     send(&mut ada, &join(1.0));
     let joined = next(&mut ada, "joined", is("joined"));
     assert_eq!((&joined["shown"], &joined["people"]), (&json!(true), &json!([])));
@@ -230,23 +222,36 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         let at = told(&frame).unwrap();
         waited.remove(at);
     }
-    // his page goes, with no word
-    drop(bob);
+    // he signs out in another page: this one, which says nothing of it, is asked about and ends, and he is out
+    let cookie = format!("moqui.session={bobs}");
+    let request = crate::common::http_request("GET", "/Login/logout", &[("Cookie", &cookie)], "");
+    let (status, _, body) = crate::common::exchange(address, &request);
+    assert!(status < 400, "{status} {body}");
     next(&mut ada, "that he went", |frame| {
+        is("people")(frame) && frame["out"] == json!([his])
+    });
+    // and one whose page goes, with no word
+    let (mut bob, _) = socket_of(address, "room.bob");
+    send(&mut bob, &join(3.0));
+    let his = next(&mut bob, "joined", is("joined"))["me"].clone();
+    next(&mut ada, "people", |frame| {
+        is("people")(frame) && frame["in"][0]["id"] == his
+    });
+    drop(bob);
+    next(&mut ada, "that he went again", |frame| {
         is("people")(frame) && frame["out"] == json!([his])
     });
 
     // what the server still writes of the requests is written
     drop((ada, cy));
     std::thread::sleep(Duration::from_secs(2));
-    let kept: Vec<String> = lines
-        .lock()
-        .unwrap()
+    let lines: Vec<String> = lines.try_iter().collect();
+    let kept: Vec<&String> = lines.iter().filter(|line| line.contains("q7x9")).collect();
+    assert_eq!(kept, Vec::<&String>::new(), "lines that say where they were");
+    let failed = lines
         .iter()
-        .filter(|line| line.contains("hall-q7x9"))
-        .cloned()
-        .collect();
-    assert!(!lines.lock().unwrap().is_empty() && kept.is_empty(), "{kept:?}");
+        .filter(|line| line.contains("socket-room provider gate gave no good answer"));
+    assert_eq!(failed.count(), FAILS.len(), "{lines:?}");
     let data = std::fs::canonicalize(gate.cluster_dir.join("data")).unwrap();
     let (user, password) = crate::common::app_login(&gate);
     let driver = PostgresDriver::unix_socket(user, "moqui", data).password(password);
@@ -270,7 +275,7 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     };
     assert!(!query(&with("room.ada")).is_empty(), "the search finds what is kept");
     assert_eq!(
-        query(&with("hall-q7x9")),
+        query(&with("q7x9")),
         Vec::<String>::new(),
         "tables that kept where they were"
     );

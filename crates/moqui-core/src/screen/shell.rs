@@ -488,6 +488,10 @@ pub fn conf_providers(factory: &crate::context::ExecutionContextFactory, hook: &
 /// see, so the service and all it reads are held to their grants and filters. None when no conf has the provider, the account
 /// is closed, or the user lacks a grant: a refusal, as one the service answers, and no failure of it.
 ///
+/// The parameters name a place and the errors may, with the person, so the call is not recorded
+/// ([`crate::telemetry::unrecorded`]): it has no span, and what the service, the framework for it, or a failure writes to the
+/// log is at debug.
+///
 /// # Errors
 ///
 /// Returns the service's error, or the errors it recorded.
@@ -510,6 +514,7 @@ pub fn ask_room(
         ..Default::default()
     };
     let answer = crate::user::as_user(user_id, || {
+        let _unrecorded = crate::telemetry::unrecorded();
         crate::service::shell::call_tolerant_with(&provider.service, parameters, &options)
     });
     match answer {
