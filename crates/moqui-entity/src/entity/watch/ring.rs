@@ -51,7 +51,7 @@ pub(super) struct Ring {
     entries: VecDeque<Entry>,
     /// The number of the last change.
     last: u64,
-    /// When the last entry that was dropped to make room was made; none while nothing was.
+    /// When the last change that is not here any more was made; none while all are.
     dropped_at: Option<u64>,
 }
 
@@ -91,6 +91,13 @@ impl Ring {
             .iter()
             .rev()
             .take_while(move |entry| entry.number > mark.number || from.is_some_and(|from| entry.at >= from)))
+    }
+
+    /// Anything may have changed: what is kept here says nothing any more, and every reader so far is told to check.
+    pub(super) fn lose(&mut self, now: u64) {
+        self.entries = VecDeque::new();
+        self.last += 1;
+        self.dropped_at = Some(now);
     }
 
     /// Forget changes older than `age` milliseconds: no render takes that long.

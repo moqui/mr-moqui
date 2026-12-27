@@ -157,6 +157,11 @@ struct NotifySender {
 
 impl NotifySender {
     fn send(&self, topic: &str, payload: &[u8]) -> Result<moqui_core::cluster::PostOutcome, CoreError> {
+        // what people type and have not saved is never in the database, and a long message is stored there: also not for a
+        // member on another transport that sends to this one. No error, which would take the peer for one that is down
+        if topic == moqui_core::notify::FORM_DRAFT {
+            return Ok(moqui_core::cluster::PostOutcome::Accepted);
+        }
         if payload.len() > moqui_core::cluster::MAX_CLUSTER_BODY {
             return Ok(moqui_core::cluster::PostOutcome::Rejected(413));
         }
@@ -384,6 +389,34 @@ mod tests {
                 .unwrap(),
             moqui_core::cluster::PostOutcome::Rejected(413)
         );
+    }
+
+    /// A member on HTTPS or SSH posts a form's draft to each peer: to those that listen on NOTIFY it goes nowhere, and the
+    /// peer is not taken for one that is down.
+    #[test]
+    fn a_forms_draft_is_not_sent_through_the_database() {
+        use moqui_core::cluster::{Sender, NOTIFY_BASE_URL};
+        struct Posts;
+        impl Sender for Posts {
+            fn post(&self, _: &str, _: &str, _: &[u8]) -> Result<moqui_core::cluster::PostOutcome, super::CoreError> {
+                Err(super::CoreError::new("posted"))
+            }
+        }
+        let sender = super::DispatchSender {
+            // with no server behind it a message that is sent is an error
+            notify: Some(super::NotifySender {
+                factory: std::sync::Weak::new(),
+            }),
+            ssh: std::sync::Arc::new(Posts),
+            https: std::sync::Arc::new(Posts),
+        };
+        let draft = moqui_core::notify::FORM_DRAFT;
+        assert_eq!(
+            sender.post(NOTIFY_BASE_URL, draft, b"{}").unwrap(),
+            moqui_core::cluster::PostOutcome::Accepted
+        );
+        assert!(sender.post(NOTIFY_BASE_URL, "entity-watch", b"{}").is_err());
+        assert!(sender.post("https://peer.example:8444", draft, b"{}").is_err());
     }
 
     #[test]

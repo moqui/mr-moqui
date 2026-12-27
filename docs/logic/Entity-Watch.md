@@ -224,7 +224,9 @@ alone, and its watches end with the link. Its messages are held to the same rate
 
 Each server holds the watches of the tabs whose sockets it has. While it has any it says so to the others on the topic
 `entity-watch`, and they send it the keys of what is committed on them, joined into one message twice a second. With no
-tab open on any other server nothing is sent. A request that another server answers sends what it read to the one with the
+tab open on any other server nothing is sent. What a server committed before it heard that another has tabs was kept for nobody,
+so it tells that one to have its tabs look at everything once. A server that starts asks the others whether they have tabs, and
+they say so again when one comes. A request that another server answers sends what it read to the one with the
 tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
 users at each record, and forget those of a server they have not heard for a minute and a half.
 
@@ -237,7 +239,7 @@ own, `form-draft`, and of two values set at once all servers take the same one; 
 A page or a sheet is edited together from any server, and the version of a page is made once those who edit it have left on
 all of them. Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
-together by those on one server.
+together by those on one server. Where only some servers do, those are left out and the others share their drafts.
 
 ### Agents
 
@@ -262,7 +264,9 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 | `false` | Not watched: what is written often and is no part of a page, such as read marks and presence |
 
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
-the one whose key begins its own (an order for an order item). A new row that a list's find would now match is not told.
+the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
+or that wrote it before anyone had a page open, only that is known: every page with a record of that entity is told, and one
+that has only the record they belong to is not. A new row that a list's find would now match is not told.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
 

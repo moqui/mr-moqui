@@ -1034,6 +1034,16 @@ fn watch_scale() {
     );
     let time = |what: &str, calls: u64, body: &dyn Fn(u64)| {
         let start = Instant::now();
+
+    // that anything may have changed is told to a page too that was being made when it was heard
+    let making = made_up(&here, 0, 3);
+    here.receive(&shared);
+    let _to_the_page_before = here.take_news();
+    let made_after = made_up(&here, 0, 3);
+    assert!(here.register(part(&key, "s1", 3), making));
+    assert!(only(here.take_news()).changed);
+    assert!(here.register(part(&key, "s1", 4), made_after));
+    assert!(here.take_news().is_empty(), "read after it");
         for at in 0..calls {
             body(at);
         }
