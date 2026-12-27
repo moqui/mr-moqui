@@ -122,6 +122,24 @@ feature("where a document is edited together one is told the others' names, not 
     }
 })
 
+feature("in a room one is also told with whom one may start a chat, which nobody invisible is and no user that does not exist", {
+    when() {
+        const ask = (userId, chat) => as(userId, () => ec.service.sync().name("org.moqui.ui.WatchServices.get#UserNames")
+            .parameters({userIdList: [B, HIDDEN, "NOBODY"], chat}).call())
+        const [inside, outside, without] = [ask(A, true), ask(OUTSIDE, true), ask(A, false)]
+        return {inside, outside: outside.chatUserIdList, without: without.chatUserIdList}
+    },
+    then({inside, outside, without}) {
+        inside.errors == ""
+        inside.chatUserIdList.includes(B)
+        !inside.chatUserIdList.includes(HIDDEN)
+        !inside.chatUserIdList.includes("NOBODY")
+        // one from outside reaches only the people of their own rooms
+        outside == []
+        without == null
+    }
+})
+
 feature("one the app does not let see the record, or not any more, sees nobody", {
     when() {
         maySee(C, false)

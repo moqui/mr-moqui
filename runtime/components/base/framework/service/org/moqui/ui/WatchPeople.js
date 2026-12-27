@@ -95,8 +95,11 @@ function describe(ids) {
     return found
 }
 
-/** What the current user is told the users of ids are called, by id; null for one who is not named to them. */
-function names({userIdList}) {
+/**
+ * What the current user is told the users of ids are called, by id; null for one who is not named to them. With chat, also those
+ * they may start a chat with (chatUserIdList): nobody who is invisible, and nobody when that could not be asked.
+ */
+function names({userIdList, chat}) {
     const ids = Array.from(new Set(Array.from(userIdList || []).map(String))).slice(0, 200)
     const nameMap = {}
     if (!ids.length) return {nameMap}
@@ -107,7 +110,12 @@ function names({userIdList}) {
     for (const account of ec.entity.find("moqui.security.UserAccount").condition("userId", "in", ids)
             .selectField("userId").selectField("username").selectField("userFullName").disableAuthz().list())
         nameMap[account.userId] = invisible.has(account.userId) ? null : nameFor(account, same.has(account.userId)).name
-    return {nameMap}
+    if (!chat) return {nameMap}
+    const visible = ids.filter(id => id in nameMap && !invisible.has(id))
+    const refused = visible.length ? quietly("Whom the user may chat with", () =>
+        ec.service.sync().name(CHAT + "get#RefusedUsers").parameters({userIdList: visible, blocks: true}).call()) : null
+    const noChat = new Set(refused ? Array.from(refused.refusedUserIdList || []).map(String) : visible)
+    return {nameMap, chatUserIdList: visible.filter(id => !noChat.has(id))}
 }
 
 /**
