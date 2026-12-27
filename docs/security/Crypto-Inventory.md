@@ -192,6 +192,7 @@ tokens, nonces), by directory.
 - `crates/moqui-devkit/src/deploy`: `conf_edit.rs` hash
 - `crates/moqui-devkit/src/entity_lint`: `rules.rs` hash
 - `crates/moqui-devkit/src/index`: `mod.rs` hash
+- `crates/moqui-devkit/src/testkit`: `results.rs` hash
 - `crates/moqui-entity/src/entity`: `field_rw.rs` random; `sequence.rs` random
 - `crates/moqui-entity/src/entity/value`: `grant_period.rs` hash
 - `crates/moqui-entity/src/resource`: `blob.rs` hash, random

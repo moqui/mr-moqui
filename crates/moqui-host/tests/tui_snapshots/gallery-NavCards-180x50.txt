@@ -18,10 +18,10 @@
      Editor              │                          and end                  Dialogs  A task                                                            other than a screen is a
      Message             │                                                                                                                              plain anchor
      Views               │ Not a link
-     Handheld            │ A card without a link,
-   • Nav cards           │ or whose link the user
- ◂ Home                  │ may not follow, is plain
-                         │ From a list
+     Lanes               │ A card without a link,
+     Handheld            │ or whose link the user
+   • Nav cards           │ may not follow, is plain
+ ◂ Home                  │ From a list
                          │ Admin Health group       Admin refresh source kin Admin registration scope Admin settings index gro
                          │ Enumerations of the type Enumerations of the type Enumerations of the type Enumerations of the type
                          │ AdminHealthGroup         AdminRefreshSource       AdminRegistryScope       AdminSettingsGroup

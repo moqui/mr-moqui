@@ -19,10 +19,10 @@
      Editor              │
      Message             │
      Views               │
+     Lanes               │
      Handheld            │
      Nav cards           │
  ◂ Home                  │
-                         │
                          │
                          │
                          │

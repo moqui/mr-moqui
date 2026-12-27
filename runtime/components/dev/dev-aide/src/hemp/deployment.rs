@@ -202,9 +202,9 @@ fn actor_choices(catalog: &Catalog<'_>, set: &Set, steps: &[Json]) -> Vec<Json> 
         .map(|actor| (actor.id, actor.name))
         .collect();
     let named = steps.iter().filter_map(|step| step["actors"].as_str());
-    for token in named.flat_map(str::split_whitespace) {
-        if !actors.iter().any(|(id, _)| id == token) {
-            actors.push((token.to_string(), catalog.actor_name(&set.component, token)));
+    for actor in named.flat_map(str::split_whitespace) {
+        if !actors.iter().any(|(id, _)| id == actor) {
+            actors.push((actor.to_string(), catalog.actor_name(&set.component, actor)));
         }
     }
     actors.sort_by_cached_key(|(_, name)| name.to_lowercase());

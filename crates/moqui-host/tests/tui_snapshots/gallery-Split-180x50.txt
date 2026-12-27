@@ -18,10 +18,10 @@
      Editor              │   Anguilla               AI              └─────────────────────────────────────────────────────┘
      Message             │   Antarctica             AQ
      Views               │   Antigua And Barbuda    AG
-     Handheld            │   Argentina              AR
-     Nav cards           │   Armenia                AM
- ◂ Home                  │   Aruba                  AW
-                         │   Australia              AU
+     Lanes               │   Argentina              AR
+     Handheld            │   Armenia                AM
+     Nav cards           │   Aruba                  AW
+ ◂ Home                  │   Australia              AU
                          │   Austria                AT
                          │   Azerbaijan             AZ
                          │   Bahamas                BS

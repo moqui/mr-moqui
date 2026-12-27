@@ -4,7 +4,7 @@
     a dialog for two of them, a section whose condition does not hold, and an included section. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-title="Button menu sections">
-    <transition name="act"><default-response type="none"/></transition>
+    <transition name="act" method="post"><default-response type="none"/></transition>
     <actions><set field="rows" from="[{id:'Hold', shown:true}, {id:'Lost', shown:false}, {id:'Void', shown:true}]"/></actions>
     <widgets>
         <button-menu text="More">
