@@ -116,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
 
         <section name="StoryList" condition="!actorName"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs">
+            <container style="row items-center q-gutter-x-sm q-mb-xs">
                 <label text="Experience Stories of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewExperienceDialog" button-text="New experience story" type="primary"
@@ -155,8 +155,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="StoryShown" condition="hasStory"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs">
+                <container style="col-xs-12 col-sm">
                     <label text="${storyTitle || 'Experience Story'}" type="h5" style="q-my-none"/>
                     <label text="The experience of ${actorLabel}" style="text-caption m-muted"/>
                 </container>
@@ -194,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="itemId"><default-field><hidden/></default-field></field>
                     <field name="number"><default-field title="#"><display/></default-field></field>
                     <field name="text">
-                        <conditional-field condition="mayWrite" title="Paragraph"><text-area rows="3" cols="70"/></conditional-field>
+                        <conditional-field condition="mayWrite" title="Paragraph"><text-area rows="3" cols="70" autogrow="true"/></conditional-field>
                         <default-field title="Paragraph"><display/></default-field></field>
                     <field name="linksText"><default-field title="Activities"><display/></default-field></field>
                     <field name="submitButton">
@@ -226,8 +226,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="number"/><field-ref name="text"/></column>
-                        <column><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="number"/><field-ref name="text"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="linksText"/><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>
                 <section name="RemovedParagraphs" condition="removedParagraphs.length"><widgets>

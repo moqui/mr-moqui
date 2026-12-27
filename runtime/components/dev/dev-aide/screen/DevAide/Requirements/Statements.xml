@@ -79,7 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Requirement Statements and Ideas to Incorporate of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewStatementDialog" button-text="New statement or idea" type="primary"
@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="kind"><default-field><hidden/></default-field></field>
             <field name="kindText"><default-field title="Kind"><display/></default-field></field>
             <field name="text">
-                <conditional-field condition="mayWrite" title="Text"><text-area rows="2" cols="60"/></conditional-field>
+                <conditional-field condition="mayWrite" title="Text"><text-area rows="1" cols="60" autogrow="true"/></conditional-field>
                 <default-field title="Text"><display/></default-field></field>
             <field name="status">
                 <conditional-field condition="kind == 'idea' &amp;&amp; mayWrite" title="Status"><drop-down>
@@ -126,8 +126,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
             </default-field></field>
             <columns type="mobile">
-                <column><field-ref name="kindText"/><field-ref name="text"/></column>
-                <column><field-ref name="status"/><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                <column><field-ref name="kindText"/><field-ref name="text"/><field-ref name="submitButton"/></column>
+                <column><field-ref name="status"/><field-ref name="linksText"/><field-ref name="rowActions"/></column>
             </columns>
         </form-list>
         <section name="RemovedStatements" condition="removedStatements.length"><widgets>

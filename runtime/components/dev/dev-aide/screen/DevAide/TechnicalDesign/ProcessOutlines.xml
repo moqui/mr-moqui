@@ -119,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
 
         <section name="OutlineList" condition="!hasOutline"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ProcessOutlinesHead">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ProcessOutlinesHead">
                 <label text="Process Outlines of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewOutlineDialog" button-text="New process outline" type="primary" disable-condition="!mayWrite"
@@ -159,8 +159,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="OutlineShown" condition="hasOutline"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ProcessOutlineHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ProcessOutlineHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${shown.title}" type="h5" style="q-my-none"/>
                     <label text="Process Outline · ${shown.reference}" style="text-caption m-muted"/>
                 </container>
@@ -199,7 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="text">
-                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="70"/></conditional-field>
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="1" cols="70" autogrow="true"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>

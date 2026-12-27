@@ -158,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="ScenarioList" condition="!hasScenario &amp;&amp; !specsFirst"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenariosHead">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="TestScenariosHead">
                 <label text="High Level Test Scenarios of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewScenarioDialog" button-text="Create scenario" type="primary" disable-condition="!mayWrite || !storyOptions.length"
@@ -197,8 +197,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="ScenarioShown" condition="hasScenario"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenarioHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="TestScenarioHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${shown.title}" type="h5" style="q-my-none"/>
                     <label text="High Level Test Scenario · ${shown.reference}" style="text-caption m-muted"/>
                 </container>
@@ -245,7 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="text" priority="1">
-                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="60"/></conditional-field>
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="1" cols="60" autogrow="true"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>

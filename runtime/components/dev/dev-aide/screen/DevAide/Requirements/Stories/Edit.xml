@@ -308,8 +308,8 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="StoryEdit" condition="hasStory"><widgets>
             <!-- the story's header: its title and kind, View, and its own actions in More -->
-            <container style="row items-center q-mx-sm q-mb-xs" id="StoryHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="StoryHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${storyRead.title || storyName}" type="h5" style="q-my-none"/>
                     <label text="${timeFlow ? 'Time flow: activities by period' : 'Process Story'} · ${storyRead.reference}" style="text-caption m-muted"/>
                 </container>
@@ -528,9 +528,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
                     <default-field title="Actors"><display text="${actorNames || ''}"/></default-field></field>
                 <field name="conditionText" from="condition">
+                    <!-- a saved row shows all of its words; the add row is one line, which Enter adds -->
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Condition"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Condition"><text-line size="25"/></conditional-field>
                     <default-field title="Condition"><display/></default-field></field>
                 <field name="actionText" from="action">
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Action"><text-area rows="1" cols="40" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Action"><text-line size="45"/></conditional-field>
                     <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
                     <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
@@ -634,8 +637,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <column><field-ref name="rowActions"/></column>
                 </columns>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
-                    <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="conditionText"/><field-ref name="actorIds"/><field-ref name="actionText"/><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
 
