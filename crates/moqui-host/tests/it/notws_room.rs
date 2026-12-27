@@ -22,8 +22,10 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use moqui_core::context::ExecutionContextFactory;
 use moqui_core::driver::DbConnection;
 use moqui_core::notify::NotificationMessage;
+use moqui_core::user;
 use moqui_host::db::postgres::PostgresDriver;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
@@ -73,17 +75,27 @@ type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// A socket of `username`, signed in for it, and the session it stands on.
 fn socket_of(address: SocketAddr, username: &str) -> (Ws, String) {
+    let session = sign_in(address, username);
+    (open(address, &session), session)
+}
+
+/// The session cookie's value of `username`, signed in with their password.
+fn sign_in(address: SocketAddr, username: &str) -> String {
     let form = format!("username={username}&password=moqui");
     let form_type = [("Content-Type", "application/x-www-form-urlencoded")];
     let request = crate::common::http_request("POST", "/rest/login", &form_type, &form);
     let (status, headers, body) = crate::common::exchange(address, &request);
     assert_eq!(status, 200, "{body}");
-    let session = headers
+    headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
         .find_map(|(_, value)| value.split(';').next()?.trim().strip_prefix("moqui.session="))
         .expect("a session cookie")
-        .to_string();
+        .to_string()
+}
+
+/// A socket on the web session of a cookie.
+fn open(address: SocketAddr, session: &str) -> Ws {
     let uri: tungstenite::http::Uri = format!("ws://{address}/notws").parse().unwrap();
     let request = ClientRequestBuilder::new(uri).with_header("Cookie", format!("moqui.session={session}"));
     let (mut socket, _) = connect(request).unwrap();
@@ -91,7 +103,18 @@ fn socket_of(address: SocketAddr, username: &str) -> (Ws, String) {
         tcp.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     }
     send(&mut socket, "subscribe:ALL");
-    (socket, session)
+    socket
+}
+
+/// The cookie of the session `session` once `change` is made in a request of it.
+fn changed(factory: &Arc<ExecutionContextFactory>, session: &str, change: impl FnOnce()) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let guard = user::bind(factory, Some(session), None, false).unwrap();
+    change();
+    let cookie = user::format_session_cookie(&guard.session_id(), false).unwrap();
+    let (_, value) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+    value.to_string()
 }
 
 fn send(socket: &mut Ws, text: &str) {
@@ -183,6 +206,21 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         "refused",
         "no grant to the service"
     );
+    // who is in it as somebody who may, and no such person: signed in as them, and the presenter of their call
+    let as_ada = changed(&factory, &sign_in(address, "room.cy"), || {
+        user::internal_login_user("room.ada").unwrap();
+    });
+    let call = changed(&factory, &sign_in(address, "room.bob"), || {
+        user::session::set_presenter_mark("call:P1");
+    });
+    for (session, who) in [(as_ada, "Login as"), (call, "a presenter")] {
+        let mut socket = open(address, &session);
+        send(&mut socket, &join(2.0));
+        let left = next(&mut socket, "an answer", |frame| {
+            is("left")(frame) || is("joined")(frame)
+        });
+        assert_eq!(left["why"], "refused", "{who}: {left}");
+    }
 
     send(&mut bob, &join(3.0));
     let his = next(&mut bob, "joined", is("joined"))["me"].clone();

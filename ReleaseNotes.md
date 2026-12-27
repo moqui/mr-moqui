@@ -61,8 +61,8 @@ On by default:
 - **The embedded database** is used by a role that is no superuser
   ([the database's role](docs/Run-Deploy.md#the-databases-role)).
 - **People in one place.** Where a component has places in which people see each other move ([rooms](docs/tools/Comms.md#rooms)),
-  its own service says who may be there and who sees whom. One who is not shown is told of nobody either, and where anyone was is
-  kept nowhere. `rooms="false"` on the `/notws` endpoint turns it off.
+  its own service says who may be there and who sees whom. One who is not shown is told of nobody either, an administrator who
+  signed in as somebody is in no place, and where anyone was is kept nowhere. `rooms="false"` on the `/notws` endpoint turns it off.
 - **Requests.** Each address takes only the HTTP method it is made for, a form's action only a POST; another is answered 405. A
   password in an address's query signs nobody in. A transition that reads the path names after its own says so
   (`allow-extra-path`), or a request with such names is answered 404. Every login key says what it opens, and one that says nothing opens nothing.

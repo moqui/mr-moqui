@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::user;
 use moqui_core::watch::names;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
@@ -121,7 +122,8 @@ impl Asking {
 pub(super) async fn ask_service(factory: Arc<ExecutionContextFactory>, rooms: Arc<Rooms>, ask: Ask) {
     let (with, asked_for) = (Arc::clone(&rooms), ask.clone());
     let asked = Instant::now();
-    let answer = super::super::on_pool(&factory, move || Ok(right_of(&with, &asked_for))).await;
+    let of = Arc::clone(&factory);
+    let answer = super::super::on_pool(&factory, move || Ok(right_of(&of, &with, &asked_for))).await;
     let right = answer.unwrap_or_else(|err: CoreError| Err(err.message().to_string()));
     if let Err(why) = &right {
         let provider = ask.place.split_once('/').map_or("", |(provider, _)| provider);
@@ -136,8 +138,18 @@ pub(super) async fn ask_service(factory: Arc<ExecutionContextFactory>, rooms: Ar
     crate::worker::release(factory);
 }
 
+/// Whether the person of `session` is at the socket themselves. The service runs as the user, in a context of its own, and
+/// cannot see who opened the socket: a session of someone who signed in as another user (Login as) and one of a presenter
+/// are in no place. A login key that opens a socket is the account's own (`KeyScope::Account`), and an agent has none.
+fn is_themselves(factory: &ExecutionContextFactory, session: &str) -> bool {
+    session == super::super::LOGIN_KEY || user::session_is_own(factory, &user::session::current_id(factory, session))
+}
+
 /// The service's answer for `ask`, and with it what its user is told the others there are called.
-fn right_of(rooms: &Rooms, ask: &Ask) -> Right {
+fn right_of(factory: &ExecutionContextFactory, rooms: &Rooms, ask: &Ask) -> Right {
+    if !is_themselves(factory, &ask.session) {
+        return Ok(None);
+    }
     let Some((provider, name)) = valid_place(&ask.place) else {
         return Ok(None);
     };

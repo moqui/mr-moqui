@@ -334,6 +334,9 @@ fn reserve(slot_id: u64, room: &str, members: usize, max: usize) -> Option<Reser
     Some(Reserved(key))
 }
 
+/// The session id of a socket that a login key opened: it has no web session.
+const LOGIN_KEY: &str = "login-key";
+
 /// Subscribe once to `notification-message`. A second boot keeps the first listener.
 pub(crate) fn install_push() -> Result<(), CoreError> {
     if PUSH.get().is_some() {
@@ -390,7 +393,7 @@ pub(crate) async fn upgrade(
             };
             let from = client.clone();
             (
-                "login-key".to_string(),
+                LOGIN_KEY.to_string(),
                 Credential::LoginKeyHash(hashed),
                 Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &from)).await),
             )

@@ -950,7 +950,12 @@ The service implements `org.moqui.comms.ProviderInterfaces.socket#Room`. It runs
 other providers of a conf, so the user needs a grant to it (for all actions, unless its `authz-action` or verb says view);
 without one they are refused, and the refusal is kept as every missing grant is, with the user and the service and not the
 place. A call of it is not recorded: it has no trace, and what it logs, or the framework logs of it, its errors too, is at debug
-whatever its level. Above debug the log says only that the provider failed. The service answers for this user alone:
+whatever its level. Above debug the log says only that the provider failed. The service answers for this user alone, and cannot
+see who opened the socket. So the framework refuses first, at the join and each time it asks again, whoever is not that user: the
+session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
+password or key made for one use opens one.
+
+The service's answer:
 
 | Out | |
 |---|---|
