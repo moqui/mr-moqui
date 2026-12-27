@@ -54,10 +54,13 @@ again. Only tabs that are in view count, on every server of a cluster.
 Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
 
 - **Only between people at the record.** A user is told of others only while a page of their own is about it, and the others
-  are those whose own pages showed it to them, by their own authorization, in the time a watch lasts. Where an app says who
+  are those whose own pages are, in the time a watch lasts. Where an app says who
   may see a record (`check#RecordVisible`, the theme value `STRT_RECORD_VISIBLE_SERVICE`) it is asked for the user too, and a
-  user it refuses is shown nobody. For a type of record it has no rule for at all (Mantle: with no `RecordLinkType` row, as a
-  financial account, a time period or a wiki space has none) the user's own page is what counts, as where no app says who may.
+  user it refuses is shown nobody. Where no app says who may, the user's own page is what counts.
+- **A type of record the app has no rule for at all** (Mantle: with no `RecordLinkType` row, as a financial account, a time
+  period or a wiki space has none). Then only a page that read the record counts: a find with its user's own authorization
+  gave it, in that part of the page, or the screen's script named it with `watchRecord`. One that only names it in its
+  `<context>`, as when a filter kept it from the user, shows nobody and is shown to nobody.
 - **Names.** People of the same organization see each other's full name and username, and the `ADMIN` group sees those of all.
   Others see the username, and when that is an email address only "Someone in another organization". An app says who is of
   the same organization with the [provider hook](../tools/Comms.md) `same-organization`; Mantle answers it from who works

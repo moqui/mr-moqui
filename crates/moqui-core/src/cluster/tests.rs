@@ -2383,7 +2383,7 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     // what a render on the peer read for the tab here, a second before the change above
     let rendered = |target: &str, load: u64| {
         serde_json::json!({ "target": target, "user": "ada", "tab": "t1", "session": "S1", "scope": "s1", "load": load,
-            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true]],
+            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true, true]],
             "forms": [[77, record("W1"), JOB, "W1", [["jobName", "text"]]]] })
     };
     hear(rendered("inst-other", 2));
@@ -2410,8 +2410,8 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     };
     let (told, sent) = people();
     assert!(told.is_empty(), "{told:?}");
-    assert_eq!(sent, [serde_json::json!([[record("W1"), [["ada", false]]]])]);
-    hear(serde_json::json!({ "from": "inst-watch-peer", "people": [[record("W1"), [["bob", true]]]] }));
+    assert_eq!(sent, [serde_json::json!([[record("W1"), [["ada", false, true]]]])]);
+    hear(serde_json::json!({ "from": "inst-watch-peer", "people": [[record("W1"), [["bob", true, true]]]] }));
     assert_eq!(people(), (vec![1], Vec::new()));
     assert_eq!(watches.watchers_of(record("W1")).len(), 2);
 

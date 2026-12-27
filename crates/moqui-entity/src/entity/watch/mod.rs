@@ -51,7 +51,7 @@ pub use forms::{Form, Shown};
 pub use key::HashKey;
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
-pub use people::{People, PeopleNews, Present};
+pub use people::{People, PeopleNews, Person, Present};
 pub use plan::{record_key, shown_record, ShownRecord};
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
@@ -143,6 +143,8 @@ pub struct Watcher {
     pub editing: bool,
     /// The screen lets its viewers be shown.
     pub shown: bool,
+    /// The user's page had the record to show ([`Focus::read`]), and did not only name it.
+    pub read: bool,
 }
 
 type Waker = Arc<dyn Fn() + Send + Sync>;

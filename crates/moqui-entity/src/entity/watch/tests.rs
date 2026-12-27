@@ -332,13 +332,70 @@ fn configuration_is_not_watched_and_an_entity_says_otherwise() {
             &facade,
             "moqui.test.WatchCase",
             &values(&[("caseId", text("C1"))]),
-            Some(true)
+            Some(read::About {
+                viewers: true,
+                read: true
+            })
         ));
     });
     assert!(
         !read.focus()[0].viewers,
         "its viewers are not shown whatever the screen says"
     );
+}
+
+/// A screen that names a record in its context has it to show only when a find gave it, before or after; its script's own
+/// word is taken. Those at the record are told apart by it, also on another member of the cluster.
+#[test]
+fn a_record_that_a_screen_only_names_was_not_read() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let find = |id: &str| facade.find(THING).unwrap().eq("thingId", text(id)).one().unwrap();
+    let names = |id: &str, read: bool| {
+        let about = read::About { viewers: true, read };
+        assert!(read::record(
+            &facade,
+            THING,
+            &values(&[("thingId", text(id))]),
+            Some(about)
+        ));
+    };
+    let had = |run: &dyn Fn()| seen(&facade, run).focus()[0].read;
+    assert!(!had(&|| {
+        find("T2");
+        names("T2", false);
+    }));
+    assert!(had(&|| {
+        find("T1");
+        names("T1", false);
+    }));
+    assert!(had(&|| {
+        names("T1", false);
+        find("T1");
+    }));
+    assert!(had(&|| names("T2", true)));
+
+    let read = seen(&facade, || names("T2", false));
+    let key = read.focus()[0].key;
+    let ada = tab("ada", "a1");
+    assert!(watches.register(part(&ada, "s1", 1), read));
+    watches.show(ada, session("s"), 1, live(&[("s1", 1)], 1));
+    watches.announce_people(true);
+    let shared = watches.take_people().share;
+    assert!(!shared[0].people[0].read, "{shared:?}");
+    let there = super::Present {
+        key,
+        people: vec![super::Person {
+            user: Arc::from("bob"),
+            editing: false,
+            read: true,
+        }],
+    };
+    watches.people_elsewhere("other", vec![there]);
+    let watchers = watches.watchers_of(key);
+    let had: Vec<(&str, bool)> = watchers.iter().map(|one| (&*one.key.user, one.read)).collect();
+    assert_eq!(had, [("ada", false), ("bob", true)]);
 }
 
 /// The rows, and their fields, are the same with and without a collector, and both members are noted when both are read.
@@ -628,6 +685,7 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
         id: Arc::from("T1"),
         key: record,
         viewers: true,
+        read: true,
     });
     watches.register(part(&key, "main", 1), seen);
     watches.show(key, session("s1"), 1, live(&[("main", 1)], 1));
@@ -762,6 +820,7 @@ fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editin
         id: Arc::from("T1"),
         key: 7,
         viewers,
+        read: true,
     };
     assert!(watches.register(part(key, "s1", 1), watches.seen_now(vec![(7, 1)], vec![focus])));
     let mut live = live(&[("s1", 1)], 1);
@@ -897,7 +956,11 @@ fn people_on_another_member_are_seen() {
         key: 7,
         people: people
             .iter()
-            .map(|(user, editing)| (Arc::from(*user), *editing))
+            .map(|(user, editing)| super::Person {
+                user: Arc::from(*user),
+                editing: *editing,
+                read: true,
+            })
             .collect(),
     };
     assert_eq!(watches.take_people().share, [here(&[("ada", false)])]);
@@ -980,6 +1043,7 @@ fn the_last_change_has_its_user() {
         id: Arc::from("T1"),
         key: 7,
         viewers: true,
+        read: true,
     };
     assert!(watches.register(part(&ada, "s1", 2), watches.seen_now(vec![(7, 1)], vec![again])));
     assert_eq!(
@@ -1160,6 +1224,7 @@ fn a_form_is_shared_while_its_page_shows_it() {
             id: Arc::from("T1"),
             key: 7,
             viewers,
+            read: true,
         };
         let seen = watches.seen_now(vec![(7, 1)], vec![focus]);
         assert!(watches.register(

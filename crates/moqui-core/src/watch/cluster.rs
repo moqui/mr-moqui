@@ -24,7 +24,8 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Present, Shared, SharedChange, TabKey, Watches,
+    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Person, Present, Shared, SharedChange, TabKey,
+    Watches,
 };
 use crate::cluster;
 use crate::context::ExecutionContextFactory;
@@ -197,7 +198,7 @@ pub fn people(factory: &ExecutionContextFactory) -> Vec<PeopleNews> {
                     let users: Vec<Json> = one
                         .people
                         .iter()
-                        .map(|(user, editing)| json!([&**user, editing]))
+                        .map(|one| json!([&*one.user, one.editing, one.read]))
                         .collect();
                     json!([one.key, users])
                 })
@@ -213,7 +214,13 @@ fn present(list: &[Json]) -> Vec<Present> {
     list.iter()
         .filter_map(|one| {
             let users = one.get(1)?.as_array()?.iter();
-            let people = users.filter_map(|user| Some((Arc::from(user.get(0)?.as_str()?), user.get(1)?.as_bool()?)));
+            let people = users.filter_map(|user| {
+                Some(Person {
+                    user: Arc::from(user.get(0)?.as_str()?),
+                    editing: user.get(1)?.as_bool()?,
+                    read: user.get(2)?.as_bool()?,
+                })
+            });
             Some(Present {
                 key: one.get(0)?.as_u64()?,
                 people: people.collect(),
@@ -247,7 +254,7 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
         "user": &*part.key.user, "tab": &*part.key.tab, "session": session, "key": key,
         "scope": &*part.scope, "load": part.load, "age": watches.age_of(seen), "records": records,
         "focus": seen.focus().iter()
-            .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers]))
+            .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers, focus.read]))
             .collect::<Vec<Json>>(),
         "forms": seen.forms().iter().map(|form| form_json(form)).collect::<Vec<Json>>(),
     });
@@ -440,6 +447,7 @@ fn take_part(watches: &Watches, body: &Json) {
             id: Arc::from(one.get(1)?.as_str()?),
             key: one.get(2)?.as_u64()?,
             viewers: one.get(3)?.as_bool()?,
+            read: one.get(4)?.as_bool()?,
         })
     });
     let forms = list(body, "forms").iter().filter_map(form_of).map(Arc::new).collect();

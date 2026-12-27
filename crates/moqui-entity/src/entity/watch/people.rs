@@ -30,8 +30,18 @@ use super::{now, TabKey, Watcher, Watches};
 /// The users at one record that are told apart; past it a tab knows that there are many.
 const PEOPLE: usize = 64;
 
-/// The users with a record open, in the order of their ids, and whether each typed something.
-type Here = Vec<(Arc<str>, bool)>;
+/// A user with a record open.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Person {
+    pub user: Arc<str>,
+    /// Typed something.
+    pub editing: bool,
+    /// Has a page that had the record to show ([`Focus::read`]).
+    pub read: bool,
+}
+
+/// The users with a record open, in the order of their ids.
+type Here = Vec<Person>;
 
 /// The users of one member of the cluster with the record of `key` open; empty when the last one left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +96,7 @@ struct Agent {
 impl Presence {
     /// About what it takes, the users' ids not counted: they are shared.
     pub(super) fn bytes(&self) -> usize {
-        let one = std::mem::size_of::<(Arc<str>, bool)>();
+        let one = std::mem::size_of::<Person>();
         let elsewhere = self.elsewhere.values().flat_map(HashMap::values);
         elsewhere.map(|here| 48 + here.capacity() * one).sum::<usize>()
             + self.announced.as_ref().map_or(0, |announced| announced.capacity() * 17)
@@ -212,15 +222,15 @@ impl Tabs {
             let Some(set) = self.sets.get(*set) else {
                 continue;
             };
-            if !set.focus.iter().any(|focus| focus.key == key && focus.viewers) {
+            let Some(focus) = set.focus.iter().find(|focus| focus.key == key && focus.viewers) else {
                 continue;
-            }
+            };
             if let Some(tab) = self.tabs.get(set.tab).filter(|tab| tab.in_view()) {
-                join(&mut here, &tab.key.user, tab.editing());
+                join(&mut here, &tab.key.user, tab.editing(), focus.read);
             }
         }
         for agent in self.presence.agents.get(&key).into_iter().flatten() {
-            join(&mut here, &agent.name, agent.edits_until > 0);
+            join(&mut here, &agent.name, agent.edits_until > 0, true);
         }
         here.sort_unstable();
         here
@@ -230,8 +240,8 @@ impl Tabs {
     fn everywhere(&self, key: u64) -> Here {
         let mut all = self.here(key);
         for there in self.presence.elsewhere.values().filter_map(|member| member.get(&key)) {
-            for (user, editing) in there {
-                join(&mut all, user, *editing);
+            for one in there {
+                join(&mut all, &one.user, one.editing, one.read);
             }
         }
         all.sort_unstable();
@@ -289,7 +299,7 @@ impl Tabs {
                     continue;
                 }
                 let all = known.entry(focus.key).or_insert_with(|| self.everywhere(focus.key));
-                let others: Vec<&(Arc<str>, bool)> = all.iter().filter(|(user, _)| *user != tab.key.user).collect();
+                let others: Vec<&Person> = all.iter().filter(|one| one.user != tab.key.user).collect();
                 let record = (Arc::clone(&focus.entity), Arc::clone(&focus.id));
                 if !others.is_empty() && !records.contains(&record) {
                     state.push(hash_of((focus.key, others)));
@@ -297,7 +307,7 @@ impl Tabs {
                     let mut turned = again.get(&focus.key).into_iter().flatten();
                     // past the most that are told apart, a user is among the many
                     let last = all.last().filter(|_| all.len() >= PEOPLE);
-                    went_back |= turned.any(|user| *user != tab.key.user && last.is_none_or(|(last, _)| user <= last));
+                    went_back |= turned.any(|user| *user != tab.key.user && last.is_none_or(|last| *user <= last.user));
                 }
             }
             state.sort_unstable();
@@ -327,10 +337,17 @@ fn announce(announced: &mut HashMap<u64, u64>, present: &Present) -> bool {
     announced.insert(present.key, state) != Some(state)
 }
 
-fn join(here: &mut Here, user: &Arc<str>, editing: bool) {
-    match here.iter_mut().find(|(held, _)| held == user) {
-        Some((_, held)) => *held |= editing,
-        None => here.push((Arc::clone(user), editing)),
+fn join(here: &mut Here, user: &Arc<str>, editing: bool, read: bool) {
+    match here.iter_mut().find(|held| held.user == *user) {
+        Some(held) => {
+            held.editing |= editing;
+            held.read |= read;
+        }
+        None => here.push(Person {
+            user: Arc::clone(user),
+            editing,
+            read,
+        }),
     }
 }
 
@@ -401,10 +418,10 @@ impl Watches {
                 keys.push(one.key);
                 let before = held.remove(&one.key).unwrap_or_default();
                 // both are in order, as `Here` is
-                let not_in = |list: &Here, user: &(Arc<str>, bool)| list.binary_search(user).is_err();
-                let users = before.iter().filter(|user| not_in(&one.people, user));
-                let users = users.chain(one.people.iter().filter(|user| not_in(&before, user)));
-                let users: HashSet<&Arc<str>> = users.map(|(user, _)| user).collect();
+                let not_in = |list: &Here, one: &Person| list.binary_search(one).is_err();
+                let users = before.iter().filter(|held| not_in(&one.people, held));
+                let users = users.chain(one.people.iter().filter(|now| not_in(&before, now)));
+                let users: HashSet<&Arc<str>> = users.map(|person| &person.user).collect();
                 turned.extend(users.into_iter().map(|user| (one.key, Arc::clone(user))));
                 if !one.people.is_empty() {
                     held.insert(one.key, one.people);
@@ -436,16 +453,18 @@ impl Watches {
             .filter_map(|set| {
                 let set = tabs.sets.get(*set)?;
                 let tab = tabs.tabs.get(set.tab)?;
+                let focus = set.focus.iter().find(|focus| focus.key == key)?;
                 Some(Watcher {
                     key: tab.key.clone(),
                     scope: Arc::clone(&set.scope),
                     visible: tab.in_view(),
                     editing: tab.editing(),
-                    shown: set.focus.iter().any(|focus| focus.key == key && focus.viewers),
+                    shown: focus.viewers,
+                    read: focus.read,
                 })
             })
             .collect();
-        let no_tab = |user: &Arc<str>, editing: bool| Watcher {
+        let no_tab = |user: &Arc<str>, editing: bool, read: bool| Watcher {
             key: TabKey {
                 user: Arc::clone(user),
                 tab: Arc::default(),
@@ -454,11 +473,12 @@ impl Watches {
             visible: true,
             editing,
             shown: true,
+            read,
         };
         let agents = tabs.presence.agents.get(&key).into_iter().flatten();
-        out.extend(agents.map(|agent| no_tab(&agent.name, agent.edits_until > 0)));
+        out.extend(agents.map(|agent| no_tab(&agent.name, agent.edits_until > 0, true)));
         for there in tabs.presence.elsewhere.values().filter_map(|member| member.get(&key)) {
-            out.extend(there.iter().map(|(user, editing)| no_tab(user, *editing)));
+            out.extend(there.iter().map(|one| no_tab(&one.user, one.editing, one.read)));
         }
         out
     }

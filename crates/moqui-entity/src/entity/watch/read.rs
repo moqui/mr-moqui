@@ -29,7 +29,8 @@ use super::{Interest, Watches};
 struct Reading {
     watches: Arc<Watches>,
     mark: Mark,
-    records: ByKey<u32>,
+    /// Each record's entity, and whether a find with the user's own authorization gave it.
+    records: ByKey<(u32, bool)>,
     focus: Vec<Focus>,
     forms: Vec<Form>,
     replica: bool,
@@ -136,9 +137,18 @@ impl Reader {
     pub fn finish(self) -> Seen {
         let reading = READING.with(|slot| slot.borrow_mut().take());
         match reading {
-            Some(reading) => Seen {
-                records: reading.records.into_iter().collect(),
-                focus: reading.focus,
+            Some(mut reading) => Seen {
+                focus: {
+                    for focus in &mut reading.focus {
+                        focus.read |= reading.records.get(&focus.key).is_some_and(|(_, own)| *own);
+                    }
+                    reading.focus
+                },
+                records: reading
+                    .records
+                    .into_iter()
+                    .map(|(key, (entity, _))| (key, entity))
+                    .collect(),
                 // one whose fields nobody named is edited by its own user alone
                 forms: reading
                     .forms
@@ -204,8 +214,8 @@ pub(crate) fn find_rows() -> usize {
     READING.with(|slot| slot.borrow().as_ref().map_or(0, |reading| reading.find_rows))
 }
 
-/// Note the records of `keys`, all of the entity with the number `entity`.
-pub(crate) fn records(entity: u32, keys: impl Iterator<Item = u64>) {
+/// Note the records of `keys`, all of the entity with the number `entity`; `own`, when the user's own authorization gave them.
+pub(crate) fn records(entity: u32, own: bool, keys: impl Iterator<Item = u64>) {
     READING.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(reading) = slot.as_mut() else {
@@ -215,7 +225,7 @@ pub(crate) fn records(entity: u32, keys: impl Iterator<Item = u64>) {
             if reading.records.len() >= reading.most {
                 return;
             }
-            reading.records.insert(key, entity);
+            reading.records.entry(key).or_insert((entity, false)).1 |= own;
         }
     });
 }
@@ -256,10 +266,18 @@ pub(crate) fn from_replica() {
     }
 }
 
-/// Note the record of `entity_name` with the key values in `values`, whether or not a find read it. With `viewers` it is
-/// a record the screen is about: `Some(true)` lets those who have it open be shown. False when nothing is noted on this
-/// thread, or the entity's records are not watched.
-pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, viewers: Option<bool>) -> bool {
+/// How a screen is about a record.
+#[derive(Debug, Clone, Copy)]
+pub struct About {
+    /// Those who have it open may be shown.
+    pub viewers: bool,
+    /// The screen's script says that the user sees the record; else a find of the page is what shows it ([`Focus::read`]).
+    pub read: bool,
+}
+
+/// Note the record of `entity_name` with the key values in `values`, whether or not a find read it; with `about`, as one
+/// the screen is about. False when nothing is noted on this thread, or the entity's records are not watched.
+pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, about: Option<About>) -> bool {
     if !on() {
         return false;
     }
@@ -276,19 +294,23 @@ pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, viewe
             return false;
         };
         // the records a screen is about are watched however many it read
-        reading.records.insert(key, plan.entity);
-        let Some(viewers) = viewers else {
+        reading.records.entry(key).or_insert((plan.entity, false));
+        let Some(About { viewers, read }) = about else {
             return true;
         };
         let viewers = viewers && plan.full;
         match reading.focus.iter_mut().find(|focus| focus.key == key) {
             // one part of the screen that hides the viewers hides them for the whole
-            Some(focus) => focus.viewers = focus.viewers && viewers,
+            Some(focus) => {
+                focus.viewers = focus.viewers && viewers;
+                focus.read |= read;
+            }
             None => reading.focus.push(Focus {
                 entity: reading.watches.name(plan.entity),
                 id: Arc::from(id.as_str()),
                 key,
                 viewers,
+                read,
             }),
         }
         true

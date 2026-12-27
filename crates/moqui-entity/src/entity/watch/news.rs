@@ -50,6 +50,8 @@ pub struct Focus {
     pub key: u64,
     /// Whether its viewers may be shown.
     pub viewers: bool,
+    /// Whether the page had it to show: a find with the user's own authorization gave it, or the screen's script said so.
+    pub read: bool,
 }
 
 /// A change of a record a screen is about.

@@ -20,10 +20,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The other people who have a record in view that a screen of the current user's own is about now (their open
             tabs, on every member of the cluster), as this user may see them. Nobody for a record none of the user's tabs is about.
 
-            The others are there because their own page showed them the record, by their own authorization, within the time a watch
+            The others are there because a page of their own was about the record within the time a watch
             lasts. Where the app says who may see a record (org.moqui.chat.ChatServices.check#RecordVisible, kept a minute), it is
             asked for the user, and a record it refuses shows nobody. For a type of record it has no rule for at all
-            the user's own page is what counts, as where no app says who may. An external user (EXTERNAL_USER) sees nobody and is not shown. One who is invisible in chat is not named: only that someone is editing is said.
+            only pages that read the record count, the user's and the others': a find with their user's own authorization gave it, or
+            the screen's script named it with ec.entity.watchRecord. Where no app says who may, the user's own page is enough.
+            An external user (EXTERNAL_USER) sees nobody and is not shown. One who is invisible in chat is not named: only that someone is editing is said.
 
             A person of the same organization has their full name and username, as everyone has for the ADMIN group; any other
             has the username, and no name when that is an email address. The same-organization providers say who is of the

@@ -70,6 +70,13 @@ fn fixture(name: &str) -> PathBuf {
          job.update();</script></actions><widgets><label text=\"x\"/></widgets></screen>"
     );
     std::fs::write(dir.join("Root/Writes.xml"), writes).unwrap();
+    // a find with the user's own authorization, of the record that the request names
+    let named = format!(
+        "<screen {anyone}><actions><script>printJobId = ec.web.parameters.id;\
+         ec.entity.find(\"{JOB}\").condition(\"printJobId\", ec.web.parameters.found).one();</script></actions>\
+         <widgets><context record-entity=\"{JOB}\" record-id=\"${{printJobId}}\"/></widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Named.xml"), named).unwrap();
     let notes = format!(
         "<screen {anyone}><widgets><render-mode><text type=\"qvt\">${{ec.web.savedMessages.map((one) =&gt; one.message).join()}}</text></render-mode>\
          </widgets></screen>"
@@ -225,6 +232,32 @@ fn a_request_registers_what_it_read_for_its_tab() {
         .unwrap(),
     );
     assert!(watchers.is_empty(), "the last part shown names no record: {watchers:?}");
+}
+
+/// A page had the record that its context names when a find with its user's own authorization gave it: not when no find did, and
+/// not when code read it with authorization disabled, as a check that then refuses does.
+#[test]
+fn a_page_that_only_names_a_record_did_not_read_it() {
+    let page = Page::open("named");
+    let had = |path: &str, found: &str, load: u64| {
+        let mut asked = request("GET", path);
+        asked.query = vec![
+            ("id".to_string(), "P1".to_string()),
+            ("found".to_string(), found.to_string()),
+        ];
+        let answer = page.send(asked, &format!("tab1;;page;{load}"));
+        assert_eq!(answer.status, 200, "{path}: {}", answer.body_text());
+        assert!(page.news("tab1", "page", load).is_empty());
+        let key = [("printJobId".into(), Value::string("P1"))].into();
+        let key = record_key(&page.world.facade, JOB, &key).unwrap().unwrap();
+        let watchers = page.world.facade.watches().watchers_of(key);
+        assert_eq!(watchers.len(), 1, "{path}");
+        watchers[0].read
+    };
+    assert!(!had("/Named.qvt", "GONE", 1));
+    assert!(had("/Named.qvt", "P1", 2));
+    assert!(!had("/Point.qvt", "", 3));
+    assert!(!had("/PointStatic/actions", "", 4));
 }
 
 /// A static template holds no data, a request without the header or without a part is of no page, a write is no read, and

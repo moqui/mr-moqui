@@ -549,6 +549,7 @@ impl<'a> World<'a> {
             id: Arc::from("T1"),
             key: self.key,
             viewers: true,
+            read: true,
         };
         As {
             writes: self.writes,
