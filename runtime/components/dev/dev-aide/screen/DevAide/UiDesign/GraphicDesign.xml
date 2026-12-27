@@ -154,7 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
             mayWrite = !found.error && !found.readOnly
             const count = (number, one, many) => (number || 0) + ' ' + (number == 1 ? one : many)
             fileRows = (found.files || []).map(row => Object.assign({}, row, {
-                outlinesText: row.error || row.outlinesText || 'none yet', madeText: row.madeText || 'not built yet',
+                outlinesText: row.error || row.outlinesText || ec.l10n.localize('none yet'), madeText: row.madeText || ec.l10n.localize('not built yet'),
                 rulesText: count(row.itemCount, 'rule', 'rules'), imagesText: count(row.imageCount, 'mockup', 'mockups')}))
             withoutText = (found.withoutDesign || []).map(row => row.title || row.name).join(', ')
             fileHash = shown.hash || ''
@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="NewFile" transition="createFile" focus-field="title">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
-                        <field name="title"><default-field title="Graphic design" tooltip="What it is the look of: Warehouse screens"><text-line size="50"/></default-field></field>
+                        <field name="title"><default-field title="Graphic design" tooltip="What it gives the look of: Warehouse screens"><text-line size="50"/></default-field></field>
                         <field name="description"><default-field title="What it covers"><text-area rows="3" cols="60"/></default-field></field>
                         <field name="name"><default-field title="File name" tooltip="graphic-design/(name).xml; from the title when empty"><text-line size="30"/></default-field></field>
                         <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
@@ -238,8 +238,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="." text="All graphic designs" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, design: ''}"/>
             </container>
             <label type="p" text="${shown.description}" condition="shown.description"/>
-            <label type="p" text="For the outlines: ${shown.outlinesText || 'none yet'}" style="text-caption"/>
-            <label type="p" text="Built as: ${shown.madeText || 'not built yet'}" style="text-caption"/>
+            <label type="p" text="For the outlines: ${outlinesText}" text-map="{outlinesText:shown.outlinesText || ec.l10n.localize('none yet')}" style="text-caption"/>
+            <label type="p" text="Built as: ${madeText}" text-map="{madeText:shown.madeText || ec.l10n.localize('not built yet')}" style="text-caption"/>
 
             <container style="row items-center q-mx-sm q-mt-md" id="MockupsHead">
                 <label type="h6" text="Mockups" style="q-my-none"/>
@@ -251,7 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                         <field name="design" from="fileName"><default-field><hidden/></default-field></field>
                         <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
-                        <field name="file"><default-field title="Image"><file/></default-field></field>
+                        <field name="file"><default-field title="Image##Mockup"><file/></default-field></field>
                         <field name="submitButton"><default-field title="Attach"><submit/></default-field></field>
                     </form-single>
                 </container-dialog>
@@ -281,7 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                         <field name="design" from="fileName"><default-field><hidden/></default-field></field>
                         <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
-                        <field name="title"><default-field title="Of" tooltip="What the rule is of: Color, Type, Spacing, Logo"><text-line size="30"/></default-field></field>
+                        <field name="title"><default-field title="About" tooltip="What the rule is about: color, type, spacing, logo"><text-line size="30"/></default-field></field>
                         <field name="text"><default-field title="Rule" tooltip="What every screen keeps: a late shipment is red, and says late"><text-area rows="2" cols="70"/></default-field></field>
                         <field name="reason"><default-field title="Why"><text-area rows="2" cols="70"/></default-field></field>
                         <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
@@ -298,8 +298,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="ruleId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="title">
-                    <conditional-field condition="mayWrite" title="Of"><text-line size="15"/></conditional-field>
-                    <default-field title="Of"><display/></default-field></field>
+                    <conditional-field condition="mayWrite" title="About"><text-line size="15"/></conditional-field>
+                    <default-field title="About"><display/></default-field></field>
                 <field name="text">
                     <conditional-field condition="mayWrite" title="Rule"><text-area rows="2" cols="45" autogrow="true"/></conditional-field>
                     <default-field title="Rule"><display/></default-field></field>

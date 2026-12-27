@@ -164,7 +164,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="text" priority="1"><default-field title="Description"><display/></default-field></field>
                     <field name="changedMark" hide="!anyItemChanged" priority="1">
                         <conditional-field condition="changed" title="Changed"><dynamic-dialog id="ItemChanged_${id}" button-text="Changed since" icon="sym_o_history" type="warning"
-                                title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
                                 parameter-map="{component: componentShown, rootId: rootId, story: storyShown, reference: reference}"/></conditional-field>
                         <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream screens and services"><display/></default-field></field>

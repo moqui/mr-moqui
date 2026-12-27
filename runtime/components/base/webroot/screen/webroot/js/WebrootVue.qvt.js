@@ -11436,11 +11436,11 @@
                 return { lanes: l("Lanes"), add: this.lanes.createTitle || l("Add a step"), addAfter: l("Add after this\u2026"), menu: l("Actions of {step}"), move: l("Move to\u2026"), moveUp: l("Move up"),
                     moveDown: l("Move down"), arrows: l("Arrows\u2026"), drawArrow: l("Drag to another card to add an arrow"), empty: l("Nothing to show"), name: l("Name"), save: l("Save"),
                     edit: l("Edit\u2026"), editTo: l("Edit the arrow to {step}"),
-                    removeArrow: l("Remove the arrow"), removeTo: l("Remove the arrow to {step}"), moveStep: l("Move {step}"), lane: l("Lane"), place: l("After"), first: l("At the start"), moveIt: l("Move"),
+                    removeArrow: l("Remove the arrow"), removeTo: l("Remove the arrow to {step}"), moveStep: l("Move {step}"), lane: l("Lane"), place: l("After"), first: l("At the start##Lane"), moveIt: l("Move"),
                     arrowsOf: l("Arrows from {step}"), noArrows: l("No arrows yet"), leadsTo: l("Leads to"), addArrow: l("Add the arrow"), title: l("Title"), create: l("Create"),
                     keyArrows: l("The arrow keys go to another card"), keyMove: l("M moves it"), keyLinks: l("A shows its arrows"), keyAdd: l("N adds a card after it"), keyOpen: l("Enter opens it"),
                     lifted: l("Moving {step}: the arrow keys choose the lane and the place, Enter puts it there, Escape cancels"),
-                    held: l("Moving {step}: it goes there when Alt is let go"), after: l("after {text}"),
+                    held: l("Moving {step}: it goes there when you release Alt"), after: l("after {text}"),
                     at: l("{place} of {count}"), dropped: l("{step} moved"), cancelled: l("Not moved"), saveTo: l("Save the name of the arrow to {step}"),
                     linkAdd: l("Arrow to {step} added"), linkRemove: l("Arrow to {step} removed"), linkUpdate: l("Arrow to {step} renamed"), unchanged: l("Not changed"), saving: l("Saving\u2026"), saved: l("Saved"),
                     gone: l("The list has changed. Try again.") };

@@ -110,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
         </q-card-section>
         <q-card-section v-if="make.linked.length" class="q-pt-none" id="DevBoardMakeLinked">
-            <p class="text-caption m-muted q-mb-none">{{ t('Linked already, so left as they are:') }} {{ make.linked.map(note => note.text).join('; ') }}</p>
+            <p class="text-caption m-muted q-mb-none">{{ linkedText() }}</p>
         </q-card-section>
         <q-card-section class="q-pt-none scroll" style="max-height:52vh">
             <fieldset v-for="(note, index) in make.notes" :key="note.id" class="q-mb-md" style="border:none;padding:0;margin-inline:0;min-width:0">
@@ -315,10 +315,11 @@ module.exports = {
             try {
                 if (!await this.readNotes()) return;
                 if (this.make.notes.length) this.makeDialog = true;
-                else if (this.make.linked.length) this.fail(this.t('Linked already, so left as they are:') + ' ' + this.make.linked.map((note) => note.text).join('; '));
+                else if (this.make.linked.length) this.fail(this.linkedText());
                 else this.fail(this.t('Select notes with a text: a shape with words in it, or a text'));
             } finally { this.busy = ''; }
         },
+        linkedText() { return this.t('Linked already, so left as they are: {notes}').replace('{notes}', () => this.make.linked.map((note) => note.text).join('; ')); },
         // the notes' words, read again when a story is picked: its actors are known then. What was typed stays. For the same
         // story read again (keep), the actors and the place chosen stay too, the place while its row is there.
         async readNotes(keep) {
@@ -376,8 +377,8 @@ module.exports = {
                     captureUpdate: 'NEVER' });
                 this.makeDialog = make.again = false;
                 await this.saved(data);
-                this.made = { url: data.storyUrl, text: (data.ids.length === 1 ? this.t('1 activity added to') : data.ids.length + ' ' + this.t('activities added to')) + ' ' +
-                    (make.read.title || make.read.reference) + (data.skipped.length ? '. ' + this.t('Left out:') + ' ' + data.skipped.join('; ') : '') };
+                this.made = { url: data.storyUrl, text: this.t(data.ids.length === 1 ? '1 activity added to {story}' : '{count} activities added to {story}').replace('{count}', () => String(data.ids.length))
+                    .replace('{story}', () => make.read.title || make.read.reference) + (data.skipped.length ? '. ' + this.t('Left out: {notes}').replace('{notes}', () => data.skipped.join('; ')) : '') };
             } catch (err) { make.error = err.message || String(err); } finally { this.busy = ''; }
         },
         async post(name, values) {
