@@ -347,8 +347,7 @@ left:
 | Purchasing, Accounting | Who asked for the approval of a purchase order, a purchase request, a bill or a payment is not told that it was refused, nor why: only a sales quote, a return, leave, training, a milestone and an inspection tell them (2026-12-26) | mr-mantle `approval/Approvals.js`; `SalesApprovals.js` `notifyDecision` |
 | Marble | A purchase order's new line takes an entered price without a reason, and its edit asks for one: decide which (2026-12-26) | mr-marble `OrderScreens.js`, `addLine` |
 | All | A dialog moves the focus to its first field when its opening ends, about 300 ms after it shows. With reduced motion it looks ready at once, so what a fast person types in another field can go into the first one: a work order's technicians went into its team (2026-12-27) | mr-moqui `WebrootVue.qvt.js`, `m-dialog` |
-| All | About 30 labels that begin or end with a space show in English though a row without the space translates them, most in Marble. Notification topics are translated in the BOSS settings page only, not in Marble's My Account, on approval cards or in the emails (2026-12-27) | mr-l10n, mr-marble, mr-boss |
-| All | Texts of other work of December 16 to 27, 2026 without a Spanish and Chinese row, about 580 by a rough count (second factor recovery, payment and refund approval) (2026-12-27) | mr-l10n |
+| All | Older texts (before December 16, 2026) of the kinds the catalog carries without a Spanish and Chinese row, about 10,300 by a script: BOSS 2,200, Mantle 1,750, Marble 1,450, basic-comms 1,200, tools 1,150, framework 1,100, Dev AIDE and the examples 650, `crates/` 300, Agent Code 200, webroot 200, PASS 100 (2026-12-27) | mr-l10n |
 
 ### IronStone framework asks
 
