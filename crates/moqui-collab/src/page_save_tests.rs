@@ -738,6 +738,16 @@ fn board_left_open(space: &str) -> (String, impl Fn(&str) -> serde_json::Value) 
     (key, scene)
 }
 
+/// What the file of the page `page_id` has.
+fn file_of(page_id: &str) -> String {
+    let info = call(
+        "org.moqui.resource.WikiServices.get#WikiPageInfo",
+        &[("wikiPageId", Value::string(page_id))],
+    );
+    let location = to_plain_string(info.get("pageLocation").unwrap());
+    crate::file_now(&location).unwrap().0
+}
+
 fn wait_until_listed(key: &str) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while crate::room_of(key).is_none() && std::time::Instant::now() < until {
@@ -843,15 +853,70 @@ fn a_board_saved_while_another_opens_it_keeps_what_is_written() {
             done.join().unwrap().unwrap();
         }
     });
-    let info = call(
-        "org.moqui.resource.WikiServices.get#WikiPageInfo",
-        &[("wikiPageId", Value::string(page_id))],
-    );
-    let location = to_plain_string(info.get("pageLocation").unwrap());
-    let (written, _) = crate::file_now(&location).unwrap();
+    let written = file_of(page_id);
     assert!(written.contains("Restored"), "{written}");
     assert!(super::room_render(&key).contains("Restored"));
     crate::leave_as(&key, Some("bob"));
     crate::tick();
+    let _ = crate::take_events();
+}
+
+/// Of two saves at once of a board that nobody has open, the later one does not write the drawing it found over an old version
+/// that was restored once the first was done and had closed the board.
+#[test]
+fn a_board_restored_between_two_saves_keeps_what_is_written() {
+    let _serial = serial();
+    let (context, facade) = shared_setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    let (key, scene) = board_left_open("TWICE");
+    let page_id = key.strip_prefix("WikiPage:").unwrap().to_string();
+    let restored = scene("Restored").to_string();
+    let factory = std::sync::Arc::clone(context.factory());
+    let (board, page) = (key.clone(), page_id.clone());
+    at_place("found", move || {
+        elsewhere(&factory, "bob", || {
+            crate::save(&board, None).unwrap();
+            assert!(crate::room_of(&board).is_none(), "nobody has it open");
+            call(
+                "org.moqui.resource.WikiServices.update#WikiPage",
+                &[
+                    ("wikiSpaceId", Value::string("TWICE")),
+                    ("wikiPageId", Value::string(&page)),
+                    ("pageName", Value::string("Board")),
+                    ("pageText", Value::string(&restored)),
+                ],
+            );
+        });
+    });
+    login("alice");
+    crate::save(&key, None).unwrap();
+    let written = file_of(&page_id);
+    assert!(written.contains("Restored"), "{written}");
+    let _ = crate::take_events();
+}
+
+/// A board is not closed by one who has just saved it while another's save of it writes: it could be restored then, and the save
+/// would write over that.
+#[test]
+fn a_board_is_open_while_it_is_saved() {
+    let _serial = serial();
+    let (context, facade) = shared_setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "alice");
+    let (key, _) = board_left_open("KEPT");
+    let (board, said) = (key.clone(), std::sync::Arc::new(std::sync::Mutex::new(None)));
+    let closed = std::sync::Arc::clone(&said);
+    at_place("saving", move || {
+        let room = crate::room_of(&board).unwrap();
+        // the first save leaves nobody's change unsaved
+        crate::lock(&room).unsaved.clear();
+        *crate::lock(&closed) = Some(crate::close_room(&board, &room, |_| true));
+    });
+    crate::save(&key, None).unwrap();
+    assert_eq!(*crate::lock(&said), Some(false));
+    assert!(crate::room_of(&key).is_none(), "it closes once it is saved");
     let _ = crate::take_events();
 }

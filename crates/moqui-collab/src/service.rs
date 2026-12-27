@@ -473,7 +473,11 @@ fn save_meeting_board(
         if crate::lock(&room).unsaved.is_empty() {
             return Ok(None);
         }
-        crate::save_room(&key, &room, &writer, Some(&note)).map_err(Into::into)
+        match crate::save_room(&key, &room, &writer, Some(&note))? {
+            crate::Saved::Version(version) => Ok(version),
+            // all of it is in a version another save made
+            crate::Saved::Closed => Ok(None),
+        }
     })();
     let version = result.map_err(|err| LibError::new(err.message))?;
     Ok(BTreeMap::from([(
