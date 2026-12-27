@@ -50,7 +50,9 @@ function commitsOf(story) {
 
 // A problem of a save as a line: its file and line, and its message.
 function problemText(problem) {
-    const where = problem.file ? problem.file.replace(/^.*\/hemp\//, "") + (problem.line ? ":" + problem.line : "") : ""
+    // the file its line is in: for a link that a change broke, that is another file than the one changed (problem.file)
+    const file = String(problem.path || problem.file || "").replace(/^.*\/components\/[^/]+\//, "")
+    const where = file ? file + (problem.line ? ":" + problem.line : "") : ""
     return (where ? where + ": " : "") + (problem.message || problem.rule || "")
 }
 
