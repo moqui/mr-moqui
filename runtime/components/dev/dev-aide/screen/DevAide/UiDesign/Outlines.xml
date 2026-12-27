@@ -585,6 +585,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </widgets></section>
                             </container-dialog>
                             <container-dialog id="ElementTarget_${domId}" button-text="Goes to" title="The screen the response of “${label}” goes to" condition="!removed &amp;&amp; mayWrite">
+                                <label type="p" text="No other outline yet: New outline makes the one it goes to." condition="!outlineOptions.length" style="m-muted"/>
                                 <form-single name="AddTarget" transition="addLink">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
