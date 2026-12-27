@@ -365,7 +365,7 @@ feature("a save that draws its page again gives the keyboard back to where the u
         // the refused save's
         page.allowProblems(/warning No/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body>
-            <div id="app"><a href="#top">Top</a><button id="Elsewhere">Elsewhere</button><div id="Lines" :key="round">
+            <div id="app"><a href="#top">Top</a><button id="Elsewhere">Elsewhere</button><q-btn-dropdown label="Kinds"><input id="Kind"></q-btn-dropdown><div id="Lines" :key="round">
               <div v-for="row in rows" :key="row"><m-container-dialog :id="'Edit_' + row" button-text="Edit">
                   <m-form :id="'EditForm_' + row" action="/save" :fields-initial="{name:row}" v-slot="form"><m-text-line name="name" label="Name" v-model="form.fields.name"></m-text-line>
                     <q-btn type="submit" label="Save"></q-btn></m-form></m-container-dialog>
@@ -471,13 +471,23 @@ feature("a save that draws its page again gives the keyboard back to where the u
         press("Add it")
         drawnAgain(10)
         page.waitFor(() => !document.querySelector('.q-dialog') && !named("Add"))
-        // its button is looked for some times before it is there: no other takes its place so soon
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => { vm.late = false; resolve(true) }, 50)))
+        page.evaluate(() => { vm.late = false; return true })
         page.waitFor(() => document.activeElement.name === 'line')
         page.keyboard.press("Escape")
         page.waitFor(() => !document.querySelector('.q-dialog') && at("Add"))
         // it is looked for every 10 ms: ten times more
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 100)))
         assert.equal(page.evaluate(() => at("Add")), true)
+        // a page that loads again and draws the button late: it is looked for some times, and no other takes its place so soon
+        page.evaluate(() => { moqui.focusBack.reload(); vm.reloadSubscreens(); return true })
+        drawnAgain(11)
+        assert.equal(page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(document.activeElement === document.body && !!moqui.focusBack.now), 50))), true)
+        page.evaluate(() => { vm.late = false; return true })
+        page.waitFor(() => at("Add"))
+        // it is drawn once more under a menu opened since: the cursor stays in the menu
+        page.evaluate(() => { named("Kinds").click(); return true })
+        page.waitFor(() => { const kind = document.getElementById("Kind"); if (kind) kind.focus(); return document.activeElement === kind })
+        page.evaluate(() => new Promise((resolve) => { vm.round++; setTimeout(() => resolve(true), 50) }))
+        assert.deepEqual(page.evaluate(() => [document.activeElement.id, !!moqui.focusBack.now]), ['Kind', true])
     },
 })
