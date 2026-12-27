@@ -450,6 +450,34 @@ fn only_a_check_the_server_asked_for_is_no_tarpit_hit() {
     assert_eq!(hits(), 2, "told to look");
     page.check("/Point/read", "tab1;;row;4");
     assert_eq!(hits(), 3, "told once, and looked");
+
+    // a tab that says it shows what it does not is told to read that: so many times a minute and no more
+    let key = TabKey {
+        user: Arc::from("ada"),
+        tab: Arc::from("tab1"),
+    };
+    let names = |load: u64| {
+        let live = Live {
+            visible: true,
+            scopes: vec![(Arc::from("made-up"), load)],
+            up_to: load,
+            ..Live::default()
+        };
+        page.world
+            .facade
+            .watches()
+            .show(key.clone(), Credential::Session(Arc::from("")), 7, live)
+    };
+    assert_eq!(names(5).len(), 1);
+    page.check("/Point/read", "tab1;;made-up;6");
+    assert_eq!(hits(), 3, "told to look");
+    for load in 7..200 {
+        names(load);
+        let _the_most_are_taken = page.world.facade.watches().may_check(&key, "made-up");
+    }
+    names(200);
+    page.check("/Point/read", "tab1;;made-up;201");
+    assert_eq!(hits(), 4, "too many");
 }
 
 /// A form of a record is known by the same key to all who have it open, and says which fields its user may edit there: not

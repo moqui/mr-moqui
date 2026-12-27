@@ -67,6 +67,8 @@ use tabs::{Limits, NewSet, Tabs};
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
 const RING_AGE: u64 = 15 * 60_000;
+/// The checks a minute that are not counted as a user's own requests, over all their tabs ([`Watches::may_check`]).
+const CHECKS_PER_MINUTE: u32 = 120;
 /// How far a replica may be behind the database a change was committed to.
 const REPLICA_LAG: u64 = 30_000;
 
@@ -164,6 +166,8 @@ pub struct Watches {
     outgoing: Mutex<Option<Outgoing>>,
     sharing: AtomicBool,
     standing: Standing,
+    /// The checks of each user that were not counted: when the minute they are in began, and how many.
+    checks: Mutex<HashMap<Arc<str>, (u64, u32)>>,
 }
 
 impl Default for Watches {
@@ -181,6 +185,7 @@ impl Default for Watches {
             outgoing: Mutex::new(None),
             sharing: AtomicBool::new(false),
             standing: Standing::default(),
+            checks: Mutex::default(),
         }
     }
 }
@@ -485,18 +490,33 @@ impl Watches {
     }
 
     /// Whether the tab `key` was told to read `scope` again and has not since: the check it then makes is the server's
-    /// doing, and is not counted as the user's own requests are. True once for each time it was told.
+    /// doing, and is not counted as the user's own requests are. True once for each time it was told, and for no more than
+    /// [`CHECKS_PER_MINUTE`] of a user's: a tab is told to read each part it says it shows and nothing is held for, and
+    /// what it says is its own word.
     #[must_use]
     pub fn may_check(&self, key: &TabKey, scope: &str) -> bool {
-        let mut tabs = lock(&self.tabs);
-        let Some(tab) = tabs.find(key).and_then(|place| tabs.tabs.get_mut(place)) else {
-            return false;
+        self.may_check_at(key, scope, now())
+    }
+
+    fn may_check_at(&self, key: &TabKey, scope: &str, now: u64) -> bool {
+        let told = {
+            let mut tabs = lock(&self.tabs);
+            let tab = tabs.find(key).and_then(|place| tabs.tabs.get_mut(place));
+            tab.is_some_and(|tab| {
+                let told = tab.told.iter().position(|held| &**held == scope);
+                told.map(|at| tab.told.swap_remove(at)).is_some()
+            })
         };
-        let told = tab.told.iter().position(|held| &**held == scope);
-        told.is_some_and(|at| {
-            tab.told.swap_remove(at);
-            true
-        })
+        if !told {
+            return false;
+        }
+        let mut checks = lock(&self.checks);
+        let (began, count) = checks.entry(Arc::clone(&key.user)).or_insert((now, 0));
+        if *began + 60_000 <= now {
+            (*began, *count) = (now, 0);
+        }
+        *count = count.saturating_add(1);
+        *count <= CHECKS_PER_MINUTE
     }
 
     /// Take what the tab `key` says it shows, over its socket `socket`: its watches for anything else go. Answers the
@@ -637,6 +657,7 @@ impl Watches {
     fn sweep_at(&self, now: u64) {
         self.with_tabs(|tabs| tabs.sweep(now, &self.index));
         lock(&self.ring).trim(now, RING_AGE);
+        lock(&self.checks).retain(|_, (began, _)| *began + 60_000 > now);
         self.index.shrink();
     }
 

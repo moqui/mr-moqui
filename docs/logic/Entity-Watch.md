@@ -209,12 +209,13 @@ An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it s
 
 A request with the header `X-Moqui-Watch-Check: 1` is a **check**: the tab looks whether what it shows is still so. It may
 only read, does not keep the session from going idle, takes nothing the session gives once, is no page in the user's
-history, and is not counted by the tarpit when the server told the tab to look. It reads the primary
+history, and is not counted by the tarpit when the server told the tab to look, up to 120 a
+minute of one user; more of them count as other requests do. It reads the primary
 database. A preference that the page sets as it is made, such as what the user opened last, is not set by a check. A page
 that writes anything else as it is made answers a check with `X-Moqui-Watch: refused`, and its user can only reload it.
 
 The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
-after its socket is gone.
+after its socket is gone. When an administrator or another server ended the login key they end within a minute, as the socket does.
 
 A terminal client over HTTP does all of this with its login key, as a page does with its session. One in the server's process has
 no session, key or socket: its link stands for all three (`moqui_core::watch::of_link`, `notws::link`), known to this process

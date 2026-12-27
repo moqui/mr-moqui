@@ -184,6 +184,8 @@ mailed there (`send#ReauthEmailCode`; [Recent sign-in](Recent-Auth.md)).
 
 Screens, transitions, services, REST paths, LLM calls, and `AT_OTHER` have the tarpit on. `AT_ENTITY` and `AT_GIT_REPOSITORY` have authorization on and the tarpit off. Counts and locks are per user and artifact. Requests with nobody signed in are counted and locked per client address: the user id of the count and of `ArtifactTarpitLock` is `_ANON_` and a digest of the address (an IPv6 one by its /64; `authz.rs` `anonymous_tarpit_subject`), under the `ALL_USERS` rules; work outside a request keeps the empty id. The dev conf turns the tarpit off for screens, transitions, and services.
 
+A request with the header `X-Moqui-Watch-Check` is a page that looks whether what it shows is still so ([Entity Watch](../logic/Entity-Watch.md), `crates/moqui-core/src/watch/check.rs`). Any signed-in client may send it. It runs in the firm read fence, so it writes nothing, does not keep the session from going idle, and a lock in force holds for it. It is no hit of its user's only when the server told that tab to read that part again (`Watches::may_check`). A tab is told so of each part it says it shows and nothing is held for, which is the client's word, so no more than 120 such checks a minute of one user, over all their tabs, go uncounted on a server; the others count as any request does.
+
 | Type | Authz | Tarpit |
 | --- | --- | --- |
 | `AT_XML_SCREEN`, `AT_XML_SCREEN_TRANS`, `AT_SERVICE` | on | on |

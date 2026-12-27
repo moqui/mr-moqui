@@ -243,6 +243,30 @@ fn a_write_made_before_anyone_watched_is_told_when_it_commits() {
     assert!(only(facade.watches().take_news()).changed);
 }
 
+/// What a simulation writes is told to nobody: neither a write of its own nor those of its transactions.
+#[test]
+fn a_write_in_a_simulation_is_no_change() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    show_things(&facade, &tab("U1", "a"), 1, &["T1"]);
+    let writes = |label: &str| {
+        relabel(&facade, "T1", &format!("{label} alone"));
+        let told = watches.take_news().len();
+        let tx = facade.transactions_for(THING).unwrap();
+        tx.run(TransactionAttribute::ForceNew, None, || {
+            relabel(&facade, "T1", &format!("{label} in a transaction"));
+            Ok(())
+        })
+        .unwrap();
+        (told, watches.take_news().len())
+    };
+    facade.set_sim_active(true);
+    assert_eq!(writes("sim"), (0, 0));
+    facade.set_sim_active(false);
+    assert_eq!(writes("real"), (1, 1));
+}
+
 #[test]
 fn a_new_or_deleted_row_changes_the_record_it_belongs_to() {
     let facade = open();
@@ -707,6 +731,30 @@ fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editin
     live.editing = editing;
     watches.show(key.clone(), session("S"), socket, live);
 }
+/// A tab that goes on naming parts nothing is held for is told to read each, but only so many of its user's checks a minute
+/// are the server's doing, whichever tab they are of.
+#[test]
+fn a_user_cannot_have_checks_without_end() {
+    let watches = Watches::default();
+    let now = super::now();
+    let checks = |user: &str, name: &str, from: u64, at: u64| {
+        let key = tab(user, name);
+        let asked = (from..from + 100).filter(|load| {
+            let missing = watches.show(key.clone(), session("s"), 1, live(&[("made-up", *load)], *load));
+            assert_eq!(missing.len(), 1, "told to read it");
+            watches.may_check_at(&key, "made-up", at)
+        });
+        asked.count()
+    };
+    assert_eq!(checks("ada", "t1", 1, now), 100);
+    assert_eq!(checks("ada", "t2", 1, now), 20);
+    assert_eq!(checks("bob", "t1", 1, now), 100, "another user's");
+    assert_eq!(checks("ada", "t1", 200, now + 59_999), 0);
+    assert_eq!(checks("ada", "t1", 400, now + 60_000), 100, "the next minute");
+    watches.sweep_at(now + 200_000);
+    assert!(moqui_lib::sync::lock(&watches.checks).is_empty());
+}
+
 
 /// Those told, each with how many records others have open too.
 fn told(watches: &Watches) -> Vec<(String, usize)> {

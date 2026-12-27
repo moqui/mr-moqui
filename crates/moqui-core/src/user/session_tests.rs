@@ -870,6 +870,46 @@ fn a_session_ended_on_another_server_is_dropped_here() {
     assert!(load_session_optional(&facade, &id).is_none(), "not written back");
 }
 
+/// A tab of the session `id` that shows a record.
+fn open_tab(facade: &EntityFacade, id: &str) {
+    use crate::watch::{Credential, Part, TabKey};
+    let watches = facade.watches();
+    let part = Part {
+        key: TabKey {
+            user: Arc::from("ada"),
+            tab: Arc::from(format!("tab-{id}")),
+        },
+        credential: Credential::Session(Arc::from(id)),
+        scope: Arc::from("page"),
+        load: 1,
+    };
+    assert!(watches.register(part, watches.seen_now(vec![(1, 1)], Vec::new())));
+}
+
+/// What the tabs of a session watch ends when somebody else goes on in its place (Login as), and goes along when it is the same
+/// user's under another id.
+#[test]
+fn the_watches_of_a_session_go_on_with_the_same_user_alone() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let watches = facade.watches();
+    let ends = |id: &str, to: &str, follows: bool| {
+        let message = crate::notify::TopicMessage {
+            origin_id: "another-server".to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body: serde_json::json!({ "sessionIds": [id], "movedTo": to, "follows": follows }),
+        };
+        crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
+    };
+    open_tab(&facade, "watch-login-as");
+    ends("watch-login-as", "watch-other-user", false);
+    assert_eq!(watches.stats().tabs, 0);
+    open_tab(&facade, "watch-renewed");
+    ends("watch-renewed", "watch-renewed-2", true);
+    assert_eq!(watches.clear_session("watch-renewed"), 0);
+    assert_eq!(watches.clear_session("watch-renewed-2"), 1);
+}
+
 /// Another server ended every session of a user, or a visit of theirs: one that this server began and has not written yet,
 /// which that one could not name, ends here too, and the one it says is kept goes on.
 #[test]
@@ -958,7 +998,9 @@ fn a_lost_session_end_is_recovered_at_a_peers_clear_of_every_cache() {
         .unwrap()
     };
     let ended = signed_in("ada");
+    open_tab(&facade, &ended);
     let kept = signed_in("bob");
+    open_tab(&facade, &kept);
     // the other server's end#UserVisit deleted the row; its session-end never came
     delete_session_row(&facade, &ended).unwrap();
     let message = crate::notify::TopicMessage {
@@ -970,6 +1012,12 @@ fn a_lost_session_end_is_recovered_at_a_peers_clear_of_every_cache() {
     let retired = |id: &str| lock_sessions(&factory).sessions.get(id).map(|live| live.retired);
     assert_eq!(retired(&ended), Some(true));
     assert_eq!(retired(&kept), Some(false));
+    assert_eq!(
+        facade.watches().clear_session(&ended),
+        0,
+        "what its tabs watched ended with it"
+    );
+    assert_eq!(facade.watches().clear_session(&kept), 1);
     assert!(!adopt_presented(&factory, &ended, false).unwrap());
 }
 
