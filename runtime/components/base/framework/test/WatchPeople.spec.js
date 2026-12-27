@@ -132,6 +132,35 @@ feature("one the app does not let see the record, or not any more, sees nobody",
     }
 })
 
+feature("where the app has no rule for a type of record the user's own page is what counts, and what it refuses it refuses", {
+    when() {
+        const KIND = "moqui.basic.Enumeration"
+        const theme = {screenThemeId: "DEFAULT_QUASAR", sequenceNum: 0}
+        sys(() => make("moqui.screen.ScreenThemeResource", Object.assign({resourceTypeEnumId: "STRT_RECORD_VISIBLE_SERVICE",
+            resourceValue: "org.moqui.trashtest.TrashTestServices.check#Visible"}, theme)))
+        try {
+            const seen = (entity, id, watchers) => as(A, () => people().peopleAt(entity, id, {watchers: watchers || everyone()}))
+            const found = [[JOB, "OPEN_WATCH"], [JOB, "SHUT_WATCH"], [KIND, "SHUT_WATCH"]].map(([entity, id]) => seen(entity, id))
+            return {
+                found: found.map((one) => one.people.length),
+                errors: found.map((one) => one.errors).join(""),
+                // no page of theirs is about it
+                elsewhere: seen(KIND, "SHUT_WATCH", [at(B), at(C)]).people.length,
+                room: roomOf(as(A, () => people().chat({recordEntityName: KIND, recordId: "SHUT_WATCH"}, everyone())).chatRoomId)
+            }
+        } finally {
+            sys(() => ec.entity.find("moqui.screen.ScreenThemeResource").condition(theme).deleteAll())
+        }
+    },
+    then({found, errors, elsewhere, room}) {
+        found == [3, 0, 3]
+        errors == ""
+        elsewhere == 0
+        // no room of the record, which is for those the app lets see it
+        room == {type: "CrtPrivate", members: [A, B, C]}
+    }
+})
+
 feature("a chat is started with one of them or with all, and with nobody who is not there or whom chat may not reach", {
     when() {
         as(C, () => ec.service.sync().name("org.moqui.chat.ChatBlockServices.block#ChatUser").parameters({blockedUserId: A}).call())
@@ -183,9 +212,14 @@ feature("an agent at a page is among the people there, with whom it works for as
         })
         ec.cache.getCache("moqui.watch.record.visible").put([A, PAGE, RECORD].join("|"), {at: Date.now(), visible: true})
         const watchers = [at(A), ...["wp1", "wp2", "wp3"].map((key) => ({userId: `agent:${key}:part`, visible: true, editing: key !== "wp2"}))]
-        return {seen: as(A, () => people().peopleAt(PAGE, RECORD, {watchers}))}
+        const more = Array.from({length: 11}, (_, n) => `WATCH_PEOPLE_M${n}`)
+        sys(() => more.forEach((userId) => make("moqui.security.UserAccount", {userId, username: username(userId), disabled: "N"})))
+        const many = as(A, () => people().peopleAt(PAGE, RECORD, {watchers: watchers.concat(more.map((userId) => at(userId)))}))
+        return {seen: as(A, () => people().peopleAt(PAGE, RECORD, {watchers})), many: [many.people.filter((one) => one.agent).length, many.people.length, many.more]}
     },
-    then({seen}) {
+    then({seen, many}) {
+        // they are not cut off, nor counted, with the people
+        many == [2, 12, 1]
         // not the one that is done; the one that wrote nothing lately edits no more
         seen.people.map((one) => [one.agent, one.section, one.editing, one.own]).sort((a, b) => a[3] - b[3]) == [["Dev", "Tasks", true, false], ["Dev", "Tasks", false, true]]
         ["Person B", username(B)].includes(seen.people.find((one) => !one.own).name)

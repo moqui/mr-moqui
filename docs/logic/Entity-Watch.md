@@ -55,8 +55,9 @@ Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServi
 
 - **Only between people at the record.** A user is told of others only while a page of their own is about it, and the others
   are those whose own pages showed it to them, by their own authorization, in the time a watch lasts. Where an app says who
-  may see a record (`check#RecordVisible`, the theme value `STRT_RECORD_VISIBLE_SERVICE`) it is asked for the user too, and
-  for a record of a type it does not know nobody is shown.
+  may see a record (`check#RecordVisible`, the theme value `STRT_RECORD_VISIBLE_SERVICE`) it is asked for the user too, and a
+  user it refuses is shown nobody. For a type of record it has no rule for at all (Mantle: with no `RecordLinkType` row, as a
+  financial account, a time period or a wiki space has none) the user's own page is what counts, as where no app says who may.
 - **Names.** People of the same organization see each other's full name and username, and the `ADMIN` group sees those of all.
   Others see the username, and when that is an email address only "Someone in another organization". An app says who is of
   the same organization with the [provider hook](../tools/Comms.md) `same-organization`; Mantle answers it from who works
@@ -65,7 +66,9 @@ Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServi
   of one who is invisible in chat (when they type, that someone is editing is still said).
 - **Chat** is offered with those chat may reach: not between two people of whom one blocked the other. With one person it
   is their direct room, with several the record's own room, for its members only, or a private room where the record has
-  none. Who is in it comes from the server's list of who is there.
+  none, or the app does not say that the user sees the record. Who is in it comes from the server's list of who is there.
+- **How many.** Ten are named, and how many more there are is said, of the first thirty that were looked at. Agents at a page
+  are listed after the people and are no part of that number.
 
 ### Editing a form together
 

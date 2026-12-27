@@ -1,7 +1,7 @@
 // Who else has a record open, named as the current user may see them, and a chat with them (Entity Watch; WatchServices.xml;
 // docs/logic/Entity-Watch.md). CC0 plus patent grant.
 
-// the records of one ask, the people named at one, and those looked at for it
+// the records of one ask, the people named at one (and at most as many agents), and those looked at for it
 const RECORDS = 20
 const PEOPLE = 10
 const LOOKED_AT = 30
@@ -34,9 +34,9 @@ function quietly(what, run) {
 }
 
 /**
- * Whether the app lets the current user see the record: no for a type it does not know. Where no app says who may, their own
- * open screen does, as it does for the others at the record: each is there because their page showed it to them a while ago, by
- * their own authorization.
+ * Whether the app lets the current user see the record. Where no app says who may, or it has no rule at all for records of this
+ * type (recordTypeKnown false), their own open screen does, as it does for the others at the record: each is there because their
+ * page showed it to them a while ago, by their own authorization. A failed or a refused ask is no.
  */
 function maySee(entity, id) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
@@ -46,7 +46,7 @@ function maySee(entity, id) {
     const own = Object.hasOwn(OWN_RULES, entity) ? OWN_RULES[entity] : null
     const out = quietly(`Whether ${ec.user.userId} may see ${entity} ${id}`, () => own ? {recordVisible: own(id), hookService: "own"} :
         ec.service.sync().name(CHAT + "check#RecordVisible").parameters({recordEntityName: entity, recordId: id}).call())
-    const visible = !!out && (out.recordVisible === true || !out.hookService)
+    const visible = !!out && (out.recordVisible === true || !out.hookService || out.recordTypeKnown === false)
     cache.put(key, {at: Date.now(), visible})
     return visible
 }
@@ -160,9 +160,10 @@ function peopleAt(entity, id, options) {
         else people.push(Object.assign({}, person, {editing, mark}))
     }
     people.sort((a, b) => String(a.name || "~").localeCompare(String(b.name || "~")))
-    if (entity === "moqui.resource.wiki.WikiPage") people.push(...agentsAt(id, watchers))
     out.people = people.slice(0, PEOPLE)
     out.more = people.length - out.people.length
+    // after the people, whose number they do not change
+    if (entity === "moqui.resource.wiki.WikiPage") out.people.push(...agentsAt(id, watchers).slice(0, PEOPLE))
     if (someone) out.people.push({name: null, username: null, outside: false, chat: false, userId: null, editing: true})
     out.people.forEach((person, at) => { person.key = person.userId || "p" + at })
     if (changer && known.get(changer) && !known.get(changer).hidden) {
