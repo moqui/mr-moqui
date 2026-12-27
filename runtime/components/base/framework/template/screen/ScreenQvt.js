@@ -310,12 +310,13 @@
         // the outermost unit of a render ($depth 0) starts afresh and gives back the state of a render it ran inside
         const enter = (depth) => {
             secText = null;
-            units.push({ st: Object.assign({}, st), saved: saved.slice(), displays, renderTexts, renderIcons });
+            units.push({ st: Object.assign({}, st), saved: saved.slice(), displays, renderTexts, renderIcons, linkFormIds });
             if (!depth) {
                 reset();
                 displays = new WeakMap();
                 renderTexts = new Map();
                 renderIcons = new Map();
+                linkFormIds = new Map();
             }
         };
         const leave = (depth) => {
@@ -329,6 +330,7 @@
             displays = outer.displays;
             renderTexts = outer.renderTexts;
             renderIcons = outer.renderIcons;
+            linkFormIds = outer.linkFormIds;
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
@@ -337,6 +339,8 @@
         // showed the first row's.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        // by the id of a field's link, how many of it a render has (linkFormId)
+        let linkFormIds = new Map();
         const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
@@ -1163,8 +1167,8 @@
 
         // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
         // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
-        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
-        const linkFormIds = new Map();
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up. New at each
+        // render's outermost unit, as renderTexts is, so a page has the same ids each time (Entity Watch compares its text).
         const linkFormId = (id) => {
             const count = (linkFormIds.get(id) || 0) + 1;
             linkFormIds.set(id, count);
