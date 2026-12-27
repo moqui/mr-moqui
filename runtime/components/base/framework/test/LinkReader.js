@@ -15,7 +15,8 @@
 // the transition runs without the record, and an answer that shows the page again (its default-response is url=".") finds no page. Such
 // a form has the parameter as a hidden field, or the response gives it a value. Read are the required parameters of the form's screen and
 // of the screens over it in each place it is at, for the forms with a transition of their own screen; a form with fields that are not
-// written out (auto-fields, extends) is not judged. known has such a form by its name.
+// written out (auto-fields, extends) is not judged, nor is a form-list, whose forms post the parameters of the page's URL with theirs,
+// nor a parameter that the always-actions of one of those screens set. known has such a form by its name.
 const LINKS = /^(?:url|transition)$|-transition$/
 const SKIP = ["transition-include", "set", "service-call", "subscreens-item"]
 // the names every screen with a form-list or a menu answers itself
@@ -25,7 +26,7 @@ const BUILT_IN = ["actions", "formSelectColumns", "formSaveFind", "screenDoc", "
 const HOLDERS = ["section", "section-iterate", "container-dialog", "form-single", "form-list", "field"]
 const mapNames = text => Array.from(String(text || "").matchAll(/(\w+)\s*:/g), found => found[1])
 const read = location => {
-    const file = {transitions: BUILT_IN.slice(), items: [], parts: [], required: [], responses: {}}
+    const file = {transitions: BUILT_IN.slice(), items: [], parts: [], required: [], set: [], responses: {}}
     // what a form sends, or null when its fields are not all written in it
     const sends = form => {
         const names = []
@@ -59,7 +60,7 @@ const read = location => {
                     : []
             }
         } else if (name === "transition-include") file.responses[attributes.name] = {from: attributes.location}
-        if ((name === "form-single" || name === "form-list") && /^\w+$/.test(attributes.transition || "")) {
+        if (name === "form-single" && /^\w+$/.test(attributes.transition || "")) {
             const sent = sends(node)
             if (sent) file.parts.push({inside, form: attributes.name, transition: attributes.transition, sent})
         }
@@ -87,6 +88,7 @@ const read = location => {
     walk(node, [])
     for (const {attributes} of node.children("parameter"))
         if (attributes.required === "true" && !attributes.from && !attributes.value) file.required.push(attributes.name)
+    for (const always of node.children("always-actions")) file.set.push(...always.children("set").map(({attributes}) => attributes.field))
     return file
 }
 const unresolved = (mounts, own, known = {}) => {
@@ -204,7 +206,9 @@ const unresolved = (mounts, own, known = {}) => {
         if (!location.startsWith(own)) continue
         if (!linksOf.has(location)) linksOf.set(location, links(location))
         const path = at.split("/")
-        const required = new Set(path.flatMap((name, index) => file(places.get(path.slice(0, index + 1).join("/"))).required))
+        const over = path.map((name, index) => file(places.get(path.slice(0, index + 1).join("/"))))
+        const set = over.flatMap(screen => screen.set)
+        const required = new Set(over.flatMap(screen => screen.required).filter(name => !set.includes(name)))
         for (const {from, url: written, form, transition, sent} of linksOf.get(location)) {
             if (form != null) {
                 const response = responseOf(location, transition)
