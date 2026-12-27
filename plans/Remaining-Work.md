@@ -346,7 +346,6 @@ left:
 | PASS | The staff's settings pages of the forum (Categories, Members, Policies, Mail, Operations, Import, Sites) ask for a revision, which its other pages now send by themselves (2026-12-26) | mr-pass `screen/Forum/Settings` |
 | Purchasing, Accounting | Who asked for the approval of a purchase order, a purchase request, a bill or a payment is not told that it was refused, nor why: only a sales quote, a return, leave, training, a milestone and an inspection tell them (2026-12-26) | mr-mantle `approval/Approvals.js`; `SalesApprovals.js` `notifyDecision` |
 | Marble | A purchase order's new line takes an entered price without a reason, and its edit asks for one: decide which (2026-12-26) | mr-marble `OrderScreens.js`, `addLine` |
-| All | A dialog moves the focus to its first field when its opening ends, about 300 ms after it shows. With reduced motion it looks ready at once, so what a fast person types in another field can go into the first one: a work order's technicians went into its team (2026-12-27) | mr-moqui `WebrootVue.qvt.js`, `m-dialog` |
 | All | Older texts (before December 16, 2026) of the kinds the catalog carries without a Spanish and Chinese row, about 10,300 by a script: BOSS 2,200, Mantle 1,750, Marble 1,450, basic-comms 1,200, tools 1,150, framework 1,100, Dev AIDE and the examples 650, `crates/` 300, Agent Code 200, webroot 200, PASS 100 (2026-12-27) | mr-l10n |
 
 ### IronStone framework asks
