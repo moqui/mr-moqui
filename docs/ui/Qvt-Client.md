@@ -1241,7 +1241,8 @@ left out. A column's priority:
 
 What a column holds is read from its data rows, not the first, second or last (add) rows nor the total row. A column needs its
 width on one line; one whose text wraps needs half that, at least 10rem and at least its narrowest (its longest word, its
-title), so a long name takes a second line before a column goes. The widths are measured once for the rows drawn (each column on
+title), so a long name takes a second line before a column goes. A text area that grows with its text (`autogrow`) is measured
+by its `cols`, not by its words. The widths are measured once for the rows drawn (each column on
 one line, then each at its narrowest: the classes `m-cols-natural` and `m-cols-least` on the grid for the measure, read as
 layout widths, `offsetWidth`, so a dialog's opening scale does not change them), and again when the rows or their text change
 or the density does; a resize only plans again, and a fit that leaves the room, the rows and the columns left out as they were
