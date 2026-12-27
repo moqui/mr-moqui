@@ -798,13 +798,13 @@ it in the background at start, and each reload or pull updates the files it chan
 ## Entities and data files
 
 The **entity view** shows an entity as the server merged it, each field with its origin (the defining component, each
-extension, a DbForm). Edits of an upstream entity go into the site's `extend-entity`. **Add field** by kind; Picklist
-and Status write the field, its relationship and their seed records (into the site's seed data file, loaded on Save).
-The view has the relationships, the incoming ones, indexes, a view entity's members (a diagram, or a table) and
-aliases with its condition, order and Run (the SQL a find makes and its first rows), the table against the fields, a
-label in another language, and a Doc tab. Saving relinks the model and adds the columns. The full tier also has the
-changes the table check never makes (drop a column, change a type, copy a renamed field, recreate the table), each
-after the table's name is typed back and audited.
+extension, a DbForm). Edits of an upstream entity go into the site's `extend-entity`. **Add field** by kind, refused for
+a name the entity has already, its own or an extension's; Picklist and Status write the field, its relationship and
+their seed records (into the site's seed data file, loaded on Save). The view has the relationships, the incoming ones,
+indexes, a view entity's members (a diagram, or a table) and aliases with its condition, order and Run (the SQL a find
+makes and its first rows), the table against the fields, a label in another language, and a Doc tab. Saving relinks the
+model and adds the columns. The full tier also has the changes the table check never makes (drop a column, change a
+type, copy a renamed field, recreate the table), each after the table's name is typed back and audited.
 
 **Initial Data** (Technical Design › Initial Data, `dev/TechnicalDesign/InitialData`) lists the data files of the loaded
 components by component and type. A data file opens with its records as tables per entity (Edit, Remove, Add row) and

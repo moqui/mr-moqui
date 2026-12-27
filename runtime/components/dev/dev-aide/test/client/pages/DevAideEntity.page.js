@@ -48,6 +48,19 @@ test("an entity's element is its definition or its extension", () => {
     assert.equal(ops.ensureExtend(outline, "moqui.basic.Enumeration").path[0], 2);
 });
 
+test("Add field knows a field the entity has, its own or an extension's, and one taken out before Save may be made again", () => {
+    const element = (kind, at, fields) => ({ name: kind, path: [at], attrs: [["entity-name", "Pack"], ["package", "my.site"]],
+        children: fields.map((name, index) => ({ name: "field", path: [at, index], attrs: [["name", name]], children: [] })) });
+    const file = { rootId: "R", path: "entity/Site.xml", outline: { name: "entities", path: [], attrs: [], children: [element("entity", 0, ["packId", "newField"]), element("extend-entity", 1, ["weight"])] } };
+    const entity = { fullEntityName: "my.site.Pack", fields: ["packId", "takenOut", "colour", "lastUpdatedStamp"].map((name) => ({ name })) };
+    const origins = [{ name: "packId", rootId: "R", path: "entity/Site.xml" }, { name: "takenOut", rootId: "R", path: "entity/Site.xml" },
+        { name: "colour", rootId: "R", path: "other/entity/Other.xml" }];
+    const has = (name) => ops.hasField(name, entity, origins, file);
+    assert.deepEqual(["packId", "newField", "weight", "colour", "lastUpdatedStamp"].map(has), [true, true, true, true, true]);
+    assert.deepEqual(["takenOut", "size"].map(has), [false, false]);
+    assert.equal(ops.hasField("packId", entity, origins, null), true);
+});
+
 test("Add field names a field from words and types it by its kind", () => {
     assert.equal(ops.camel("Due date"), "dueDate");
     assert.equal(ops.camel(" ship-by  Date "), "shipByDate");
