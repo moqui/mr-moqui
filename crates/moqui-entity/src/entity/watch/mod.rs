@@ -700,14 +700,7 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
     let Some(held) = tabs.sets.get(set) else {
         return false;
     };
-    // the part that names the record its screen is about may be another than this one, which shows it
-    let of_tab = tabs.tabs.get(held.tab).into_iter().flat_map(|tab| tab.sets.iter());
-    let others = of_tab
-        .filter_map(|other| tabs.sets.get(*other))
-        .flat_map(|other| other.focus.iter());
-    let mut all = held.focus.iter().chain(others);
-    let focus = key.and_then(|key| all.find(|focus| focus.key == key));
-    let focused = focus.map(|focus| focus.key);
+    let focus = key.and_then(|key| tabs.focus_of(held.tab, key)).cloned();
     let Some(tab) = tabs.tabs.get_mut(held.tab) else {
         return false;
     };
@@ -716,9 +709,9 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         .entry(Arc::clone(&held.scope))
         .or_insert_with(|| ScopeNews::of(&held.scope, held.load));
     news.load = held.load;
-    news.add(&tab.key.user, &tab.key.tab, change, focus);
-    if let Some(key) = focused {
-        tabs.changed_by(key, change.origin.user.as_ref());
+    news.add(&tab.key.user, &tab.key.tab, change, focus.as_ref());
+    if let Some(focus) = focus {
+        tabs.changed_by(focus.key, change.origin.user.as_ref());
     }
     true
 }

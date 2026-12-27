@@ -24,6 +24,7 @@ use siphasher::sip::SipHasher13;
 
 use super::index::ByKey;
 use super::key::HashKey;
+use super::news::Focus;
 use super::tabs::Tabs;
 use super::{now, TabKey, Watches};
 
@@ -129,15 +130,39 @@ impl Tabs {
             .map(|(form, set)| (form, set.made))
             .max_by_key(|(_, made)| *made)?;
         let current = with_form().filter(|(_, set)| !set.old).map(|(_, set)| set.load);
-        let focuses = || sets().flat_map(|set| set.focus.iter());
-        let hidden = focuses().any(|focus| focus.key == form.record && !focus.viewers);
-        let people = || focuses().filter(|focus| focus.viewers).map(|focus| focus.key);
-        let own = people().any(|key| key == form.record);
+        let hidden = sets().any(|set| set.focus.iter().any(|focus| focus.key == form.record && !focus.viewers));
         (!hidden).then(|| Shown {
             form: Arc::clone(form),
-            about: people().min().filter(|_| !own).unwrap_or(form.record),
+            about: self
+                .people_at(place, form.record)
+                .map_or(form.record, |focus| focus.key),
             age: now().saturating_sub(made),
             current: current.collect(),
+        })
+    }
+
+    /// The record whose people the tab at `place` is told of, for its forms of `record`: that one itself, else what the
+    /// screen is about.
+    fn people_at(&self, place: u32, record: u64) -> Option<&Focus> {
+        let sets = self.tabs.get(place).into_iter().flat_map(|tab| tab.sets.iter());
+        let focuses = sets
+            .filter_map(|set| self.sets.get(*set))
+            .flat_map(|set| set.focus.iter());
+        let people = focuses.filter(|focus| focus.viewers);
+        people.min_by_key(|focus| (focus.key != record, focus.key))
+    }
+
+    /// The record the screen of the tab at `place` is about that a change of `record` is one of: that one itself, in
+    /// whichever part of the page names it, else for the record of a form filled in together the one its people are at.
+    pub(super) fn focus_of(&self, place: u32, record: u64) -> Option<&Focus> {
+        let sets = || self.tabs.get(place).into_iter().flat_map(|tab| tab.sets.iter());
+        let sets = || sets().filter_map(|set| self.sets.get(*set));
+        let own = sets()
+            .flat_map(|set| set.focus.iter())
+            .find(|focus| focus.key == record);
+        own.or_else(|| {
+            let in_form = sets().any(|set| set.forms.iter().any(|form| form.record == record));
+            in_form.then(|| self.people_at(place, record)).flatten()
         })
     }
 }
