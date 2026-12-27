@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What agents watch for changes (the `watch` tool, docs/ai/Assist.md "Watching for changes"; plans/Entity-Watch.md 9
+//! What agents watch for changes (the `watch` tool, docs/ai/Assist.md "Watching for changes"; plans/archive/Entity-Watch.md 9
 //! to 11): a record, a wiki page, a sheet or a screen. The rows are `moqui.agent.AgentWatch`.
 //!
 //! - [`target`] looks at what is watched as the watch's user: whether they may see it, which records it is of, and what

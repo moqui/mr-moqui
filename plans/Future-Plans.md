@@ -579,8 +579,8 @@ item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](.
 the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.
 - **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
   `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
-- **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
-  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
+- **MCP server** (OAuth 2.1 with Moqui as the authorization server is built, [MCP](../docs/ai/MCP.md)): JWTs of an external
+  identity provider; `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
   (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
   [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
   for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
@@ -600,8 +600,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   To decide: what counts as a poor answer (an invalid schema, a failed tool call, the model's own say), what may leave
   the site when it escalates (`LlmFeatureBinding.localOnly` and the agent's `localOnly` already forbid it), and how the
   user sees which model answered.
-- **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
-  server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
+- **Decisions that wait on work**: OAuth for A2A (the first plan's question 10; for MCP it is built), and JWTs from an
+  external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
 ## Assist after the upgrades
@@ -875,10 +875,25 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
   unposted books refuse a save of a record changed since it was read (`EntityLib.asRead`, December 18, 2026). The other
   forms that save many fields do not: people and parties, tasks, projects and requests, assets and places, and service
   settings ([the list](archive/Data-Model-Review2.md#edits-with-no-check), groups 3 to 6). The check is an optional parameter,
-  so it can be added at any time. The user has an architecture for entity watching and push notifications, not written up
-  here yet, to add after 0.1.0; look at these forms together with it.
+  so it can be added at any time. Since December 24, 2026 [Entity Watch](../docs/logic/Entity-Watch.md) tells people of
+  each other's changes and lets them fill in most of these forms together; a save from outside a page is still not checked.
 - **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
   source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
+
+## Entity Watch
+
+From [Entity-Watch](archive/Entity-Watch.md) (archived 2026-12-27); guide [Entity-Watch](../docs/logic/Entity-Watch.md).
+
+- **New rows in lists.** A new row that a list's find would match now is told to nobody; only one whose owner the page shows is. A way is
+  one more hashed key for "a list of this entity", kept for each list a tab shows and noted by each create. Open: which finds
+  count, and the load of an entity that many list and many add to.
+- **A webhook and streams for MCP Events.** `events/list` and `events/poll` are built, and an agent's own endpoint is woken by a POST.
+- **The terminal:** where the others are in a text (their carets), formatted editing, adding files to a page, moving a page and
+  asking for a review.
+- **Formatted fields and drive files edited together.** In a formatted text area of a form (`rich`, `rich-light`, `html`) the last text set
+  stands; it takes a shared document, as Knowledge has. Files of a drive are checked at the save.
+- **The forms of server-static screens** filled in together, and the plain html client told of changes.
+- **Forms of cached entities** (a product store, a promotion) and the time of an event filled in together.
 
 ## From the big reviews
 

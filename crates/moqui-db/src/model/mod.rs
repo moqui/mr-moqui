@@ -89,7 +89,7 @@ impl GenericUse {
     }
 }
 
-/// What the open screens that show an entity's records are told of them (`watch` on the entity, plans/Entity-Watch.md).
+/// What the open screens that show an entity's records are told of them (`watch` on the entity, docs/logic/Entity-Watch.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchUse {
     /// Nothing: its records are not watched.

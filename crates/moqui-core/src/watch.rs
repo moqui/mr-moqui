@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Entity Watch at a web request (plans/Entity-Watch.md): which browser tab a request is of, and the records its render
+//! Entity Watch at a web request (docs/logic/Entity-Watch.md): which browser tab a request is of, and the records its render
 //! reads, registered as the watches of the part of the page it is for. The registry is the entity facade's
 //! ([`moqui_entity::entity::watch`]).
 

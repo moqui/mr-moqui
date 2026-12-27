@@ -2,7 +2,7 @@
 
 Entity Watch keeps a registry of the records each open browser tab shows. When a record is changed elsewhere (another
 user, another tab, a job), the tabs that show it can be told, and people with the same record open can see each other.
-The design, its limits and what was measured are in [plans/Entity-Watch.md](../../plans/Entity-Watch.md), what is left in
+The design, its limits and what was measured are in [plans/archive/Entity-Watch.md](../../plans/archive/Entity-Watch.md), what is left in
 [Remaining-Work](../../plans/Remaining-Work.md#entity-watch).
 
 ## How it works

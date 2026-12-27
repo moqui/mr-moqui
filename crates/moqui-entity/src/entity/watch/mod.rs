@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Entity Watch (plans/Entity-Watch.md): which records each open browser tab shows, so a tab is told when one of them is
+//! Entity Watch (docs/logic/Entity-Watch.md): which records each open browser tab shows, so a tab is told when one of them is
 //! changed elsewhere, and who else has a record open is known.
 //!
 //! A request that renders a part of a tab's screen reads with a collector on its thread ([`read::start`]), which notes
