@@ -151,11 +151,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="placeItem" method="post">
         <actions><script><![CDATA[
             const first = inFields == 'Y' && !parentKey && !previousSiblingId
-            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .place('outline', outline, {component, rootId, hash, itemId: id, previousSiblingId, parentId: first ? undefined : parentKey})
-            // it is shown first in the list until its answer, and goes back
-            if (first && !ec.message.hasError() && !(out.saved || []).length)
-                ec.message.addMessage('It is the first of its section already: Move to, in the list Elements, takes it to another section', 'info')
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const out = lib.place('outline', outline, {component, rootId, hash, itemId: id, previousSiblingId, parentId: first ? undefined : parentKey})
+            // it is shown first in the list until its answer, and goes back; a field put before all is the first of its element
+            if (first && !ec.message.hasError() && !(out.saved || []).length) {
+                const field = (lib.read('get#HempOutline', {component, rootId, outline}).fields || []).some(row => row.id == id)
+                ec.message.addMessage(field ? 'It is the first of its element already: Move to takes it to another element'
+                    : 'It is the first of its section already: Move to, in the list Elements, takes it to another section', 'info')
+            }
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
