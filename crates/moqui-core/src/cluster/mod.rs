@@ -45,12 +45,14 @@
 
 pub mod conditional;
 mod direct;
+mod latest;
 pub mod lock;
 mod membership;
 #[cfg(all(test, feature = "cluster-tls"))]
 mod tests;
 
 pub use direct::{for_this_member, send_to, DIRECT_LIMIT};
+pub use latest::send_latest;
 pub use membership::{cluster_detected, on_membership, MembershipHook};
 
 use std::collections::{HashMap, VecDeque};
@@ -160,6 +162,9 @@ pub(crate) struct ClusterState {
     /// The messages for one member each ([`send_to`]), and their thread.
     direct: Mutex<direct::DirectQueue>,
     direct_ready: Condvar,
+    /// What waits for each member by its address, the newest of each key ([`send_latest`]), and their threads.
+    latest: Mutex<latest::LatestQueues>,
+    latest_ready: Condvar,
 }
 
 /// The messages waiting for the sender thread, and whether that thread is running.
@@ -380,6 +385,8 @@ impl ClusterState {
             heartbeat_every: Mutex::new(None),
             direct: Mutex::new(direct::DirectQueue::default()),
             direct_ready: Condvar::new(),
+            latest: Mutex::new(latest::LatestQueues::new()),
+            latest_ready: Condvar::new(),
         }
     }
 
