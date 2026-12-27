@@ -16,6 +16,9 @@
 // a form has the parameter as a hidden field, or the response gives it a value. Read are the required parameters of the form's screen and
 // of the screens over it in each place it is at, for the forms with a transition of their own screen; a form with fields that are not
 // written out (auto-fields, extends) is not judged. known has such a form by its name.
+//
+// unnamed, of the same answer, is the links that a render-mode's terminal text writes without an id: the terminal client then refuses
+// the whole page. Read is the text of the files that the screens and what they take in are written in.
 const LINKS = /^(?:url|transition)$|-transition$/
 const SKIP = ["transition-include", "set", "service-call", "subscreens-item"]
 // the names every screen with a form-list or a menu answers itself
@@ -25,7 +28,7 @@ const BUILT_IN = ["actions", "formSelectColumns", "formSaveFind", "screenDoc", "
 const HOLDERS = ["section", "section-iterate", "container-dialog", "form-single", "form-list", "field"]
 const mapNames = text => Array.from(String(text || "").matchAll(/(\w+)\s*:/g), found => found[1])
 const read = location => {
-    const file = {transitions: BUILT_IN.slice(), items: [], parts: [], required: [], responses: {}}
+    const file = {transitions: BUILT_IN.slice(), items: [], parts: [], required: [], responses: {}, unnamed: 0}
     // what a form sends, or null when its fields are not all written in it
     const sends = form => {
         const names = []
@@ -44,6 +47,8 @@ const read = location => {
             name = node.name
         if (!SKIP.includes(name) && attributes["url-type"] !== "plain" && attributes["url-type"] !== "content")
             for (const attribute in attributes) if (LINKS.test(attribute)) file.parts.push({inside, url: attributes[attribute]})
+        if (name === "text" && String(attributes.type || "").includes("tui"))
+            file.unnamed += Array.from(String(node.text || "").matchAll(/\{\s*t: ?["']link["'](?!,\s*id:)/g)).length
         if (name === "transition" || name === "transition-include") file.transitions.push(attributes.name)
         if (name === "transition") {
             const response = node.children("default-response")[0]
@@ -221,12 +226,18 @@ const unresolved = (mounts, own, known = {}) => {
             else wrong.add(line)
         }
     }
+    // of the own component's files, a template's too
+    const component = own.split("/").slice(0, 3).join("/") + "/"
+    const unnamed = Array.from(files)
+        .filter(([location, {unnamed: links}]) => links && location.startsWith(component))
+        .map(([location, {unnamed: links}]) => `${location}: ${links}`)
     return {
         count: right.size,
         unresolved: Array.from(wrong)
             .filter(line => !right.has(line))
             .sort(),
-        unsent: Array.from(unsent).sort()
+        unsent: Array.from(unsent).sort(),
+        unnamed: unnamed.sort()
     }
 }
 ;({unresolved})
