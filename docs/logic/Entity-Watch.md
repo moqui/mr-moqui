@@ -94,7 +94,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
   A save made without a connection is told to the others when there is one again, so no older value goes over it.
   A page that was read while the user's own save was on its way may show what the record had before that. It is looked at again,
-  and until then nothing it shows is taken for what the record has.
+  and until then nothing it shows is taken for what the record has. A look at the page that is answered after the save, and changes
+  that waited for Apply as the user saved, are read again before they are shown, also when nobody edits the form together.
 - **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
   is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
   themselves, and with all that a longer text has in their form; what another brings of the same text is there once.
@@ -106,7 +107,8 @@ field they are in, until they choose **Stop editing together** or leave the page
     either user was told of the other's the later one stands, as for people who do not edit together, also when both edit together
     but one has no connection or is only just joining. The same happens when one of those in the room presses Save in the moment
     before the server's text with what was saved from outside arrived, and when a screen that was read before another's save
-    arrives after it, and is saved.
+    arrives after it, and is saved. A page that the user loads again in the moment of their own save, and that comes after the
+    answer to it, may lack what they saved in the same way.
   - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
   - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
     common, and are not when each user changed most of theirs alone and then kept their own or saved it.

@@ -153,11 +153,14 @@ test("what two made of one text is put together: each change where it belongs, a
 
 const saves = [];
 let answer = null;
+// the page when it is looked at, for the tests that have it as a part (asPart)
+let screen = null;
 const options = { chair: ["oak", "ash"], table: ["pine"] };
 globalThis.fetch = async (url, init) => {
     const path = new URL(url, location.href).pathname;
     const json = (body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     if (path === "/watchPeople") return json({ recordList: [{ entity: "moqui.Order", id: "O1", more: 0, people: [{ key: 1, mark: "bob", name: "Bob B", username: "bob", editing: true, chat: false }] }] });
+    if (path === "/screen") return screen();
     if (path === "/parts") return json(options[new URLSearchParams(String(init.body)).get("kind")].map((value) => ({ value, label: value })));
     if (path === "/save") {
         saves.push(Object.fromEntries(init.body));
@@ -1057,4 +1060,75 @@ test("a value of one who is gone goes with the draft that is gone", async () => 
     assert.ok(!/\d/.test(form().fields.day), form().fields.day);
     await allSent();
     assert.deepEqual(setsOf("day", before), []);
+});
+
+// The page as a part, as what loads a screen is: its text has the first values of the form (vm.has, for the record). what(no) is the
+// server's answer to that look, or null for the page as it was when that came.
+const asPart = async (what, fn) => {
+    const looks = [];
+    const text = () => "<p>" + JSON.stringify(vm.has) + "</p>";
+    const page = watch.part(vm, "screen");
+    vm.has = Object.assign({}, vm.first);
+    Object.assign(page, { live: true, load: ++watch.loadNo, ask: { url: "/screen", method: "GET", accept: "text/html" }, text: text(), textAt: watch.now(), at: watch.now() });
+    vm.watchTake = async (taken) => { vm.first = JSON.parse(taken.text.slice(3, -4)); vm.shown = false; await vm.$nextTick(); vm.shown = true; };
+    screen = async () => {
+        const found = new Response(text(), { headers: { "Content-Type": "text/html", "X-Moqui-Watch": "1" } });
+        looks.push(vm.has);
+        return (await what(looks.length)) || found;
+    };
+    try { await fn(page, looks); } finally { watch.drop(page); delete vm.watchTake; room.old = undefined; }
+};
+
+test("a page read before the user's own save that comes after its answer is not shown: it is looked at again", async () => {
+    await readAnew({ note: "one two" });
+    room.old = false;
+    let go = null;
+    await asPart((no) => (no === 1 ? new Promise((resolve) => { go = resolve; }) : null), async (page, looks) => {
+        await press("together");
+        await type("note", "one two mine");
+        await until("in the draft", () => room.draft.note && room.draft.note[0] === "one two mine");
+        // another saved the name
+        vm.has = Object.assign({}, vm.has, { name: "Bob's" });
+        watch.tell(page, { changed: true }, 0);
+        await until("the look", () => looks.length === 1 && go);
+        answer = null;
+        form().submitForm();
+        await until("the save", () => answer);
+        vm.has = Object.assign({}, vm.has, { note: saves[saves.length - 1].note });
+        const from = room.log.length;
+        answer({});
+        await until("saved", () => !watch.typedNames(form()).includes("note"));
+        go();
+        await until("the look is over", () => !watch.checking);
+        await settle();
+        assert.equal(form().fields.note, "one two mine");
+        await until("the next", () => looks.length === 2 && form() && form().fields.name === "Bob's");
+        assert.equal(form().fields.note, "one two mine");
+        assert.ok(!room.log.slice(from).some(([mark, message]) => mark === "me" && message.form === "record" && message.value === "one two"), "the room is told of no older text");
+    });
+});
+
+test("a page that is to be looked at for the user's own save, and is refused, is asked for once", async () => {
+    await readAnew({ note: "one two" });
+    room.old = false;
+    await asPart(() => new Response("no", { status: 403 }), async (page, looks) => {
+        await press("together");
+        page.passed = true;
+        // what the record has is still to be told
+        Array.from(together.shares.values())[0].tell.set("name", "read");
+        for (let times = 0; times < 5; times++) {
+            bob({ form: "set", field: "name", value: "Bob " + times, no: 200 + times });
+            await sleep(30);
+        }
+        assert.equal(looks.length, 1);
+        // after the next save once more
+        page.passed = true;
+        bob({ form: "set", field: "name", value: "Bob", no: 210 });
+        await until("the next", () => looks.length === 2);
+        // and when the page was loaded before that look was answered
+        const load = ++watch.loadNo;
+        watch.answered({ part: page, load, ask: page.ask }, { text: page.text, headers: new Headers({ "X-Moqui-Watch": "1" }) });
+        bob({ form: "set", field: "name", value: "Bob's", no: 211 });
+        await until("the next", () => looks.length === 3);
+    });
 });

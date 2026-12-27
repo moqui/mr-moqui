@@ -31,8 +31,9 @@ const asked = [];
 // who has a record open too, and who changed it, as /watchPeople answers
 let here = {};
 let changedBy = null;
-// how many of the next checks find no network
+// how many of the next checks find no network; and a promise that a check waits for after its page is read
 let down = 0;
+let hold = null;
 const marks = { "/apps/Once.qvt": "once" };
 globalThis.fetch = async (url, init) => {
     const path = new URL(url, location.href).pathname;
@@ -48,7 +49,9 @@ globalThis.fetch = async (url, init) => {
         return new Response(JSON.stringify({ chatRoomId: "R1" }), { headers: { "Content-Type": "application/json" } });
     }
     if (one.check && down) { down--; throw new TypeError("no network"); }
+    if (path === "/save") order.note = init.body.get("note");
     const text = pages[path] ? pages[path]() : "{}";
+    if (one.check && hold) await hold;
     const found = new Response(text, { headers: { "Content-Type": path.endsWith(".qvt") ? "text/html" : "application/json" } });
     if (pages[path]) found.headers.set("X-Moqui-Watch", marks[path] || "1");
     return found;
@@ -316,6 +319,49 @@ test("the user's own save in this tab shows nothing, and a check that is refused
     vm.once = false;
     await settle();
     assert.equal(watch.state.notice, null, "gone with its part");
+});
+
+test("what was read before the user's own save is not shown after it", async () => {
+    const save = async (note) => {
+        await type("note", note);
+        moqui.screenForms.find((one) => one.$attrs.name === "EditOrder").submitForm();
+        await until("saved", () => order.note === note && !watch.typedNames(moqui.screenForms.find((one) => one.$attrs.name === "EditOrder")).length);
+    };
+    const applied = async (name, note) => {
+        later(3 * 60000);
+        watch.pump();
+        await until("the change of " + name, () => watch.state.notice && part().pending.text.includes(name));
+        await press("apply");
+        await until("the new page", () => $("#title").textContent === name);
+        assert.equal(input("note").value, note);
+        assert.equal(watch.state.notice, null);
+    };
+    // the answer comes after the one to the save
+    order.name = "Before the save";
+    let answer = null;
+    hold = new Promise((resolve) => { answer = resolve; });
+    const before = checks();
+    later(3 * 60000);
+    news(part());
+    await until("the look", () => checks() > before);
+    await save("saved");
+    answer();
+    hold = null;
+    await until("the end of the look", () => !watch.checking);
+    assert.equal(watch.state.notice, null, "it is read again first");
+    news(part(), { changed: false, own: true });
+    await applied("Before the save", "saved");
+    // it came before the save, and waits to be taken
+    order.name = "Before the next save";
+    await checked(() => news(part()));
+    await until("the notice", () => watch.state.notice);
+    await save("saved again");
+    news(part(), { changed: false, own: true });
+    await applied("Before the next save", "saved again");
+    // as the tests after this one have it
+    Object.assign(order, { name: "Seventh", note: "" });
+    news(part());
+    await applied("Seventh", "");
 });
 
 test("a change in an open dialog is applied there, and the page behind waits", async () => {

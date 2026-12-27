@@ -638,11 +638,14 @@
         // Whether a field shows what another put there.
         theirs: (share, name) => !!share.form && own(share.put, name) && alike(share.put[name], share.form.vm.fields[name]),
         // Whether the form is of a page that was read before the user's own save was answered: what it shows may be what the record had
-        // before that. The page is looked at again, and says then what the record has.
+        // before that. The page is looked at again, once, and says then what the record has.
         isPast(share) {
             const part = watch.partOf(share.form.vm);
-            const passed = !!part && part.passed && !part.once;
-            if (passed) watch.look(part);
+            const passed = !!part && !!part.passed && !part.once;
+            if (passed && part.passed !== "asked") {
+                part.passed = "asked";
+                watch.look(part);
+            }
             return passed || together.wasPast(share);
         },
         // The same of the form alone.
