@@ -4,7 +4,7 @@
 "use strict";
 const { watch, together, floats } = moqui;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await sleep(0); } };
+const settle = () => settled();
 const until = async (what, fn) => {
     for (let i = 0; i < 300; i++) { const found = fn(); if (found) return found; await sleep(10); }
     throw new Error("waited for " + what);
@@ -177,8 +177,8 @@ watch.random = () => 0;
 Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
 together.TYPED = 25;
 Quasar.QDialog.props.transitionDuration.default = 0;
-// until what is typed by now is sent, that of a long text (a 32nd of its length later) too
-const allSent = () => sleep(together.TYPED + 100);
+// until what is typed by now is sent; a long text goes later by a 32nd of its length
+const allSent = (length) => sleep(together.TYPED + 30 + (length || 0) / 32);
 const host = document.createElement("div");
 document.body.appendChild(host);
 const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
@@ -513,7 +513,7 @@ test("a text changed in many places goes as one, and one the server does not tak
     await type("note", words("new") + " more");
     await until("told", () => told.length);
     assert.match(told[0], /^Note is too long to edit together/);
-    await allSent();
+    await allSent(words("new").length);
     assert.ok(setsOf("note", before).length <= 2, "not again and again");
     assert.equal(form().fields.note, words("new") + " more");
     room.refuses = false;
@@ -527,7 +527,7 @@ test("a text changed in many places goes as one, and one the server does not tak
     before = [sets().length, told.length];
     await type("note", "long ".repeat(40000));
     await until("told again", () => told.length > before[1]);
-    await allSent();
+    await allSent(words("new").length);
     assert.deepEqual([setsOf("note", before[0]).length, told.length - before[1]], [0, 1]);
     moqui.notifyMessages = notify;
     await type("note", "short");

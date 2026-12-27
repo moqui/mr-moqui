@@ -3,9 +3,7 @@
 // a Vue application with Quasar over the vendored data file.
 "use strict";
 const emoji = moqui.emoji;
-const settle = async () => {
-    for (let i = 0; i < 4; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled();
 const until = async (check, what) => {
     const end = Date.now() + 5000;
     for (;;) {

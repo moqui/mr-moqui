@@ -36,11 +36,7 @@ assist.focusComposer = () => {};
 s.off = { prompts: true };
 s.available = true;
 
-// a timer of 0 ms, asked for out of a message: the browser holds back for 4 ms those that timers ask for one after another
-const tick = () => new Promise((resolve) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); setTimeout(resolve, 0); }; port2.postMessage(0); });
-const settle = async () => {
-    for (let i = 0; i < 5; i++) { await Vue.nextTick(); await tick(); }
-};
+const settle = () => settled(5);
 const $ = (selector) => document.querySelector(selector);
 const input = () => $("#m-assist-composer textarea");
 const tab = (el, init) => {

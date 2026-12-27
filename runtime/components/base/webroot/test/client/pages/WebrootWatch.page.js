@@ -4,7 +4,7 @@
 const watch = moqui.watch;
 const floats = moqui.floats;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await sleep(0); } };
+const settle = () => settled();
 const until = async (what, fn) => {
     for (let i = 0; i < 300; i++) { const found = fn(); if (found) return found; await sleep(10); }
     throw new Error("waited for " + what);
