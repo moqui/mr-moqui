@@ -169,8 +169,14 @@ fn a_preference_of_the_users_own_is_set_by_the_user_alone() {
     assert_eq!(get_preference("SEEN").unwrap().as_deref(), Some("all"));
     assert_eq!(sets(), others, "an agent");
     ctx.set_agent_origin(None);
+    // nor by another user, who may write the row: the rule of the entity asks for whoever writes it
+    let gives =
+        |user: &str| [Some("all"), None, Some("none")].map(|value| assert_own_preference(user, "SEEN", value).is_ok());
+    assert_eq!((gives("ada"), gives("bob")), ([true; 3], [false, false, true]));
+    assert!(assert_own_preference("bob", "theme.dark", Some("true")).is_ok());
     session::set_narrow_scope(Some("rest"));
     assert_eq!(sets(), others, "an access token");
+    assert_eq!(gives("ada"), [false, false, true]);
 }
 
 #[test]

@@ -1299,7 +1299,8 @@ along with this software (see the LICENSE.md file). If not, see
                         person's own, such as who may see them. ec.user.setPreference, and what calls it
                         (/apps/setPreference), refuses it in what an agent does for the user, under an access token, an app
                         password or a key made for one use, in a presenter's session, and in the session of someone who
-                        signed in as another user (Login as).</xs:documentation></xs:annotation>
+                        signed in as another user (Login as). A write of the entity UserPreference by anybody else is
+                        refused it too, but for a load, an import and an entity sync.</xs:documentation></xs:annotation>
                     <xs:complexType>
                         <xs:attribute name="name" type="xs:string" use="required"/>
                         <xs:attribute name="others-may-set" type="xs:string" default=""><xs:annotation><xs:documentation>

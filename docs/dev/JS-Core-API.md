@@ -149,7 +149,7 @@ the user services call.
 | `timestampMillis(value)` | Epoch milliseconds of a timestamp, null when the value is not one |
 | `getPreference(key)` | The user's preference: a property, the user's `UserPreference`, a group's, or null |
 | `getPreferences(keyRegexp)` | The preferences as a map; with a pattern, those whose whole key matches it. The pattern is matched in linear time (the Rust `regex` syntax: no back-references or look-around) and has at most 256 characters |
-| `setPreference(key, value)` | Saves the user's preference. Throws for one that only the person sets, where an agent works for them, under a token or an app password, or in the session of somebody who signed in as them. A component names those that are a consent in its `MoquiConf.xml`, with the values that all may set: `<user-facade><authz><own-preference name="ACME_SHARED" others-may-set="none"/></authz></user-facade>` |
+| `setPreference(key, value)` | Saves the user's preference. Throws for one that only the person sets, where an agent works for them, under a token or an app password, or in the session of somebody who signed in as them; a write of the entity by another user is refused such a value too. A component names those that are a consent in its `MoquiConf.xml`, with the values that all may set: `<user-facade><authz><own-preference name="ACME_SHARED" others-may-set="none"/></authz></user-facade>` |
 | `context` | A map for the user of this execution context, read by the entity filters. `get`, `put`, `putAll`, `remove`, `containsKey`, and names as properties. A list read from it is a copy |
 | `hasPermission(permissionId)` | Whether the user has the permission |
 | `isInGroup(userGroupId)` | Whether the user is in the group |

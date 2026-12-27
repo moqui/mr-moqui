@@ -143,12 +143,7 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
             return Err(Error::new(format!("Cannot set preference {key}: {reason}")));
         }
     }
-    let own = ExecutionContext::with_current(|ec| ec.factory().own_preference(key)).flatten();
-    if own.is_some_and(|open| !open.iter().any(|one| Some(one.as_str()) == value)) && !is_themselves() {
-        return Err(Error::new(format!(
-            "Cannot set preference {key}: only the user can choose it, on a page of their own"
-        )));
-    }
+    assert_own_preference(&user_id, key, value)?;
     if crate::watch::check::checking() {
         return Ok(());
     }
@@ -164,6 +159,24 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         Err(err) => tracing::error!(error = %err, user_id = %user_id, key = %key, "Error saving UserPreference"),
         // the response of a web request tells the page, which applies what the shell reads (moqui.applyPreference)
         Ok(_) => crate::web::note_changed_preference(key, value),
+    }
+    Ok(())
+}
+
+/// Refuse a value of a preference that only its user sets (`own-preference` of the conf), but for those the conf lets others
+/// set, where the user `user_id` is not at work here themselves ([`is_themselves`]). [`set_preference`] asks it, and the rule
+/// `UserPreferenceOwn` of each write of the entity, whoever makes it.
+///
+/// # Errors
+///
+/// Returns an error for a value that is refused.
+pub fn assert_own_preference(user_id: &str, key: &str, value: Option<&str>) -> Result<(), Error> {
+    let open = ExecutionContext::with_current(|ec| ec.factory().own_preference(key)).flatten();
+    let is_refused = open.is_some_and(|open| !open.iter().any(|one| Some(one.as_str()) == value));
+    if is_refused && !(session::current_user_id()?.as_deref() == Some(user_id) && is_themselves()) {
+        return Err(Error::new(format!(
+            "Cannot set preference {key}: only the user can choose it, on a page of their own"
+        )));
     }
     Ok(())
 }
