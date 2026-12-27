@@ -166,6 +166,12 @@ test("what is another at each load is not a change", () => {
     const data = (at, date) => JSON.stringify({ operationKey: "pay-" + at, range: { from: `2026-12-24T13:02:0${at}Z` }, fromDate: date });
     assert.equal(watch.timeless(data(1, "2026-12-01T00:00:00Z")), watch.timeless(data(2, "2026-12-01T00:00:00Z")));
     assert.notEqual(watch.timeless(data(1, "2026-12-01T00:00:00Z")), watch.timeless(data(1, "2026-12-02T00:00:00Z")));
+    // as a transition sends it (sendJsonResponse)
+    const spaced = (text) => JSON.stringify(JSON.parse(text), null, 2).replace(/": /g, '" : ');
+    assert.equal(watch.timeless(spaced(data(1, "2026-12-01T00:00:00Z"))), watch.timeless(spaced(data(2, "2026-12-01T00:00:00Z"))));
+    const fetched = (date, text, name) => spaced(JSON.stringify({ drive: { lastFetchDate: date, lastFetchError: null, name }, calendar: { lastFetchText: text } }));
+    assert.equal(watch.timeless(fetched(1798390000000, "Dec 27, 10:04", "a")), watch.timeless(fetched(null, "Dec 27, 10:34", "a")));
+    assert.notEqual(watch.timeless(fetched(1798390000000, null, "a")), watch.timeless(fetched(1798390000000, null, "b")));
 });
 
 test("the rows of a list are no part of the page around it, in its table and in its views", () => {
@@ -421,6 +427,55 @@ test("a screen that loads its own data takes the changes itself", async () => {
     vm.data = false;
     await settle();
     assert.equal(watch.parts.has(data.id), false);
+});
+
+test("a screen that names what is to be watched is told of that alone, and of no list it shows no more", async () => {
+    const one = {};
+    const told = [];
+    pages["/apps/Named/rows"] = pages["/apps/Named/more"] = pages["/apps/Data/rows"];
+    watch.follow(one, "/apps/Named/", (info) => told.push(info.paths), ["rows", "more"]);
+    const at = (name) => Array.from(watch.parts.values()).find((found) => found.path === "/apps/Named/" + name);
+    await moqui.request("/apps/Named/opened");
+    assert.deepEqual([asked[asked.length - 1].tab, at("opened")], [watch.tab + ";" + watch.member + ";;", undefined], "a GET that is not named is of no part");
+    await moqui.request("/apps/Named/rows/sub");
+    assert.equal(at("rows/sub"), undefined);
+    await moqui.request("/apps/Named/rows");
+    await moqui.request("/apps/Named/more");
+    order.lines.push(["L11", "11"]);
+    await checked(() => news(at("rows")));
+    assert.equal(watch.state.lists, 1);
+    // another list takes the place of the rows: their chip goes with them
+    watch.unshown(one, ["rows", "never"]);
+    assert.deepEqual([at("rows"), watch.state.lists, !!at("more")], [undefined, 0, true]);
+    await settle();
+    assert.deepEqual(told, []);
+    watch.unshown(one, ["more"]);
+    watch.follows = watch.follows.filter((follow) => follow.vm !== one);
+});
+
+test("a screen shown twice takes the changes in both places, also in the dialog that is open over the page", async () => {
+    vm.activeContainers.dialog.isShown = true;
+    const dialog = await until("the dialog", () => { const at = vm.activeContainers.dialog.watchPart_; return at && at.live && vm.activeContainers.dialog; });
+    const told = [];
+    const [behind, over, other] = [{ $parent: vm }, { $parent: dialog }, { $parent: dialog }];
+    pages["/apps/Twice/rows"] = pages["/apps/Data/rows"];
+    // each loads as Apply asks it to, the last one last
+    const follow = (one, name, names) => watch.follow(one, "/apps/Twice", ({ paths }) => { told.push([name, paths]); moqui.request("/apps/Twice/rows", { params: { of: name } }); }, names);
+    follow(behind, "behind", ["rows"]);
+    follow(over, "over", ["rows"]);
+    follow(other, "other", ["files"]);
+    await moqui.request("/apps/Twice/rows", { params: { of: "over" } });
+    const part = Array.from(watch.parts.values()).find((one) => one.path === "/apps/Twice/rows");
+    order.lines.push(["L12", "12"]);
+    await checked(() => news(part));
+    await press("lists");
+    assert.deepEqual(told, [["behind", ["/apps/Twice/rows"]], ["over", ["/apps/Twice/rows"]]]);
+    await until("the loads", () => /of=over/.test(part.ask.url) || (part.ask.body || {}).of === "over");
+    assert.equal(Array.from(watch.parts.values()).filter((one) => one.path === "/apps/Twice/rows").length, 1);
+    watch.follows = watch.follows.filter((one) => one.path !== "/apps/Twice/");
+    watch.drop(part);
+    vm.activeContainers.dialog.isShown = false;
+    await settle();
 });
 
 test("a part the server holds nothing for is read again, and one shown long before it runs out", async () => {

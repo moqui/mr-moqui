@@ -274,29 +274,46 @@
         clear(vm) { watch.drop(vm && vm.watchPart_); },
 
         // A .qvue that is told of changes: what it loads by GET from its own path (moqui.request) is watched, and changed(info)
-        // is called to take the changes in. info: {paths} of the requests whose answer is another now.
-        //     created() { if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, () => this.load()); }
-        follow(vm, path, changed) {
+        // is called to take the changes in. info: {paths} of the requests whose answer is another now. names: only these GETs below
+        // the path are; a check asks them again, so one that writes something is not to be among them.
+        //     created() { if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, () => this.load(), ["rows"]); }
+        follow(vm, path, changed, names) {
             if (!watch.on || !vm || !path) return;
-            const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, parts: new Map() };
+            const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, names: names ? new Set(names) : null, parts: new Map() };
             watch.follows.push(follow);
             if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => {
                 watch.follows.splice(watch.follows.indexOf(follow), 1);
                 follow.parts.forEach(watch.drop);
             }, vm.$);
         },
+        // Those who follow the GET, of the nearest path: a screen shown twice, as in the page and in a dialog, follows it twice.
+        followersOf(path) {
+            let near = "";
+            watch.follows.forEach((follow) => { if (path.startsWith(follow.path) && follow.path.length > near.length) near = follow.path; });
+            const name = path.slice(near.length);
+            return watch.follows.filter((follow) => follow.path === near && (!follow.names || follow.names.has(name)));
+        },
         followed(path) {
-            let found = null;
-            watch.follows.forEach((follow) => { if (path.startsWith(follow.path) && (!found || follow.path.length > found.path.length)) found = follow; });
+            const followers = watch.followersOf(path);
+            // the part is one, kept with who asked first
+            const found = followers.find((follow) => watch.partAt(follow, path)) || followers[0];
             if (!found) return null;
-            let part = found.parts.get(path);
-            if (!part || watch.parts.get(part.id) !== part) {
+            let part = watch.partAt(found, path);
+            if (!part) {
                 part = watch.part({ watchPart_: null }, "data");
                 part.follow = found;
                 part.path = path;
                 found.parts.set(path, part);
             }
             return part;
+        },
+        partAt(follow, path) {
+            const part = follow.parts.get(path);
+            return part && watch.parts.get(part.id) === part ? part : null;
+        },
+        // The .qvue vm shows something else now than the GETs of these names answered: they are watched no more.
+        unshown(vm, names) {
+            watch.follows.filter((follow) => follow.vm === vm).forEach((follow) => names.forEach((name) => watch.drop(watch.partAt(follow, follow.path + name))));
         },
 
         // moqui.request is about to ask: the headers are added, and what is answered to (answered, failed). opts.watch: the part
@@ -640,8 +657,9 @@
         },
 
         // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
-        // made anew for a save. In a page's text and in the data of a server-static screen.
-        CLOCKS: /("|&quot;)(?:from|thru)\1:\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2:\2[^"&]*\2|\basOfDate=\d{12,14}/g,
+        // made anew for a save. In a page's text and in the data of a server-static screen. When a job last looked at a mirror or a
+        // subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
+        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2\s*:\s*\2[^"&]*\2|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
         // The text without these, and without the words for how long ago something was, in the viewer's language too.
         timeless(text) {
             if (!watch.ago) {
@@ -772,6 +790,7 @@
             return null;
         },
         ownerOf: (part) => (part.follow ? part.follow.vm : part.owner),
+        ownersOf: (part) => (part.follow ? watch.followersOf(part.path).map((follow) => follow.vm) : [part.owner]),
         // The open dialogs of a kind (the root knows them by their ids): mDynamicDialog loads a screen of its own, the content of
         // an mContainerDialog is the page's.
         openDialogs(name) {
@@ -783,7 +802,7 @@
         // The parts an Apply takes now: those behind an open dialog wait until it is closed.
         applicable() {
             const over = watch.openDialogs("mDynamicDialog");
-            return watch.pendingParts().filter((part) => over.every((dialog) => watch.within(watch.ownerOf(part), dialog)));
+            return watch.pendingParts().filter((part) => over.every((dialog) => watch.ownersOf(part).some((vm) => watch.within(vm, dialog))));
         },
         // Inside a screen that is made anew, so it loads by itself
         inside: (part, screens) => screens.some((outer) => outer !== part && watch.within(watch.ownerOf(part), outer.vm)),
@@ -1035,7 +1054,7 @@
                 part.pending = null;
                 if (part.follow) {
                     Object.assign(part, { text, textAt });
-                    followed.set(part.follow, (followed.get(part.follow) || []).concat(part.path));
+                    watch.followersOf(part.path).forEach((follow) => followed.set(follow, (followed.get(follow) || []).concat(part.path)));
                 } else if (reload) part.vm.watchReload();
                 else {
                     Object.assign(part, { text, textAt });

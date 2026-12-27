@@ -42,7 +42,9 @@ Apply shows the page as it is now and keeps what was typed:
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
-([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing.
+([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
+files of a record, the Calendar, the Team planner, the Timeline and the Backlog ask: their lists are offered a refresh, which
+leaves alone what is ticked, typed or open in an editor.
 
 ### Who else is here
 
