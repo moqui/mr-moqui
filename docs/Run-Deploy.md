@@ -2598,18 +2598,20 @@ its directory, so a location begins with `components/`.
 1. An embedded database that was saved: move `runtime/db/embedded` away and restore the dump with `moqui load-save`.
 2. The seed data: `moqui load types=seed`. On an external database whose user may not alter tables, add the new columns
    that step 5 of the steps names before this.
-3. Mantle's files in `runtime/components/addon/mr-mantle/data/15-seed-initial/`, each with `moqui load location=...`:
-   `AreaFilters.xml`, `OrganizationFilters.xml`, `ServicesAndJobs.xml` (the job that gives the weeks of before their
-   organization), `Accounting.xml` (the notices of a customer's invoice and of a payment that wait for a second person) and
-   `Notifications.xml` (the notice of what was decided on a quote).
-4. With MR BOSS, in `runtime/components/addon/mr-boss/data/`: `BossSetupData02Projects.xml`,
-   `BossSetupData06CommerceAndAdmin.xml`, `BossSetupData08CapabilityRegistry.xml`,
-   `BossSetupData12DeliveryAlertsAndFlows.xml`, `BossSetupData14PeopleAccess.xml`, `BossSetupPeopleReportData.xml`,
-   `BossSetupSalesData.xml`, `BossAccountingSetupData.xml`, `BossSetupServiceGrantsData.xml` and, last,
-   `BossSetupZRoleRegistry.xml`; `BossSetupOperationGrantsData.xml` before an organization sets an amount above which a
-   payment needs a second person.
-5. With MR Marble, in `runtime/components/addon/mr-marble/data/`: `ZmeMarbleErpSetupGroupsData.xml` and
-   `ZmeMarbleListPresetsData.xml`.
+3. The files of `runtime/components/addon/mr-mantle/data/15-seed-initial/` that say who sees and does what, each with
+   `moqui load location=...`: `Access.xml`, `Accounting.xml`, `AreaFilters.xml`, `ContactSync.xml`, `InventoryAndWorkDocuments.xml`,
+   `Notifications.xml`, `Operations.xml`, `OrganizationFilters.xml`, `Payroll.xml`, `People.xml`, `Purchasing.xml`,
+   `SalesDocumentsAndReports.xml`, `ServicesAndJobs.xml` (with the job that gives the weeks of before their organization) and
+   `SupportCases.xml`.
+4. With MR BOSS, every `Boss*.xml` of `runtime/components/addon/mr-boss/data/`, in the order of their names, so that
+   `BossSetupZRoleRegistry.xml` is the last:
+
+   ```sh
+   for file in components/mr-boss/data/Boss*.xml; do moqui load location="$file" || break; done
+   ```
+5. With MR Marble, in `runtime/components/addon/mr-marble/data/`: `ZmeMarbleErpSetupData.xml`,
+   `ZmeMarbleErpSetupGroupsData.xml`, `ZmeMarbleErpSetupPermissionData.xml`, `ZmeMarbleErpSetupReportsData.xml`,
+   `ZmeMarbleListPresetsData.xml` and `ZmeMarbleListPresetsWorkData.xml`.
 6. The installation's own changes, made again.
 
 **After the start:**
