@@ -7229,10 +7229,16 @@
                 // a cached or bundled component is given at once, before there is a request to keep: then none is
                 let given = false;
                 const load = rootVm_.navLoad && rootVm_.navLoad.live ? rootVm_.navLoad : null;
+                // The level may be asked for again before its answer is here (the page's width passes 600 px and back, a change made
+                // elsewhere beside a form's own reload): only the latest is shown. With both, the level below came up twice and
+                // registered one place too deep, where the path has no screen, so the page stayed empty.
+                const asked = this.asked_ = {};
                 const request = moqui.loadComponent(urlInfo, (comp) => {
                     given = true;
+                    if (this.asked_ !== asked) { rootVm_.loading = Math.max(0, rootVm_.loading - 1); return; }
                     rootVm_.currentLoadRequest = null;
                     this.load_ = load;
+                    rootVm_.activeSubscreens.splice(this.pathIndex + 1);
                     if (moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     // none when another load failed meanwhile, which counts from nothing again

@@ -90,6 +90,33 @@ test("a cached screen that does not follow its parameters is a new instance for 
     } finally { moqui.componentCache = originalCache; moqui.loadComponent = originalLoad; }
 });
 
+test("a level asked for twice shows the latest answer alone, and the level below registers right under it", () => {
+    const subscreen = moqui.qvt.components["m-subscreens-active"];
+    const options = moqui.qvt.rootOptions({ basePath: "/apps" });
+    const root = Object.assign(options.data(), options.methods, { currentPathList: ["Order", "Detail"], currentSearch: "orderId=1", basePathSize: 0 });
+    const originalLoad = moqui.loadComponent;
+    const loads = [];
+    moqui.loadComponent = (url, done) => { loads.push({ path: url.path, done }); return { abort() {} }; };
+    const make = () => Object.assign(subscreen.data(), subscreen.methods, { $root: root });
+    try {
+        root.addSubscreen(make());
+        root.reloadSubscreens();
+        const [first, second] = loads.splice(0), order = { second: true };
+        first.done({ first: true });
+        assert.equal(root.activeSubscreens[0].activeComponent, moqui.EmptyComponent, "the answer of the load that was replaced is not shown");
+        second.done(order);
+        assert.equal(root.activeSubscreens[0].activeComponent, order);
+        assert.equal(root.loading, 0);
+        // the screen shown again with an answer that came later: its placeholder below is a new one
+        root.addSubscreen(make());
+        root.activeSubscreens[0].loadActive();
+        loads.pop().done({ third: true });
+        root.addSubscreen(make());
+        assert.deepEqual(root.activeSubscreens.map((level) => level.pathIndex), [0, 1]);
+        assert.equal(loads.pop().path, "/apps/Order/Detail");
+    } finally { moqui.loadComponent = originalLoad; }
+});
+
 test("a split stacks below 1024 px and when side and main do not fit, and keeps the side width in its limits", () => {
     assert.deepEqual(moqui.splitLayout({ wide: true, width: 1200, sideWidth: 320, minMain: 480 }), { stacked: false, side: 320, min: 200, max: 720 });
     assert.equal(moqui.splitLayout({ wide: false, width: 1200, sideWidth: 320, minMain: 480 }).stacked, true);
