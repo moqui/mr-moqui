@@ -1342,6 +1342,8 @@ impl Driver<'_> {
 
     /// A message to another node on `rtc-signal`, to that node only.
     fn send_node(&self, node: &str, body: Json) {
+        #[cfg(test)]
+        tests::sent_node(node, &body);
         let Some(facade) = self.factory.entity() else { return };
         let message = TopicMessage {
             origin_id: moqui_core::notify::origin_id().to_string(),

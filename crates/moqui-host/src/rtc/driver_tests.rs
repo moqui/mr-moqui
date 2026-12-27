@@ -13,7 +13,8 @@
  */
 
 //! The driver's follow and stage rules and ICE-TCP told later, on a driver with no media socket: every leg's socket is
-//! on this node, and what each would be sent is kept here ([`sent`]) instead of going to a socket.
+//! on this node, and what each would be sent is kept here ([`sent`]) instead of going to a socket, as is what goes to
+//! another node ([`sent_node`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ use crate::rtc::Command;
 
 thread_local! {
     static SENT: RefCell<Vec<(u64, Json)>> = const { RefCell::new(Vec::new()) };
+    static SENT_NODES: RefCell<Vec<(String, Json)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What the driver sends a socket on this node, kept for the test running on this thread.
@@ -40,6 +42,15 @@ pub(super) fn sent(socket: u64, frame: &Json) {
 
 fn take_sent() -> Vec<(u64, Json)> {
     SENT.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
+/// What the driver sends another node, kept as [`sent`] keeps a socket's.
+pub(super) fn sent_node(node: &str, body: &Json) {
+    SENT_NODES.with(|s| s.borrow_mut().push((node.to_string(), body.clone())));
+}
+
+fn take_sent_nodes() -> Vec<(String, Json)> {
+    SENT_NODES.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }
 
 const ROOM: &str = "follow-room";
@@ -315,6 +326,93 @@ fn a_leg_leaves_the_connected_when_its_nodes_link_goes_down() {
     assert_eq!(told_to_joiner(&mut d), ["A", "C", "E"]);
     d.event(down(ROOM, "node-3", "lost"));
     assert_eq!(told_to_joiner(&mut d), ["A"], "its own leg stays");
+}
+
+/// A link in the place of one the call's media node still held loses no leg there: that node forgets the leg node's legs
+/// with the old link, and is told of them again as the new one is up. Only the leg node tells, and only its own legs.
+#[test]
+fn a_leg_nodes_legs_are_connected_again_as_its_new_link_is_up() {
+    const LEG_NODE: &str = "node-2";
+    let ctx = ExecutionContextFactory::test_context();
+    let up = |node: &str| moqui_rtc::SfuEvent::RelayUp {
+        room: ROOM.into(),
+        node: node.into(),
+    };
+    let room_frame = |from: &str, frame: Json| Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: from.to_string(),
+        except: None,
+        frame,
+        notice: None,
+    };
+    let join = json!({"rtc":"join","direct":true,"boundMemberScreen":true,"boundGuest":false});
+
+    // the media node, with its own leg O and B of the leg node
+    let mut origin = driver(ctx.factory());
+    add_leg(&mut origin, "O", 1, true, false);
+    origin.event(moqui_rtc::SfuEvent::Connected {
+        key: LegKey::new(ROOM, "O"),
+        generation: 1,
+    });
+    origin.command(room_frame(
+        LEG_NODE,
+        json!({"rtc":"participant","callLegId":"B","connected":true}),
+    ));
+    // the leg node, with its own leg B, and O heard of from the media node
+    let mut leg_node = driver(ctx.factory());
+    leg_node.own = LEG_NODE.to_string();
+    leg_node.origins.insert(ROOM.to_string(), OWN.to_string());
+    add_leg(&mut leg_node, "B", 2, true, false);
+    leg_node.event(moqui_rtc::SfuEvent::Connected {
+        key: LegKey::new(ROOM, "B"),
+        generation: 1,
+    });
+    leg_node.command(room_frame(
+        OWN,
+        json!({"rtc":"participant","callLegId":"O","connected":true}),
+    ));
+
+    origin.event(moqui_rtc::SfuEvent::RelayDown {
+        room: ROOM.into(),
+        node: LEG_NODE.into(),
+        reason: "replaced".to_string(),
+    });
+    take_sent();
+    take_sent_nodes();
+    origin.event(up(LEG_NODE));
+    leg_node.event(up("node-3"));
+    assert!(
+        take_sent_nodes().is_empty(),
+        "nothing from or to a node that is not the media node"
+    );
+    leg_node.event(up(OWN));
+    let told = take_sent_nodes();
+    assert_eq!(told.len(), 1, "its own leg alone: {told:?}");
+    let (node, body) = &told[0];
+    assert_eq!(
+        (node.as_str(), &body["kind"], &body["frame"]),
+        (
+            OWN,
+            &json!("roomFrame"),
+            &json!({"rtc":"participant","callLegId":"B","connected":true})
+        )
+    );
+
+    // the frame as the media node takes it: the legs there and one that joins later are told of B
+    origin.command(room_frame(LEG_NODE, body["frame"].clone()));
+    let told = to(&take_sent(), 1, "participant");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(
+        (&told[0]["callLegId"], &told[0]["connected"]),
+        (&json!("B"), &json!(true))
+    );
+    origin.frame(route(3), ROOM, "J", 1, "", &join);
+    let mut told: Vec<Json> = to(&take_sent(), 3, "participant")
+        .into_iter()
+        .map(|f| f["callLegId"].clone())
+        .collect();
+    told.sort_by_key(ToString::to_string);
+    assert_eq!(told, [json!("B"), json!("O")]);
 }
 
 fn screen_stage(revision: u64, leg: &str, ink_mode: &str) -> Json {
