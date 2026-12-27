@@ -881,6 +881,9 @@ mod http_tests {
     /// a network that refuses it at once ends sooner still.
     #[test]
     fn a_connection_that_does_not_open_ends_at_the_connect_timeout() {
+        if !super::without_proxy() {
+            return;
+        }
         let started = std::time::Instant::now();
         let error = super::open_default(
             super::OpenRequest {
@@ -918,6 +921,35 @@ mod http_tests {
         assert!(rule(true, "y"));
         assert!(!rule(false, ""));
     }
+}
+
+/// For a test that a proxy would answer in the place of the address it calls: whether the test goes on in this process.
+/// With a proxy named in the environment, which our clients use, it runs again in a process with none, and this is false.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn without_proxy() -> bool {
+    const PROXIES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+    if PROXIES.iter().all(|name| std::env::var_os(name).is_none()) {
+        return true;
+    }
+    let thread = std::thread::current();
+    let test = thread.name().expect("libtest names a test's thread for the test");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args([test, "--exact", "--nocapture"]);
+    for name in PROXIES {
+        child.env_remove(name);
+    }
+    let output = child.output().expect("run the test in a process with no proxy");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{test} with no proxy: {text}"
+    );
+    false
 }
 
 /// A stub server that keeps what each request sent, and a traced request to run calls in, for the tests of callers that
