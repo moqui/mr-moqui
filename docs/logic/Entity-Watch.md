@@ -136,7 +136,7 @@ Which forms:
 - Its user must have been given the record as the page was made, or see it by the app's rule: a find with their own authorization gave
   it, or the screen's script named it with `ec.entity.watchRecord(entityName, pk)`, or `check#RecordVisible` says yes. An id in the address
   of a page is not enough: the form of a record that a filter or a check kept from the user is that user's alone, also when
-  the page asks whether another user sees it. A page whose record a service reads with authorization disabled, by a rule of its own,
+  the page asks whether another user sees it, or a service signs another user in to read it. A page whose record a service reads with authorization disabled, by a rule of its own,
   calls `watchRecord` once that gave it.
 - The entity must be watched, with those who have it open shown ([What is watched](#what-is-watched)). A form of a cached entity that
   does not say `watch="true"`, such as Mantle's `ProductStore`, is its user's alone, also when it names the entity.

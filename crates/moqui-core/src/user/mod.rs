@@ -190,8 +190,7 @@ pub(crate) fn stored_password_matches(
 /// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
 /// another user may see or do (the chat record rule, the approvals a merge request counts). Where the user is the
 /// caller, the work is the caller's still: of the same agent, and as narrow (what is turned off for agents, the scope of the
-/// credential they signed in by). For what the account holds, however it is signed in now: [`as_user_whole`]. What the work
-/// reads is not noted as read by the page being made ([`crate::watch::read`]): its user was not given it.
+/// credential they signed in by). For what the account holds, however it is signed in now: [`as_user_whole`].
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
     as_account(user_id, false, true, work)
 }
@@ -212,8 +211,6 @@ fn as_account<T>(user_id: &str, even_closed: bool, as_caller: bool, work: impl F
     use crate::context::ExecutionContext;
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
-    // else a page would share the form of a record that only the other user may see
-    let _paused = crate::watch::read::pause();
     let account = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         facade

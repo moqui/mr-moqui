@@ -627,7 +627,9 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
          if (how === \"hidden\") {hidden}.one(); if (how === \"checked\") {own}.disableAuthz().one();\
          if (how === \"found\") {own}.one(); if (how === \"said\") ec.entity.watchRecord(\"{JOB}\", id);\
          if (how === \"asked\") context.other = ec.service.sync().name(\"org.moqui.chat.ChatServices.check#RecordVisible\")\
-         .parameters({{ recordEntityName: \"{JOB}\", recordId: id, userId: \"bob\" }}).disableAuthz().call().recordVisible;</script></actions>\
+         .parameters({{ recordEntityName: \"{JOB}\", recordId: id, userId: \"bob\" }}).disableAuthz().call().recordVisible;\
+         if ([\"login\", \"system\"].includes(how)) context.other = ec.service.sync().name(\"test.Seen.find#As\")\
+         .parameters({{ printJobId: id, how }}).disableAuthz().call().seen;</script></actions>\
          <widgets><context record-entity=\"{JOB}\" record-id=\"${{ec.web.parameters.id}}\"/>\
          <form-single name=\"Made\" transition=\"save\" map=\"made\" co-edit=\"{JOB}\">\
          <field name=\"jobName\"><default-field><text-line/></default-field></field></form-single>\
@@ -669,7 +671,13 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
          <parameter name=\"recordEntityName\"/><parameter name=\"recordId\"/><parameter name=\"checkOnly\"/></in-parameters>\
          <out-parameters><parameter name=\"recordVisible\" type=\"Boolean\"/></out-parameters>\
          <actions><script>const job = ec.entity.find(recordEntityName).condition(\"printJobId\", recordId).one();\
-         recordVisible = !!job &amp;&amp; (ec.user.userId === \"bob\" || recordId === \"P1\")</script></actions></service></services>";
+         recordVisible = !!job &amp;&amp; (ec.user.userId === \"bob\" || recordId === \"P1\")</script></actions></service>\
+         <service verb=\"find\" noun=\"As\" authenticate=\"anonymous-all\"><in-parameters><parameter name=\"printJobId\"/><parameter name=\"how\"/>\
+         </in-parameters><out-parameters><parameter name=\"seen\" type=\"Boolean\"/></out-parameters><actions><script>\
+         const find = () =&gt; { seen = !!ec.entity.find(\"moqui.basic.print.PrintJob\").condition(\"printJobId\", printJobId).one() };\
+         if (how === \"login\") ec.artifactExecution.runAsLogin(\"bob\", find);\
+         else ec.artifactExecution.runAsSystem(() =&gt; { ec.user.internalLoginUser(\"bob\");\
+         ec.artifactExecution.runAsUser(\"component://webroot/screen/webroot.xml\", find) })</script></actions></service></services>";
     std::fs::write(&service, rule).unwrap();
     let chat = crate::context::framework_dir().join("service/org/moqui/chat/ChatServices.xml");
     let context = page.world.factory.new_context();
@@ -693,13 +701,25 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
     }
     hook.create(&page.world.facade).unwrap();
     assert_eq!(["P1", "P2"].map(|id| shared("qvt", id, "checked")), [1, 0]);
-    // what is read to answer whether bob sees it, ada was not given
+    // what is read to answer whether bob sees it, and by a service that signs bob in, ada was not given
     page.world.user("bob", None);
-    assert_eq!(["P1", "P2"].map(|id| shared("qvt", id, "asked")), [1, 0]);
-    let mut asked = request("GET", "/Kept.qvt");
-    asked.query = [("id", "P2"), ("how", "asked")].map(|(name, value)| (name.to_string(), value.to_string())).into();
-    let answer = page.send(asked, "t3;;page;1");
-    assert!(answer.body_text().contains("other: true"), "{}", answer.body_text());
+    assert_eq!(shared("qvt", "P1", "asked"), 1);
+    assert_eq!(
+        ["asked", "login", "system"].map(|how| shared("qvt", "P2", how)),
+        [0, 0, 0]
+    );
+    for how in ["asked", "login", "system"] {
+        let mut asked = request("GET", "/Kept.qvt");
+        asked.query = [("id", "P2"), ("how", how)]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let answer = page.send(asked, "t3;;page;1");
+        assert!(
+            answer.body_text().contains("other: true"),
+            "{how}: {}",
+            answer.body_text()
+        );
+    }
     // a page that looks for changes may ask it too
     let looked = page.check("/Kept.qvt", "t1;;page;2");
     assert_eq!(header_value(&looked, WATCHED_HEADER).as_deref(), Some("1"));
