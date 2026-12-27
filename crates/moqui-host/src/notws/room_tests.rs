@@ -474,23 +474,27 @@ fn when_a_mark_is_told_says_nothing_of_those_one_does_not_see() {
         let ada = world.join("beat-ada", [1.0, 2.0], &guest());
         let bob = world.join("beat-bob", [3.0, 11.0], &staff());
         let cy = world.join("beat-cy", [3.0, 19.0], &staff());
-        world.pass(3000);
-        let _ = world.told(&ada);
+        let mut turns = 0_u32;
+        let mut turn = |world: &mut World| {
+            turns += 1;
+            if walks {
+                world.stand(&cy, [3.0 + f64::from(turns % 7) * 0.5, 19.0]);
+            }
+            world.pass(200);
+        };
+        (0..15).for_each(|_| turn(&mut world));
         let mut told_after = Vec::new();
         for step in 0..8_u32 {
-            // at another time within the second each time
-            world.pass(1000 + 200 * u64::from(step % 4));
+            // long enough that all is told, and at another time within the second each time
+            (0..13 + step % 4).for_each(|_| turn(&mut world));
             let _ = world.told(&ada);
-            world.stand(&bob, [3.0 + f64::from(step) * 0.5, 11.0]);
-            let mut turns = 0;
+            world.stand(&bob, [3.0 + f64::from(step + 1) * 0.5, 11.0]);
+            let mut after = 0;
             while world.told(&ada).is_empty() {
-                if walks {
-                    world.stand(&cy, [3.0 + f64::from(turns % 7) * 0.5, 19.0]);
-                }
-                world.pass(200);
-                turns += 1;
+                turn(&mut world);
+                after += 1;
             }
-            told_after.push(turns);
+            told_after.push(after);
         }
         told_after
     };
@@ -1329,6 +1333,8 @@ fn members_of_a_cluster_share_a_place() {
     let told = one.told(&ada);
     assert_eq!(len(&of(&told, "people")[0]["out"]), 1, "{told:?}");
     two.posts.clear();
+    // it says so once more, and then comes what it said before
+    late.insert(0, json!({ "from": "two", "n": cluster::number(), "places": {} }));
     for body in &late {
         lock(&one.rooms.held).hear(&one.limits, body, one.now);
     }
