@@ -346,7 +346,6 @@ left:
 | PASS | The staff's settings pages of the forum (Categories, Members, Policies, Mail, Operations, Import, Sites) ask for a revision, which its other pages now send by themselves (2026-12-26) | mr-pass `screen/Forum/Settings` |
 | Purchasing, Accounting | Who asked for the approval of a purchase order, a purchase request, a bill or a payment is not told that it was refused, nor why: only a sales quote, a return, leave, training, a milestone and an inspection tell them (2026-12-26) | mr-mantle `approval/Approvals.js`; `SalesApprovals.js` `notifyDecision` |
 | Marble | A purchase order's new line takes an entered price without a reason, and its edit asks for one: decide which (2026-12-26) | mr-marble `OrderScreens.js`, `addLine` |
-| BOSS | The security map of BOSS names 1,177 places by file and line, and many lines have moved. Bring them up to date section by section, with a check that each name is there (2026-12-26) | mr-boss `docs/security/Attack-Surface-Apps-BOSS.md` |
 
 ### IronStone framework asks
 

@@ -1166,7 +1166,7 @@ is for the full run, not for the commit. A change of several kinds takes each of
 | An application (`runtime/components/addon/*`, `runtime/components/test`) | the specs of what you touched; for a changed screen `moqui lint --screens` with a report file (`./moq run lint --screens <file>`), its idiom count not grown; for changed JavaScript (a script, a service's or a screen's actions) `moqui lint --scripts` (`./moq run lint --scripts`), no error and no new warning | `./moq test-apps` |
 | A component's HEMP set (`hemp/`), or a file a HEMP link or tag names | `moqui check --hemp <component dir>` (`./moq run check --hemp ...`): its links, tags, ids and detail loops; an error (a duplicate id, a loop) fails it ([Dev AIDE, The command line](tools/Dev-AIDE.md#the-command-line)) | nothing more |
 | An acceptance test you added or changed | that test alone (`./moq accept <component> --spec Name`); its component's whole acceptance suite only with the user's permission | nothing more |
-| Docs only (`docs/`, `plans/`, READMEs) | no build or test; the relative links still resolve | nothing more |
+| Docs only (`docs/`, `plans/`, READMEs) | no build or test; the relative links still resolve, and for an attack surface document `scripts/check-doc-refs.py <file>`: each file it names is there, and each name beside a file is in it | nothing more |
 
 Ten to twelve specs are plenty for one commit; when a change seems to need more, it is the full run's to cover. For a
 large merge take those of the files that conflicted and of the places both sides changed. Never
