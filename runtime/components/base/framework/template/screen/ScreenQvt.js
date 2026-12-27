@@ -738,6 +738,7 @@
         // A text area; editor-type rich or rich-light is the Tiptap editor of m-rich-text (inside m-text-area), whose mentions
         // search the mention-transition and whose record links search the record-transition (each its URL and fixed parameters).
         const textArea = (n) => {
+            const check = validate(n.parent);
             const name = fnm(n);
             const editorType = x(at(n, "editor-type")) || null;
             const rich = /^rich/.test(editorType || "");
@@ -747,7 +748,8 @@
                 name, id: fid(n), label: label(n), "editor-type": editorType, language: editorType === "code" ? at(n, "language") || null : null,
                 rows: at(n, "rows") || "3",
                 cols: at(n, "cols") || null, style: at(n, "cols") ? null : "width:100%;", readonly: at(n, "read-only") === "true",
-                autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, disable: st.disabled || null, form: owner(), tooltip: tip(n),
+                autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, ...requiredAttrs(n, check),
+                disable: st.disabled || null, form: owner(), tooltip: tip(n),
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
             }, defaultAttrs(n), (at(n, "default-transition") ? bind : bindOnly)(name, sri.getFieldValueString(n)))) + "></m-text-area>");

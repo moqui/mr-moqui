@@ -8,16 +8,18 @@ spec({ server: false, timeout: 60 })
 // The button of a heading stays in the heading, Space opens it too, and beside a field's label it has the label in its name. A
 // refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
 // A text area with a default by the drop-down's choice takes it while it is empty or has the one before, never over what was typed.
+// A required one is refused while it is empty, at the field.
 // The priority stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
 feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused; a text area keeps what was typed over its default", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
-            <m-form action="/staff" :fields-initial="{projectId:'',about:''}" v-slot="form">
+            <m-form action="/staff" :fields-initial="{projectId:'',about:'',why:''}" v-slot="form">
                 <m-drop-down id="staff-project" name="projectId" label="Project" required required-manual-select v-model="form.fields.projectId"
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
                 <m-text-area id="staff-about" name="about" label="About" v-model="form.fields.about" :fields="form.fields"
                     default-url="/about" default-load-init :depends-on="{project:'projectId'}"></m-text-area>
+                <m-text-area id="staff-why" name="why" label="Why" required v-model="form.fields.why"></m-text-area>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
             <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty"><span class="m-field-text-label">Priority</span>
@@ -57,6 +59,10 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         assert.equal(page.evaluate(() => requests.length), 0, 'an empty choice is refused')
         page.locator('#staff-project').click()
         page.locator('.q-menu').getByText('Support', {exact: true}).click()
+        page.locator('#staff-submit').click()
+        page.waitFor(() => document.activeElement.id === 'staff-why' && document.activeElement.closest('.q-field').textContent.includes('Required'))
+        assert.equal(page.evaluate(() => requests.length), 0, 'an empty required text is refused')
+        page.locator('#staff-why').fill('A new page')
         page.locator('#staff-submit').click()
         page.waitFor(() => requests.length === 1)
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')

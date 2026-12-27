@@ -365,19 +365,19 @@ feature('dependent remote dropdowns load initial options with one dependency', {
     assert.match(html, /value-field="geoId"/);
 })(); } });
 
-feature('a drop-down of a required field is required, while the field shows', { expect() { (function () {
+feature('a drop-down or a text area of a required field is required, while the field shows', { expect() { (function () {
     const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
-    const draw = (attrs, whens = []) => {
+    const draw = (attrs, whens = [], kind = 'dropDown') => {
         let html = '';
         const context = {
-            sri: { write: text => { html += text; }, getFieldOptions: () => new Map([['A', 'Alpha']]), getFieldValuePlainString: () => '' },
+            sri: { write: text => { html += text; }, getFieldOptions: () => new Map([['A', 'Alpha']]), getFieldValuePlainString: () => '', getFieldValueString: () => '' },
             ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }
         };
         runInContext(module.runtime, context);
         const sub = { attrs, parent: { attrs: { name: 'unit' }, parent: { attrs: { name: 'Edit' } } }, children: [] };
-        const widget = { name: 'drop-down', attrs: { 'allow-empty': 'true' }, parent: sub, children: [] };
+        const widget = { name: kind === 'dropDown' ? 'drop-down' : 'text-area', attrs: { 'allow-empty': 'true' }, parent: sub, children: [] };
         sub.children = [widget, ...whens.map(name => ({ name, attrs: { field: 'kind', value: 'A' }, children: [], parent: sub }))];
-        context.$mqQvt.dropDown(widget);
+        context.$mqQvt[kind](widget);
         return html;
     };
     assert.doesNotMatch(draw({}), /required/);
@@ -385,6 +385,8 @@ feature('a drop-down of a required field is required, while the field shows', { 
     // hidden by its visible-when it asks for nothing, and a require-when is the rule while it holds
     assert.match(draw({ required: 'true' }, ['visible-when']), / :required="/);
     assert.match(draw({}, ['require-when']), / :required="/);
+    assert.doesNotMatch(draw({}, [], 'textArea'), /required/);
+    assert.match(draw({ required: 'true' }, [], 'textArea'), / required[ >]/);
 })(); } });
 
 feature('a visible-when or require-when after a widget leaves the value the widget starts with', { expect() { (function () {
