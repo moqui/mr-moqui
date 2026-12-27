@@ -226,7 +226,9 @@ to its host as its own user, reads it as any other file there. Deleting one does
   or a plain `dialog` element in the html mode, which loads the script when a form needs it.
 
 A form (`m-form`, `WebrootVue.qvt.js` `submitGo`) whose answer carries `X-Moqui-Reauth` calls `moqui.reauth.confirm()`
-and sends the form once more; a cancel shows the refusal. A page's own request does the same with `moqui.request(url, {reauth: true,
+and sends the form once more; a cancel shows the refusal. The header is on the answer also when the transition's script
+throws the refusal on (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)`), which is a 400 as when it
+leaves the error for the answer ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). A page's own request does the same with `moqui.request(url, {reauth: true,
 ...})` (the SQL Runner, the data grid, ETL, the conf editor).
 
 A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and html modes (`ensure()`), so a large file is

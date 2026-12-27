@@ -504,6 +504,10 @@ fn shell_root(name: &str) -> Site {
         <set field="html_stylesheets" from="new Set()"/>
         <set field="footer_stylesheets" from="new Set()"/>
     </always-actions>
+    <transition name="refuse" require-session-token="false">
+        <actions><script>ec.message.addError('The order is closed'); throw new Error(ec.message.errorsString)</script></actions>
+        <default-response url="."/>
+    </transition>
     <subscreens default-item="Home">
         <subscreens-item name="error" location="WEBROOT/webroot/error.xml"/>
     </subscreens>
@@ -563,6 +567,17 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
     assert!(!html.contains("defer"), "{html}");
     let lower = html.to_ascii_lowercase();
     assert!(!lower.contains("jquery") && !lower.contains("bootstrap"), "{html}");
+
+    // a refused request is not called a fault of the server
+    let mut refused = request("POST", "/refuse");
+    refused.set_header("accept", "text/html");
+    let page = serve_at(&world.factory, refused, &site.root);
+    assert_eq!(page.status, 400);
+    let html = page.body_text();
+    assert!(
+        html.contains("Request Not Accepted (400)</h1>") && html.contains("The order is closed"),
+        "{html}"
+    );
 
     // an API path keeps the JSON error
     let mut rest = request("GET", "/rest/NoSuchService");

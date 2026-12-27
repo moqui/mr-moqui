@@ -49,9 +49,10 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   `ec.message.errorMark()`, taken before the clear, which keeps their class); an entity-auto status change the status flow does not allow; a tool this package leaves out). A body
   that throws after it recorded refusals is refusing only when its throw restates them: each of them is a whole line
   of it, its whitespace collapsed, a validation error also as `errorsString` writes it (`if (ec.message.hasError())
-  throw new Error(ec.message.errorsString)`). A rollback-only transaction is a refusal only when the body recorded
-  refusals and no fault before it. The same request would be refused again, so a client does not retry it: a
-  chat send the outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+  throw new Error(ec.message.errorsString)`). This holds for a service's body and for a transition's own script. A
+  rollback-only transaction is a refusal only when the body recorded refusals and no fault before it. The same request
+  would be refused again, so a client does not retry it: a chat send the outbox holds shows "Not sent" with Retry and
+  Delete (`WebrootChat.js` and `moqui-client` `classify`).
 - **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
   transaction marked rollback-only with no refusal recorded (the deadline, a statement error the body caught, a fault
   taken back), a throw after a refusal that does not restate it, a remote service's 5xx, 408, 429, 401 or 403 (this

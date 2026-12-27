@@ -84,6 +84,7 @@ use std::time::Instant;
 use moqui_lib::object::Value;
 
 use crate::context::{Error, ExecutionContextFactory};
+use crate::service;
 use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
 
@@ -766,8 +767,11 @@ fn serve_servlet(
                         web::stream::abort(&web::error_text(status, &err));
                         return Ok(WebResponse::new(status, Vec::new()));
                     }
+                    let asked = service::asked_for_sign_in();
                     web::clear_output();
-                    Ok(web::json_error(status, &web::error_text(status, &err)))
+                    let mut answer = web::json_error(status, &web::error_text(status, &err));
+                    service::keep_asking(&mut answer.headers, asked);
+                    Ok(answer)
                 }
             }
         }
@@ -930,11 +934,16 @@ fn dispatch_request(
             web::stream::abort(&message);
             return Ok(WebResponse::new(status, Vec::new()));
         }
-        if let Some(mut page) = error_page(factory, request, root, parameters, status, &err, &message) {
-            web::add_retry_after(&mut page.headers, &err);
-            return Ok(page);
-        }
-        return Ok(web::json_error_of(&err));
+        let asked = service::asked_for_sign_in();
+        let mut answer = match error_page(factory, request, root, parameters, status, &err, &message) {
+            Some(mut page) => {
+                web::add_retry_after(&mut page.headers, &err);
+                page
+            }
+            None => web::json_error_of(&err),
+        };
+        service::keep_asking(&mut answer.headers, asked);
+        return Ok(answer);
     }
     // The render's transaction is done; the worker waits on the PDF engine before the session work ends.
     let pdf = if fop_path.is_some() {
