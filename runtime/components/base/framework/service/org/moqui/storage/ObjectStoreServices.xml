@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Generic server-side object storage facade over configured resource-facade/object-store profiles
+    (local filesystem directories and S3 / S3-compatible buckets). Credentials stay strictly server-side.
+    Bodies are in crates/moqui-core/src/service/object_store.rs. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="head" noun="Object" type="rust" location="moqui_core::service::object_store::head_object"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Read metadata for an object in a configured object-store profile. Returns exists=false when the
+            object is absent.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="exists" type="Boolean"/>
+            <parameter name="size" type="Long"/>
+            <parameter name="etag"/>
+            <parameter name="contentType"/>
+            <parameter name="lastModified"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="ObjectRange" type="rust" location="moqui_core::service::object_store::get_object_range"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Read a bounded object or byte range from a configured object-store profile. Enforces maxBytes and
+            the store profile's max-read-bytes cap.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="startByte" type="Long"/>
+            <parameter name="endByte" type="Long"/>
+            <parameter name="maxBytes" type="Long"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="bytes" type="byte[]"/>
+            <parameter name="contentBase64"/>
+            <parameter name="size" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="contentRange"/>
+            <parameter name="etag"/>
+            <parameter name="contentType"/>
+            <parameter name="partial" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="put" noun="Object" type="rust" location="moqui_core::service::object_store::put_object"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Write a single object to a configured object-store profile. Verifies optional sha256 locally
+            before writing and enforces the store profile's max-part-bytes cap.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="bytes" type="byte[]"/>
+            <parameter name="contentBase64"/>
+            <parameter name="contentType"/>
+            <parameter name="sha256"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="etag"/>
+            <parameter name="bytes" type="Long"/>
+        </out-parameters>
+    </service>
+
+    <service verb="start" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::start_multipart_upload"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Start a resumable multipart upload in a configured object-store profile.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="contentType"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="uploadId"/>
+        </out-parameters>
+    </service>
+
+    <service verb="put" noun="MultipartPart" type="rust" location="moqui_core::service::object_store::put_multipart_part"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Upload one part (1..=10000) of an active multipart upload. Verifies optional sha256 locally before
+            writing and enforces the store profile's max-part-bytes cap.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="partNumber" type="Integer" required="true"/>
+            <parameter name="bytes" type="byte[]"/>
+            <parameter name="contentBase64"/>
+            <parameter name="sha256"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="partNumber" type="Integer"/>
+            <parameter name="etag"/>
+            <parameter name="size" type="Long"/>
+        </out-parameters>
+    </service>
+
+    <service verb="list" noun="MultipartParts" type="rust" location="moqui_core::service::object_store::list_multipart_parts"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>List uploaded parts of an active multipart upload so interrupted uploads can resume.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="uploadId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="parts" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="complete" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::complete_multipart_upload"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Complete a multipart upload by assembling the named parts into the final object.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="parts" type="List" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="etag"/>
+            <parameter name="bytes" type="Long"/>
+        </out-parameters>
+    </service>
+
+    <service verb="abort" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::abort_multipart_upload"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Abort an active multipart upload and discard its staged parts.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+            <parameter name="uploadId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="aborted" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="delete" noun="Object" type="rust" location="moqui_core::service::object_store::delete_object"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>Delete an object from a configured object-store profile. Deleting a missing object succeeds.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="objectKey" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="deleted" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="list" noun="Objects" type="rust" location="moqui_core::service::object_store::list_objects"
+            authenticate="true" allow-remote="false" transaction="ignore">
+        <description>List objects whose keys start with an optional prefix in a configured object-store profile.</description>
+        <in-parameters>
+            <parameter name="storeName" required="true"/>
+            <parameter name="prefix" default-value=""/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="objects" type="List"/>
+        </out-parameters>
+    </service>
+
+</services>

@@ -336,6 +336,9 @@ pub static CATALOG: &[Unit] = &[
             single("uploads", Class::Live),
             // whether a stranger's file is read by a process of its own (moqui_core::apart)
             single("parsers", Class::Live),
+            // server-side object storage profiles (org.moqui.storage.ObjectStoreServices)
+            keyed("object-store", &["name"], Class::Live)
+                .secrets(&[("access-key", Secret::Kept), ("secret-key", Secret::Kept)]),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
