@@ -17,7 +17,8 @@
 // from the users' texts), so users cannot use up what sign-in codes need. A promotional text needs a yes from an
 // sms-consent provider (an app's, or one a component registers in its conf, as Mantle does for its consent records,
 // asked for the system too); with none it is refused. It counts against its number's day of promotional texts
-// (smsMaxPromotionalPerNumber, promo:<number>), and a campaign's, sent with no user, not against the system's budget.
+// (smsMaxPromotionalPerNumber, promo:<number>), and a campaign's, sent with no user, not against the system's budget. A
+// notice sent with no user from another number than the system's counts for that number too, apart (notice:<number>).
 
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
 const CHAT_BLOCKS = 'component://framework/service/org/moqui/chat/ChatBlocks.js'
@@ -513,14 +514,14 @@ function checkSend(p) {
   const counterUserId = userId
   const day = today()
   // reserve: the check and the count are one step, under the lock of the day's count of all users' texts, of the
-  // system's, or of the number's promotional texts (made at 0 when there is none yet), so sends at once cannot pass a
+  // system's, or of the number's promotional texts or notices (made at 0 when there is none yet), so sends at once cannot pass a
   // limit together; the caller lets the count go (release#SmsSend) when the text does not reach the provider
   if (reserve) {
     for (const lockKey of counters.locks) countersApi.sms(lockKey, day, 0)
   }
   const limitOf = { all: limits.smsMaxPerDay, system: limits.smsSystemMaxPerDay }
   const over = counters.keys.some((counterKey) => sentToday(counterKey, day) >= (counterKey.startsWith('user:')
-    ? limits.smsMaxPerUserPerDay : counterKey.startsWith('promo:') ? limits.smsMaxPromotionalPerNumber
+    ? limits.smsMaxPerUserPerDay : counterKey.startsWith('promo:') || counterKey.startsWith('notice:') ? limits.smsMaxPromotionalPerNumber
       : counterKey.startsWith('room:') ? limits.smsRoomMaxPerDay : limitOf[counterKey]))
   if (over) return no('dailyLimit', 'The limit of texts for a day is reached')
   if (reserve) countSent(counters.keys, day, 1)
@@ -531,7 +532,8 @@ function checkSend(p) {
 /**
  * The day's counts a text counts toward (keys) and the ones whose row lock a reserve takes (locks): a user's text, the
  * user's and all users'; the system's, its own budget (sign-in codes); a promotional text also its number's
- * (promo:<number>), and a promotional text with no user (a campaign's) that alone, so it never spends the system's budget.
+ * (promo:<number>), and a promotional text with no user (a campaign's) that alone, so it never spends the system's budget;
+ * nor does a notice with no user from another number than the system's (notice:<number>), up to the same limit.
  */
 function countersOf(userId, fromNumber, promotional, chatRoomId) {
   // a room's text to its text member: its adder's day, the room's day and all users'
@@ -539,7 +541,8 @@ function countersOf(userId, fromNumber, promotional, chatRoomId) {
   const promo = promotional && fromNumber ? 'promo:' + fromNumber : null
   if (userId) return { keys: promo ? ['user:' + userId, 'all', promo] : ['user:' + userId, 'all'], locks: promo ? ['all', promo] : ['all'] }
   if (promo) return { keys: [promo], locks: [promo] }
-  return { keys: ['system'], locks: ['system'] }
+  const own = fromNumber && fromNumber !== countedNumber(smsPolicy().smsSystemNumber) ? 'notice:' + fromNumber : 'system'
+  return { keys: [own], locks: [own] }
 }
 
 /** Add delta to the day's counts of each of counterKeys, never below 0. */
@@ -553,20 +556,20 @@ function countLocked(counters, day, delta) {
   countSent(counters.keys, day, delta)
 }
 
-/** The number in E.164 of a counted text's fromNumber, for its promotional count; null when it is not promotional. */
-function promoNumber(p) {
-  return isTrue(p.isPromotional) && !blank(p.fromNumber) ? voice('toE164', { phoneNumber: p.fromNumber }).number || null : null
+/** A counted text's fromNumber in E.164, as checkSend has it, so its keys are the same; null when there is none. */
+function countedNumber(fromNumber) {
+  return blank(fromNumber) ? null : voice('toE164', { phoneNumber: fromNumber }).number || null
 }
 
-/** Internal: a text went to the provider (taken, or not known): it counts for the sender's day (a user's, and all users'; or the system's), and a promotional one for its number's. */
+/** Internal: a text went to the provider (taken, or not known): it counts for the sender's day (a user's, and all users'; or the system's, or its number's: countersOf). */
 function noteSent(p) {
-  countLocked(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional)), today(), 1)
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, countedNumber(p.fromNumber), isTrue(p.isPromotional)), today(), 1)
   return {}
 }
 
 /** Internal: a text check#SmsSend reserved (counted) on counterDay did not reach the provider: it no longer counts. */
 function releaseSend(p) {
-  countLocked(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId),
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, countedNumber(p.fromNumber), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId),
     blank(p.counterDay) ? today() : String(p.counterDay), -1)
   return {}
 }

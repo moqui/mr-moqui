@@ -24,8 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
             SmsServices.check#SmsSend's: the destination's class (international and premium off until enabled), the person's
             opt-out (STOP), the day's limits, and for isPromotional a yes from an sms-consent provider (an app's, or a
             component's conf's, asked for the system too); a promotional text counts for its number's day
-            (smsMaxPromotionalPerNumber), and with no userId not against the system's own. A refusal is an error,
-            with reasonCode. Not callable from outside the server.</description>
+            (smsMaxPromotionalPerNumber), and with no userId not against the system's own; nor does a notice with no userId
+            from another number than the system's, which counts for its number apart, with the same limit. A refusal is an
+            error, with reasonCode. Not callable from outside the server.</description>
         <in-parameters>
             <parameter name="countryCode" default-value="1"/>
             <parameter name="areaCode"/>
