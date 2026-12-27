@@ -10,6 +10,10 @@ const s = assist.state;
 // the calls made, each answered by the test's own answers (a function of its parameters), else {}
 let calls = [];
 let answers = {};
+// dialogs, menus and the drawer open and close at once, and what the page shows is told soon
+[Quasar.QDialog, Quasar.QMenu].forEach((one) => { one.props.transitionDuration.default = 0; });
+document.head.appendChild(document.createElement("style")).textContent = ".q-drawer, .q-header, .q-page-container { transition: none !important; }";
+assist.stateWait = 20;
 assist.call = (name, params) => {
     calls.push(Object.assign({ name }, params));
     return Promise.resolve().then(() => (answers[name] ? answers[name](params) : {}));
@@ -32,8 +36,10 @@ assist.focusComposer = () => {};
 s.off = { prompts: true };
 s.available = true;
 
+// a timer of 0 ms, asked for out of a message: the browser holds back for 4 ms those that timers ask for one after another
+const tick = () => new Promise((resolve) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); setTimeout(resolve, 0); }; port2.postMessage(0); });
 const settle = async () => {
-    for (let i = 0; i < 5; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
+    for (let i = 0; i < 5; i++) { await Vue.nextTick(); await tick(); }
 };
 const $ = (selector) => document.querySelector(selector);
 const input = () => $("#m-assist-composer textarea");
@@ -44,6 +50,14 @@ const tab = (el, init) => {
 };
 const DEV = { agentId: "dev", name: "Dev Assist", startPath: "/apps/dev", modes: ["manual", "plan"] };
 const ASSIST = { agentId: "assist", name: "Assist", startPath: "/apps", modes: ["manual", "plan"] };
+// the drawer is in its place a frame after it opens
+const inPlace = async () => {
+    for (let i = 0; i < 200; i++) {
+        const box = $("#m-assist-drawer").getBoundingClientRect();
+        if (box.width > 0 && box.right <= innerWidth + 1) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+};
 // a fresh drawer with `agents`, the first picked
 const open = async (...agents) => {
     // Each fixture reuses C1. A delayed refresh from the previous conversation would replace this one's snapshot.
@@ -57,6 +71,7 @@ const open = async (...agents) => {
     assist.newConversation();
     assist.openDrawer();
     await settle();
+    await inPlace();
 };
 const CARD = { title: "Order dates", summary: "Each order has a due date.", steps: ["Add the field `dueDate`", "Show it on the order", "Test it"], artifactId: "A1",
     text: "# Order dates\n\nThe whole plan.", file: "component://my-site/plans/assist/Order-Dates.md", next: ["manual"] };
@@ -402,7 +417,7 @@ const AUTO = Object.assign({}, DEV, { modes: ["manual", "plan", "auto"] });
 const dialog = () => document.querySelector(".q-dialog");
 const dialogButton = (label) => Array.from(dialog().querySelectorAll(".q-btn")).find((one) => one.textContent.trim() === label);
 // the dialog's transition takes it out of the page a moment after
-const gone = async () => { for (let i = 0; i < 100 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); };
+const gone = async () => { for (let i = 0; i < 200 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); };
 
 test("Auto-approve says what it is before its first use: not turned on, the keys go on past it; turned on, it is not asked again", async () => {
     localStorage.removeItem("moqui.assist.autoSeen");
@@ -485,7 +500,7 @@ test("a message says the mode its page shows, that the user wrote it and what th
     answers.turn = () => Promise.reject({ status: 409, json: { code: "mode_changed", errors: "in manual mode now" }, errors: "in manual mode now" });
     paste("a\nb that is long enough");
     await assist.send("Do a\nb that is long enough", true);
-    for (let i = 0; i < 50 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let i = 0; i < 100 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(made("conversation").length > 0, "the conversation is read again");
     const failed = s.convo.items.find((item) => item.local === "failed");
     await assist.resend(failed.clientMessageId);
@@ -686,7 +701,7 @@ test("what a component shows is told by itself while the agent works, by the tab
         shown.unsaved = unsaved;
         await settle();
         // Only a change queued by the component has a debounce to wait through.
-        if (assist.stateTimer !== before) await new Promise((resolve) => setTimeout(resolve, 600));
+        if (assist.stateTimer !== before) await new Promise((resolve) => setTimeout(resolve, assist.stateWait + 60));
         return made("context").map((one) => [one.stateOnly, one.contextVersion]);
     };
     Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });
