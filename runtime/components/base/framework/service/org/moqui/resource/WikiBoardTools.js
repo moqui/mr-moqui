@@ -7,7 +7,7 @@ const COLLAB = 'org.moqui.resource.CollabServices.'
 const {denied, refused} = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
 const {board, fileText, short, given, idOf} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
 const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
-const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw refused(why) } }
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 const named = (id, text) => text ? `"${short(text, 40)}"` : idOf(id)

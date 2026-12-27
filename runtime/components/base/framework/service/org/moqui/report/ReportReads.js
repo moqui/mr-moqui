@@ -58,6 +58,7 @@ const RECIPIENT_PAGE = 20
 const RECIPIENT_PAGE_MAX = 100
 const NAMED_MAX = 500
 const SCREEN_SCHEDULE_MAX = 200
+const {toMillis: millis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const text = value => (value == null ? "" : String(value))
 const plainName = value => /^[A-Za-z0-9_]{1,64}$/.test(text(value))
@@ -362,9 +363,6 @@ function findShareGroups(p) {
 }
 
 // ===== find#ScreenSchedules =====
-// a timestamp is text of epoch milliseconds in a script (docs/dev/JS-Globals.md)
-const millis = value =>
-    value == null || value === "" ? null : /^-?\d+$/.test(String(value)) ? Number(value) : Date.parse(String(value))
 // find#ScreenSchedules: the screen schedules the caller set up for themselves (userId the caller, a screen path and no
 // report definition; a report schedule is list#Schedules'), one of them with screenScheduledId, each with its saved
 // find's description and whether the group it names is sent to (only through a registered ReportLegacyAdapter of its

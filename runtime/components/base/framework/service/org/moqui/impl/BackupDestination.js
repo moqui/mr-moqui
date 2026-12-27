@@ -4,9 +4,8 @@
 // parameters, the backup service and the permission are get#BackupDestination's (service/backup.rs, which refuses another
 // destination named in a call by the same list), so they are kept once. A write with authorization disabled (a data load, a
 // setup) answers for itself. Each check throws an Unauthorized error, which stops the write.
-const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {text, find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const rules = () => ec.service.sync().name("org.moqui.impl.ServerServices.get#BackupDestination").disableAuthz().call()
-const find = (entity, conditions) => ec.entity.find(entity).condition(conditions).disableAuthz()
 // a relative path of plain parts, as moqui_lib::write_root::name_under takes it; empty is the default directory
 const isName = value =>
     value === "" ||

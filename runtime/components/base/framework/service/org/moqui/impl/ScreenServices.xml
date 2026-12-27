@@ -659,7 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ended last; a draft of a dated form (no fromDate) and an option not started yet have no answers. -->
                 <script><![CDATA[{
                     const nowMillis = ec.user.timestampMillis(ec.user.nowTimestamp)
-                    const millis = (value) => value == null || value === '' ? null : ec.user.timestampMillis(value)
+                    const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
                     const best = new Map()
                     dbFormFieldOptionList.forEach((option, index) => {
                         const from = millis(option.fromDate), thru = millis(option.thruDate)

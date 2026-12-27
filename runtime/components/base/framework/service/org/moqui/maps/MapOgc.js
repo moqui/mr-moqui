@@ -30,7 +30,7 @@
 // and a tile, a time's characters, a WFS count of at most maps@max-features); the rule's own query is added.
 const mapConfig = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js")
 
-const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {text, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
 const own = (object, key) => !!object && typeof object === "object" && Object.hasOwn(object, key)
@@ -77,7 +77,6 @@ const drawnCrs = code => mercator(code) || GEOGRAPHIC.has(text(code)) || GEOGRAP
 const RESERVED = ["service", "request", "version", "acceptversions", "sections", "updatesequence", "acceptformats"]
 
 const isOgcKind = kind => own(KINDS, text(kind))
-const unique = list => Array.from(new Set(list.filter(value => value)))
 const kindOfFormat = format => (own(FORMATS, text(format)) ? FORMATS[text(format)] : null)
 const serviceOf = provider => (own(KINDS, text(provider?.providerKindEnumId)) ? KINDS[text(provider.providerKindEnumId)] : null)
 
