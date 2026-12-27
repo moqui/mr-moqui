@@ -511,7 +511,7 @@ last saved as, that text itself, and the users whose changes are in no version y
   What a text has of theirs already, as one made from the page as an agent reads it, is not put in again.
 - **A whiteboard is not put together.** One that is open on the server that writes, or has changes in no version yet, is written by
   its own save only: anything else, as an old version restored, is refused with `conflict` true. One who opens a board while it is
-  being written gets the drawing that was written. Changes that a server left when it ended, or whose editors may not save them any
+  being written, or saves one that they have not open, gets the drawing that was written. Changes that a server left when it ended, or whose editors may not save them any
   more, become a version when somebody opens the board and saves it. In a cluster a board that is open
   on another server, with all of its changes in a version, is written, and that server's next version is of its own drawing. The
   one written stays in the history.

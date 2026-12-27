@@ -834,7 +834,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     Err(Refusal::new(409, "the page is changing just now: try again"))
 }
 
-/// [`load`], or None when the page or its document was written meanwhile.
+/// [`load`], or None when the page or its document was written meanwhile, or another loaded it.
 fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<Mutex<Room>>>, Refusal> {
     // one that closed is loaded again; one being loaded is waited for
     if let Some(room) = room_of(key).filter(|room| !lock(room).closed) {
@@ -853,6 +853,8 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         text,
         version,
     } = kept(key, page_id, on_database)?;
+    #[cfg(test)]
+    meanwhile("loading");
     if outside {
         if page::adopt(key, page_id, on_database)? {
             return Ok(None);
@@ -904,9 +906,10 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
     let mut loaded = lock(&room);
     {
         let mut all = lock(rooms());
-        // another join may have loaded it meanwhile: keep the first
-        if let Some(open) = all.get(key) {
-            return Ok(Some(Arc::clone(&open.room)));
+        // another join may have loaded it meanwhile: the first is kept, but it may still be compared with its page and closed,
+        // so it is waited for as any that is found
+        if all.contains_key(key) {
+            return Ok(None);
         }
         let room = Arc::clone(&room);
         all.insert(key.to_string(), Open { room, present });
@@ -1844,9 +1847,9 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     Ok(())
 }
 
-/// What others do in a test at a place that is named there: once a document is rendered and its page not yet written
-/// (`saving`), once an edit has read the page's row and not yet its file (`editing`), once a page is written with its row and
-/// not yet committed (`stored`).
+/// What others do in a test at a place that is named there: once a document is read and not yet among the open ones
+/// (`loading`), once one is rendered and its page not yet written (`saving`), once an edit has read the page's row and not yet
+/// its file (`editing`), once a page is written with its row and not yet committed (`stored`).
 #[cfg(test)]
 type Meanwhile = (&'static str, Box<dyn FnOnce() + Send>);
 #[cfg(test)]
