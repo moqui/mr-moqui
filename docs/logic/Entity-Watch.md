@@ -20,7 +20,7 @@ of each tab. With no tab open a write costs one atomic load.
 ### What the user sees
 
 In the `/qapps` client a change that alters what a page shows opens a small window that can be moved and never takes the
-keys: who changed it (someone else, the user in another tab, or neither), with **Apply** and **Later**. A change that only
+keys: who changed it (another person, by the name this user may see, the user in another tab, or nobody when it was a job), with **Apply** and **Later**. A change that only
 alters rows of a list, and one left for later, is a chip at the bottom. A change that alters nothing the user can see says
 nothing; the stamps the forms send are renewed without a word.
 
@@ -43,8 +43,9 @@ A page that cannot be read again quietly has **Reload** in place of Apply. The u
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
 ([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
-files of a record, the Calendar, the Team planner, the Timeline and the Backlog ask: their lists are offered a refresh, which
-leaves alone what is ticked, typed or open in an editor.
+files and the comments of a record, Knowledge, Notes, the Calendar, the Team planner, the Timeline and the Backlog ask, and in
+Comms a whiteboard for its history: they are offered a refresh, which leaves alone what is ticked, typed or open in an editor.
+When the refresh gets no answer, what was shown stays and the changes are offered again.
 
 ### Who else is here
 
@@ -221,13 +222,11 @@ the text of a Knowledge page or a note.
   and Publish.
 - **A review is decided beside its change only.** The reviews that wait are above the page's text, and **Approve and publish**, **Request
   changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
-  another was published since the review was asked for, the dialog says that approving takes it away. In a
-  browser the page approves a review the same way: only in the dialog that compares it, which says that too. A page opened from a review or a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
-  that is gone) they are not offered. A browser shows a whiteboard's two versions by pictures drawn from what each version holds
-  (not the picture files kept beside it, whose names do not follow a copied or moved page), and approves it when the one asked
-  about could be drawn. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
-  of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish nothing. **Approve
-  selected** refuses a page review in a browser as well.
+  another was published since the review was asked for, the dialog says that approving takes it away. A page opened from a review or
+  a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a
+  version that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the
+  tray, the reviews of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish
+  nothing. What a browser does is [below](#a-review-in-a-browser).
 - Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
 - A page that is not edited together (a file that Knowledge keeps no record of, or one that is not Markdown) is saved whole. When it is
   not as the user read it any more nothing is written, whatever its version, and the choice is **Replace the whole page with mine**.
@@ -237,6 +236,19 @@ the text of a Knowledge page or a note.
   is kept while the user stays on the screen, which says so, and is in the row again when that is shown. It goes to no other record.
 - The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
   it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
+
+### A review in a browser
+
+The page in Knowledge approves a review only in the dialog that compares it, against the version that is published now, and says when
+that one was published since the review was asked for, as approving takes it away. What was compared goes with the approval: when
+another version was published meanwhile the approval is refused, and the dialog compares again.
+
+A whiteboard's two versions are shown by pictures drawn from what each version holds (not the picture files kept beside it, whose
+names do not follow a copied or moved page). Under a picture stands what it leaves out: embedded pages and links with their
+addresses, and pictures that it does not draw. It is approved when the one asked about could be drawn.
+
+**Lists still approve without showing the change**: each row of the reviews in Knowledge, the Alerts panel and a row in
+Notifications (in the storefront's My Account too). Open the page to see it first. **Approve selected** refuses a page review.
 
 ### Between the tab and the server
 
@@ -256,8 +268,9 @@ minute of one user; more of them count as other requests do. It reads the primar
 database. A preference that the page sets as it is made, such as what the user opened last, is not set by a check. A page
 that writes anything else as it is made answers a check with `X-Moqui-Watch: refused`, and its user can only reload it.
 
-The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
-after its socket is gone. When an administrator or another server ended the login key they end within a minute, as the socket does.
+The watches of a tab end with its session (logout, a forced end, expiry) or login key, and a minute after its socket is
+gone, as when it is closed or loses its connection. Its user is not shown to the others any more as soon as the socket is
+gone. When an administrator or another server ended the login key they end within a minute, as the socket does.
 
 A terminal client over HTTP does all of this with its login key, as a page does with its session. One in the server's process has
 no session, key or socket: its link stands for all three (`moqui_core::watch::of_link`, `notws::link`), known to this process
