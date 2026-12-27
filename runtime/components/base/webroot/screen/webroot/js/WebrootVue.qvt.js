@@ -1136,6 +1136,20 @@
         const h = root.Vue.h;
         return h("div", { id: "current-page-root" }, [h("h4", "Screen not found at " + root.Vue.toDisplayString(this.$root.currentPath))]);
     } });
+    // Why the server refused a page, in words: the errors its answer has (write_errors of the server's sections.rs), without the code
+    // of each, else what the status says. "" when it is no refusal.
+    moqui.refusalWords = (err) => {
+        if (!err || (err.status !== 403 && err.status !== 404)) return "";
+        const text = moqui.isString(err.text) && err.text.indexOf("m-screen-errors") >= 0 ? err.text : "";
+        const lines = text ? Array.from(new root.DOMParser().parseFromString(text, "text/html").querySelectorAll(".m-screen-errors > div"), (line) =>
+            line.textContent.trim().replace(/^(?:Error: )?(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?:\[[^\]]*\])?: )?/, "")).filter((line) => line) : [];
+        return lines.join("\n") || locText(err.status === 403 ? "You may not open this page" : "There is no page at this address");
+    };
+    // in the place of a page, dialog or container that the server refused: why
+    moqui.refusedPage = (words) => markRaw({ name: "mRefusedPage", render() {
+        const h = root.Vue.h;
+        return h("div", { id: "current-page-root", class: "q-pa-md", role: "alert" }, words.split("\n").map((line) => h("p", line)));
+    } });
     moqui.EmptyComponent = markRaw({ name: "mEmptyComponent", render() {
         const h = root.Vue.h;
         return h("div", { id: "current-page-root" }, [h("div", { class: "spinner" }, [h("div", " ")])]);
@@ -1450,7 +1464,11 @@
                 console.error(err);
                 moqui.notifyMessages(null, err.message);
                 if (rootVm()) rootVm().loading = 0;
-            } else moqui.handleLoadError(err);
+                return;
+            }
+            const words = moqui.refusalWords(err);
+            if (words) callback(moqui.refusedPage(words));
+            else moqui.handleLoadError(err);
         }).finally(() => { controller.over = true; });
         return controller;
     };
@@ -15163,7 +15181,15 @@
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
                 }, (err) => {
-                    if (menuGeneration === this.menuLoadGeneration) moqui.handleAjaxError(err);
+                    if (menuGeneration !== this.menuLoadGeneration) return;
+                    // a page the user may not open, or none: said where it would be, until the next one
+                    const words = moqui.refusalWords(err);
+                    const top = this.activeSubscreens[0];
+                    if (!words || !top) { moqui.handleAjaxError(err); return; }
+                    this.activeSubscreens.splice(1);
+                    top.pathName = null;
+                    top.activeComponent = moqui.refusedPage(words);
+                    top.useKey++;
                 });
 
                 if (pushState) root.history.pushState(null, this.ScreenTitle, url);

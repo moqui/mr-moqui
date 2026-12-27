@@ -74,6 +74,9 @@ with the `default`, language and locale entries merged.
 screen) with the extra path and query, and gives `callback` a component. It returns an object with `abort()`.
 
 - `205` and `X-Redirect-To`: the shell goes to that address (a redirect of a render that is always standalone).
+- `403` and `404`: `callback` gets a component that says why where the screen would be (`moqui.refusalWords`): the errors the answer has,
+  without their codes, else that the user may not open the page or that there is none. The shell shows the same when the menu data of a page
+  is refused. Any other failure is a notice (`moqui.handleLoadError`).
 - `.qvue`: the text is a component file: `<template>`, `<script>` (`module.exports =`, `export default` or `define(...)`) and `<style>`.
 - **Bundled qvue.** A page on the runtime build of Vue (no template compiler, so a policy without `unsafe-eval`: a PASS island) whose
   `qvt.handles` lists `bundled-qvue` loads a `.qvue` as `<url>?_qvt=bundle` with a script element (`moqui.loadBundledQvue`,
