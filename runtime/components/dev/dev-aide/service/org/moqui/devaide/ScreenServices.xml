@@ -51,8 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="create" noun="Subscreen" type="rust" location="dev_aide::screens::create_subscreen" allow-remote="false">
         <description>A new screen file in the directory of a parent screen, from a gallery archetype or empty; for an upstream
-            parent, in the site component, mounted by the site's screen-extend of the parent. A name the upstream
-            parent has a subscreen of already is refused.</description>
+            parent, in the site component, mounted by the site's screen-extend of the parent. A name the parent
+            has a subscreen of from another place is refused.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="parentPath" required="true"/>

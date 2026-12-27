@@ -237,6 +237,52 @@ pub(crate) fn check_name_free(context: &Context, parent: &str, name: &str, locat
     }
 }
 
+/// [`check_name_free`] for a parent in the component the new screen is made in, whose `file` is given: that component may
+/// be one that is not loaded, or a worktree's copy of one that is, and then the items are those written in the file.
+///
+/// # Errors
+///
+/// Returns an error when the name is taken, saying by what.
+pub(crate) fn check_own_name_free(
+    context: &Context,
+    file: &Path,
+    parent: &str,
+    name: &str,
+    location: &str,
+) -> Result<(), LibError> {
+    let is_loaded = context.factory.components().iter().any(|component| {
+        parent
+            .strip_prefix(&format!("component://{}/", component.name))
+            .and_then(|rest| std::fs::canonicalize(component.location.join(rest)).ok())
+            .is_some_and(|loaded| std::fs::canonicalize(file).is_ok_and(|file| file == loaded))
+    });
+    let facade = moqui_core::screen::ScreenFacade::of(&context.factory);
+    let definition = is_loaded
+        .then(|| facade.screen_def(&context.factory, parent).ok())
+        .flatten();
+    let there = match definition {
+        Some(definition) => definition.subscreens.get(name).map(|item| item.location.clone()),
+        // a parent that does not load or parse yet still gets its subscreens
+        None => std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| moqui_lib::xml_edit::outline(&text).ok())
+            .and_then(|outline| written_location(&outline, name)),
+    };
+    there.map_or(Ok(()), |there| same_location(parent, name, &there, location))
+}
+
+/// The location that a screen's own `subscreens-item` of `name` gives; None for one without, which is the file of its
+/// name in the screen's directory.
+fn written_location(outline: &OutlineNode, name: &str) -> Option<String> {
+    child(outline, "subscreens")?
+        .children
+        .iter()
+        .find(|item| item.name == "subscreens-item" && item.attr("name") == Some(name))?
+        .attr("location")
+        .filter(|location| !location.is_empty())
+        .map(str::to_string)
+}
+
 /// Refuse another `location` for the subscreen `name` of `parent`, which is mounted from `there`.
 fn same_location(parent: &str, name: &str, there: &str, location: &str) -> Result<(), LibError> {
     if there == location {
@@ -932,8 +978,8 @@ pub(crate) const ARCHETYPES: &[&str] = &[
 /// file; the new one at `<parent dir>/<Parent>/<name>.xml`), from an archetype of the gallery (its XML, with its menu
 /// title) or empty. For an upstream parent the file goes in the site component instead (`screen/<the parent's path
 /// under screen/>/<name>.xml`) and a `subscreens-item` with its location in the site's `screen-extend` of the parent
-/// mounts it there, unless the parent has a subscreen of that name already ([`check_name_free`]). Answers its root and
-/// path, and whether the parent is upstream.
+/// mounts it there. Refused where the parent has a subscreen of that name from another place ([`check_name_free`]).
+/// Answers its root and path, and whether the parent is upstream.
 fn create_subscreen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -989,6 +1035,10 @@ fn create_subscreen(
         check_name_free(&context, &in_component(root, &parent)?, &name, &location)?;
         Some(location)
     } else {
+        // a file of no component is under no screen that is mounted
+        if let (Some(at), Some(location)) = (location_of(root, &parent), location_of(root, &relative)) {
+            check_own_name_free(&context, &context.resolve(root, &parent)?.path, &at, &name, &location)?;
+        }
         None
     };
     let saved = crate::workspace::save_text(&context, &file_root, &resolved, &body, "", None)?;

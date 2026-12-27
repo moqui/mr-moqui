@@ -60,6 +60,9 @@ const FILES = {
 `,
     "hops-site/screen/Pack.xml": `${XML}<!-- ${TAG} hops-site:story/Fulfilment -->
 <screen>
+    <subscreens>
+        <subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>
+    </subscreens>
     <!-- ${TAG} hops-base:story/Returns#a2pck -->
     <form-single name="PackForm"/>
 </screen>
@@ -840,7 +843,7 @@ feature("an outline is built, its screen created, finished and linked, and the s
 
 // Create screen under a screen of another component: the new one is mounted by the component's screen-extend of the
 // parent, the file the framework reads (here the short path, the only one there), and a name that the parent, or that
-// file, mounts another screen by is refused with what is there and nothing written.
+// file, mounts another screen by is refused with what is there and nothing written, also under the component's own.
 feature("a screen made under another component's is mounted by the extension that is read, and a name that is taken is refused", {
     expect() {
         const make = {outline: "Ship", hash: outlineOf("Ship").hash, parentPath: "component://example/screen/Gallery.xml", archetype: ""}
@@ -849,6 +852,11 @@ feature("a screen made under another component's is mounted by the extension tha
         const refused = name => refusal("create#HempOutlineScreen", Object.assign({component: "hops-site", rootId: ROOT, name}, make))
         refused("ExampleDetail").includes("component://example/screen/Gallery/ExampleDetail.xml")
         refused("Weigh").includes("component://hops-site/screen/Weigh.xml")
+        // so is one that a screen of the component's own mounts from another place: the new file would not be shown
+        make.parentPath = "screen/Pack.xml"
+        refused("Weigh").includes("component://hops-site/screen/Pack.xml has a subscreen Weigh already, component://hops-site/screen/Weigh.xml")
+        read("hops-site/screen/Pack/Weigh.xml") == null
+        make.parentPath = "component://example/screen/Gallery.xml"
         read("hops-site/screen/Gallery/ExampleDetail.xml") == null && read(extension) == before
         const made = site("create#HempOutlineScreen", Object.assign({name: "ShipScreen"}, make))
         made.path == "hops-site/screen/Gallery/ShipScreen.xml" && made.saved.length == 3
