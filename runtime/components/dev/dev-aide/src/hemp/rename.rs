@@ -383,13 +383,8 @@ fn move_file(
 pub(crate) fn rename_actor_text(text: &str, id: &str, name: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = super::items::actor_node(&outline, id)?;
+    super::items::check_actor_name(Some(&outline), name, Some(id))?;
     let new_id = hemp::actor_id(name);
-    if new_id.is_empty() {
-        return Err(LibError::new("an actor has a name"));
-    }
-    if new_id != id && super::items::actor_node(&outline, &new_id).is_ok() {
-        return Err(LibError::new(format!("an actor {new_id} is there already")));
-    }
     let at = Locator::Path(node.path.clone());
     let mut ops = vec![Op::SetAttribute {
         at: at.clone(),

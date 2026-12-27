@@ -302,15 +302,16 @@ In HEMP the screen outline is similar in purpose to these user stories and use c
 outlines are designs based on requirements found in the business process story so descriptions of activities and context
 for them are separate.
 
-**In Dev AIDE.** The actor definitions are `hemp/actors.xml`, edited in Requirements ›
-[Actor Definition](/qapps/dev/Requirements/Actors): each actor's name, its nature (a person, an organization or another
-system, never the system being built) and its description, with the number of activities that name it. An actor's id
-is its name without spaces (`ShippingClerk`), which a story's `actors` attribute names. **Rename** changes the name
-everywhere: every activity, link and tag that names the actor, and its experience story's file, keeping the old id as
-an alias, which is how actors are renamed as the stories settle. A name that another actor has is refused: to merge two
-actors, choose the one that stays in each activity of the other (the story editor's Actor filter shows them), then
-delete the other. **Delete** is refused while an activity names the actor, with the stories named. **Read as a glossary** shows the actors, then each actor's activities in every
-story, each linking its story. The story editor adds an actor too (**New actor** in its More).
+**In Dev AIDE.** The actor definitions are `hemp/actors.xml`, edited in Requirements › [Actor
+Definition](/qapps/dev/Requirements/Actors): each actor's name, its nature (a person, an organization or another system,
+never the system being built) and its description, with the number of activities that name it. An actor's id is its name
+without spaces (`ShippingClerk`), which a story's `actors` attribute names. **Rename** changes the name everywhere:
+every activity, link and tag that names the actor, and its experience story's file, keeping the old id as an alias,
+which is how actors are renamed as the stories settle. A name that another actor has, also when only capitals and spaces
+differ, is refused, and so is "System": to merge two actors, choose the one that stays in each activity of the other
+(the story editor's Actor filter shows them), then delete the other. **Delete** is refused while an activity names the
+actor, with the stories named. **Read as a glossary** shows the actors, then each actor's activities in every story,
+each linking its story. The story editor adds an actor too (**New actor** in its More).
 
 An experience story is `hemp/experience/<Actor>.xml`, one for each actor that has one, named for the actor and renamed
 with it, and is written in Requirements › [Experience Story](/qapps/dev/Requirements/Experience): paragraphs of prose,

@@ -314,6 +314,44 @@ pub(crate) fn actor_node<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a O
         .ok_or_else(|| LibError::new(format!("there is no actor {id}")))
 }
 
+/// Refuse `name` as the name a user gives an actor of `outline` (an `actors.xml`, none when it is not there yet): an
+/// empty one, "System", which is no actor (`hemp.story.system-actor`), and one that differs from another actor's by
+/// capitals and spaces only, a tombstone's too, which the message names. `own` is the id of the actor renamed, whose
+/// own name may change so.
+///
+/// # Errors
+///
+/// Returns an error saying why the name is refused.
+pub(crate) fn check_actor_name(outline: Option<&OutlineNode>, name: &str, own: Option<&str>) -> Result<(), LibError> {
+    let id = hemp::actor_id(name);
+    if id.is_empty() {
+        return Err(LibError::new("an actor has a name"));
+    }
+    if id.eq_ignore_ascii_case("system") {
+        return Err(LibError::new(
+            "System is not an actor: a story does not name the system being built; what happens automatically is the \
+             company's (\"Company automatically ...\"), and another system goes by its own name",
+        ));
+    }
+    let id = id.to_lowercase();
+    let other = outline.into_iter().flat_map(|outline| &outline.children).find(|node| {
+        let other = node.attr("name").map(hemp::actor_id).unwrap_or_default();
+        node.name == "actor" && Some(other.as_str()) != own && other.to_lowercase() == id
+    });
+    match other {
+        Some(other) => Err(LibError::new(format!(
+            "the actor \"{}\" is there already{}: the names of two actors differ by more than capitals and spaces",
+            other.attr("name").unwrap_or_default().trim(),
+            if other.attr("removed") == Some("true") {
+                ", removed, and can be restored"
+            } else {
+                ""
+            }
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// An actor's XML.
 fn actor_xml(name: &str, nature: &str, description: &str) -> String {
     let nature = if nature.is_empty() || nature == "person" {
@@ -332,7 +370,8 @@ fn actor_xml(name: &str, nature: &str, description: &str) -> String {
     }
 }
 
-/// `text` (an `actors.xml`, or a new one for `None`) with the actor `name` added.
+/// `text` (an `actors.xml`, or a new one for `None`) with the actor `name` added; a name that a user gives is checked
+/// by [`check_actor_name`] too.
 ///
 /// # Errors
 ///
@@ -503,7 +542,7 @@ pub(crate) fn opt(parameters: &Parameters, name: &str) -> Option<String> {
 }
 
 /// `create#HempActor`: an Actor Definition (name, nature, description) in the component's `actors.xml`, which is made
-/// when it is not there.
+/// when it is not there; its name checked by [`check_actor_name`].
 fn create_actor(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -513,6 +552,7 @@ fn create_actor(
     let _authz = ec.disable_authz();
     let edit = Edit::of(&context, parameters, "actors.xml")?;
     let name = text(parameters, "name");
+    check_actor_name(edit.text().map(outline_of).transpose()?.as_ref(), &name, None)?;
     let new = add_actor_text(
         edit.text(),
         &name,

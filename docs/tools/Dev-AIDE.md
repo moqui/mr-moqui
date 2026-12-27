@@ -228,7 +228,9 @@ the screens make of the answers).
   stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
   only (`mode=lanes`); Print is the screen in `html-print`.
 - **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
-  Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
+  Delete (refused while an activity names the actor) and Restore. A name that differs from another actor's by capitals
+  and spaces only is refused, and so is System (`check_actor_name` in `src/hemp/items.rs`). Read as a glossary, then
+  each actor's activities.
 - **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,
   Restore, and each item's Activities (`requires`, `incorporates`) linked by a picker of the stories' activities.
 - **Business Case**: `business-case.xml`, its title and description, the narratives (any titled section, Markdown), the

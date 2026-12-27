@@ -576,7 +576,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="create" noun="HempActor" type="rust" location="dev_aide::hemp::items::create_actor" allow-remote="false">
         <description>An Actor Definition in the component's actors.xml, made when it is not there. Its id is its name
-            without spaces.</description>
+            without spaces. Refused for a name that differs from another actor's by capitals and spaces only, and for
+            System.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
@@ -601,7 +602,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="rename" noun="HempActor" type="rust" location="dev_aide::hemp::rename::rename_actor" allow-remote="false">
         <description>An actor's name; when its id changes, every actors attribute and every link and tag naming it is
-            rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it.</description>
+            rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it. A name
+            is refused as by create#HempActor.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/>
