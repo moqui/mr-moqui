@@ -719,9 +719,9 @@ fn a_save_without_the_room_is_told_later() {
 /// A text that is too long to share is saved with what the draft has of it, which does not come back.
 #[test]
 fn a_text_too_long_to_share_is_saved() {
-    let mut ben = Ben::together(json!({ "memo": ["Notes:", "1-2"] }));
+    let mut ben = Ben::together(json!({ "memo": ["One. Notes:", "1-2"] }));
     ben.session
-        .set_buffer("F.memo", format!("Notes:{}", " word".repeat(5000)));
+        .set_buffer("F.memo", format!("One. Notes:{}", " word".repeat(5000)));
     for round in 0..2 {
         let sent = ben.sent(5000);
         assert_eq!(sent.len(), 1, "{round}: {sent:?}");
@@ -797,6 +797,35 @@ fn a_draft_that_is_gone_is_made_again_of_what_each_has() {
     ben.told(joined("8", json!({ "memo": ["Now One two", "9-2"] })));
     assert_eq!(ben.shows("F.memo"), "Now One two three");
     assert_eq!(ben.sent(300)[0]["edit"], json!([[11, 0, " three"]]));
+}
+
+/// The screen was read again after Ben asked to be in the room: the answer is of the one before, and may lack what the record
+/// has now. He asks again, and the form shows no draft before that is answered.
+#[test]
+fn an_answer_for_a_screen_read_again_since_is_asked_for_once_more() {
+    let mut ben = Ben::new();
+    ben.alt_e();
+    ben.session.on_time(Instant::now());
+    let number = |frames: Vec<Value>| {
+        let mut joins = frames.into_iter().filter(|frame| frame["form"] == "join");
+        joins.next().map(|join| join["no"].clone())
+    };
+    let first = number(ben.session.take_frames()).unwrap();
+    ben.server.set("memo", "One new");
+    ben.press(Key::F(5));
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.shows("F.memo"), "One new");
+    let answer = |no: &Value, old: bool, values: Value| {
+        json!({ "form": "joined", "fields": { "memo": "long" }, "values": values, "saved": [], "kept": {}, "arrived": null, "draft": "1",
+            "peers": [], "saving": null, "old": old, "join": no })
+    };
+    ben.told(answer(&first, true, json!({ "memo": ["One two", "2-2"] })));
+    assert_eq!(ben.shows("F.memo"), "One new");
+    ben.session.on_time(Instant::now());
+    let second = number(ben.session.take_frames()).expect("asked again");
+    assert_ne!(first, second);
+    ben.told(answer(&second, true, json!({ "memo": ["One new two", "3-2"] })));
+    assert_eq!(ben.shows("F.memo"), "One new two", "once");
 }
 
 /// Half a date typed as the save of the empty field was on its way is no part of it.

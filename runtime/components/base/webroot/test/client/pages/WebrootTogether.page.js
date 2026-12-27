@@ -17,7 +17,8 @@ const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", 
 
 // The server's room: one value a field, the last one set, in the order they came (notws/form.rs).
 const room = {
-    // saved: what each field was saved with; arrived: the last change of each field by who made it; id: which draft it is
+    // saved: what each field was saved with; arrived: the last change of each field by who made it; id: which draft it is; old: whether
+    // the page is older than the record (undefined: not said)
     id: 1, clock: 0, draft: {}, saved: {}, members: new Map(), log: [], texts: {}, arrived: {},
     anew() { this.id++; this.draft = {}; this.saved = {}; this.texts = {}; this.arrived = {}; },
     reset() { this.anew(); this.clock = 0; this.members.clear(); this.log = []; },
@@ -30,7 +31,7 @@ const room = {
         if (form === "join") {
             this.members.set(mark, tell);
             tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), saved: Object.keys(this.saved), kept: JSON.parse(JSON.stringify(this.saved)), peers: [], saving: null,
-                arrived: this.arrived[mark] || null, draft: String(this.id) });
+                arrived: this.arrived[mark] || null, draft: String(this.id), old: this.old });
             this.peers();
         } else if (!this.members.has(mark)) tell({ form: "left", why: "gone" });
         else if (this.deaf) return;
@@ -605,4 +606,276 @@ test("what is typed after a save, and what is chosen when asked, goes in the for
     await settle();
     await press("resolve");
     assert.equal(form().fields.name, "Mine again");
+});
+
+// The user is out of the room, with a page read anew that has these values, and the room is empty.
+const readAnew = async (values) => {
+    if (button("together-stop")) await press("together-stop");
+    room.anew();
+    vm.shown = false;
+    await settle();
+    vm.first = Object.assign({}, vm.first, values);
+    const before = form();
+    vm.shown = true;
+    await until("the page", () => form() && form() !== before);
+    await settle();
+    assert.deepEqual(Object.keys(values).map((name) => form().fields[name]), Object.values(values));
+};
+
+test("a draft that lacks what was saved is not shown before the room has both", async () => {
+    const holds = async (come) => {
+        await readAnew({ note: "one two new" });
+        room.old = false;
+        const before = sets().length;
+        await come();
+        room.deaf = true;
+        assert.equal(form().fields.note, "one two new");
+        const [asked] = await until("the question to the room", () => setsOf("note", before).length && setsOf("note", before));
+        assert.deepEqual([asked.from, asked.edit], ["one two new", [[0, 0, ""]]]);
+        client.hear({ form: "ack", field: "note", no: asked.no, version: "951-0", value: "one two new three" });
+        await settle();
+        assert.equal(form().fields.note, "one two new three");
+        assert.ok(!watch.typedNames(form()).includes("note"), "it is no edit of the user's");
+        room.deaf = false;
+    };
+    // it is there as the user joins, or comes when they are in the room
+    await holds(async () => { room.draft.note = ["one two three", "950-0"]; await press("together"); });
+    await holds(async () => { await press("together"); client.hear({ form: "set", field: "note", value: "one two three", version: "950-0", by: "bob" }); await settle(); });
+    // one that has all of it is shown at once
+    await readAnew({ note: "one two new" });
+    room.draft.note = ["one two new three", "950-0"];
+    const before = sets().length;
+    await press("together");
+    assert.equal(form().fields.note, "one two new three");
+    await allSent();
+    assert.deepEqual(setsOf("note", before), []);
+    room.old = undefined;
+});
+
+test("a save answered after the join says which saved value the user had seen", async () => {
+    for (const [kept, version] of [["Fence", "970-0"], ["Gate", "971-0"]]) {
+        await readAnew({ name: "Fence" });
+        room.saved = { name: [kept, version] };
+        await type("name", "Wall");
+        answer = null;
+        form().submitForm();
+        await until("the save", () => answer);
+        const before = room.log.length;
+        await press("together");
+        answer({});
+        const said = await until("said", () => room.log.slice(before).find(([mark, message]) => mark === "me" && message.form === "saved" && message.of));
+        const [seen, saved] = said[1].of.name;
+        assert.deepEqual([seen === version, saved], [kept === "Fence", "Wall"], kept);
+        await settle();
+        document.querySelectorAll("[data-conflict=name] .q-radio").forEach((radio) => radio.click());
+        if (button("resolve")) await press("resolve");
+    }
+    // one that was answered before is told as the user joins, when it went over a value they never saw
+    for (const [kept, version] of [["Fence", "972-0"], ["Gate", "973-0"]]) {
+        await readAnew({ name: "Fence" });
+        await type("name", "Wall");
+        answer = null;
+        form().submitForm();
+        await until("the save", () => answer);
+        answer({});
+        await until("saved", () => !watch.typedNames(form()).includes("name"));
+        [room.saved, room.old] = [{ name: [kept, version] }, false];
+        const before = room.log.length;
+        await press("together");
+        await settle();
+        const told = room.log.slice(before).filter(([mark, message]) => mark === "me" && message.form === "saved" && message.of && message.of.name);
+        assert.equal(told.length, kept === "Gate" ? 1 : 0, kept);
+        room.old = undefined;
+    }
+});
+
+test("what the user saved without the room stays as they type on, and another's value taken back is not sent", async () => {
+    await readAnew({ note: "one two", name: "Fence" });
+    room.old = false;
+    await press("together");
+    client.open = false;
+    room.members.delete("me");
+    await type("note", "one two new");
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    await type("note", "one two new, and more");
+    // the others began on the text before that
+    room.draft.note = ["one two three", "980-0"];
+    let before = sets().length;
+    client.open = true;
+    room.deaf = true;
+    await again();
+    const [sent] = await until("mine", () => setsOf("note", before).length && setsOf("note", before));
+    assert.deepEqual([sent.from, sent.edit], ["one two new", [[11, 0, ", and more"]]]);
+    assert.equal(form().fields.note, "one two new, and more");
+    room.deaf = false;
+
+    // the same of a save from before the user was in the room, whose first change there did not arrive
+    await readAnew({ note: "one two" });
+    await type("note", "one two new");
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    room.draft.note = ["one two three", "981-0"];
+    before = sets().length;
+    room.deaf = true;
+    await press("together");
+    await until("the first", () => setsOf("note", before).length);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    await type("note", "one two new, and more");
+    before = sets().length;
+    await again();
+    const [next] = await until("mine again", () => setsOf("note", before).length && setsOf("note", before));
+    assert.deepEqual([next.from, next.edit], ["one two new", [[11, 0, ", and more"]]]);
+    room.deaf = false;
+
+    // a save from before the user was in the room, and the other sets a value while it is on its way, and what it had again
+    await readAnew({ note: "", name: "Fence" });
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    await press("together");
+    bob({ form: "set", field: "name", value: "Gate", no: 90 });
+    await settle();
+    answer({});
+    await settle();
+    assert.equal(form().fields.name, "Gate");
+    client.open = false;
+    room.members.delete("me");
+    bob({ form: "set", field: "name", value: "Fence", no: 91 });
+    client.open = true;
+    before = sets().length;
+    await again();
+    assert.equal(form().fields.name, "Fence");
+    await allSent();
+    assert.deepEqual(setsOf("name", before), []);
+    room.old = undefined;
+});
+
+test("after a save only what the user typed since is theirs", async () => {
+    // a change of what was saved, not of what the draft had before
+    await readAnew({ note: "one two three" });
+    room.old = false;
+    await press("together");
+    room.deaf = true;
+    let before = sets().length;
+    await type("note", "one two three.");
+    const [sent] = await until("sent", () => setsOf("note", before).length && setsOf("note", before));
+    await type("note", "new one two three.");
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    await type("note", "new three.");
+    room.texts["981-0"] = "one two more three.";
+    client.hear({ form: "ack", field: "note", no: sent.no, version: "981-0", value: room.texts["981-0"] });
+    await settle();
+    assert.equal(form().fields.note, "new more three.");
+    room.deaf = false;
+
+    // nor when the next change did not arrive
+    await readAnew({ note: "one two" });
+    room.draft.note = [room.texts["982-0"] = "one two", "982-0"];
+    await press("together");
+    client.open = false;
+    await type("note", "new one two");
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    client.open = room.deaf = true;
+    before = sets().length;
+    await type("note", "new two");
+    await until("sent", () => setsOf("note", before).length);
+    room.deaf = false;
+    room.draft.note = [room.texts["983-0"] = "one more two", "983-0"];
+    await again();
+    assert.equal(form().fields.note, "new more two");
+
+    // what the others put there, and took out since, is not the user's
+    await readAnew({ note: "" });
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    await press("together");
+    bob({ form: "set", field: "note", edit: [[0, 0, "theirs "]], from: "", no: 92 });
+    await settle();
+    answer({});
+    await settle();
+    room.deaf = true;
+    await type("note", "theirs mine");
+    client.open = false;
+    room.members.delete("me");
+    room.draft.note = ["", "985-0"];
+    room.texts["985-0"] = "";
+    client.open = true;
+    room.deaf = false;
+    await again();
+    await until("mine alone", () => form().fields.note === "mine");
+
+    // and what the user took out of what they saved is told to the others
+    await readAnew({ note: "one" });
+    await press("together");
+    await type("note", "one two");
+    await until("in the draft", () => room.draft.note && room.draft.note[0] === "one two");
+    client.open = false;
+    room.members.delete("me");
+    await type("note", "one two three");
+    answer = null;
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    await type("note", "one two");
+    client.open = true;
+    room.deaf = true;
+    before = sets().length;
+    await again();
+    const [out] = await until("told", () => setsOf("note", before).length && setsOf("note", before));
+    assert.deepEqual([out.from, out.edit], ["one two three", [[7, 6, ""]]]);
+    room.deaf = false;
+    room.old = undefined;
+});
+
+test("what was typed for a draft that is gone goes in what was saved since", async () => {
+    // the draft that is gone had it, or not
+    for (const arrives of [true, false]) {
+        await readAnew({ note: "one two" });
+        room.old = false;
+        await press("together");
+        room.deaf = !arrives;
+        let before = sets().length;
+        await type("note", "one two mine");
+        await until("sent", () => setsOf("note", before).length);
+        room.deaf = false;
+        room.anew();
+        // the page is read again meanwhile
+        form().fieldsOriginal.note = "one big two";
+        before = sets().length;
+        await again();
+        const [sent] = await until("again", () => setsOf("note", before).length && setsOf("note", before));
+        assert.deepEqual([sent.from, sent.edit], ["one big two", [[11, 0, " mine"]]], "arrives: " + arrives);
+        assert.equal(form().fields.note, "one big two mine");
+    }
+    room.old = undefined;
+});
+
+test("a value of one who is gone goes with the draft that is gone", async () => {
+    await readAnew({ day: "" });
+    await press("together");
+    bob({ form: "set", field: "day", value: "2027-03-04", no: 95 });
+    await settle();
+    assert.equal(form().fields.day, "2027-03-04");
+    room.anew();
+    const before = sets().length;
+    await again();
+    assert.ok(!/\d/.test(form().fields.day), form().fields.day);
+    await allSent();
+    assert.deepEqual(setsOf("day", before), []);
 });

@@ -355,6 +355,10 @@
         }
         return all;
     };
+    // Whether a longer text of the draft lacks something of record, which the record has: saved since the draft was made, or taken
+    // out by the others. The room knows which. The form does not show that text before the room answered, or a save pressed then
+    // would take out of the record what was saved.
+    const lacks = (value, record) => changesOf(record, value).some((change) => change[1] > 0);
     // Where a place in a text is once it was changed: before what is put there.
     const moved = (place, [at, out, put]) => (place <= at ? place : place >= at + out ? place - out + put.length : at + put.length);
 
@@ -389,11 +393,11 @@
                 // record: what the record had when it was read last
                 // tell: the fields of which the room is to know that ("own": as what the user's change is made in)
                 // posted: what the user saved, when it is not known whether that is later than what others saved
-                // over: what a save had while the user was not in the room
+                // over: what a save had while the user was not in the room, and what the form had come with
                 // from: what the record had when the user began on what they typed, for a draft that is gone
                 // chosen: the user chose the value when asked
                 // stays: what a user who left saved, and what they made of it since goes on from what they left
-                // sent: a save on its way
+                // sent: a save on its way (came: what the form came with; seen: the versions with those values, by what the room said since)
                 // waits: the others were told of one
                 // asked: the number of the join that was sent last
                 // load: the load of its part that the form was made with
@@ -611,6 +615,11 @@
             return kind && share.form ? kind.of.out(share.form.vm.fields[name], kind.mask) : undefined;
         },
         long: (share, name) => share.fields[name] === "long",
+        // What a form showed in a field, as it is sent.
+        sentAs(share, name, shown) {
+            const kind = kindOf(share.fields[name]);
+            return kind && shown !== undefined ? kind.of.out(shown, kind.mask) : undefined;
+        },
         // What a field came with; a text a control put in (a default) is not the user's: each who has the form open got it.
         began(share, name) {
             const form = share.form.vm;
@@ -677,7 +686,7 @@
             // the server says all anew, as some of it did not go through
             if (share.joined && message.draft && share.draft === message.draft) { together.toldAgain(share, message); return; }
             const form = share.form.vm;
-            const { known: before, flying: flew, owed, saves, anew, posted, chosen, stays, over, from } = share;
+            const { known: before, flying: flew, versions, owed, saves, anew, posted, chosen, stays, over, from, record } = share;
             // what was heard of a draft that is gone says nothing of what this one has
             const gone = !!share.draft && !!message.draft && share.draft !== message.draft;
             // the record may have been changed since the page was read, by another, or by the user's own save that is on its way
@@ -710,10 +719,16 @@
                 const flying = flew[name];
                 const last = flying && flying.sent.concat(flying).reverse().find(isIn);
                 const madeOf = !knew ? began : last ? last.value : flying ? flying.base : before[name];
-                const base = heard ? madeOf : began;
+                // whether that is of a draft, and not only of the record
+                const drafted = !!last || own(versions, name);
+                // the others were told nothing since the user saved, but for a change that did not arrive
+                const nothingSince = !!owes && own(owes, "base") && ((own(before, name) && alike(owes.base, before[name])) || (knew && alike(owes.base, madeOf)));
+                // the record has what they saved, and what they typed since is made of that: the draft may know of neither
+                const hasSaved = !!owes && alike(owes.value, began);
+                const base = heard && !(long && !drafted && !old && hasSaved) ? madeOf : began;
                 if (long && owes && !alike(owes.value, base)) texts[name] = owes.value;
                 // what they typed since a save is made of that, and that of what the others know
-                const via = long && owes && own(owes, "base") && own(before, name) && alike(owes.base, before[name]) && !alike(owes.value, base) ? owes.value : undefined;
+                const via = long && nothingSince && !alike(owes.value, base) ? owes.value : undefined;
                 const changed = mine === undefined ? users : (users || heard) && (via !== undefined || !alike(mine, base));
                 const due = (from) => { share.known[name] = from; together.typed(share, name); };
                 // both typed another value in a short field: theirs is shown, and the user is asked
@@ -736,8 +751,10 @@
                         const isRecords = !old && !alike(keptValue, began);
                         const is = isRecords ? began : keptValue;
                         // the user's own save, of which the room was not told, went over it, and they never saw it
-                        if (isRecords && own(over, name) && alike(over[name][1], began)) of[name] = over[name];
+                        if (isRecords && own(over, name) && alike(over[name].of[1], began) && !alike(together.sentAs(share, name, over[name].came), keptValue)) of[name] = over[name].of;
                         share.safe[name] = at;
+                        // a value that the form was made with, the user has seen before they saved another
+                        if (share.sent && alike(together.sentAs(share, name, share.sent.came[name]), is)) share.sent.seen[name] = at;
                         if (changed && long) {
                             // what was typed since goes in what the others saved meanwhile
                             if (isRecords) together.standsIn(share, name, base, is); else together.now(share, name, base, is, at, via);
@@ -748,12 +765,16 @@
                         return;
                     }
                     // the page has another text by now than the user's was made of
-                    const text = !gone ? madeOf : own(from, name) ? from[name] : began;
+                    const text = !gone ? madeOf : own(from, name) ? from[name] : own(record, name) ? record[name] : began;
                     if (long && users && knew && !owes && !alike(text, began)) together.standsIn(share, name, text, began);
                     // of a draft that is gone a longer text goes on with all that it had
                     else if ((users || (gone && knew && long && !alike(mine, began))) && !isSaved(name)) due(began);
                     else if (changed && isSaved(name)) due(base);
-                    else {
+                    else if (gone && !long && together.theirs(share, name)) {
+                        // who put it there sends it again, when they have it still
+                        share.known[name] = began;
+                        together.put(share, name, began);
+                    } else {
                         share.known[name] = mine === undefined ? null : mine;
                         if (users && heard && message.saved && isSaved(name)) saved[name] = form.fields[name];
                     }
@@ -766,13 +787,18 @@
                     share.known[name] = value;
                     told[name] = version;
                     if (!anothers) share.tell.set(name, "read");
+                    // what they took out since that save, which has left what was there before it, is taken out of what was saved
+                    if (long && users && nothingSince && alike(mine, value) && !alike(owes.value, value)) { delete share.versions[name]; due(owes.value); return; }
                     if (mine === undefined || alike(mine, value)) return;
+                    // another's came since that save, and the draft has it not any more: only what the user typed since is theirs
+                    if (!long && !changed && together.theirs(share, name)) { together.put(share, name, value); return; }
+                    if (long && drafted && heard && !nothingSince && !alike(base, value)) { together.now(share, name, base, value, version); return; }
                     if (!users) share.owed[name] = { value: mine };
                     together.typed(share, name);
                     return;
                 }
                 // made in what the record has, which may be new to the draft: the server puts both in that, and answers with it
-                if (long && !anothers && changed && alike(base, began) && !alike(base, value)) {
+                if (long && !anothers && mine !== undefined && alike(base, began) && !alike(base, value) && (changed || lacks(value, began))) {
                     // which the form does not show before
                     share.later[name] = { version, value };
                     due(base);
@@ -841,8 +867,8 @@
                 // who made it may not know what was saved: the room is told once what the record has, or the user's change is made
                 // in that, and the answer has all three
                 const known = share.record[name];
-                if (!together.unsaved(share, name) && own(share.record, name) && changesOf(known, value).some((change) => change[1] > 0)) {
-                    if (!share.versions[name] && !share.flying[name] && known === share.known[name] && together.value(share, name) !== known) {
+                if (!together.unsaved(share, name) && own(share.record, name) && lacks(value, known)) {
+                    if (!share.versions[name] && !share.flying[name] && known === share.known[name] && together.value(share, name) !== undefined) {
                         share.later[name] = { version, value };
                         together.typed(share, name);
                         return;
@@ -867,8 +893,10 @@
             if (kept) watch.conflict(form, name, kept);
         },
         // The text of all is this now, of which the user's is made of base: theirs goes in around what the user typed since.
-        // via: what they saved of base, which they typed on in.
+        // via: what they saved of base, which they typed on in, as long as the others told no more since.
         now(share, name, base, value, version, via) {
+            const owes = share.owed[name];
+            if (via === undefined && owes && own(owes, "base") && alike(owes.base, base) && !alike(owes.value, base)) via = owes.value;
             const mine = together.value(share, name);
             const all = via === undefined ? merge(base, mine, value) : merge(via, mine, merge(base, via, value));
             // a text the user typed in stays theirs, whatever another puts beside that
@@ -1029,13 +1057,16 @@
             const share = together.of(form);
             if (!share) return null;
             if (share.joined) together.flush(share);
-            const [shown, was] = [{}, {}];
-            Object.keys(form.fields).forEach((name) => { shown[name] = copy(form.fields[name]); });
+            const [shown, came, was] = [{}, {}, {}];
+            Object.keys(form.fields).forEach((name) => {
+                shown[name] = copy(form.fields[name]);
+                came[name] = copy(own(share.first, name) ? share.first[name] : together.shownFirst(form, name));
+            });
             Object.keys(share.fields).forEach((name) => {
                 const [flying, at] = [share.flying[name], share.versions[name]];
                 was[name] = { flying: flying && flying.value, version: at && at.version, seen: together.lastSeen(share, name), base: share.known[name], ahead: !!flying || !alike(share.known[name], together.value(share, name)) };
             });
-            const sent = share.sent = { load: together.loadOf(share), anew: false };
+            const sent = share.sent = { load: together.loadOf(share), anew: false, came, seen: {} };
             // the rest of a text whose change is on its way goes as soon as that is answered
             if (share.joined) { share.waits = together.send(share, "saving"); share.hurry = true; }
             return (ok) => {
@@ -1045,9 +1076,9 @@
                 const now = share.form && share.form.vm;
                 if (ok && now === form) Object.keys(shown).forEach((name) => { share.first[name] = copy(shown[name]); });
                 // the page may have come into the room meanwhile, and know only now which fields are shared
-                if (ok && now) Object.keys(share.fields).forEach((name) => together.wasSaved(share, name, shown[name], Object.assign({ ahead: true, anew: sent.anew }, was[name]), fields, of, owns));
+                if (ok && now) Object.keys(share.fields).forEach((name) => together.wasSaved(share, name, shown[name], Object.assign({ ahead: true, anew: sent.anew }, was[name], own(sent.seen, name) ? { seen: sent.seen[name] } : null), fields, of, owns));
                 if (ok && share.joined) share.savedAt = watch.now();
-                if (share.joined) together.send(share, "saved", { ok: !!ok, fields, of, load: sent.load }); else if (ok) share.over = of;
+                if (share.joined) together.send(share, "saved", { ok: !!ok, fields, of, load: sent.load }); else if (ok) share.over = Object.fromEntries(Object.keys(of).map((name) => [name, { of: of[name], came: came[name] }]));
                 if (share.joined) share.waits = false;
                 // after the versions that are saved, which may be of what the user had before
                 if (share.joined) Object.keys(owns).forEach((name) => together.record(share, name, owns[name], true));
