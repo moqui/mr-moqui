@@ -29,6 +29,17 @@ task_test_client() {
     exec_moqui "$bin" test-client "${server[@]}" "${OPT_REST[@]}"
 }
 
+# The app gate (docs/tools/Gate.md): scripts/gate/gate.mjs with the moqui binary, in the caller's directory, whose paths
+# its options are.
+task_gate() {
+    parse_run_opts test "$@"
+    js_node
+    local bin
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    cd "$MOQ_CWD" || exit 1
+    exec_cmd node "$ROOT/scripts/gate/gate.mjs" --binary "$bin" "${OPT_REST[@]}"
+}
+
 # As test-client: the client reads no conf, so -p N is the server at https://localhost:N.
 task_test_load() {
     parse_run_opts test "$@"
@@ -1170,6 +1181,26 @@ proofs.md, the results by requirement; against a server it did not start the pro
 Options: --lite, --debug, --release, --enterprise, --nobuild, and
   -p, --port N  The server at https://localhost:N (--server); the default is https://localhost:8443
   --            End of moq options; everything after it goes to moqui test-client
+EOF
+}
+
+help_gate() {
+    cat <<EOF
+Runs the app gate on a component at a commit: a gate runtime of its own with a copy of the gate data
+(a stopped embedded cluster, --data or MOQUI_GATE_DATA), each ServiceJob once, the services of
+test/perf/gate.json, a web vitals walk on mobile and desktop (median of 3), a load at 2.5x the peak,
+the server errors new against --base, the script heap and the asks ledgers. Writes gate-result.json
+and prints PASS or FAIL per row; exits 1 when a row fails. The rules are scripts/gate/standard.json;
+the app's values are its test/perf/. The guide is docs/tools/Gate.md.
+  ./moq gate mr-example --data ~/gate-data/cluster
+  ./moq gate mr-example --commit origin/master --base v1.4 --only data,jobs
+  ./moq gate mr-example --write-ratchet        after a run you accept: its values become the ratchet
+
+Options: --lite, --debug, --release, --enterprise, --nobuild, and the options of scripts/gate/gate.mjs:
+  --commit sha  --base sha  --data dir  --runs N  --profiles mobile,desktop  --only data,jobs,walk,load,asks
+  --load-seconds N  --allow-outbound  --write-ratchet  --out dir  --keep  --chromium path
+  --runtime dir  --components dir
+Needs Node 22.13 or later.
 EOF
 }
 

@@ -52,6 +52,8 @@ const DEFAULT_JOB_POOL_CORE: usize = 2;
 const DEFAULT_JOB_POOL_MAX: usize = 8;
 /// How long a stop waits for job runs in progress before it leaves their threads (HL-026).
 const JOB_JOIN_WAIT: Duration = Duration::from_secs(30);
+/// What the threads still running get to end in when draining the queue took a stop's time.
+const JOIN_MIN_WAIT: Duration = Duration::from_secs(5);
 /// The job worker threads' name prefix.
 const JOB_THREAD: &str = "moqui-job-";
 /// The stack of a service, job, scheduler or reserved worker, declared to the script engine
@@ -934,6 +936,7 @@ impl ServicePools {
         let Some(shared) = &self.shared else {
             return;
         };
+        let started = std::time::Instant::now();
         // On one of this pool's own workers, no other may be left to run the queue.
         let own = lock(&shared.handles)
             .iter()
@@ -941,7 +944,12 @@ impl ServicePools {
         drain(shared, if own { Duration::ZERO } else { limit });
         fail_pending(shared);
         let handles = std::mem::take(&mut *lock(&shared.handles));
-        join_all(handles);
+        let join_wait = if limit.is_zero() {
+            JOB_JOIN_WAIT
+        } else {
+            limit.saturating_sub(started.elapsed()).max(limit.min(JOIN_MIN_WAIT))
+        };
+        join_all_within(handles, join_wait);
     }
 
     fn running(&self) -> Result<&Arc<Shared>, Error> {
@@ -1844,37 +1852,35 @@ fn stop_joined(shared: &Shared, handles: Vec<JoinHandle<()>>) {
 }
 
 fn join_all(handles: Vec<JoinHandle<()>>) {
-    let deadline = std::time::Instant::now() + JOB_JOIN_WAIT;
+    join_all_within(handles, JOB_JOIN_WAIT);
+}
+
+fn join_all_within(handles: Vec<JoinHandle<()>>, wait: Duration) {
+    let deadline = std::time::Instant::now() + wait;
     for handle in handles {
-        // A job can run for hours: a stop waits for it only so long, so an orchestrator's kill does not find the
-        // locks of every running job still held. One left running keeps its lock, which its next start takes over.
-        if handle.thread().name().is_some_and(|name| name.starts_with(JOB_THREAD)) {
-            while !handle.is_finished() && std::time::Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
-            if !handle.is_finished() {
-                tracing::warn!(
-                    "service job thread {} still running after {} seconds of shutdown; not waiting for it",
-                    name_of(&handle),
-                    JOB_JOIN_WAIT.as_secs()
-                );
-                continue;
-            }
+        if handle.thread().id() == thread::current().id() {
+            std::mem::forget(handle);
+            continue;
         }
-        join_one(handle);
+        // A service worker or job can block on a slow external call: a stop waits only within its
+        // shutdown budget so restarts do not hang past the orchestrator's stop timeout.
+        while !handle.is_finished() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if !handle.is_finished() {
+            tracing::warn!(
+                "service thread {} still running after {} ms of shutdown; not waiting for it",
+                name_of(&handle),
+                wait.as_millis()
+            );
+            continue;
+        }
+        let _ = handle.join();
     }
 }
 
 fn name_of(handle: &JoinHandle<()>) -> String {
     handle.thread().name().unwrap_or("(unnamed)").to_string()
-}
-
-fn join_one(handle: JoinHandle<()>) {
-    if handle.thread().id() == thread::current().id() {
-        std::mem::forget(handle);
-        return;
-    }
-    let _ = handle.join();
 }
 
 #[cfg(test)]
@@ -2147,5 +2153,27 @@ mod tests {
         let pools = ServicePools::idle();
         assert_eq!(pools.call(|| Ok::<_, crate::context::Error>(4)).unwrap(), 4);
         assert!(pools.call(|| Err::<(), _>(crate::context::Error::new("nope"))).is_err());
+    }
+
+    #[test]
+    fn shutdown_does_not_hang_on_a_blocked_worker_thread() {
+        let pools = ServicePools::bounded(1, 4);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        pools
+            .submit_task(move || {
+                started_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(30));
+            })
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let started = std::time::Instant::now();
+        pools.shutdown_within(Duration::from_millis(100));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown hung on blocked worker for {:?}",
+            started.elapsed()
+        );
+        let _ = release_tx.send(());
     }
 }

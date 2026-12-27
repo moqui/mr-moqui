@@ -371,7 +371,7 @@ feature('a drop-down or a text area of a required field is required, while the f
         let html = '';
         const context = {
             sri: { write: text => { html += text; }, getFieldOptions: () => new Map([['A', 'Alpha']]), getFieldValuePlainString: () => '', getFieldValueString: () => '' },
-            ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }
+            ec: { context: { get: () => null }, resource: { expand: text => text, expandNoL10n: text => text }, l10n: { localize: text => text } }
         };
         runInContext(module.runtime, context);
         const sub = { attrs, parent: { attrs: { name: 'unit' }, parent: { attrs: { name: 'Edit' } } }, children: [] };

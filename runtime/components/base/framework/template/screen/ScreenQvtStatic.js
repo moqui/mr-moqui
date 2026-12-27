@@ -171,10 +171,11 @@
         // An expression of a text whose element has text-map: Java expands the text with the map's entries over the context, so a name or a path
         // that starts at a key of the map reads the map. Any other expression reads the scope. The map expression is evaluated on each read.
         const PATH = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)$/;
-        const textMapped = (key, n, attrName) => {
+        const textMapped = (key, n, attrName, shown) => {
             const map = attrName === "text" && n && n.attrs ? n.attrs["text-map"] : "";
             const found = map ? PATH.exec(key) : null;
-            if (!found) return X(key, n, attrName);
+            // the words a localized text shows in an expression are localized each on their own, as the server does
+            if (!found) return X(shown ? sri.staticShownWords(key, shown) : key, n, attrName);
             const mapExpr = X(map, n, "text-map");
             const rest = found[2] ? found[2].split(".").slice(1).map((part) => "?." + part).join("") : "";
             return "($mq.inMap(" + mapExpr + "," + sq(found[1]) + ")?$mq.inMap(" + mapExpr + "," + sq(found[1]) + ",true)" + rest + ":" + X(key, n, attrName) + ")";
@@ -202,7 +203,7 @@
                 const key = part.expr.trim();
                 if (seen[key]) return;
                 seen[key] = true;
-                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName));
+                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName, localize ? pattern : null));
             });
             return "ec.resource." + (localize ? "expand" : "expandNoL10n") + "(" + sq(text) + ",{" + entries.join(",") + "})";
         };

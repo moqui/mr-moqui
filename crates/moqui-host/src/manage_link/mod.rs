@@ -310,12 +310,14 @@ pub(crate) fn parse_url(url: &str) -> Result<(String, u16), String> {
 
 /// The manager the runtime in `runtime_dir` is paired with; none when it is not, also with a `manage@url` it has yet to
 /// pair with.
+#[cfg(unix)] // for the operator, which only Unix has
 pub(crate) fn manager_of(runtime_dir: &std::path::Path) -> Option<String> {
     let kept = state::LinkState::load(&runtime_dir.join("db").join(STATE_FILE))?;
     (!kept.app_instance_id.is_empty()).then_some(kept.url)
 }
 
 /// The manager whose holders have the recovery shares of the runtime in `runtime_dir`: a set went to them.
+#[cfg(unix)] // for the operator, which only Unix has
 pub(crate) fn holders_of(runtime_dir: &std::path::Path) -> Option<String> {
     let kept = state::LinkState::load(&runtime_dir.join("db").join(STATE_FILE))?;
     let sent = kept.pending_shares.is_empty() && kept.share_set.is_some_and(|set| !set.refused);

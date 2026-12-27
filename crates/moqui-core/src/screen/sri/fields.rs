@@ -367,14 +367,15 @@ pub fn node_parameters_checked(parent: &NodeLit) -> Result<(moqui_lib::object::V
     Ok((parameters, has_all || optional))
 }
 
-/// `sri.getContextValue(from, value)`.
+/// `sri.getContextValue(from, value)`: a parameter's value, expanded and not localized (Java localizes it): it is data, and
+/// `value="open"` is `open` in every language.
 ///
 /// # Errors
 ///
 /// Returns an error when the expression fails.
 pub fn context_value(from: &str, value: &str) -> Result<Value, Error> {
     if !value.is_empty() {
-        return Ok(Value::String(script::expand_localized(value)?));
+        return Ok(Value::String(script::expand(value)?));
     }
     if !from.is_empty() {
         return script::eval_value(from);

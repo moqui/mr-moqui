@@ -302,7 +302,12 @@ fn expand(scope: &mut Scope<'_>, localize: bool) -> Result<Value, Conv> {
         if !text.contains('$') || text.ends_with('$') {
             return Ok(text_value(&text));
         }
-        let (literal, hash) = crate::script::runtime::template_source(&text);
+        // a localized text has the words its expressions show localized too (`shown_words`)
+        let (literal, hash) = if localize {
+            crate::script::runtime::shown_template_source(&text)
+        } else {
+            crate::script::runtime::template_source(&text)
+        };
         match run_here(scope, &literal, hash, super::compiled::FILE_NAME, Some(&text)) {
             Ok(Value::String(text)) => Ok(Value::String(text)),
             Ok(other) => Ok(Value::String(scope.to_js_string(&other)?)),

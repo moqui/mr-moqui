@@ -30622,7 +30622,7 @@ module.exports = {
                                                                 }, null, 8, ["label", "onClick"])
                                                               ]),
                                                               default: _withCtx(() => [
-                                                                _createTextVNode(_toDisplayString(_ctx.t('Sends')) + " " + _toDisplayString(_ctx.longDate(item.message.scheduledSendDate)) + " ", 1)
+                                                                _createTextVNode(_toDisplayString(_ctx.t('Sends##Verb')) + " " + _toDisplayString(_ctx.longDate(item.message.scheduledSendDate)) + " ", 1)
                                                               ]),
                                                               _: 2
                                                             }, 1024))
