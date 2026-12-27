@@ -3482,7 +3482,7 @@
         CONTROLS: 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
         // how long a box may be drawn without the control before another takes its place
         LATE: 1000,
-        // how often it is looked for
+        // how often it is looked for (tests set it)
         LOOK: 100,
         now: null,
         label(el) { return el.tagName + " " + (el.getAttribute("aria-label") || el.textContent || "").trim(); },
@@ -10959,7 +10959,7 @@
         laneQueues.forEach((queue) => queue.formAnswered(answer));
     });
     // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
-    // again, and before it does for a form that waits for it.
+    // again, and before it does for a form that waits for it (tests set them).
     moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
     const laneQueueOf = (id, where) => {
         if (laneQueues.has(id)) return laneQueues.get(id);

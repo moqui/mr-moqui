@@ -522,6 +522,17 @@ page (25 ms): how long the client is idle after `setContent` or `goto`, how long
 long a feature's end waits for late problems (100, 50 and 100 ms otherwise). So a feature that ends with an input waits
 for its effect. The default is `true`.
 
+What makes a spec of a component slow is nearly always time that passes with nothing done. In the order of what it costs:
+
+- A fixed wait: wait for what comes. For what must not come, wait a little longer than it would take.
+- A transition: `Quasar.QDialog.props.transitionDuration.default = 0` (and `QMenu`, `QSelect`) in the page before it mounts.
+- A timer of the client's: where a test has to sit it out it is a property that the page sets, such as `moqui.laneTimes`,
+  `moqui.watch.LOOK`, `moqui.together.TYPED`, `moqui.shellPalette.WAIT` or `moqui.qvt.quickKeyWaits`. Keep the order of two timers that
+  depend on each other, such as a search and the Enter that waits for it.
+- A page for each feature, 150 to 250 ms with Vue and Quasar: `setupSpec` opens one, and each feature mounts its app anew.
+- Zero timers one after another in an in-page test, which the browser holds back for 4 ms each: `settled(rounds)` of webroot's
+  `test/client/pages/settled.js` waits for what Vue draws without that.
+
 **Page problems** are:
 
 - uncaught exceptions;
