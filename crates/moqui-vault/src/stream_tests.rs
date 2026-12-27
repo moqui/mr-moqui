@@ -667,6 +667,7 @@ fn ops_session_stream_round_trip_direct_and_vault_item_key() {
             "vault_id": "v-stream",
             "item_id": "obj-1",
             "key_version": 1,
+            "revision": 1,
             "body": r#"{"name":"binary"}"#,
         }),
     )

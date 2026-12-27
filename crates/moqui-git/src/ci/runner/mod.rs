@@ -1105,7 +1105,13 @@ fn job_inputs(
         }
         let scratch = Scratch::new(workspace, "needed.tar.gz");
         match transport.download(&format!("needs/{id}"), &scratch.0) {
-            Ok(200) => match archive::unpack_within(&scratch.0, &to, max_unpack, archive::MAX_UNPACK_ENTRIES) {
+            Ok(200) => match archive::unpack_within(
+                &scratch.0,
+                &to,
+                Path::new(""),
+                max_unpack,
+                archive::MAX_UNPACK_ENTRIES,
+            ) {
                 Ok(count) => log.line(
                     None,
                     &format!("Artifact {name} of job {from} unpacked ({count} entries)"),

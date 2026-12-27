@@ -102,6 +102,8 @@ function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/w
         Request,
         Response,
         FileReader: class {},
+        HTMLElement: class { click() {} },
+        HTMLAnchorElement: class { click() {} },
         console: { info() {}, warn() {}, error() {} },
         setTimeout,
         clearTimeout,

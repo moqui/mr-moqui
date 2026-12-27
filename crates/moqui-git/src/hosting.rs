@@ -331,10 +331,10 @@ impl GitProvider {
             None => None,
         };
         let to_tree = ops::read_commit(store, &head_id)?.tree;
-        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
+        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree), &WalkLimits::COMPARE)?;
         Ok(Some(Changed {
             merge_base,
-            paths: changes.into_iter().map(|change| change.path).collect(),
+            paths: changes.files.into_iter().map(|change| change.path).collect(),
         }))
     }
 
