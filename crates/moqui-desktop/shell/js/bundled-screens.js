@@ -13505,7 +13505,11 @@ module.exports = {
                 const pending = { userIds: ids, name, text: kept, busy: false, encrypted: null };
                 this.pendingDirect = pending;
                 this.get('encryptionDefault', { userIds: ids.join(',') }).then((json) => {
-                    if (this.pendingDirect && this.pendingDirect.userIds.join(',') === ids.join(',')) this.pendingDirect.encrypted = json.encrypted === true;
+                    const now = this.pendingDirect;
+                    if (!now || now.userIds.join(',') !== ids.join(',')) return;
+                    now.encrypted = json.encrypted === true;
+                    // what the server calls them goes before what the link says, and a link needs to say nothing
+                    if (json.names && json.names.length) now.name = json.names.join(', ');
                 }, () => null);
             });
         },
@@ -14891,7 +14895,10 @@ module.exports = {
                                       size: "22px",
                                       class: "q-mx-sm m-muted"
                                     }),
-                                    _createElementVNode("div", { class: "col text-subtitle1 ellipsis" }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
+                                    _createElementVNode("div", {
+                                      class: "col text-subtitle1 ellipsis m-chat-pending-name",
+                                      dir: "auto"
+                                    }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
                                   ]),
                                   _createVNode(_component_q_separator),
                                   (_ctx.pendingLabel)
