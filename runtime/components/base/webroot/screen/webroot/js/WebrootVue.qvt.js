@@ -1051,7 +1051,7 @@
         });
     };
     // The Quasar Notify action of a message with a link: a button that follows it.
-    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), color: "white", noCaps: true,
+    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), noCaps: true,
         handler: () => moqui.openLink(link) });
 
     // The messages, errors and validation errors of an answer as notifications. A message is a text or a map
