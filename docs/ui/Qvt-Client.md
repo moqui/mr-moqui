@@ -1443,13 +1443,17 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   the rows they go under, closed or not; it shows the rows of before until all of them are here. When such a level does not load, a move
   whose row before is not known is given up, as it would go first.
 - The moves of a tree are worked out one after another (`inTurn`), by keys and by drops alike, each from the rows as the one before it
-  left them, since one may wait for the rows of the level it goes in, or for the user to confirm it. Meanwhile the other keys of the
-  tree wait behind it too, so that each is for the row the user means. A move is given up, and counted in the message, when that level
-  does not load, when its row is gone and when a change before it was refused. The page does not load again and is not closed without
-  the question while one waits.
+  left them, since one may wait for the rows of the level it goes in, or for the user to confirm it. Meanwhile the other keys wait behind
+  it too, so that each is for the row the user means, but not those on another row that the user has gone to since. Enter that waited
+  opens its row only when the user is still there. A move is given up, and counted in the message, when that level does not load or is
+  not there after 10 seconds (`LEVEL_WAIT`), when its row or the row it was to go in is gone, when a change before it was refused, and
+  when the page is made anew before its place is known. The page does not load again and is not closed without the question while one
+  waits.
 - A row without a key of its own may have its place as its key, written with `@` first (`@b2`, the second paragraph break of a story).
   When a move changes the order of such rows, those that wait and the tree take the new keys by comparing the rows with the move and as
-  they were read (`moqui.listTree.placeKeys`, `renamed`); when the two do not have as many, what waits is given up.
+  they were read (`moqui.listTree.placeKeys`, `renamed`); when the two do not have as many, what waits is given up. The lanes do not do
+  this: there a move that changes such a key may put the one that waits beside another row, so a list with lanes gives keys that a move
+  of a step leaves as they are.
 - A tree has the queue from its first move until the page has loaded after the last, so a page with a tree where nothing is moved is as any
   other. A list with the tree or the lanes as its only view is not read by itself: the page loads after each change that is saved, once the
   user pauses, and then the next one goes.
@@ -1480,12 +1484,13 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
 - A refused change is taken back with all that waited behind it, which were made on what did not happen. The answer's message shows, then
   how many changes were not saved when any waited, and the list is read again, so it shows what is stored. When nothing answered or the
   session has ended, the list is read before the next change instead.
-- Another view picked while changes wait opens once they are saved. Going to another page or record gives up those that wait, and says how
-  many; what was posted is saved. The browser asks before it closes the page on changes that wait.
+- Another view picked while changes wait opens once they are saved, those that wait for a level in the tree too; of several the one picked
+  last. Going to another page or record gives up those that wait, and says how many; what was posted is saved. The browser asks before it
+  closes the page on changes that wait.
 - A list that does not load gives up what waits, and says so. A page that does not load again leaves the view as it was, and the queue
   goes on.
-- After a second a sign says Saving at the top right of the view. A change with no answer yet holds up the other changes of its page, not
-  those of a page opened after it.
+- After a second a sign says Saving at the top right of the view, also while a move waits for a level. A change with no answer yet holds
+  up the other changes of its page, not those of a page opened after it.
 
 A server-static page is not loaded again, but for such a form. The list and the screen's data are read after each change, and its forms
 take their new first values with what was typed kept; its other lists keep their rows until Entity Watch says they have changed, or they

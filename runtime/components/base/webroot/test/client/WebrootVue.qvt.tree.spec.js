@@ -134,6 +134,60 @@ feature("keys pressed while the rows of a level are asked for wait their turn, a
     },
 })
 
+feature("a move whose level is not answered is given up in the end, and keys on another row do not wait for it; one whose new parent is gone is given up; another view opens once a move that waits is made", {
+    expect() {
+        const begun = (rows) => lanesPage({ view: "tree", deep: true, rows: rows.map((text) => ({ id: text.split(" ")[0], up: text.split(" ")[1] || "", name: text })) })
+        const page = begun(["p", "b", "c", "p1 p"])
+        // the long waits come when the case says so, and the messages are kept
+        page.evaluate(() => {
+            const [set, tell] = [window.setTimeout, moqui.notifyMessages]
+            Object.assign(window, { late: {}, lost: [], inTime: () => { window.setTimeout = set; return true }, untold: () => { moqui.notifyMessages = tell; return true } })
+            window.setTimeout = (run, ms, ...given) => { if (!(ms >= 1000)) return set(run, ms, ...given); late[ms] = () => run(...given); return 0 }
+            moqui.notifyMessages = (list) => lost.push(...(list || []).map((one) => one.message))
+            return true
+        })
+        const givenUp = (count, rows, moved) => {
+            page.waitFor(() => lost.length === 1)
+            assert.deepEqual([page.evaluate(() => lost.pop()), told().rows, told().sent], ["Changes not saved: " + count, rows, moved])
+        }
+        press("b", "Tab")
+        page.evaluate(() => { late[1000](); return true })
+        page.waitFor(() => !!document.querySelector(".m-lanes-saving"))
+        press("c", "ArrowUp")
+        assert.equal(told().focus, "b")
+        page.evaluate(() => { late[10000](); return true })
+        givenUp(1, "p1 b1 c1", [])
+        page.waitFor(() => !document.querySelector(".m-lanes-saving"))
+        page.evaluate(() => inTime())
+        // the row above goes while the list is read
+        begun(["a", "b", "c", "d", "e", "b1 b"])
+        press("e", "Alt+ArrowUp")
+        press("c", "Tab")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 2)
+        page.evaluate(() => { vm.version++; vm.rows = ["a", "c", "e", "d"].map((id) => vm.rows.find((row) => row.id === id)); loads.pop()(true); return true })
+        page.waitFor(() => tree() === "a1 c1 e1 d1")
+        page.evaluate(() => load())
+        givenUp(1, "a1 c1 e1 d1", ["e 1 c"])
+        // the page is made anew: the rows are as they were read, and what waited is given up
+        begun(["p", "b", "c", "p1 p"])
+        press("b", "Tab")
+        page.press("Alt+ArrowUp")
+        page.evaluate(() => { vm.page++; return true })
+        page.evaluate(() => load())
+        givenUp(2, "p1 b1 c1", [])
+        page.evaluate(() => untold())
+        // the view picked last opens, after the move
+        begun(["p", "b", "c", "p1 p"])
+        press("b", "Tab")
+        for (const view of ["list", "tree", "list"]) page.locator(`.m-list-views-toggle [data-view=${view}]`).click()
+        assert.equal(told().rows, "p1 b1 c1")
+        page.evaluate(() => load())
+        page.waitFor(() => !document.querySelector("[data-tree-key]"))
+        assert.deepEqual(told().sent, ["b 1 p p1"])
+    },
+})
+
 feature("a dialog of a row or a step stays open while the list is read again; lanes alone in a dialog are read with it", {
     expect() {
         for (const view of ["tree", "lanes"]) {

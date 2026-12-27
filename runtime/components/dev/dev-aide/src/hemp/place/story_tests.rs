@@ -101,6 +101,22 @@ fn a_row_goes_first_last_and_between_and_takes_its_alternate_flow_along() {
 }
 
 #[test]
+fn a_move_leaves_every_other_break_its_key_also_with_one_in_an_alternate_flow() {
+    // the break before a5 is in the flow of a3, which goes past the other one
+    let story = STORY.replace(
+        "        <activity id=\"a5\"",
+        "        <break/>\n        <activity id=\"a5\"",
+    );
+    let moved = under(&story, "a3", "", "@b1").unwrap();
+    assert_eq!(shown(&moved), "a1 | a3 a3>a4 | a3>a5 a6");
+    // a second move made on the rows of before the first: the row before is the one that was meant
+    let last = under(&moved, "a6", "", "@b1").unwrap();
+    assert_eq!(shown(&last), "a1 | a6 a3 a3>a4 | a3>a5");
+    let within = under(&moved, "a6", "a3", "@a3.1").unwrap();
+    assert_eq!(shown(&within), "a1 | a3 a3>a4 | a3>a6 a3>a5");
+}
+
+#[test]
 fn a_row_goes_into_an_alternate_flow_and_out_of_it() {
     let joined = under(STORY, "a6", "a3", "a4").unwrap();
     assert_eq!(shown(&joined), "a1 a3 a3>a4 a3>a6 a3>a5 |");

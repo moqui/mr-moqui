@@ -151,8 +151,8 @@ fn by_place(outline: &OutlineNode) -> Vec<(String, String)> {
 
 /// The key of a row that has no id.
 fn key_of(outline: &OutlineNode, node: &OutlineNode) -> String {
-    if let Some(at) = breaks(outline).iter().position(|other| other.path == node.path) {
-        return format!("@b{}", at + 1);
+    if let Some((key, _)) = breaks(outline).into_iter().find(|(_, other)| other.path == node.path) {
+        return key;
     }
     let path: Vec<String> = node.path.iter().map(ToString::to_string).collect();
     format!("@{}", path.join("."))

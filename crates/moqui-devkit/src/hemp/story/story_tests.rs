@@ -52,6 +52,34 @@ fn a_story_reads_as_rows_with_coarchys_sentence() {
 }
 
 #[test]
+fn a_break_is_known_by_its_number_and_one_in_an_alternate_flow_by_its_number_there() {
+    let keys = |text: &str| {
+        let outline = xml_edit::outline(text).unwrap();
+        let rows = story_rows(&outline, "my-site", &str::to_string);
+        let keys: Vec<String> = rows
+            .into_iter()
+            .filter(|row| row.kind == "break")
+            .map(|row| row.key)
+            .collect();
+        let found: Vec<String> = breaks(&outline).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, found);
+        keys.join(" ")
+    };
+    let flow = r#"<activity id="a1"/><alternate after="a1"><activity id="b1"/><break/><activity id="b2"/><break/></alternate>
+        <alternate after="a1"><break/></alternate>"#;
+    let story = |rows: &str| keys(&format!("<process-story>{rows}</process-story>"));
+    assert_eq!(story(&format!("<break/>{flow}<break/>")), "@b1 @a1.1 @a1.2 @a1.3 @b2");
+    // the activity with its flows past the second break: each has the key it had
+    assert_eq!(story(&format!("<break/><break/>{flow}")), "@b1 @b2 @a1.1 @a1.2 @a1.3");
+    assert_eq!(
+        story(&format!(
+            "<period name=\"daily\"><break/>{flow}</period><period name=\"weekly\"><break/></period>"
+        )),
+        "@b1 @a1.1 @a1.2 @a1.3 @b2"
+    );
+}
+
+#[test]
 fn a_step_leads_to_the_next_and_an_alternate_flow_goes_back_to_where_the_flow_goes_on() {
     assert_eq!(
         drawn(STORY),
