@@ -241,12 +241,21 @@ The activity-based review of the framework apps ([UI-Refinement](archive/UI-Refi
 | A refusal thrown in a service is told twice in the log, in `ec.message` and in a REST answer: `record_failure` records the thrown text again though it only repeats the message held (a page tells it once, 2026-12-26) | `service/call.rs` |
 | `--https-port 0` and `-p 0` (any free port) write port 0 into the redirect to HTTPS; the bound port belongs there (2026-12-26) | `moqui-host` |
 | The static reader of a screen stops at a fixed depth when it looks for what a script reads (2026-12-26) | `screen/static_ast.rs`, `scope_reads` |
+| A number field of an English browser drops a comma as it is typed, so 1,5 becomes 15: 331 fields with `input-type="number"`. Marble's count page keeps the text and asks (2026-12-26) | `template/screen/ScreenQvt.js`, `ScreenHtml.js` |
+| A refusal of a service in the form `CODE[field]: words` is told in the page's box of messages, not at the field: over 400 fields of the applications, most of them a reason, are not marked required and are refused that way. An answer that makes it a validation error of the field would serve all of them. A confirmation is asked before an empty field is refused (2026-12-26) | `web/refusal_codes.rs`, `WebrootVue.qvt.js` |
+| The box of errors inside a page still shows a refusal's code; the messages of a page do not (2026-12-26) | `screen/sri/sections.rs`, `write_errors` |
+| A form without a submit button that is sent twice before its first answer does not tell the page's lists that the second was refused (2026-12-26) | `WebrootVue.qvt.js`, `answerTold` |
+| Every page of a user without Comms asks for the active calls and gets a 403, with a warning in the log (2026-12-26) | webroot `QvtConfig.js`, `calls` |
+| The notice "Also here" covers the last buttons at the right side of a page, as the open tray does up to 1440 px (2026-12-26) | `WebrootVue.qvt.js` |
+| Load in Tools shows the stack of a script with a refusal (2026-12-26) | tools `screen/Tools`, Load |
 
 ## Terminal client
 
 | Item | Source |
 |---|---|
 | A user's own key for one action (D11; a user chooses a whole key scheme, Modern or Classic, since 2026-11-15); vi and emacs key schemes; a two-way rich-text editor (3.8; Markdown is styled source); a `diagram` component (Revue's Mermaid widget does not draw a status flow); board sums and the calendar's create and resize in list views; the upstream Revue asks of §7 | same |
+| A page that the server refuses shows its answer as it came (`HTTP 403: {"errorCode"...`), where the browser says why in words. Assist reads the same text, so the page needs a check of its own (2026-12-26) | `tui.rs`, `model_from`, `check_status` |
+| A field with `focus-field` in a dialog's form takes the page's cursor, and a refused text is not selected; Cut, Copy and Delete show under the lanes, where they do nothing (2026-12-26) | `ScreenTui.js`, `setFocusField` |
 
 ## Browser terminal
 
@@ -324,6 +333,13 @@ left:
 | People | `get#WorkingHours` for a kept person with hours of their own and a merged one with hours on a calendar gives somebody else the merged one's (2026-12-26) | mr-mantle |
 | Marketing | A cancelled place of an order that was paid another way after a declined capture says "Refunded" on the page, where the approval was released; only the history names the other payment. While a cancelled place waits for its refund, a capture of less than the whole payment is refunded to that place first; the guide says to capture it whole (2026-12-26) | mr-mantle `EventRefunds` |
 | Marble | An approval asked from the invoice list cannot say that nobody was told: `ListSelection.js` has no way to add a note to a row that was done. Schedules of counts have no screen in Marble, only in BOSS (2026-12-26) | mr-marble `FindInvoice.xml` |
+| All | A link to a record of another organization says "Accounting organization is not available" while a working organization is chosen: it should say to switch. An employer with no manager and no HR officer reads that no one may decide an approval, with no word on what to do (2026-12-26) | mr-boss, mr-mantle |
+| All | Dates of changes in User, Sessions and history show as they are stored ("2026-12-28T00:00:00.000Z"), and a date of an employer in another time zone with its hour (2026-12-26) | mr-boss Admin, People |
+| All | About 20 refusals begin with a record's own title, so a title like "CANCELLED: Board meeting" loses its first word on a page, where a refusal's code is taken off (2026-12-26) | mr-mantle, `web/refusal_codes.rs` |
+| Accounting | Who made a bill is offered Approve on it and is refused then; a budget and an order mute it with the reason (2026-12-26) | mr-boss, Payables |
+| Manufacturing | An operation that needs no work center has not been completed by anybody in a browser, with its cost posted (2026-12-26) | mr-boss, mr-mantle |
+| People | Two people merged who worked for a third employer without naming one: that employer's pay waits until payroll says whose the hours are. A contractor's pay rate that names no organization becomes the employee's where they have none (the guide says to end it first) (2026-12-26) | mr-mantle `DuplicateServices.xml` |
+| PASS | Subscribe loses the name and email that were typed when it is refused. (2026-12-26) | mr-pass `screen/Marketing` |
 
 ### IronStone framework asks
 
@@ -377,6 +393,7 @@ nothing shares and the use stamps of credentials and checks stay as they are (de
 | The Java vs MR-Moqui comparison harness and its diff report (a gate artifact) has no code; only search-backend comparison tests exist. The Java runtime must stay runnable | [Implementation-Phases, Tests](archive/Implementation-Phases.md) |
 | The Java Spock security suite (`Security*.groovy`) has not been ported | [Proof-Tests](../docs/security/Proof-Tests.md) |
 | Optional client-test extensions: move suitable `gate3_browser` flows into client specs; screenshot comparison; CDP over a pipe; TypeScript declarations shared with server specs | [ClientTestHarness, Later](archive/ClientTestHarness.md#15-later) |
+| `moqui test-client` with neither `--serve` nor `--server` runs against `https://localhost:8443`, whatever runs there, and its specs write: it could ask for one of the two (2026-12-26) | [Build-Test](../docs/Build-Test.md) |
 | Load runner, what is left (what was built is in [LoadRunner](archive/LoadRunner.md) and [Load-Runner](../docs/tools/Load-Runner.md)): browser users; one merged result from several generators (a distributed runner); the target's own numbers for another server; data feeders; CSS selectors on a response; saved profiles and schedules; a purge of old runs; an authorization override for in-process service calls, when a real load needs one (§16.8); the stall of about a second in each no-pdf order to cash run, which the server log does not explain (§11) | [LoadRunner, Later](archive/LoadRunner.md#17-later) |
 | A full `moqui test` run (all components, 1540 features) ran out of memory in QuickJS about 930 features in (2026-10-25), before the engine sheds its caches and restarts past half its heap cap (`a88d2833e`, Nov 7). Check at the next `./moq test-all`; if it comes back, give each spec file its own runtime (`moqui-devkit` `testkit/run.rs` `run_spec`) | `./moq test-all`, 2026-10-25 |
 | `example/test/GitHosting.spec.js` "a merge request waits for its review and check, then merges" failed about 1 run in 10 of `./moq test-all` on 2026-10-25: `merge#MergeRequest` right after `create#GitCommitStatus` for the head commit still said "checks not passed: ci/build". It passed 20 runs of 20 alone on 2026-12-03; the spec now records whether `main` moved from the merge request's kept head (the merge reads the live ref, the status is on the kept head) and the merge's error, so the next failure says which. Look at it then | `./moq test-all`, 2026-10-25 |
