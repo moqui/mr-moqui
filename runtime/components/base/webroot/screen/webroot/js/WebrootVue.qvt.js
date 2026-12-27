@@ -2447,8 +2447,9 @@
         emits: ["update:modelValue", "onShow", "onHide"],
         data() { return { counted: false }; },
         // opener: what had the focus as it opened, where a save in it goes back to (focusBack)
+        // formFocused: the field that a form in it focused as it was drawn (m-form)
         provide() { return { mDialog: this }; },
-        created() { this.opener = null; },
+        created() { this.opener = null; this.formFocused = null; },
         computed: {
             assistBeside() { return this.id !== "m-keys-help" && moqui.assist && moqui.assist.beside ? moqui.assist.beside() : null; },
             // on the q-dialog's root (QDialog spreads its attrs after its own aria-modal)
@@ -2485,6 +2486,7 @@
             },
             onOpen() {
                 this.opener = root.document.activeElement;
+                this.formFocused = null;
                 // the user has gone on: what a save before this kept is over
                 focusBack.now = null;
             },
@@ -2501,7 +2503,7 @@
                     header.addEventListener("pointerdown", this.onGrab);
                     header.classList.add("m-dialog-drag");
                 }
-                this.focusFirst();
+                if (!this.userFocused()) this.focusFirst();
                 this.$emit("onShow");
             },
             onHide() {
@@ -2546,6 +2548,15 @@
                     end: (x, y) => { if (Number.isFinite(x) && Number.isFinite(y)) follow(x, y); },
                     cancel: () => place(left, top)
                 }, null);
+            },
+            // Whether the user has gone to a field of the dialog, or to a popup opened from it, while it opened (a transition, and
+            // with reduced motion it looks open at once): what they type next is for that one. A form's own focus does not count.
+            userFocused() {
+                const body = this.$refs.dialogBody && this.$refs.dialogBody.$el;
+                const at = root.document.activeElement;
+                if (!body || !at || at === this.formFocused) return false;
+                const menu = at.closest(".q-menu");
+                return body.contains(at) || (!!menu && !menu.contains(body) && !menu.contains(this.opener));
             },
             // the .default-focus field, else the first visible field of a form in the dialog
             focusFirst() {
@@ -3877,6 +3888,7 @@
                     // placed field (below) wherever it is; in a dialog, or after its own submit, it is scrolled to as usual
                     const inPage = !after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog"));
                     target.focus(inPage ? { preventScroll: true } : undefined);
+                    if (this.mDialog) this.mDialog.formFocused = target;
                     focusBack.now = null;
                     formFocus.quiet(this, target);
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched

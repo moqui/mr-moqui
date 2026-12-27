@@ -364,6 +364,76 @@ feature("after a refusal the cursor is in the field with the error, else in the 
 })
 
 
+// The focus of a dialog as its opening ends (m-dialog.onShow), a transition after it shows: on its first field, or the default focus of
+// the first form that has one, unless the user has gone to another field, or to a popup of one, meanwhile.
+feature("a dialog that has opened leaves the focus where the user put it, else gives it to its first field", {
+    when() {
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body>
+            <div id="app"><m-container-dialog id="Work" button-text="Work"><m-form id="WorkForm" action="/save" v-slot="form">
+                <m-text-line name="team" label="Team" v-model="form.fields.team"></m-text-line>
+                <m-text-line name="people" label="People" v-model="form.fields.people"></m-text-line>
+                <q-btn label="Pick"><q-menu><input id="Picked"></q-menu></q-btn></m-form></m-container-dialog>
+              <m-container-dialog id="Both" button-text="Both">
+                <m-form id="First" action="/save" focus-field="b" v-slot="form"><m-text-line name="a" label="A" v-model="form.fields.a"></m-text-line>
+                  <m-text-line name="b" label="B" v-model="form.fields.b"></m-text-line></m-form>
+                <m-form id="Second" action="/save" focus-field="c" v-slot="form"><m-text-line name="c" label="C" v-model="form.fields.c"></m-text-line></m-form>
+              </m-container-dialog></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=120;
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,currentLinkUrl:'/qapps/app/Work',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            window.named=text=>Array.from(document.querySelectorAll('button')).find(el=>el.querySelector('.block')?.textContent.trim()===text);
+            window.opened=()=>!!document.querySelector('.m-dialog-drag');
+            window.at=()=>document.activeElement.name||document.activeElement.id;
+            </script></body></html>`)
+        // opens a dialog, does what the user does while it opens, and gives where the focus is once it has
+        const opened = (label, meanwhile) => {
+            page.evaluate(label => { const button = named(label); button.focus(); button.click(); return true }, label)
+            const early = meanwhile ? meanwhile() : null
+            page.waitFor(() => opened())
+            const at = page.evaluate(() => new Promise(resolve => setTimeout(() => resolve([window.at(), ...Array.from(document.querySelectorAll(".q-dialog input")).map(el => el.value)].join()), 0)))
+            if (page.evaluate(() => !!document.querySelector(".q-menu"))) {
+                page.keyboard.press("Escape")
+                page.waitFor(() => !document.querySelector(".q-menu"))
+            }
+            page.keyboard.press("Escape")
+            page.waitFor(() => !document.querySelector(".q-dialog"))
+            return {early, at}
+        }
+        const goTo = find => page.evaluate(find => new Promise(resolve => {
+            const look = () => {
+                const el = document.querySelector(find)
+                if (!el) return setTimeout(look, 5)
+                el.focus()
+                resolve(!opened())
+            }
+            look()
+        }), find)
+        return {
+            untouched: opened("Work"),
+            other: opened("Work", () => { const early = goTo('.q-dialog [name="people"]'); page.keyboard.type("Ada"); return early }),
+            popup: opened("Work", () => {
+                page.waitFor(() => !!named("Pick"))
+                page.evaluate(() => { named("Pick").click(); return true })
+                return goTo("#Picked")
+            }),
+            both: opened("Both")
+        }
+    },
+    then({untouched, other, popup, both}) {
+        untouched.at == "team,,"
+        // before the opening had ended
+        other == {early: true, at: "people,,Ada"}
+        popup.early == true && popup.at.startsWith("Picked")
+        both.at == "b,,,"
+    }
+})
+
 // Where the keyboard is after a save (focusBack): the page drawn again has the focus on the control that opened the dialog, or on the
 // button pressed; one that went with the save leaves it to the control in its place; a refused save has it on its button again, and
 // in the dialog until then; a user who has gone elsewhere stays there.
