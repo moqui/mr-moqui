@@ -194,24 +194,24 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action, with no
-  actor picked, gives the actors and the condition too: `Boards.js` `wordsOf`), and the pages that document it (their
-  links are made in Documentation); Move up and down; in a row's More, Add
-  below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
-  story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
+  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action,
+  with no actor picked, gives the actors and the condition too, and a message names the actors: `Boards.js` `wordsOf`),
+  and the pages that document it (their links are made in Documentation); Move up and down; in a row's More, Add below
+  and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any story of
+  any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
-  component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
-  activities with Restore; filters on actor and text (and the state and the links changed since, where there are any);
-  a time flow's period column, Add period and Remove period; a Commits column with the commits that deliver each activity
-  (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
-  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD,
-  once per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes
-  the story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and
-  the page shows it again. Rename, in the story's More
-  (`move#HempFile`), gives the file a new name and rewrites every link and tag that names the story or its activities,
-  in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
-  keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
-  story rewrite the links of the activities they move the same way.
+  component), Make a detailed story (`split#HempActivities`; its title is the high-level activity, done by the actors of
+  the activities, or by those of them it begins with where it is a sentence) and Delete; the clipboard's contents; the
+  deleted activities with Restore; filters on actor and text (and the state and the links changed since, where there are
+  any); a time flow's period column, Add period and Remove period; a Commits column with the commits that deliver each
+  activity (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
+  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD, once
+  per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes the
+  story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and the page
+  shows it again. Rename, in the story's More (`move#HempFile`), gives the file a new name and rewrites every link and
+  tag that names the story or its activities, in the HEMP files and boards of the sets in scope and in the tags of what
+  was built, in one change set; the story keeps its old name as its alias (`was`), so a link not rewritten resolves with
+  a warning. Move to and Make a detailed story rewrite the links of the activities they move the same way.
 
   The rows have two more views beside the list, with the filters off to move anything. The **tree** has the activities of a
   period under it and those of an alternate flow under the activity they follow; a row is dragged to its place, or moved

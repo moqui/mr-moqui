@@ -50,14 +50,19 @@ along with this software (see the LICENSE.md file). If not, see
             if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
             else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
             else {
-                // a sentence typed whole in the action, with no actor picked, says who does it and when
+                // a sentence typed whole in the action, with no actor picked, says who does it and when; the message says who was
+                // read from it, since a text may begin with an actor's name and mean something else (Customer orders are exported)
+                let read = ''
                 if (!values.actors) {
                     const told = lib.read('get#HempStory', {component, rootId, story})
                     const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(values.action, told.actors || [])
-                    if (words.actors.length && words.action && !(words.condition && values.condition))
+                    if (words.actors.length && words.action && !(words.condition && values.condition)) {
                         Object.assign(values, {actors: words.actors.join(' '), condition: words.condition || values.condition, action: words.action})
+                        read = words.actors.map(id => told.actors.find(actor => actor.id == id).name).join(', ')
+                    }
                 }
                 lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+                if (read && !ec.message.hasError()) ec.message.addMessage(ec.resource.expand('Who does it was read from the text: ${actors}', '', {actors: read}), 'info')
             }
             ]]></script></actions>
         <default-response url="."/>
@@ -187,10 +192,12 @@ along with this software (see the LICENSE.md file). If not, see
             const selected = lib.activityIds(keys)
             if (!selected.length) ec.message.addError('Select the activities of the detailed story')
             else {
-                // a title that begins with the story's actors, as a sentence of a story does, says who does the high-level activity
+                // a title that begins with actors of the selected activities, as a sentence of a story does, says who does the
+                // high-level activity; any other is its action as it is (Customer Returns, of the clerk's activities), theirs all
                 const told = lib.read('get#HempStory', {component, rootId, story})
+                const actors = new Set((told.rows || []).filter(row => selected.includes(row.id)).flatMap(row => String(row.actors || '').split(/\s+/)))
                 const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(detailTitle || '', told.actors || [])
-                const activity = words.actors.length && words.action ? {actors: words.actors.join(' '), condition: words.condition, action: words.action} : {}
+                const activity = words.actors.length && words.actors.every(id => actors.has(id)) && words.action ? {actors: words.actors.join(' '), condition: words.condition, action: words.action} : {}
                 const made = lib.write('split#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''}, activity))
                 if (!ec.message.hasError()) ec.message.addMessage('The activities are now the detailed story ' + made.reference, 'success')
             }
@@ -508,7 +515,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="story" from="storyName"><default-field><hidden/></default-field></field>
                             <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
                             <field name="detailTitle"><default-field title="Title"
-                                    tooltip="The detailed story's title, which is also the high-level activity that takes the activities' place"><text-line size="50"/></default-field></field>
+                                    tooltip="The detailed story's title, which is also the high-level activity in the activities' place, done by their actors; a sentence (Packer packs the shipment) names those of them it begins with"><text-line size="50"/></default-field></field>
                             <field name="detailName"><default-field title="File name" tooltip="Made from the title when empty"><text-line size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Make detailed story"><submit/></default-field></field>
                         </form-single>
