@@ -43,6 +43,23 @@ test("the root loads the route's screen at its base path with its render modes",
     assert.deepEqual(vm.context, { name: "Plans" });
 });
 
+test("the root and the page's islands take the session token of an answer, as a form gives it to them", () => {
+    const { vm } = instance();
+    const island = { moquiSessionToken: "st" };
+    const islands = moqui.publicIslands;
+    const before = moqui.sessionToken;
+    moqui.publicIslands = { island };
+    try {
+        vm.getCsrfToken({ headers: { get: () => null } });
+        assert.equal(vm.moquiSessionToken, "st");
+        vm.getCsrfToken({ headers: { get: (name) => name === "X-CSRF-Token" ? "T2" : null } });
+        assert.deepEqual([vm.moquiSessionToken, island.moquiSessionToken, moqui.sessionToken], ["T2", "T2", "T2"]);
+    } finally {
+        moqui.publicIslands = islands;
+        moqui.sessionToken = before;
+    }
+});
+
 test("a screen that is not found shows the not-found text", () => {
     const { vm } = instance();
     const original = moqui.loadComponent;
