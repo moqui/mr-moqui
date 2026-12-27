@@ -185,7 +185,7 @@ not watch.
 What the routine changes itself wakes nobody. Its writes wait for an approval as any over MCP do, so give it tools whose
 approval mode allows what it is for. Each wake is a session of the routine's account: `wakes-per-hour` (6) and `wakes-per-day` (24)
 hold them, and the fire API takes 30 an hour. After three failures, or a wrong token, the endpoint is paused and the
-user's agent inbox says so. Once an administrator saves it again, the routine is woken for what came meanwhile, also that
+user's notifications say so. Once an administrator saves it again, the routine is woken for what came meanwhile, also that
 its watch ran out. A watch that ran out is kept 30 days for that; after a longer pause run the routine by hand once more, as in step 4.
 
 A change also fires the routine while a session of it is at work, so two may work on the same thing over one connection, and neither

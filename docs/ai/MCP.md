@@ -365,15 +365,19 @@ endpoint** for its connection in System › LLM › Triggers › Wake Endpoints 
   watch has no endpoint that is on by now, `start` and `list` answer `"wake": false` and say why no change wakes the agent.
 - **A watch that ran out wakes once**, for its agent to start it again, as does one whose target the user may not see any more. One
   that was stopped, or whose connection ended, does not.
-- **A wake that fails loses nothing.** It goes through the outbox of the A2A push notifications ([A2A](A2A.md#push-notifications)):
+- **A wake that fails is made good by the next.** It goes through the outbox of the A2A push notifications ([A2A](A2A.md#push-notifications)):
   the same checks of the address, no redirect, and later tries. The next wake has the position of the last that got
   through. A watch that ran out meanwhile is kept for its last wake for 30 days, as long as its connection has an endpoint; after
-  a longer pause a routine must be run once by hand to start its watch again. A routine is not fired again when it may have
-  begun (no answer, a 502 or a 504): that counts as told.
+  a longer pause a routine must be run once by hand to start its watch again. One exception: a routine is not fired again when it
+  may have begun (no answer after the request went out, a 502 or a 504), as that could start two sessions. That wake counts as
+  told, so if the routine had not begun, it hears of this change only when it reads the thing again.
 - **Limits**, for each endpoint: `wakes-per-hour` (6) and `wakes-per-day` (24) of `llm-facade/agent-watch`
   ([Run-Deploy](../Run-Deploy.md)); one wake of a watch waits at a time. What a limit held back is sent later, as one.
+- **In a cluster** edits that follow each other are one wake only when they are made on one server: one on each of two servers may
+  wake the agent twice, though it reads both the first time. The first changes after a watch began may be told up to two minutes late
+  when they are made on another server than the one it was started on.
 - **A pause.** After three wakes in a row that failed for good, or at once when the answer is 401, 403, 404 or 410, nothing more is sent, and
-  the user's agent inbox says so. The screen shows why. Saving the endpoint ends the pause. The screen says too when
+  the user's notifications say so. The screen shows why. Saving the endpoint ends the pause. The screen says too when
   waking is turned off for the whole server: `agent-watch` is off, or one of the two limits is 0.
 - Before each try it is asked again whether the connection stands and may watch, the watch is on and the endpoint is as it was, and that no other wake
   has told of the same meanwhile.

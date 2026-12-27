@@ -2324,7 +2324,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="VersionDiff">
         <description>The line diff of a text file from one version to another (an empty name is the current text): the
             resource facade's getVersionDiff, {fromName, toName, unifiedDiff, html (a moqui-diff table), stats, hunks}.
-            View permission; refused for a binary file.</description>
+            View permission; refused for a binary file, and for a text that is not UTF-8.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -2342,7 +2342,13 @@ along with this software (see the LICENSE.md file). If not, see
             const name = path.slice(path.lastIndexOf('/') + 1)
             const contentType = ec.resource.contentTypeOf(name)
             if (contentType && !ec.resource.isTextFilename(name)) { ec.message.addError(ec.l10n.localize('Compare is for text files')); return }
-            diff = ec.resource.getLocationReference(`${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`).getVersionDiff(fromVersion || '', toVersion || '')
+            try {
+                diff = ec.resource.getLocationReference(`${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`).getVersionDiff(fromVersion || '', toVersion || '')
+            } catch (err) {
+                // bytes that are not UTF-8 (Latin-1) are an error of a drive in the database or in git
+                if (!/not utf-8/i.test(String(err?.message ?? err))) throw err
+                ec.message.addError(ec.l10n.localize('This file is not UTF-8 text, so its versions are not compared here; download them'))
+            }
         ]]></script></actions>
     </service>
 

@@ -135,19 +135,19 @@ pub(crate) fn check_url(factory: &ExecutionContextFactory, url: &str) -> Result<
     if url.len() > 2000 {
         return Err(A2aError::invalid_params("the push URL is longer than 2000 characters"));
     }
+    if crate::remote::origin_of(url).is_none_or(|origin| origin.ends_with(":0")) {
+        return Err(A2aError::invalid_params(
+            "the port of the push URL must be a number from 1 to 65535",
+        ));
+    }
     let llm = crate::facade(factory);
     let conf = &llm.conf().a2a.push;
     let allowed = allowed_host(factory, &host);
     if scheme == "http" && !conf.allow_http && !allowed {
         return Err(A2aError::invalid_params("the push URL must be https"));
     }
-    if !allowed {
-        let internal = host == "localhost"
-            || host.ends_with(".localhost")
-            || moqui_lib::http::host_address(url).is_some_and(moqui_lib::http::internal_address);
-        if internal {
-            return Err(A2aError::invalid_params("the push URL must be a public address"));
-        }
+    if !allowed && crate::remote::named_internal(url, &host) {
+        return Err(A2aError::invalid_params("the push URL must be a public address"));
     }
     Ok(())
 }

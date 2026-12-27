@@ -3602,6 +3602,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="decision" required="true"><description>approve or changes</description></parameter>
             <parameter name="decisionNote"/>
             <parameter name="publish" type="Boolean" default="true"/>
+            <parameter name="comparedVersionName"><description>The version that was published when the reviewer was shown the change, or none
+                (the word) when none was: with another published by now an approval is refused, as it would take away what the
+                reviewer did not see. Empty: not asked</description></parameter>
             <parameter name="link"><description>What the requester's notification opens; default the request's link</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -3628,6 +3631,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (!me || !mayDecide) { ec.message.addError(ec.l10n.localize('This review is not yours to decide')); return }
             const noteText = decisionNote ? String(decisionNote).trim() : ''
             if (changes && !noteText) { ec.message.addError(ec.l10n.localize('Say what to change')); return }
+            if (approve && publish && comparedVersionName) {
+                // held until the version is published below
+                const published = ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiPageId', review.wikiPageId).forUpdate(true).one()?.publishedVersionName || null
+                if ((published || 'none') !== comparedVersionName) {
+                    ec.message.addError(ec.l10n.localize('Another version was published since you were shown this change. Look at the change again before you approve it.'))
+                    return
+                }
+            }
             review.statusId = approve ? 'WprApproved' : 'WprChangesRequested'
             review.decidedByUserId = me
             review.decidedDate = ec.user.nowTimestamp

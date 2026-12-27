@@ -1851,7 +1851,8 @@ An agent that works with others on one document, or follows a record, need not r
 - **In a chat room** what a run writes after it waited is posted only when nobody from outside the organization has joined meanwhile.
 - **Settings**: `llm-facade/agent-watch` ([Run-Deploy](../Run-Deploy.md)). A watch is a row of `moqui.agent.AgentWatch`, which has the ids of who made a change and
   hashes of what the target was, and no text of it. Every server holds them all, and finds what no server told of by comparing the
-  hashes every five minutes. A server holds the 20,000 oldest in force: past that the newest are told of nothing, and the log
+  hashes every five minutes. Another server learns of a new watch within half a minute, so what is changed there in the first
+  moments may be told up to two minutes late. A server holds the 20,000 oldest in force: past that the newest are told of nothing, and the log
   says so.
 - **An agent of another program** (Claude Code, Codex) watches over MCP or with `moqui watch`: [MCP, Watching for changes](MCP.md#watching-for-changes).
   One that is not at work, such as a routine in the cloud, is woken at an address that an administrator set: [MCP, Being

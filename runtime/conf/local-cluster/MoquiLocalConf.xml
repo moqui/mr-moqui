@@ -19,12 +19,13 @@
     <!-- The same secrets on every member: webapp-list/webapp[webroot]/session-config@cookie-key, cluster-member@tls-cert, cluster-member@tls-key and moqui_conf__entity_facade__crypt_pass,
         and for git hosting ssh-server@host-key and git-server@lfs-token-key, as the load balancer sends a client's SSH connections
         and LFS requests to any member (a member with another SSH host key warns at startup).
-        The first member's first start generates them into its .env; copy that whole .env to each other member before its
-        first start. A start fails when a live member has another session key or certificate. Each member keeps its own
-        instance id in runtime/db/instance_id, not in .env, so copying .env is safe.
+        The first member's first start makes them and keeps them in its runtime/db/seal.json and, sealed, in the database, not
+        in .env: start each other member from the first one's recovery bundle (moqui operator export-seal there, init with the
+        from option here; README.md). A start fails when a live member has another session key or certificate. Copy .env for the
+        settings; each member keeps its own instance id in runtime/db/instance_id, so that is safe.
         Per member in .env: cluster-member@base-url, https://(this member's private address):8444, which the other members
         reach (empty is https://127.0.0.1:8444, an error once other members are live). Open 8444 between the members
-        only. -->
+        only. With the transport notify it stays empty: an address set here is used in its place. -->
 
     <!-- How peers reach this member: empty for its cluster port (TLS with the cluster certificate, client certificate
         required), notify for Postgres LISTEN/NOTIFY on the shared database when members cannot connect to each other

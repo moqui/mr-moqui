@@ -872,7 +872,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `terminal@remote` | `false` | `true` lets those be reached from other machines, over HTTPS with a recent sign-in; `moqui_conf__terminal__remote=true` in `runtime/.env` is the lightest way ([Terminal](ui/Terminal.md#who-may-open-what-and-from-where)) |
 | `terminal@recording`, `recording-days`, `recording-max-mb` | `offer`, `30`, `256` | Recording what a session shows: offered to its owner, `always` on every host session, or `off`; kept 30 days, each stopping at 256 MB ([Terminal](ui/Terminal.md#recording)) |
 | `terminal@run-as`, `terminal@run-as-sudo`, `terminal@run-as-exec` | `server`, `sudo`, empty | Host sessions as the server's OS user, or with `person` as each user's own OS account through sudo, on Linux, once the server is set up for it; `run-as-exec` is the binary sudo runs as root, empty for the server's own, which only root may be able to change (below; [Terminal](ui/Terminal.md#os-accounts)) |
-| `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated into `runtime/.env` ([Terminal](ui/Terminal.md#driving-a-session)) |
+| `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated and kept with the other secrets ([Terminal](ui/Terminal.md#driving-a-session)) |
 | `screen-facade/pdf@chromium-path` | empty | The Chromium for PDF and the browser tests; empty looks in `runtime/chromium`, then for an installed Chromium, Google Chrome or Microsoft Edge (the PATH and the OS's install locations) |
 | `load-runner@targets`, `load-runner@max-runs`, `load-runner@max-users` | empty, `1`, `1000` | Load runs from Tools: the URL prefixes a run may reach besides this server and loopback (any URL on a dev instance; plain http to another machine only when listed), the loads at once, and the users a run |
 | `maps@external-requests`, `maps@import-max-bytes`, `maps@max-features` | `true`, `536870912` (512 MiB), `5000` | Maps ([plan](../plans/archive/Maps.md#42-metadata-and-effective-settings)): `false` stops the server's outside map requests (a geocoder, a Geo data download) and its handing a browser a profile with outside URLs; the largest Geo data download or file and what it may unzip to; the most features one overlay or viewport query returns (`0`: record layers off) |
@@ -963,7 +963,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `instance@node-role` | empty | `front_edge` makes this an edge node, which takes links from paired local nodes on its HTTPS listener and has both option sets, the front (web access, ports, balancing) and the edge (delegate, queue, replicate, mail, chat, calls, SIP, PASS) ([Edge node](#a-local-server-with-an-edge-node)); `front` has the front set alone and `edge` the edge set alone, for a front node and the edge nodes behind it ([A front node](#a-front-node), [Full stack](#full-stack)); `all-in-one` makes a full server that also takes local nodes' links, routing each item by its owner ([All-in-one node](#an-all-in-one-node)). Another value is logged and means a normal node |
 | `instance@host-app` | empty | The app that hosts this node and shows it in its own window: `desktop`, which the desktop app sets. The window is a way in, so turning listeners off or moving them to loopback asks for no confirmation of a lockout, and the System home suggests an edge node while the node has none |
 | `edge@link-key` | generated | The key an edge node's links use, and the key every node presents to the apps on its LAN path (`client-lan`); generated on every node. Local nodes and the apps pin it, so a new one means each local node must pair again and each app learns the new pin over the public name, where the list it gets no longer has the old one. To end a key that got out, set a new one and restart the node; an app that stays off the public name stops taking the old key 30 days after its last client config |
-| `edge/node@url`, `edge/node@key`, `edge/node@pin` | empty | On a local node, its edge node: the address, this node's private key (a secret) and the pin of the edge node's link key. Pairing writes them to `runtime/.env` and unpairing removes them; they are not generated |
+| `edge/node@url`, `edge/node@key`, `edge/node@pin` | empty | On a local node, its edge node: the address, this node's private key (a secret) and the pin of the edge node's link key. Pairing writes the address and the pin to `runtime/.env` and keeps the key [with the other secrets](#where-secrets-live), in the database, and unpairing removes them; they are not generated |
 | `edge/node@calls-enabled` | empty (on) | On a paired local node, whether new calls have their media on the edge node's media node; `false` keeps its media row as draining, so new calls use this node's own media nodes and calls already on the edge node go on. The wizard's Apply writes it and unpairing removes it ([Edge node](#a-local-server-with-an-edge-node)) |
 | `edge/node@sip-enabled` | empty (on) | On a paired local node, whether its trunks and phones go through the edge node's SIP engine; `false` sends the replicated sets `voiceTrunks` and `voiceFallbacks` empty, so the edge node registers no trunk and answers no number from a fallback, and keeps its `SipNode` row but gives it no new call. The wizard's Apply writes it and unpairing removes it ([SIP](interfaces/SIP.md#behind-an-edge-node)) |
 | `edge@ssh-tunnel-port`, `edge@ssh-tunnel-host` | empty | On an edge node, a port whose connections go to the SSH server of the one paired local node (refused with several, and while it is away), and the address it listens on (empty for every one); applies while the server runs. With several local nodes each gets a port of its own: a `moqui.edge.EdgePort` row (System › Edge Clients › Ports), on `edge@ssh-tunnel-host` |
@@ -3065,7 +3065,8 @@ dropped link resumes each terminal by the count of what it drew ([Terminal](ui/T
    them, and shows the edge node's link key fingerprint; Domains has their host names and what each claims, and Ports
    their tunnel ports.
 2. On the local node, in System › Edge Node, choose **Pair with an edge node**. Pairing writes `edge/node@url`,
-   `edge/node@key`, `edge/node@pin` and `edge/node@id` to `runtime/.env` and brings the link up; unpairing removes them.
+   `edge/node@pin` and `edge/node@id` to `runtime/.env`, keeps `edge/node@key` as a secret in the database, and brings the
+   link up; unpairing removes them.
    The wizard's steps:
    1. **Edge node.** Its address and the pairing code.
    2. **Connect.** Check its name and link key fingerprint against Edge Clients. Next pairs and waits for the link.
@@ -3239,7 +3240,7 @@ The cluster itself is as in [Cluster](#cluster): one external database, the same
 1. Set up the edge node as for one local node. Start the first member, and pair it and run the wizard (System › Edge
    Node) as for one local node.
 2. Copy its whole `.env`, with what pairing wrote, to each other member, add that member's own `cluster-member@base-url`,
-   and start it. Never copy `runtime/db`: each member keeps its own instance id and member key there.
+   and start it from the first one's recovery bundle, as in [Cluster](#cluster) (Steps, 2). Never copy `runtime/db`: each member keeps its own instance id and member key there.
 3. Check System › Edge Clients › Clients on the edge node: each member under Members, linked and live.
 
 - **Joining.** While a member is linked, a new one is admitted only when a linked member's cluster lists it as live:
@@ -3304,10 +3305,15 @@ itself: a person does, or automation the operator adds, such as a monitor of the
 The conf, the `.env` names and the commands are in
 [runtime/conf/local-failover](../runtime/conf/local-failover/README.md).
 
-- **The standby** has the same runtime and `.env` (the pairing's key, the edge node's address and pin, the crypt pass)
-  and an instance id and member key of its own (never copy `runtime/db`). Its data is one of: the same external
-  database; a replica that is promoted before it starts; or the last backup restored (`moqui load-save`), mirrored off
-  the first machine ([Backups](#backups)).
+- **The standby** has the same runtime and `.env` (the settings, with the edge node's address and pin) and an instance id
+  and member key of its own (never copy `runtime/db`). The secrets are not in `.env`: the crypt pass, and the keys that open
+  those in the database, the pairing's key among them, come with the first machine's recovery bundle (`moqui operator init
+  --from FILE`). A standby restored from it waits [sealed](#sealed-start) for the first machine's recovery shares (`moqui
+  operator unseal --recovery`), unless `moqui operator rekey --method ... --recovery` gave it a method of its own before,
+  which needs the shares and no server. Automation that starts it needs an automatic method (`tpm`, `kms`, `transit`).
+  Its data is one of: the same external database; a replica that is promoted before it starts; or the last backup
+  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)). `load-save` asks nobody to open the
+  seal, so a standby that restores a backup needs an automatic method.
 - **Taking over.** With none of the pairing's members linked, the edge node admits the standby: it gets every name of
   the pairing, replication starts with full sends, and the queue delivers. The takeover is noted on the pairing
   (System › Edge Clients › Clients, Takeovers) and sent as a notification to the edge node's administrators. To have
@@ -3343,9 +3349,10 @@ The conf, the `.env` names, the DNS records and the commands are in
 [runtime/conf/edge-cluster](../runtime/conf/edge-cluster/README.md). The members are a cluster as in
 [Cluster](#cluster): one external database, the same `.env` and secrets, a distinct instance id each.
 
-1. Start the first member once, so it generates its secrets into `.env`, among them `edge@link-key`, the one link key
-   every member presents and every local node pins.
-2. Copy that `.env` to each other member before its first start, and give each member its own `cluster-member@base-url` and
+1. Start the first member and make its seal, as in [Cluster](#cluster) (Steps, 1): that makes its secrets, among them
+   `edge@link-key`, the one link key every member presents and every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
+2. Copy its `.env`, for the settings, to each other member and start that from the first one's recovery bundle, as in
+   [Cluster](#cluster) (Steps, 2). Give each member its own `cluster-member@base-url` and
    `edge@link-url` (its own public `https` address, where local nodes dial it), and its own mail, media and SIP
    addresses.
 3. Check System › Edge Clients › Edge cluster on any member: each member live, with its link address. It warns of a
@@ -3399,10 +3406,11 @@ The confs, the `.env` names, the DNS and the commands are in [runtime/conf/front
 1. Start the front node, with a certificate for its own name. Start the first member of the cluster.
 2. Make a pairing code on the front (System › Edge Clients › Clients) and pair the first member with it (System › Edge
    Node; the Pair screen shows the role, front, before the code is spent). Run the wizard: host names and XMPP.
-3. Copy that member's `.env` to each other member, with its own `cluster-member@base-url`, and start it.
+3. Copy that member's `.env` to each other member, with its own `cluster-member@base-url`, and start it from the first one's
+   recovery bundle, as in [Cluster](#cluster) (Steps, 2).
 
-- **The front pairing.** Pairing with a node whose role is `front` writes `edge/front-node@url`, `edge/front-node@key`,
-  `edge/front-node@pin` and `edge/front-node@id`, a pairing of its own beside any edge pairing (`edge_node_*`). It carries web
+- **The front pairing.** Pairing with a node whose role is `front` writes `edge/front-node@url`, `edge/front-node@pin`
+  and `edge/front-node@id`, and keeps `edge/front-node@key` as a secret in the database: a pairing of its own beside any edge pairing (`edge_node_*`). It carries web
   access and ports only: no queue, delegated calls, replication, call or SIP rows. System › Edge Node shows it, and
   Unpair (or Unpair front, beside an edge pairing) ends it.
 - **The pool, balancing, admission, draining and shared bans** are as with an edge node
@@ -3447,7 +3455,8 @@ cluster as in [An edge cluster](#an-edge-cluster).
    front node) and copy the `front_node_*` lines to every edge member. On the front, add port 25 of kind SMTP for the
    edge cluster's pairing (Edge Clients › Ports).
 2. Start the local cluster, pair one local member with the edge cluster at the edge cluster's own name, run the wizard
-   (host names, mail, chat, calls, phones, PASS), and copy its `.env` to the other local members.
+   (host names, mail, chat, calls, phones, PASS), and copy its `.env` to the other local members, which start from its
+   recovery bundle as in [Cluster](#cluster) (Steps, 2).
 3. Create the sites on the authority with the hosts the edge members' `public-site` bindings name.
 
 - **The edge members' role.** `front_edge` (the conf's default): the members forward their local nodes' names, which
@@ -3522,16 +3531,22 @@ node](#a-local-cluster-with-an-edge-node).
   For git hosting, `ssh-server@host-key` and `git-server@lfs-token-key` too: behind a load balancer or an edge node's pool a client's
   SSH connections and LFS requests reach any member, and another one after a failover, so a member with its own host
   key is a changed host to git clients and one with its own LFS key refuses the others' tokens. A member whose SSH
-  host key differs from a live member's warns at startup; no member row shows the LFS key. Copying the first member's
-  whole `.env` gives each the same ([Git-Hosting](interfaces/Git-Hosting.md#behind-a-front-or-edge-node-and-in-a-pool)).
+  host key differs from a live member's warns at startup; no member row shows the LFS key. The first member makes them all
+  and keeps them [sealed](#where-secrets-live), in its `runtime/db/seal.json` and the shared database and not in `.env`: a
+  member started from its recovery bundle has the same ([Git-Hosting](interfaces/Git-Hosting.md#behind-a-front-or-edge-node-and-in-a-pool)).
 - **A distinct instance id**: each member keeps its own in `runtime/db/instance_id` (or `instance@id`). It is not in
   `.env`, so copying `.env` between members is safe.
 
 ### Steps
 
-1. Start the first member once with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in
-   `.env`, so it generates its secrets into `.env`.
-2. Copy that `.env` to each other member before its first start.
+1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`. It waits
+   [sealed](#sealed-start) for `moqui operator init --method ...`, which makes its secrets and prints the recovery shares
+   once: keep them, each other member needs them. Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
+2. On each other member, before its first start: copy the first one's `.env`, which has the settings and none of those
+   secrets, and restore the bundle with `moqui operator init --from FILE`. Start it, `moqui operator unseal --recovery` with the
+   first member's recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
+   member keeps its own instance id there.
 3. Set `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444` on each member. Empty is
    `https://127.0.0.1:8444`, which logs an error once other members are live.
 4. Open port 8444 between the members only. A member opens it only while another is live

@@ -1059,18 +1059,18 @@ impl Room {
                     let value = if is_records { first.clone() } else { value };
                     field.saved = Some((version.clone(), Some(value.clone())));
                     self.enter_field(name.clone(), field, now);
-                    if changed && kind == Kind::Long {
+                    if kind == Kind::Long && is_records {
+                        // it goes on in what the record has, also where nothing was typed yet: the version is that of the
+                        // text that was saved before, and a change sent by it would be put in that
+                        self.stands_in(&name, &base, value, values, now);
+                    } else if kind == Kind::Long && changed {
                         // what was typed since goes in what the others saved meanwhile
-                        if is_records {
-                            self.stands_in(&name, &base, value, values, now);
-                        } else {
-                            self.now_is(&name, (&base, via.as_ref()), (value, version), values, now);
-                        }
+                        self.now_is(&name, (&base, via.as_ref()), (value, version), values, now);
                     } else {
                         self.takes(&name, &base, (value, version), changed, values, now);
-                        if !changed {
-                            values.saved.push(name);
-                        }
+                    }
+                    if !changed {
+                        values.saved.push(name);
                     }
                     continue;
                 }
@@ -2293,6 +2293,27 @@ mod tests {
             };
             assert_eq!(of, given, "{kept}");
         }
+    }
+
+    /// A longer text was saved again by one who was not in the room, whose text for it is the one saved before. The user's next
+    /// change goes with the text it is made in, as the room would put one sent by its version in the other.
+    #[test]
+    fn a_text_saved_since_without_the_room_is_what_the_next_change_is_made_in() {
+        let now = Instant::now();
+        let mut room = joining(now);
+        let mut form = note("Replace the bearing.", "Replace the bearing.");
+        let mut message = joined_to("1", json!({}));
+        message["saved"] = json!(["note"]);
+        message["kept"] = json!({ "note": ["The pump hums. Bring a ladder.", "5-2"] });
+        room.hear(&message, &mut form, now);
+        assert!(form.puts.is_empty(), "{:?}", form.puts);
+        assert_eq!(form.saved, ["note"]);
+        form.now
+            .insert("note".into(), json!("Replace the bearing. Call first."));
+        form.edited.insert("note".into());
+        let sent = room.save(&form, now);
+        assert_eq!(sent[0]["from"], "Replace the bearing.");
+        assert_eq!(sent[0].get("base"), None);
     }
 
     /// The form of one who edits a note, made of `first`.

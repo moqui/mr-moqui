@@ -379,7 +379,7 @@ fn a_form_post_runs_the_transition_and_returns_its_response() {
                 ("Accept", "application/json"),
                 ("X-CSRF-Token", &token),
             ],
-            "artifactGroupId=SYSTEM_APP&description=Changed+by+fetch",
+            "artifactGroupId=SYSTEM_APP&description=Changed+by+fetch&hookToken=pine42&clientSecret=pine42",
         ),
     );
     assert_eq!(status, 200, "{body}");
@@ -393,6 +393,7 @@ fn a_form_post_runs_the_transition_and_returns_its_response() {
     assert_eq!(json["screenParameters"]["artifactGroupId"], "SYSTEM_APP", "{body}");
     assert_eq!(json["currentParameters"]["description"], "Changed by fetch", "{body}");
     assert!(json["currentParameters"].get("moquiSessionToken").is_none(), "{body}");
+    assert!(!body.contains("pine42"), "a secret is not sent back: {body}");
 
     // an error page under the html theme loads the client and the style sheet once, though both the theme and error.xml name them
     let (status, _, error) = exchange(

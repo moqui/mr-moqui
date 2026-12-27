@@ -16,17 +16,17 @@
 //! one per request, which the session's lanes keep to one per purpose; answers come back on a channel and are applied
 //! on the next tick, so a slow request never stops the keys.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use revue::core::app::App;
 use revue::event::{Event, Key as RevueKey, KeyEvent};
 
 use crate::keys::{Key, KeyPress, KeyScheme, Mouse, MouseKind};
-use crate::link::{Push, RawBody, Reply, ScreenLink};
+use crate::link::{Push, PushSink, RawBody, Reply, ScreenLink, Subscription};
 use crate::session::Session;
 use crate::theme::Theme;
 
@@ -46,12 +46,61 @@ pub struct LocalOptions {
     pub keys: Option<KeyScheme>,
 }
 
-/// Run the client on this terminal until the user quits.
+/// How often it is asked whether the terminal is there still.
+const TERMINAL_CHECK: Duration = Duration::from_millis(500);
+/// How long the loop has to end by itself once it is not.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// Run the client on this terminal until the user quits, or the terminal is gone: its window was closed, or the connection
+/// it came over was lost. The loop is on a thread of its own, as its read of a terminal that is gone never comes back
+/// (crossterm reads nothing over and over), whatever signal it was sent.
 ///
 /// # Errors
 ///
 /// Returns Revue's error when the terminal cannot be set up or drawn.
 pub fn run_local<L: ScreenLink + 'static>(link: L, options: LocalOptions) -> revue::Result<()> {
+    // a terminal that hung up is no terminal any more
+    let input = std::io::stdin().is_terminal();
+    let is_gone = move || {
+        !(if input {
+            std::io::stdin().is_terminal()
+        } else {
+            std::io::stdout().is_terminal()
+        })
+    };
+    let ends = until_gone(move || run_loop(link, options), is_gone);
+    ends.unwrap_or(Ok(()))
+}
+
+/// What `run` comes to, on a thread of its own; none when `is_gone` says so first and it does not end by itself soon.
+fn until_gone<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static, is_gone: impl Fn() -> bool) -> Option<T> {
+    let (ended, end) = mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let _ = ended.send(run());
+    });
+    loop {
+        match end.recv_timeout(TERMINAL_CHECK) {
+            Ok(result) => return Some(result),
+            Err(mpsc::RecvTimeoutError::Timeout) if is_gone() => return end.recv_timeout(LAST_WORDS).ok(),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => match client.join() {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(()) => return None,
+            },
+        }
+    }
+}
+
+/// Open the channel to the server, before the first request goes out: the first screen is then watched as those after it.
+fn open_channel<L: ScreenLink>(view: &mut AppView<Arc<L>>, link: &L, sink: PushSink) -> Option<Subscription> {
+    let subscription = link.subscribe(sink);
+    let session = view.session_mut();
+    session.set_pushed(subscription.is_some());
+    session.set_frames(subscription.as_deref().is_some_and(|pushes| pushes.takes_frames()));
+    subscription
+}
+
+fn run_loop<L: ScreenLink + 'static>(link: L, options: LocalOptions) -> revue::Result<()> {
     let link = Arc::new(link);
     let mut view = AppView::with_session(Session::start(&options.path), Arc::clone(&link));
     view.set_theme(options.theme.clone());
@@ -67,14 +116,12 @@ pub fn run_local<L: ScreenLink + 'static>(link: L, options: LocalOptions) -> rev
     let mut out = std::io::stdout();
     let _ = out.write_all(b"\x1b[?2004h");
     let _ = out.flush();
-    send(&mut view, &link, &done_tx);
     let (push_tx, push_rx) = mpsc::channel::<Push>();
-    let subscription = link.subscribe(Arc::new(move |push| {
+    let sink: PushSink = Arc::new(move |push| {
         let _ = push_tx.send(push);
-    }));
-    view.session_mut().set_pushed(subscription.is_some());
-    view.session_mut()
-        .set_frames(subscription.as_deref().is_some_and(|pushes| pushes.takes_frames()));
+    });
+    let subscription = open_channel(&mut view, &*link, sink);
+    send(&mut view, &link, &done_tx);
     // The title line's clock moves once a minute; nothing else redraws an idle screen.
     let mut minute = jiff::ZonedDateTime::now().minute();
     let result = App::builder()

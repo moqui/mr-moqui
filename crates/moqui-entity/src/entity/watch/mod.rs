@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Entity Watch (plans/Entity-Watch.md): which records each open browser tab shows, so a tab is told when one of them is
+//! Entity Watch (docs/logic/Entity-Watch.md): which records each open browser tab shows, so a tab is told when one of them is
 //! changed elsewhere, and who else has a record open is known.
 //!
 //! A request that renders a part of a tab's screen reads with a collector on its thread ([`read::start`]), which notes
@@ -697,9 +697,10 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         };
         held.old = !key.is_some_and(own);
     }
-    let held = &*held;
-    let focus = key.and_then(|key| held.focus.iter().find(|focus| focus.key == key));
-    let focused = focus.map(|focus| focus.key);
+    let Some(held) = tabs.sets.get(set) else {
+        return false;
+    };
+    let focus = key.and_then(|key| tabs.focus_of(held.tab, key)).cloned();
     let Some(tab) = tabs.tabs.get_mut(held.tab) else {
         return false;
     };
@@ -708,9 +709,9 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         .entry(Arc::clone(&held.scope))
         .or_insert_with(|| ScopeNews::of(&held.scope, held.load));
     news.load = held.load;
-    news.add(&tab.key.user, &tab.key.tab, change, focus);
-    if let Some(key) = focused {
-        tabs.changed_by(key, change.origin.user.as_ref());
+    news.add(&tab.key.user, &tab.key.tab, change, focus.as_ref());
+    if let Some(focus) = focus {
+        tabs.changed_by(focus.key, change.origin.user.as_ref());
     }
     true
 }

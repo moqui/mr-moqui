@@ -3092,8 +3092,8 @@ fn send_json_redirect(
     let mut current = serde_json::Value::Object(
         web::parameters()
             .into_iter()
-            // nor the body as it came, which has every field again
-            .filter(|(name, value)| !matches!(value, V::Object(_)) && !name.starts_with("_requestBody"))
+            // nor a secret, nor the body as it came, which has every field again
+            .filter(|(name, value)| !matches!(value, V::Object(_)) && crate::user::kept::keeps(name))
             .map(|(name, value)| {
                 (
                     name,

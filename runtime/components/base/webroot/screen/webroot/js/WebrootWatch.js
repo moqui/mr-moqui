@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * Entity Watch in the /qapps page (docs/logic/Entity-Watch.md, plans/Entity-Watch.md): the user is told when what the page
+ * Entity Watch in the /qapps page (docs/logic/Entity-Watch.md): the user is told when what the page
  * shows was changed elsewhere, and may take the changes in without losing what they typed.
  *
  *   - The page is a tab with a random id. Each request says which tab it is of (X-Moqui-Tab), and the load of a part of the
