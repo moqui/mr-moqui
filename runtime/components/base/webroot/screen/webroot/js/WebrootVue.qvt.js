@@ -4763,11 +4763,12 @@
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
         watch: { options(list) {
-            // A parent form render can recreate its empty initial-options array. The remote search owns
-            // its loaded pages; do not discard them when that unchanged seed is rendered again.
-            if (this.serverSearch && this.optionsUrl) {
-                if (list && list.length) this.setNewOptions(list);
-            } else { this.curOptions = list; this.allOptions = list; }
+            // A parent form render can recreate its empty initial-options array. Options that were fetched (a search's pages,
+            // what another field's change brought) are not discarded when that unchanged seed is rendered again: the value
+            // chosen from them would show as its bare key.
+            if (this.optionsUrl && !(list && list.length)) return;
+            if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
+            else { this.curOptions = list; this.allOptions = list; }
         } },
         methods: {
             t(text) { return moqui.t(text); },
