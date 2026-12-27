@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e7u05" kind="table" label="Playlists">
             <interaction>one made of several dashboards with the time each shows, edited, or shared with a
                 group</interaction>
-            <link type="designs" ref="story/DeliverReports#anlw9"/>
+            <link type="designs" ref="story/DeliverReports#anlw9" pin="b121099c"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#Playlists"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#NewPlaylistForm"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#SharePlaylistForm"/>
@@ -30,12 +30,12 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sg6jg" title="Play">
         <element id="e47gd" kind="label" label="Play full screen">
             <shows>the dashboards one after the other</shows>
-            <link type="designs" ref="story/DeliverReports#anlw9"/>
+            <link type="designs" ref="story/DeliverReports#anlw9" pin="b121099c"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlist.xml#PlaylistDashboards"/>
         </element>
         <element id="ekdwk" kind="label" label="Wall display">
             <shows>a playlist on a screen no one attends, with what the account of that screen may read</shows>
-            <link type="designs" ref="story/DeliverReports#anlw9"/>
+            <link type="designs" ref="story/DeliverReports#anlw9" pin="b121099c"/>
         </element>
     </section>
 </screen-outline>

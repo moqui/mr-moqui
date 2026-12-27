@@ -26,16 +26,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each group with its application, kind, members, and what it asks at sign-in</shows>
             <interaction>narrowed by name, application, kind or a permission; a group chosen</interaction>
             <response>the group opens</response>
-            <link type="designs" ref="story/AdministerAccess#alzyw"/>
-            <link type="designs" ref="framework:story/AccessControl#aeg0e"/>
+            <link type="designs" ref="story/AdministerAccess#alzyw" pin="b34f8120"/>
+            <link type="designs" ref="framework:story/AccessControl#aeg0e" pin="080e99d3"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/Groups.xml#GroupFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/Groups.xml#GroupList"/>
         </element>
         <element id="eickn" kind="form" label="New group">
             <interaction>an identifier, a description and a purpose chosen</interaction>
             <response>the group is there, with no members and no permissions</response>
-            <link type="designs" ref="story/AdministerAccess#aasn8"/>
-            <link type="designs" ref="framework:story/AccessControl#ai2cl"/>
+            <link type="designs" ref="story/AdministerAccess#aasn8" pin="a75de0e8"/>
+            <link type="designs" ref="framework:story/AccessControl#ai2cl" pin="b8dd8202"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/Groups.xml#CreateGroup"/>
         </element>
     </section>
@@ -43,17 +43,17 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="entqe" kind="form" label="Profile">
             <shows>the description, whether a second factor is required and the addresses allowed</shows>
             <interaction>changed, with a reason</interaction>
-            <link type="designs" ref="story/AdministerAccess#aasn8"/>
-            <link type="designs" ref="framework:story/AccessControl#ai2cl"/>
+            <link type="designs" ref="story/AdministerAccess#aasn8" pin="a75de0e8"/>
+            <link type="designs" ref="framework:story/AccessControl#ai2cl" pin="b8dd8202"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GroupProfile"/>
         </element>
         <element id="e8rcc" kind="table" label="Members">
             <shows>who is in the group, from when and until when</shows>
             <interaction>Add member or End chosen, with the date and a reason</interaction>
             <response>the membership holds from its date; an ended one stays on record</response>
-            <link type="designs" ref="story/AdministerAccess#ahdin"/>
-            <link type="designs" ref="story/AdministerAccess#alzyw"/>
-            <link type="designs" ref="framework:story/AccessControl#ai2cl"/>
+            <link type="designs" ref="story/AdministerAccess#ahdin" pin="9d912654"/>
+            <link type="designs" ref="story/AdministerAccess#alzyw" pin="b34f8120"/>
+            <link type="designs" ref="framework:story/AccessControl#ai2cl" pin="b8dd8202"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GroupMembers"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#AddMember"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#EndMember"/>
@@ -62,9 +62,9 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the permissions and applications the group gives</shows>
             <interaction>one or a whole bundle chosen to be granted, or one to be ended</interaction>
             <response>the effect shows, with what is refused and why; Apply with a reason makes the change</response>
-            <link type="designs" ref="story/AdministerAccess#az70g"/>
-            <link type="designs" ref="story/AdministerAccess#agoau"/>
-            <link type="designs" ref="framework:story/AccessControl#a3ajb"/>
+            <link type="designs" ref="story/AdministerAccess#az70g" pin="e9054a73"/>
+            <link type="designs" ref="story/AdministerAccess#agoau" pin="2a80d0df"/>
+            <link type="designs" ref="framework:story/AccessControl#a3ajb" pin="5978f89b"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GroupCapabilities"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GroupAppGates"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GrantPick"/>
@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e3pty" kind="table" label="Preferences">
             <shows>the values the group's members have until they choose their own</shows>
             <interaction>Add default or Change chosen, with a reason</interaction>
-            <link type="designs" ref="story/AdministerAccess#avlnf"/>
+            <link type="designs" ref="story/AdministerAccess#avlnf" pin="632d37a2"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#GroupPreferences"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#AddPreference"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#ChangePreference"/>
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                 are stored</shows>
             <interaction>any of them added, changed or removed</interaction>
             <response>the change holds with no review before it</response>
-            <link type="designs" ref="story/AdministerAccess#adf58"/>
+            <link type="designs" ref="story/AdministerAccess#adf58" pin="62ac3755"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/Groups.xml#CreateUserGroup"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#UserGroupForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/GroupDetail.xml#UserGroupPermissionList"/>
@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
                 that have it</shows>
             <interaction>an artifact group created; its artifacts, authorizations and limits of use
                 changed</interaction>
-            <link type="designs" ref="story/AdministerAccess#adf58"/>
+            <link type="designs" ref="story/AdministerAccess#adf58" pin="62ac3755"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/ArtifactGroups.xml#ArtifactGroupList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/ArtifactGroups.xml#CreateArtifactGroup"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/ArtifactGroupDetail.xml#ArtifactGroupForm"/>

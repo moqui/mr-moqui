@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a database chosen, statements typed with completion of tables and columns, then Run or
                 Cancel</interaction>
             <response>the whole script or the part selected runs; without Allow changes it can only read</response>
-            <link type="designs" ref="story/WorkWithDatabase#a5f1c"/>
-            <link type="designs" ref="story/WorkWithDatabase#akf1f"/>
+            <link type="designs" ref="story/WorkWithDatabase#a5f1c" pin="f724866a"/>
+            <link type="designs" ref="story/WorkWithDatabase#akf1f" pin="9a178649"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/SqlTui.xml#SqlOptions"/>
             <field id="f1lqb" label="Allow changes"/>
             <field id="fdej4" label="Each statement on its own"/>
@@ -35,18 +35,18 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the statements that change something, and the database they are for</shows>
             <interaction>confirmed; on a production server the database's name typed first</interaction>
             <response>they run in one transaction, or each on its own if so chosen</response>
-            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+            <link type="designs" ref="story/WorkWithDatabase#anklb" pin="db3322fd"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/SqlTui.xml#ConfirmForm"/>
         </element>
         <element id="emi80" kind="button" label="Explain, Explain analyze">
             <shows>the steps the database takes for the statement, with their cost and rows</shows>
             <response>Explain analyze runs the statement to measure it</response>
-            <link type="designs" ref="story/WorkWithDatabase#amfve"/>
+            <link type="designs" ref="story/WorkWithDatabase#amfve" pin="fa44b817"/>
         </element>
         <element id="e3whs" kind="button" label="Saved, History">
             <shows>the statements the user or others kept, and those the user ran before</shows>
             <interaction>one opened; the present one saved with a description, shared, or deleted</interaction>
-            <link type="designs" ref="story/WorkWithDatabase#athkj"/>
+            <link type="designs" ref="story/WorkWithDatabase#athkj" pin="572a19a1"/>
             <field id="fdikr" label="Share with the other users of the SQL screen">
                 <link type="maps" artifact="field:moqui.database.SavedQuery.isShared"/>
             </field>
@@ -57,8 +57,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>a result for each statement, with its rows, time and count</shows>
             <interaction>Fetch more, Open in grid, Copy as JSON or INSERT statements, Download as CSV or
                 XLSX</interaction>
-            <link type="designs" ref="story/WorkWithDatabase#a5f1c"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="designs" ref="story/WorkWithDatabase#a5f1c" pin="f724866a"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
         </element>
     </section>
 </screen-outline>

@@ -17,13 +17,13 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dfrku">
         <text>A run on record has the user who recorded it, what it was for, the commit and command it can be
             repeated with, and how it ended.</text>
-        <link type="designs" ref="story/CodeWithAgents#apgzw"/>
+        <link type="designs" ref="story/CodeWithAgents#apgzw" pin="e75d7910"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentRunRecord"/>
     </statement>
     <statement id="dm5bp">
         <text>A run has any number of outputs, each on record once by its digest.</text>
-        <link type="designs" ref="story/CodeWithAgents#apgzw"/>
-        <link type="designs" ref="story/CodeWithAgents#aeuju"/>
+        <link type="designs" ref="story/CodeWithAgents#apgzw" pin="e75d7910"/>
+        <link type="designs" ref="story/CodeWithAgents#aeuju" pin="61847d42"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentRunOutput"/>
     </statement>
 </data-concept>

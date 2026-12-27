@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Run an agent's specs and commands in a container" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/DelegateToAgents#al27i"/>
-    <link type="designs" ref="story/DelegateToAgents#aujib"/>
+    <link type="designs" ref="story/DelegateToAgents#al27i" pin="011fcd1f"/>
+    <link type="designs" ref="story/DelegateToAgents#aujib" pin="951995ca"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#AgentContainer"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.sweep#ContainerRuns"/>
     <link type="code" file="src/container_run/agent.rs"/>

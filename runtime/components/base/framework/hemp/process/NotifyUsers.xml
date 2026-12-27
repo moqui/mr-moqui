@@ -14,14 +14,14 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Notify users" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Notify#ae6m3"/>
-    <link type="designs" ref="story/Notify#a92f3"/>
-    <link type="designs" ref="story/Notify#aoepi"/>
-    <link type="designs" ref="story/Notify#a3t7f"/>
-    <link type="designs" ref="story/Notify#apnyq"/>
-    <link type="designs" ref="story/Notify#a68np"/>
-    <link type="designs" ref="story/ClientsAndEdge#aa7y4"/>
-    <link type="designs" ref="story/WorkByTheClock#anikw"/>
+    <link type="designs" ref="story/Notify#ae6m3" pin="00b40b90"/>
+    <link type="designs" ref="story/Notify#a92f3" pin="c573dd66"/>
+    <link type="designs" ref="story/Notify#aoepi" pin="4c034678"/>
+    <link type="designs" ref="story/Notify#a3t7f" pin="7406dcf2"/>
+    <link type="designs" ref="story/Notify#apnyq" pin="e12cb4c2"/>
+    <link type="designs" ref="story/Notify#a68np" pin="3570949a"/>
+    <link type="designs" ref="story/ClientsAndEdge#aa7y4" pin="5adddc76"/>
+    <link type="designs" ref="story/WorkByTheClock#anikw" pin="3994ffe0"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#WebPush"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#NotificationDigests"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.decide#NotificationMessage"/>

@@ -25,16 +25,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each changed file with its kind of change</shows>
             <interaction>Stage, Unstage or Discard on a file; a file opened</interaction>
             <response>the file moves between the lists, or its change is discarded after confirming</response>
-            <link type="designs" ref="story/VersionAndPublish#ax60b"/>
-            <link type="designs" ref="story/VersionAndPublish#a1228"/>
-            <link type="designs" ref="story/VersionAndPublish#a8o2m"/>
+            <link type="designs" ref="story/VersionAndPublish#ax60b" pin="a0588b0d"/>
+            <link type="designs" ref="story/VersionAndPublish#a1228" pin="3150aa6e"/>
+            <link type="designs" ref="story/VersionAndPublish#a8o2m" pin="29311a2d"/>
         </element>
         <element id="ezunr" kind="table" label="Difference">
             <shows>the file before and after, part by part</shows>
             <interaction>a part staged, unstaged or discarded</interaction>
-            <link type="designs" ref="story/VersionAndPublish#ax60b"/>
-            <link type="designs" ref="story/VersionAndPublish#a1228"/>
-            <link type="designs" ref="story/VersionAndPublish#a8o2m"/>
+            <link type="designs" ref="story/VersionAndPublish#ax60b" pin="a0588b0d"/>
+            <link type="designs" ref="story/VersionAndPublish#a1228" pin="3150aa6e"/>
+            <link type="designs" ref="story/VersionAndPublish#a8o2m" pin="29311a2d"/>
         </element>
     </section>
     <section id="swri5" title="Commit">
@@ -43,8 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
                 is asked</shows>
             <interaction>a message written; Amend or Skip hooks chosen; Commit, or Commit and Push</interaction>
             <response>the staged changes are committed, and pushed when asked</response>
-            <link type="designs" ref="story/VersionAndPublish#a9eh6"/>
-            <link type="designs" ref="story/PickUpTask#au15s"/>
+            <link type="designs" ref="story/VersionAndPublish#a9eh6" pin="61b45cc6"/>
+            <link type="designs" ref="story/PickUpTask#au15s" pin="9011cf36"/>
             <field id="f5sdv" label="Message"/>
             <field id="fg8my" label="Amend"/>
         </element>
@@ -52,9 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the branch, how far it is ahead and behind, and the progress of a running command</shows>
             <interaction>a command chosen, or canceled while it runs</interaction>
             <response>after a pull, how many extensions and design links it broke, with a list of them</response>
-            <link type="designs" ref="story/VersionAndPublish#anow4"/>
-            <link type="designs" ref="story/TakeUpdates#avrfb"/>
-            <link type="designs" ref="story/TakeUpdates#ataz2"/>
+            <link type="designs" ref="story/VersionAndPublish#anow4" pin="9d6879cb"/>
+            <link type="designs" ref="story/TakeUpdates#avrfb" pin="6f9f2328"/>
+            <link type="designs" ref="story/TakeUpdates#ataz2" pin="dab332b9"/>
         </element>
         <element id="e4qsj" kind="form" label="Publish">
             <shows>the unpublished files of the site, the message, and the activities the changes deliver, each with
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>activities left out or added; Publish</interaction>
             <response>the site's changes are committed and pushed, and a merge request opens when they went to a
                 publish branch of a hosted repository</response>
-            <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+            <link type="designs" ref="story/VersionAndPublish#afvhf" pin="d277666f"/>
             <field id="flb94" label="Activities delivered"/>
         </element>
     </section>

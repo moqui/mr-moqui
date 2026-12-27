@@ -23,32 +23,32 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eucq5" kind="table" label="Rules">
             <shows>the rules in the order they apply, each as a sentence, and whether it is on</shows>
             <interaction>the order changed, a rule turned on or off, or deleted</interaction>
-            <link type="designs" ref="story/MailAccounts#abh6o"/>
-            <link type="designs" ref="framework:story/Mail#aspfw"/>
+            <link type="designs" ref="story/MailAccounts#abh6o" pin="481512de"/>
+            <link type="designs" ref="framework:story/Mail#aspfw" pin="827e6ec9"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml#RulesTuiList"/>
         </element>
         <element id="eku5y" kind="form" label="New rule">
             <interaction>conditions and what is to be done chosen</interaction>
             <response>the rule applies to mail that comes from then on</response>
-            <link type="designs" ref="story/MailAccounts#abh6o"/>
-            <link type="designs" ref="framework:story/Mail#aspfw"/>
+            <link type="designs" ref="story/MailAccounts#abh6o" pin="481512de"/>
+            <link type="designs" ref="framework:story/Mail#aspfw" pin="827e6ec9"/>
         </element>
         <element id="e52zd" kind="button" label="Test">
             <shows>which of the newest 50 messages of a folder the rule matches</shows>
             <response>nothing is changed</response>
-            <link type="designs" ref="story/MailAccounts#abh6o"/>
+            <link type="designs" ref="story/MailAccounts#abh6o" pin="481512de"/>
         </element>
         <element id="eq5tx" kind="button" label="Run rules now">
             <interaction>a folder chosen</interaction>
             <response>the rules are applied to its newest messages, up to 2,000</response>
-            <link type="designs" ref="story/MailAccounts#abh6o"/>
-            <link type="designs" ref="framework:story/Mail#aspfw"/>
+            <link type="designs" ref="story/MailAccounts#abh6o" pin="481512de"/>
+            <link type="designs" ref="framework:story/Mail#aspfw" pin="827e6ec9"/>
         </element>
         <element id="elpnv" kind="table" label="Blocked senders">
             <interaction>an address blocked or unblocked</interaction>
             <response>mail of a blocked sender goes to Spam</response>
-            <link type="designs" ref="story/ReadInbox#avfjx"/>
-            <link type="designs" ref="framework:story/Mail#aagh2"/>
+            <link type="designs" ref="story/ReadInbox#avfjx" pin="4430e7fe"/>
+            <link type="designs" ref="framework:story/Mail#aagh2" pin="eca1ab85"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml#RulesTuiBlocked"/>
         </element>
     </section>
@@ -59,8 +59,8 @@ along with this software (see the LICENSE.md file). If not, see
                 turned on for one account or all</interaction>
             <response>each sender gets the reply once in that time, and mailing lists never do; the Inbox shows that
                 it is on</response>
-            <link type="designs" ref="story/MailAccounts#aogx6"/>
-            <link type="designs" ref="framework:story/Mail#a3uok"/>
+            <link type="designs" ref="story/MailAccounts#aogx6" pin="e65cea1d"/>
+            <link type="designs" ref="framework:story/Mail#a3uok" pin="e65cea1d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/OutOfOffice.xml#OutOfOfficeReply"/>
             <field id="fzukb" label="Reply to"/>
         </element>

@@ -28,14 +28,14 @@ along with this software (see the LICENSE.md file). If not, see
             <response>a round added to review/(Story).xml (the file made on first use), started now by the user from the
                 HEAD of the story's root</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#StartRound"/>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
         </element>
         <element id="efl7t" kind="form" label="Filters">
             <shows>the current round's items by mark (not marked, functionally supported, not supported, not applicable),
                 by acceptance (not decided, accepted, not accepted), by the links changed since, where there are any, and by
                 text</shows>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
-            <link type="designs" ref="story/ReviewImplementation#az3xe"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
+            <link type="designs" ref="story/ReviewImplementation#az3xe" pin="93cc6300"/>
         </element>
         <element id="ercr2" kind="table" label="Items of the current round">
             <shows>each activity's sentence and derived state, Changed since where it was reworded after the round started or
@@ -48,9 +48,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#ReviewItems"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/Implementation.xml#markItem:post"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/Implementation.xml#acceptItem:post"/>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
-            <link type="designs" ref="story/ReviewImplementation#ap2ac"/>
-            <link type="designs" ref="story/ReviewImplementation#a7ywr"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
+            <link type="designs" ref="story/ReviewImplementation#ap2ac" pin="1032330a"/>
+            <link type="designs" ref="story/ReviewImplementation#a7ywr" pin="e9efd749"/>
         </element>
         <element id="etsts" kind="table" label="Tests">
             <shows>beside each activity the steps of test scenarios that test it, each with what its last run came to and when
@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a step clicked</interaction>
             <response>its test scenario opened</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#ReviewItems"/>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
         </element>
     </section>
     <section id="s0e2r" title="Earlier rounds">
@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each earlier round, newest first, with when it started, by whom, its commit and its counts by mark; and
                 its items with their marks and acceptance</shows>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#EarlierRoundRows"/>
-            <link type="designs" ref="story/ReviewImplementation#aw4s2"/>
+            <link type="designs" ref="story/ReviewImplementation#aw4s2" pin="5b14ef48"/>
         </element>
     </section>
 </screen-outline>

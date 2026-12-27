@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="d9klq">
         <text>Terminal Session is one user's, of a kind, and can be shared and recorded.</text>
-        <link type="designs" ref="story/Operate#ahz8f"/>
+        <link type="designs" ref="story/Operate#ahz8f" pin="cd76a414"/>
         <link type="implements" artifact="entity:moqui.terminal.TerminalSession"/>
         <link type="implements" artifact="entity:moqui.terminal.TerminalSessionShare"/>
         <link type="implements" artifact="entity:moqui.terminal.TerminalRecording"/>

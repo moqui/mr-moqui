@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Recover from an incident" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Telemetry#ai6q2"/>
-    <link type="designs" ref="story/Telemetry#a7zn7"/>
-    <link type="designs" ref="story/Telemetry#atkun"/>
-    <link type="designs" ref="story/Telemetry#aww2v"/>
+    <link type="designs" ref="story/Telemetry#ai6q2" pin="c8cf3105"/>
+    <link type="designs" ref="story/Telemetry#a7zn7" pin="323ec839"/>
+    <link type="designs" ref="story/Telemetry#atkun" pin="b336f566"/>
+    <link type="designs" ref="story/Telemetry#aww2v" pin="9e1c8d84"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.run#Recovery"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.store#RecoveryPolicy"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.approve#RecoveryDecision"/>

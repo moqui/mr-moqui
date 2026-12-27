@@ -25,13 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
                 whether it is disabled</shows>
             <interaction>an agent chosen</interaction>
             <response>its page opens</response>
-            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="designs" ref="story/SetUpAgents#a8bcf" pin="f827d716"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentList.xml#AgentList"/>
         </element>
         <element id="es7fb" kind="form" label="New agent">
             <interaction>an id, a name and a description given</interaction>
             <response>the page of the new agent opens</response>
-            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="designs" ref="story/SetUpAgents#a8bcf" pin="f827d716"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentList.xml#CreateAgent"/>
         </element>
     </section>
@@ -40,8 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>its instructions or the file that has them, its surfaces, its model by feature or tier, its
                 bounds and the limits of a run</shows>
             <interaction>values changed and saved</interaction>
-            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
-            <link type="designs" ref="story/SetUpAgents#a4roe"/>
+            <link type="designs" ref="story/SetUpAgents#a8bcf" pin="f827d716"/>
+            <link type="designs" ref="story/SetUpAgents#a4roe" pin="e9f9e5b7"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#EditAgent"/>
             <field id="fdeen" label="Surfaces">
                 <description>where people or programs meet it</description>
@@ -61,19 +61,19 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ed0ys" kind="table" label="Model now">
             <shows>the model a run would use now, and which one it stands in for</shows>
-            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="designs" ref="story/SetUpAgents#a8bcf" pin="f827d716"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#ModelNowList"/>
         </element>
         <element id="ehjl0" kind="button" label="Disable, Enable">
             <response>no new run starts, and its running and waiting runs end at their next step; Enable lets it
                 work again</response>
-            <link type="designs" ref="story/SetUpAgents#ali8y"/>
+            <link type="designs" ref="story/SetUpAgents#ali8y" pin="166b8941"/>
         </element>
         <element id="evif8" kind="form" label="Remote member">
             <shows>how an outside agent is woken when a room addresses it, and the text to set it up with</shows>
             <interaction>its kind, address and token given, and whether it may ask for changes; Remove</interaction>
             <response>the token is kept encrypted and never shown again</response>
-            <link type="designs" ref="story/SetUpAgents#ajy0y"/>
+            <link type="designs" ref="story/SetUpAgents#ajy0y" pin="b3a051ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#EditRemoteEndpoint"/>
         </element>
     </section>
@@ -81,12 +81,12 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="evuas" kind="form" label="Prompt Preview">
             <interaction>an agent chosen, with a surface, a model, a user and a page</interaction>
             <response>what a run would be told is put together; nothing is stored or sent</response>
-            <link type="designs" ref="story/SetUpAgents#a33kt"/>
+            <link type="designs" ref="story/SetUpAgents#a33kt" pin="7ae14620"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#PreviewOptions"/>
         </element>
         <element id="ezhgr" kind="table" label="Sections, Tools">
             <shows>each section with its size and its share, the tools offered, and the text itself</shows>
-            <link type="designs" ref="story/SetUpAgents#a33kt"/>
+            <link type="designs" ref="story/SetUpAgents#a33kt" pin="7ae14620"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#SectionList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#ToolList"/>
         </element>

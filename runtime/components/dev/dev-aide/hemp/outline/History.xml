@@ -24,29 +24,29 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a commit opened; Browse files, Branch here, Tag here, Cherry-pick or Revert
                 chosen</interaction>
             <response>the commit's changes show, or the operation is made on the current branch</response>
-            <link type="designs" ref="story/VersionAndPublish#as4nu"/>
-            <link type="designs" ref="story/VersionAndPublish#alw7t"/>
-            <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
+            <link type="designs" ref="story/VersionAndPublish#as4nu" pin="01ac1c2c"/>
+            <link type="designs" ref="story/VersionAndPublish#alw7t" pin="ae7d155b"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#a360x" pin="453ac38f"/>
         </element>
         <element id="e122h" kind="table" label="Blame">
             <shows>each line of a file with the commit that wrote it</shows>
-            <link type="designs" ref="story/VersionAndPublish#as4nu"/>
-            <link type="designs" ref="story/Implement#agw9d"/>
+            <link type="designs" ref="story/VersionAndPublish#as4nu" pin="01ac1c2c"/>
+            <link type="designs" ref="story/Implement#agw9d" pin="9f52fc67"/>
         </element>
     </section>
     <section id="sysy6" title="Branches, tags and stashes">
         <element id="e1xe5" kind="table" label="Branches">
             <interaction>Switch, New branch, Compare, Merge into the current, Rename, Delete</interaction>
             <response>the branch changes; a deletion is confirmed first</response>
-            <link type="designs" ref="story/VersionAndPublish#arasv"/>
+            <link type="designs" ref="story/VersionAndPublish#arasv" pin="e90a8d79"/>
         </element>
         <element id="e5fy6" kind="table" label="Tags">
             <interaction>a tag created, pushed or deleted</interaction>
-            <link type="designs" ref="story/VersionAndPublish#arasv"/>
+            <link type="designs" ref="story/VersionAndPublish#arasv" pin="e90a8d79"/>
         </element>
         <element id="ecu8m" kind="table" label="Stashes">
             <interaction>Stash, Apply, Pop or Drop</interaction>
-            <link type="designs" ref="story/VersionAndPublish#a1bwk"/>
+            <link type="designs" ref="story/VersionAndPublish#a1bwk" pin="d367f401"/>
         </element>
     </section>
     <section id="s92ay" title="Conflicts">
@@ -54,12 +54,12 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>which merge, cherry-pick, revert or stash stopped, and its conflicted files</shows>
             <interaction>Abort</interaction>
             <response>the repository is as it was before the operation</response>
-            <link type="designs" ref="story/VersionAndPublish#a098m"/>
+            <link type="designs" ref="story/VersionAndPublish#a098m" pin="a0e63127"/>
         </element>
         <element id="e78c0" kind="form" label="Ours, result, theirs">
             <interaction>Ours, Theirs or Both on each conflict, or the result edited; Mark resolved</interaction>
             <response>the file is staged as resolved once no conflict remains in it</response>
-            <link type="designs" ref="story/VersionAndPublish#a098m"/>
+            <link type="designs" ref="story/VersionAndPublish#a098m" pin="a0e63127"/>
         </element>
     </section>
 </screen-outline>

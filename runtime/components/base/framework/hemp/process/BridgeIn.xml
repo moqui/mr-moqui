@@ -16,11 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Chat-Bridges.md, SMS.md, RCS.md, GroupMe.md, iMessage.md, SIM.md,
         XMPP.md.</description>
-    <link type="designs" ref="story/Chat#a4w0d"/>
-    <link type="designs" ref="story/Chat#ax73n"/>
-    <link type="designs" ref="story/Chat#akcij"/>
-    <link type="designs" ref="story/Chat#ady7s"/>
-    <link type="designs" ref="story/Chat#acgbx"/>
+    <link type="designs" ref="story/Chat#a4w0d" pin="31f7b9c0"/>
+    <link type="designs" ref="story/Chat#ax73n" pin="4928eabd"/>
+    <link type="designs" ref="story/Chat#akcij" pin="1f26860b"/>
+    <link type="designs" ref="story/Chat#ady7s" pin="9ca9e498"/>
+    <link type="designs" ref="story/Chat#acgbx" pin="5fcf69db"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.ingest#Event"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.process#Inbound"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook"/>

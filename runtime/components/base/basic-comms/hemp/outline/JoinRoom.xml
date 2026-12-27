@@ -19,17 +19,17 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="soeeu" title="Join">
         <element id="enqbh" kind="label" label="Room">
             <shows>the room's name and how many are in it; nothing of what is written there</shows>
-            <link type="designs" ref="story/TalkInRooms#a97di"/>
+            <link type="designs" ref="story/TalkInRooms#a97di" pin="3a57820a"/>
         </element>
         <element id="epqas" kind="link" label="Sign in to join">
-            <link type="designs" ref="story/TalkInRooms#a97di"/>
-            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+            <link type="designs" ref="story/TalkInRooms#a97di" pin="3a57820a"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2" pin="b651f76c"/>
         </element>
         <element id="e2q1m" kind="form" label="Join, Ask to join">
             <interaction>a note written where the room asks first</interaction>
             <response>the room opens, or a moderator is told of the request; a link that is over says so</response>
-            <link type="designs" ref="story/TalkInRooms#a97di"/>
-            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+            <link type="designs" ref="story/TalkInRooms#a97di" pin="3a57820a"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2" pin="b651f76c"/>
         </element>
     </section>
 </screen-outline>

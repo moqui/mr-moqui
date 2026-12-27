@@ -22,13 +22,13 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the screens a level at a time, each with its file, how it is mounted, its place in the menu,
                 default and modes</shows>
             <interaction>a level opened, or Design &gt; outline/ScreenBuilder</interaction>
-            <link type="designs" ref="story/BuildScreens#azd4x"/>
+            <link type="designs" ref="story/BuildScreens#azd4x" pin="01515a5e"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#ScreenList"/>
         </element>
         <element id="e5czp" kind="form" label="Menu settings, Move, Remove">
             <response>every file that names the screen follows a move; a removal is refused with what still refers
                 to it</response>
-            <link type="designs" ref="story/BuildScreens#a2ns8"/>
+            <link type="designs" ref="story/BuildScreens#a2ns8" pin="18fe2407"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#SubscreenSettings"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#MoveScreen"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#RemoveScreen"/>
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the patterns, each with a live example</shows>
             <interaction>a pattern, a name and a title given</interaction>
             <response>the screen is made and mounted &gt; outline/ScreenBuilder</response>
-            <link type="designs" ref="story/BuildScreens#af8ma"/>
+            <link type="designs" ref="story/BuildScreens#af8ma" pin="22940932"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#NewSubscreen"/>
         </element>
     </section>

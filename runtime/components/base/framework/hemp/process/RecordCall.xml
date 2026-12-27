@@ -15,11 +15,11 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Record a call and write it down" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Call-Recording.md.</description>
-    <link type="designs" ref="story/CallRouting#a1ev7"/>
-    <link type="designs" ref="story/CallRouting#aujrw"/>
-    <link type="designs" ref="story/CallRouting#aeasi"/>
-    <link type="designs" ref="story/CallRouting#ayywu"/>
-    <link type="designs" ref="story/WorkByTheClock#asdy5"/>
+    <link type="designs" ref="story/CallRouting#a1ev7" pin="a023c606"/>
+    <link type="designs" ref="story/CallRouting#aujrw" pin="a8fb7def"/>
+    <link type="designs" ref="story/CallRouting#aeasi" pin="eb000842"/>
+    <link type="designs" ref="story/CallRouting#ayywu" pin="f25c84c8"/>
+    <link type="designs" ref="story/WorkByTheClock#asdy5" pin="ad710656"/>
     <link type="implements" artifact="service:org.moqui.call.CallRecordingServices.start#Recording"/>
     <link type="implements" artifact="service:org.moqui.call.CallRecordingServices.ack#RecordingNotice"/>
     <link type="implements" artifact="service:org.moqui.call.CallRecordingServices.withdraw#RecordingConsent"/>

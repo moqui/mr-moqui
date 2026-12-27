@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the sessions by user and visit, newest first</shows>
             <interaction>one chosen</interaction>
             <response>its page opens</response>
-            <link type="designs" ref="story/WatchServers#aep07"/>
+            <link type="designs" ref="story/WatchServers#aep07" pin="bf1e067b"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Replays.xml#ReplayFilter"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Replays.xml#ReplayList"/>
         </element>
@@ -32,14 +32,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eatoe" kind="label" label="Replay">
             <shows>the page as the user saw it; in the terminal the page and its traces only</shows>
             <interaction>played, paused, or moved to a time</interaction>
-            <link type="designs" ref="story/WatchServers#aep07"/>
+            <link type="designs" ref="story/WatchServers#aep07" pin="bf1e067b"/>
         </element>
         <element id="eqpv2" kind="table" label="Traces">
             <shows>the requests the page made</shows>
             <interaction>one chosen</interaction>
             <response>its trace opens</response>
-            <link type="designs" ref="story/WatchServers#aep07"/>
-            <link type="designs" ref="story/WatchServers#avn68"/>
+            <link type="designs" ref="story/WatchServers#aep07" pin="bf1e067b"/>
+            <link type="designs" ref="story/WatchServers#avn68" pin="ef72b4c1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReplayDetail.xml#ReplayTraces"/>
         </element>
     </section>

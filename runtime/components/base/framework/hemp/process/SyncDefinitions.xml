@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Keep definitions the same in a repository" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Reporting#azush"/>
+    <link type="designs" ref="story/Reporting#azush" pin="ba55dc65"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.store#DefinitionGitSync"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.push#DefinitionGitSync"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.pull#DefinitionGitSync"/>

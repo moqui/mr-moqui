@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Serve a model call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/ai/Gateway.md, Built-In-Models.md, docs/interfaces/Ml-Helper.md.</description>
-    <link type="designs" ref="story/AgentWork#a5d7l"/>
-    <link type="designs" ref="story/AgentWork#adw9r"/>
-    <link type="designs" ref="story/AgentWork#a4uyg"/>
-    <link type="designs" ref="story/AgentWork#a39fu"/>
-    <link type="designs" ref="story/AgentWork#auawp"/>
-    <link type="designs" ref="story/WorkByTheClock#a1v04"/>
+    <link type="designs" ref="story/AgentWork#a5d7l" pin="344df4e1"/>
+    <link type="designs" ref="story/AgentWork#adw9r" pin="f9431fd1"/>
+    <link type="designs" ref="story/AgentWork#a4uyg" pin="e17e1bc2"/>
+    <link type="designs" ref="story/AgentWork#a39fu" pin="1cb1f691"/>
+    <link type="designs" ref="story/AgentWork#auawp" pin="35b93c8d"/>
+    <link type="designs" ref="story/WorkByTheClock#a1v04" pin="a89f582e"/>
     <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.add#LocalModel"/>
     <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.download#LocalModel"/>
     <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.load#LocalModel"/>

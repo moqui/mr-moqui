@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <system-interface title="System messages by files" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/SystemMessages#aqmpx"/>
+    <link type="designs" ref="story/SystemMessages#aqmpx" pin="3b2c1fc3"/>
     <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp"/>
     <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"/>
     <format>One file for each message.</format>

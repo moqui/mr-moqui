@@ -14,12 +14,12 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Sign in" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/SignIn#avwwp"/>
-    <link type="designs" ref="story/SignIn#alcwy"/>
-    <link type="designs" ref="story/SignIn#a9wad"/>
-    <link type="designs" ref="story/SignIn#a4vnc"/>
-    <link type="designs" ref="story/SignIn#a8udi"/>
-    <link type="designs" ref="story/ClientsAndEdge#aw2ga"/>
+    <link type="designs" ref="story/SignIn#avwwp" pin="c7aefa00"/>
+    <link type="designs" ref="story/SignIn#alcwy" pin="420c9675"/>
+    <link type="designs" ref="story/SignIn#a9wad" pin="794a149a"/>
+    <link type="designs" ref="story/SignIn#a4vnc" pin="0795aad1"/>
+    <link type="designs" ref="story/SignIn#a8udi" pin="fc4a3156"/>
+    <link type="designs" ref="story/ClientsAndEdge#aw2ga" pin="6665b13e"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.login#UserAccount"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.validate#UserAuthcFactorCode"/>
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.login#User"/>

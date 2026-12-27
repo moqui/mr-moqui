@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Send a saved list on a schedule" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Reporting#ayomb"/>
+    <link type="designs" ref="story/Reporting#ayomb" pin="8f4e87a0"/>
     <link type="implements" artifact="service:org.moqui.impl.ScreenServices.render#ScheduledScreens"/>
     <link type="implements" artifact="service:org.moqui.impl.ScreenServices.render#ScheduledScreen"/>
     <trigger>The time set for a saved list comes.</trigger>

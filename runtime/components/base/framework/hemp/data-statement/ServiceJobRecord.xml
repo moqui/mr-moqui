@@ -16,20 +16,20 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dfpe0">
         <text>Service Job runs a service with stored values, by a schedule or when asked.</text>
-        <link type="designs" ref="story/JobsAndServices#a9us9"/>
-        <link type="designs" ref="story/JobsAndServices#a60ga"/>
+        <link type="designs" ref="story/JobsAndServices#a9us9" pin="5e972923"/>
+        <link type="designs" ref="story/JobsAndServices#a60ga" pin="428afe54"/>
         <link type="implements" artifact="entity:moqui.service.job.ServiceJob"/>
         <link type="implements" artifact="entity:moqui.service.job.ServiceJobParameter"/>
     </statement>
     <statement id="dxhbx">
         <text>Service Job has its runs, each with who asked for it, its result, its messages and its errors.</text>
-        <link type="designs" ref="story/JobsAndServices#auu33"/>
-        <link type="designs" ref="story/JobsAndServices#alppi"/>
+        <link type="designs" ref="story/JobsAndServices#auu33" pin="23e33327"/>
+        <link type="designs" ref="story/JobsAndServices#alppi" pin="609e72a1"/>
         <link type="implements" artifact="entity:moqui.service.job.ServiceJobRun"/>
     </statement>
     <statement id="dlp2g">
         <text>User can follow a Service Job.</text>
-        <link type="designs" ref="story/JobsAndServices#aj5a6"/>
+        <link type="designs" ref="story/JobsAndServices#aj5a6" pin="91430b4f"/>
         <link type="implements" artifact="entity:moqui.service.job.ServiceJobUser"/>
     </statement>
 </data-concept>

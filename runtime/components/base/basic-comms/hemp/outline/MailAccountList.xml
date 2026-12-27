@@ -26,20 +26,20 @@ along with this software (see the LICENSE.md file). If not, see
                 wrong in plain words</shows>
             <interaction>Fix the sign-in, Continue setup, or Settings chosen</interaction>
             <response>the page that puts it right opens</response>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="framework:story/Mail#axrtw" pin="6ef2e7bb"/>
         </element>
         <element id="eulrz" kind="button" label="Sync now">
             <shows>how far a running sync is, by folder</shows>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="framework:story/Mail#aldfr"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="framework:story/Mail#aldfr" pin="b1fa222a"/>
         </element>
         <element id="euw2h" kind="button" label="Pause, Resume">
             <response>no mail is fetched until it is resumed</response>
-            <link type="designs" ref="story/MailAccounts#a1p2b"/>
+            <link type="designs" ref="story/MailAccounts#a1p2b" pin="b1bb9e3c"/>
         </element>
         <element id="e5z4u" kind="link" label="Add an account">
-            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="designs" ref="story/MailAccounts#a4z6l" pin="ea3bed3f"/>
             <link type="target" ref="outline/AddMailAccount"/>
         </element>
     </section>
@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each account that was removed with its mail kept, and how many messages there are</shows>
             <interaction>Delete with its mail</interaction>
             <response>after confirming, its mail is deleted, but for messages a record still refers to</response>
-            <link type="designs" ref="story/MailAccounts#agmo6"/>
+            <link type="designs" ref="story/MailAccounts#agmo6" pin="8a8fc127"/>
         </element>
     </section>
 </screen-outline>

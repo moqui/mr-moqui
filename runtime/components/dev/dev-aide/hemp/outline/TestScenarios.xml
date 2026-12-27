@@ -27,9 +27,9 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a scenario opened</interaction>
             <response>its steps</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#ScenarioRows"/>
-            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
-            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
-            <link type="designs" ref="story/ReviewImplementation#az3xe"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc" pin="83a2a6a1"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
+            <link type="designs" ref="story/ReviewImplementation#az3xe" pin="93cc6300"/>
         </element>
         <element id="e1wq8" kind="form" label="Create scenario">
             <shows>the component's stories that have no scenario yet</shows>
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>scenario/(Story).xml made with a step for each activity of the story, each testing it</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#NewScenario"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#createScenario:post"/>
-            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc" pin="83a2a6a1"/>
         </element>
     </section>
     <section id="sq4mx" title="A scenario">
@@ -48,10 +48,10 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the scenario saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#updateStep:post"/>
-            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
-            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
-            <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
-            <link type="designs" ref="story/ReviewImplementation#az3xe"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc" pin="83a2a6a1"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
+            <link type="designs" ref="story/ReviewImplementation#aiq8e" pin="3043991e"/>
+            <link type="designs" ref="story/ReviewImplementation#az3xe" pin="93cc6300"/>
         </element>
         <element id="e9rsl" kind="table" label="Last run">
             <shows>beside each step what the last run of its features came to (passed, failed, ignored or not run), in words with
@@ -61,8 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Feature clicked</interaction>
             <response>the spec opened in the Workspace at the step's feature</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
-            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
-            <link type="designs" ref="story/ReviewImplementation#ase51"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51" pin="bc451d4e"/>
         </element>
         <element id="e2s7j" kind="button" label="Save as spec">
             <shows>the spec's name, test/acceptance/(name).spec.js in the scenario's component's acceptance suite</shows>
@@ -72,8 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
                 one change</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SaveSpec"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#saveSpec:post"/>
-            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
-            <link type="designs" ref="story/ReviewImplementation#ase51"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc" pin="83a2a6a1"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51" pin="bc451d4e"/>
         </element>
     </section>
     <section id="slw9t" title="Low Level (Task) Test Scenarios">
@@ -82,9 +82,9 @@ along with this software (see the LICENSE.md file). If not, see
                 security proofs) and the scenarios that name it, and its text in the Workspace: the regression specs are
                 the Low Level (Task) Test Scenarios, a scenario's own spec is in the acceptance suite</shows>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SpecRows"/>
-            <link type="designs" ref="story/ReviewImplementation#ase51"/>
-            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
-            <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51" pin="bc451d4e"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
+            <link type="designs" ref="story/ReviewImplementation#aiq8e" pin="3043991e"/>
         </element>
     </section>
 </screen-outline>

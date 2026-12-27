@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <system-interface title="Webhooks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/GitHosting#apxkp"/>
-    <link type="designs" ref="story/SystemMessages#a3rz8"/>
+    <link type="designs" ref="story/GitHosting#apxkp" pin="ccd44b67"/>
+    <link type="designs" ref="story/SystemMessages#a3rz8" pin="1ae32c68"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.send#GitWebhookDelivery"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.store#GitWebhook"/>
     <format>JSON, with the event's name and a delivery number in the headers.</format>

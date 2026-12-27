@@ -24,15 +24,15 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the component whose stories are listed, the site component first</shows>
             <interaction>another component picked and Show clicked</interaction>
             <response>that component's tree of stories</response>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
         </element>
         <element id="e89ji" kind="form" label="New story">
             <interaction>a title, an optional file name, story or time flow, and a description recorded, and Create
                 clicked</interaction>
             <response>the new story opens in Edit</response>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#createStory:post"/>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj" pin="1d7368d0"/>
             <link type="target" ref="outline/StoryEditor"/>
             <field id="fu5nh" label="Title"><description>the story's title; a detailed story's is its high-level
                 activity's sentence</description></field>
@@ -47,8 +47,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a story's title, View or Text clicked</interaction>
             <response>the story opens in Edit, in View, or its file in the Workspace</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#StoryTree"/>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj" pin="0f6316b3"/>
             <link type="target" ref="outline/StoryEditor"/>
             <link type="target" ref="outline/StoryView"/>
         </element>

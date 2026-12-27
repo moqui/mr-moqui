@@ -26,14 +26,14 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>one opened, or Check out</interaction>
             <response>its review opens, or its branch is checked out at the commit that was confirmed, after a warning that
                 its code runs here</response>
-            <link type="designs" ref="story/ReviewOnGroupServer#aumz3"/>
-            <link type="designs" ref="story/ReviewOnGroupServer#ajak7"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#aumz3" pin="3b5fade6"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#ajak7" pin="b6ada67e"/>
         </element>
         <element id="e218v" kind="form" label="New merge request">
             <interaction>a branch, title and description given; Propose or Fork where the developer may not
                 push</interaction>
-            <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
-            <link type="designs" ref="story/ReviewOnGroupServer#az6cv"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#adknr" pin="76d7a598"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#az6cv" pin="b523e282"/>
             <field id="ff1vk" label="Title"/>
             <field id="f350y" label="Description"/>
         </element>
@@ -42,20 +42,20 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ezhgu" kind="table" label="Changes with threads">
             <shows>each changed file before and after, with the threads on their lines</shows>
             <interaction>a comment on a line, a reply, Resolve</interaction>
-            <link type="designs" ref="story/ReviewOnGroupServer#acfgb"/>
-            <link type="designs" ref="story/ReviewOnGroupServer#ac2cy"/>
-            <link type="designs" ref="story/DesignUserInterface#acnpy"/>
-            <link type="designs" ref="story/Implement#agw9d"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#acfgb" pin="3eaf7ab3"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#ac2cy" pin="ad7336b4"/>
+            <link type="designs" ref="story/DesignUserInterface#acnpy" pin="f8ddcd9b"/>
+            <link type="designs" ref="story/Implement#agw9d" pin="9f52fc67"/>
         </element>
         <element id="eowgu" kind="form" label="Review">
             <interaction>Approve, Comment or Request changes, with a text</interaction>
             <response>the review is recorded on the server</response>
-            <link type="designs" ref="story/ReviewOnGroupServer#awrfc"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#awrfc" pin="7a428181"/>
         </element>
         <element id="epl09" kind="button" label="Sign">
             <shows>that the commit's author has not signed the contributor agreement</shows>
             <response>the signature is committed in the author's name, alone</response>
-            <link type="designs" ref="story/ReviewOnGroupServer#al6w2"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#al6w2" pin="266aa130"/>
         </element>
     </section>
     <section id="shcx5" title="Checks">
@@ -64,14 +64,14 @@ along with this software (see the LICENSE.md file). If not, see
                 line</shows>
             <interaction>Re-run, Retry, or a failed test followed</interaction>
             <response>the check runs again on the server, or the file opens at the line</response>
-            <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
-            <link type="designs" ref="story/ReviewOnGroupServer#aonjp"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#a360x" pin="453ac38f"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#aonjp" pin="484d34d8"/>
         </element>
         <element id="enb80" kind="form" label="Run locally">
             <shows>the jobs of the working tree's pipeline, with each job's steps and variables</shows>
             <interaction>a job run in a terminal session or in its image</interaction>
             <response>its output shows as it runs; Stop ends it</response>
-            <link type="designs" ref="story/ReviewOnGroupServer#awigi"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#awigi" pin="ecb2735f"/>
         </element>
     </section>
 </screen-outline>

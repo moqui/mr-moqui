@@ -27,10 +27,10 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>name and password; the code in place of the password once the password was right</shows>
             <interaction>Sign in clicked</interaction>
             <response>the page the user asked for, or the applications</response>
-            <link type="designs" ref="story/EnterApplications#aq3p6"/>
-            <link type="designs" ref="story/EnterApplications#a5d3r"/>
-            <link type="designs" ref="framework:story/SignIn#avwwp"/>
-            <link type="designs" ref="framework:story/SignIn#alcwy"/>
+            <link type="designs" ref="story/EnterApplications#aq3p6" pin="c9adbcb6"/>
+            <link type="designs" ref="story/EnterApplications#a5d3r" pin="c5659816"/>
+            <link type="designs" ref="framework:story/SignIn#avwwp" pin="c7aefa00"/>
+            <link type="designs" ref="framework:story/SignIn#alcwy" pin="420c9675"/>
             <field id="fs4dj" label="Username">
                 <link type="maps" artifact="field:moqui.security.UserAccount.username"/>
             </field>
@@ -42,18 +42,18 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>whom to ask, and a field for the code an administrator gave; while the code is asked for</shows>
             <interaction>the code entered</interaction>
             <response>a page with the key of a new authenticator app, whose first code signs in</response>
-            <link type="designs" ref="framework:story/SignIn#ax6sv"/>
+            <link type="designs" ref="framework:story/SignIn#ax6sv" pin="0dcb0eea"/>
         </element>
         <element id="erg4b" kind="button" label="SSO">
             <shows>a button for each identity provider</shows>
-            <link type="designs" ref="story/EnterApplications#a28q1"/>
-            <link type="designs" ref="framework:story/SignIn#avwwp"/>
+            <link type="designs" ref="story/EnterApplications#a28q1" pin="b1950eb9"/>
+            <link type="designs" ref="framework:story/SignIn#avwwp" pin="c7aefa00"/>
         </element>
         <element id="eyabs" kind="form" label="First administrator">
             <shows>in place of the rest while there is no account and the setup is turned on, else a line on how to
                 turn it on; from another machine or through an edge node also the secret of the startup log</shows>
-            <link type="designs" ref="story/EnterApplications#aehpb"/>
-            <link type="designs" ref="framework:story/SignIn#anebf"/>
+            <link type="designs" ref="story/EnterApplications#aehpb" pin="9ae56853"/>
+            <link type="designs" ref="framework:story/SignIn#anebf" pin="c27fac61"/>
             <field id="fg034" label="Also join Administrators - Advanced">
                 <description>who may run code on the server</description>
             </field>
@@ -63,15 +63,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="el4pa" kind="form" label="Reset Password">
             <interaction>name recorded, Email Reset Password clicked</interaction>
             <response>a mail with a password for one use</response>
-            <link type="designs" ref="story/EnterApplications#a8678"/>
-            <link type="designs" ref="framework:story/SignIn#atkjj"/>
+            <link type="designs" ref="story/EnterApplications#a8678" pin="ebf65c78"/>
+            <link type="designs" ref="framework:story/SignIn#atkjj" pin="605924e4"/>
         </element>
         <element id="ejz3d" kind="form" label="Change Password">
             <shows>opened by itself when the password has expired or must be changed; the rule for a new one; a choice, ticked at
                 first, to end the account's login keys, app passwords, connected AI clients and mesh radios too; its SSH
                 keys and desk phones stay</shows>
             <response>the user is signed in</response>
-            <link type="designs" ref="story/EnterApplications#a9fwd"/>
+            <link type="designs" ref="story/EnterApplications#a9fwd" pin="5fed54a4"/>
         </element>
     </section>
 </screen-outline>

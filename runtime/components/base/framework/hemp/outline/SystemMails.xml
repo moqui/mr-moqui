@@ -31,53 +31,53 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s2uju" title="About an account">
         <element id="eqmpw" kind="label" label="Password reset">
             <shows>that a new password was asked for, and how to set it</shows>
-            <link type="designs" ref="story/SignIn#atkjj"/>
+            <link type="designs" ref="story/SignIn#atkjj" pin="605924e4"/>
         </element>
         <element id="era9j" kind="label" label="Code by mail">
             <shows>a code to confirm a sign-in or an address, or that an address was added as a second factor</shows>
-            <link type="designs" ref="story/SignIn#alcwy"/>
-            <link type="designs" ref="story/SignIn#ax6sv"/>
+            <link type="designs" ref="story/SignIn#alcwy" pin="420c9675"/>
+            <link type="designs" ref="story/SignIn#ax6sv" pin="0dcb0eea"/>
         </element>
         <element id="e0010" kind="label" label="New sign-in">
             <shows>when and from what device and network the account was signed in to</shows>
             <interaction>the link to the sessions followed</interaction>
             <response>the user's sessions show, where they can end it</response>
-            <link type="designs" ref="story/SignIn#a9wad"/>
+            <link type="designs" ref="story/SignIn#a9wad" pin="794a149a"/>
         </element>
         <element id="e3ntq" kind="label" label="About the sign-in">
             <shows>that someone tried to get into the account, that what signs in to it changed, or that some of it is about to
                 end: when, from what device and network, and what to do</shows>
             <interaction>the link to the account followed</interaction>
             <response>the account's page shows after a sign-in, where a password, key or session can be changed or ended</response>
-            <link type="designs" ref="story/SignIn#a4vnc"/>
+            <link type="designs" ref="story/SignIn#a4vnc" pin="0795aad1"/>
         </element>
         <element id="e7frc" kind="label" label="Second factor to be replaced">
             <shows>that someone asked to replace a lost second factor, when that can happen, the code when it is time, and
                 that it was replaced</shows>
             <interaction>the link to cancel followed</interaction>
             <response>a page cancels the replacement, with no sign-in</response>
-            <link type="designs" ref="story/SignIn#ax6sv"/>
+            <link type="designs" ref="story/SignIn#ax6sv" pin="0dcb0eea"/>
         </element>
     </section>
     <section id="s4nlq" title="What concerns the user">
         <element id="eyjy7" kind="label" label="Notification">
             <shows>one notification's title with its link</shows>
-            <link type="designs" ref="story/Notify#aoepi"/>
+            <link type="designs" ref="story/Notify#aoepi" pin="4c034678"/>
         </element>
         <element id="e6vvc" kind="label" label="Daily digest">
             <shows>the notifications not yet seen, by application and topic, each with its link</shows>
-            <link type="designs" ref="story/Notify#apnyq"/>
+            <link type="designs" ref="story/Notify#apnyq" pin="e12cb4c2"/>
         </element>
     </section>
     <section id="s5zm8" title="Reports">
         <element id="etpea" kind="label" label="Report">
             <shows>the rendered report or dashboard, or that it is attached</shows>
-            <link type="designs" ref="story/Reporting#afrez"/>
-            <link type="designs" ref="story/Mail#afq4g"/>
+            <link type="designs" ref="story/Reporting#afrez" pin="f308c574"/>
+            <link type="designs" ref="story/Mail#afq4g" pin="aabe38f6"/>
         </element>
         <element id="equq6" kind="label" label="Alert">
             <shows>the alert, its state and its value, with a link to it</shows>
-            <link type="designs" ref="story/Reporting#at7fb"/>
+            <link type="designs" ref="story/Reporting#at7fb" pin="0305fedd"/>
         </element>
     </section>
 </screen-outline>

@@ -41,10 +41,10 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="c9f3z"><text>the open tasks are loaded, and their number and hours compared</text></step>
     <step id="c4d6j" actors="GroupManager">
         <text>puts each open task in its milestone</text>
-        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#agxzp"/>
+        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#agxzp" pin="95cc7a91"/>
     </step>
     <step id="c7y1w" actors="Contributor">
         <text>accepts a first task, and says when something is missing</text>
-        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#amwzl"/>
+        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#amwzl" pin="0860e187"/>
     </step>
 </deployment-plan>

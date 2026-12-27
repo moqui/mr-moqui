@@ -15,14 +15,14 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Run an agent" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/ai/Assist.md. What the model says is information until the server has checked it.</description>
-    <link type="designs" ref="story/AgentWork#a2x1u"/>
-    <link type="designs" ref="story/AgentWork#alv21"/>
-    <link type="designs" ref="story/AgentWork#azfn6"/>
-    <link type="designs" ref="story/AgentWork#awdi6"/>
-    <link type="designs" ref="story/AgentWork#a289l"/>
-    <link type="designs" ref="story/AgentWork#afcwe"/>
-    <link type="designs" ref="story/AgentWork#aejq7"/>
-    <link type="designs" ref="story/AgentWork#azhyl"/>
+    <link type="designs" ref="story/AgentWork#a2x1u" pin="9023f626"/>
+    <link type="designs" ref="story/AgentWork#alv21" pin="27963a62"/>
+    <link type="designs" ref="story/AgentWork#azfn6" pin="4d5a8acd"/>
+    <link type="designs" ref="story/AgentWork#awdi6" pin="7b84c74f"/>
+    <link type="designs" ref="story/AgentWork#a289l" pin="663744e4"/>
+    <link type="designs" ref="story/AgentWork#afcwe" pin="fb8bae72"/>
+    <link type="designs" ref="story/AgentWork#aejq7" pin="e7a85935"/>
+    <link type="designs" ref="story/AgentWork#azhyl" pin="0ea1bc6f"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.start#AgentRun"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.submit#AgentInput"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.cancel#AgentRun"/>

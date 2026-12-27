@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Try a service without keeping its effects" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/WriteLogic#ag4go"/>
-    <link type="designs" ref="story/WriteLogic#a26kq"/>
-    <link type="designs" ref="story/WriteLogic#a6e3f"/>
-    <link type="designs" ref="story/DelegateToAgents#al27i"/>
+    <link type="designs" ref="story/WriteLogic#ag4go" pin="2c733160"/>
+    <link type="designs" ref="story/WriteLogic#a26kq" pin="2e2d64ac"/>
+    <link type="designs" ref="story/WriteLogic#a6e3f" pin="99e981eb"/>
+    <link type="designs" ref="story/DelegateToAgents#al27i" pin="011fcd1f"/>
     <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Service"/>
     <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Snippet"/>
     <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Rule"/>

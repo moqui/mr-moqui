@@ -15,11 +15,11 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Take a push to a repository" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Git-Hosting.md.</description>
-    <link type="designs" ref="story/GitHosting#al5wk"/>
-    <link type="designs" ref="story/GitHosting#a3gqi"/>
-    <link type="designs" ref="story/GitHosting#axwo1"/>
-    <link type="designs" ref="story/GitHosting#apxkp"/>
-    <link type="designs" ref="story/GitHosting#a0tn4"/>
+    <link type="designs" ref="story/GitHosting#al5wk" pin="476c7e05"/>
+    <link type="designs" ref="story/GitHosting#a3gqi" pin="e190eb7f"/>
+    <link type="designs" ref="story/GitHosting#axwo1" pin="c64dc2bd"/>
+    <link type="designs" ref="story/GitHosting#apxkp" pin="ccd44b67"/>
+    <link type="designs" ref="story/GitHosting#a0tn4" pin="2a29447c"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.process#GitUpdate"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.process#PendingGitUpdates"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.init#GitRepository"/>

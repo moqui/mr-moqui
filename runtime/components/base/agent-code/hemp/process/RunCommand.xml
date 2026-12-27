@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="A command changes a thread" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The only way a thread is changed. crates/moqui-code has the code.</description>
-    <link type="designs" ref="story/CodeWithAgents#acmzc"/>
-    <link type="designs" ref="story/CodeWithAgents#aiw3o"/>
-    <link type="designs" ref="story/CodeWithAgents#acjqq"/>
-    <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
-    <link type="designs" ref="story/CodeWithAgents#amz9x"/>
-    <link type="designs" ref="story/CodeWithAgents#agivm"/>
+    <link type="designs" ref="story/CodeWithAgents#acmzc" pin="5e29b6f6"/>
+    <link type="designs" ref="story/CodeWithAgents#aiw3o" pin="3130b055"/>
+    <link type="designs" ref="story/CodeWithAgents#acjqq" pin="2c8ffbbd"/>
+    <link type="designs" ref="story/CodeWithAgents#a2x4e" pin="b5ce7abb"/>
+    <link type="designs" ref="story/CodeWithAgents#amz9x" pin="fb6fab41"/>
+    <link type="designs" ref="story/CodeWithAgents#agivm" pin="348752c0"/>
     <link type="implements" artifact="service:org.moqui.code.CommandServices.dispatch#Command"/>
     <link type="implements" artifact="service:org.moqui.code.EffectServices.run#Effects"/>
     <link type="code" file="crate://moqui-code/src/command/mod.rs"/>

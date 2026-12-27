@@ -17,13 +17,13 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dw7fx">
         <text>Change of a field has the record, the value before and after, who made it, when, on which visit and
             with what reason, and which changes were made together in one save.</text>
-        <link type="designs" ref="story/AccessControl#acd4f"/>
+        <link type="designs" ref="story/AccessControl#acd4f" pin="b2f38500"/>
         <link type="implements" artifact="entity:moqui.entity.EntityAuditLog"/>
     </statement>
     <statement id="dgm6m">
         <text>Reading of a secret has who read it, when and for what.</text>
-        <link type="designs" ref="story/AccessControl#acd4f"/>
-        <link type="designs" ref="story/Secrets#ahi2b"/>
+        <link type="designs" ref="story/AccessControl#acd4f" pin="b2f38500"/>
+        <link type="designs" ref="story/Secrets#ahi2b" pin="a8639ee8"/>
         <link type="implements" artifact="entity:moqui.security.SecretAccessLog"/>
     </statement>
 </data-concept>

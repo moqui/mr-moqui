@@ -15,9 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Take a voicemail" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Voicemail.md.</description>
-    <link type="designs" ref="story/CallRouting#azzt0"/>
-    <link type="designs" ref="story/CallRouting#athil"/>
-    <link type="designs" ref="story/CallRouting#aeasi"/>
+    <link type="designs" ref="story/CallRouting#azzt0" pin="3f1157c9"/>
+    <link type="designs" ref="story/CallRouting#athil" pin="6e7b7e48"/>
+    <link type="designs" ref="story/CallRouting#aeasi" pin="eb000842"/>
     <link type="implements" artifact="service:org.moqui.call.VoicemailServices.begin#Voicemail"/>
     <link type="implements" artifact="service:org.moqui.call.VoicemailServices.store#Voicemail"/>
     <link type="implements" artifact="service:org.moqui.call.VoicemailServices.transcribe#Voicemail"/>

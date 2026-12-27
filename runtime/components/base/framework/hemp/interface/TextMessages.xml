@@ -15,9 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Text message providers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/SMS.md, RCS.md, SIM.md.</description>
-    <link type="designs" ref="story/Chat#a4w0d"/>
-    <link type="designs" ref="story/Chat#ax73n"/>
-    <link type="designs" ref="story/Chat#akcij"/>
+    <link type="designs" ref="story/Chat#a4w0d" pin="31f7b9c0"/>
+    <link type="designs" ref="story/Chat#ax73n" pin="4928eabd"/>
+    <link type="designs" ref="story/Chat#akcij" pin="1f26860b"/>
     <link type="implements" artifact="service:org.moqui.call.SmsServices.receive#Sms"/>
     <link type="implements" artifact="service:org.moqui.SmsServices.send#SmsMessage"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt"/>

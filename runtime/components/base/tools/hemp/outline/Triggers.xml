@@ -25,14 +25,14 @@ along with this software (see the LICENSE.md file). If not, see
                 failures</shows>
             <interaction>a trigger chosen</interaction>
             <response>its page opens</response>
-            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
-            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="designs" ref="story/SetUpAgents#a6gcg" pin="f879e9a9"/>
+            <link type="designs" ref="story/FollowAgents#a0d9c" pin="9f3fe7ed"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#TriggerList"/>
         </element>
         <element id="evajy" kind="form" label="New Trigger">
             <interaction>an agent and what starts it chosen: the clock, or records that change</interaction>
             <response>the trigger is there, paused unless chosen otherwise, and its page opens for the rest</response>
-            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+            <link type="designs" ref="story/SetUpAgents#a6gcg" pin="f879e9a9"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#CreateTrigger"/>
         </element>
     </section>
@@ -40,8 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eq2cy" kind="form" label="Trigger">
             <shows>what starts it, its instructions, the account it runs as and its limits</shows>
             <interaction>values changed, or the trigger paused</interaction>
-            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
-            <link type="designs" ref="framework:story/AgentWork#ake2w"/>
+            <link type="designs" ref="story/SetUpAgents#a6gcg" pin="f879e9a9"/>
+            <link type="designs" ref="framework:story/AgentWork#ake2w" pin="959b859c"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#EditTrigger"/>
             <field id="fgbkv" label="Runs As">
                 <description>when empty, the agent's own account</description>
@@ -62,17 +62,17 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="euolr" kind="button" label="Fire Now">
             <response>a run starts at once, within the limits</response>
-            <link type="designs" ref="story/FollowAgents#a0d9c"/>
-            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+            <link type="designs" ref="story/FollowAgents#a0d9c" pin="9f3fe7ed"/>
+            <link type="designs" ref="story/SetUpAgents#a6gcg" pin="f879e9a9"/>
         </element>
         <element id="epp7q" kind="button" label="Reset Breaker">
             <shows>that the trigger stopped after failures</shows>
             <response>its count of failures is zero and it starts runs again</response>
-            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="designs" ref="story/FollowAgents#a0d9c" pin="9f3fe7ed"/>
         </element>
         <element id="edave" kind="table" label="Waiting and Recent Events, Runs">
             <shows>the changes of records it received and the runs it started, with how each ended</shows>
-            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="designs" ref="story/FollowAgents#a0d9c" pin="9f3fe7ed"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#EventList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#RunList"/>
         </element>
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
                 there were and how many the agent was told; never which page or record it is</shows>
             <interaction>End chosen on one</interaction>
             <response>the watch is over; its agent is not told</response>
-            <link type="designs" ref="story/FollowAgents#aw7tc"/>
+            <link type="designs" ref="story/FollowAgents#aw7tc" pin="4680edf9"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WatchList.xml#WatchList"/>
             <link type="implements" artifact="transition:component://tools/screen/System/Llm/Triggers/WatchList.xml#stopWatch:post"/>
         </element>

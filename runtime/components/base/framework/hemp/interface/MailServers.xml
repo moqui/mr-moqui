@@ -15,11 +15,11 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Mail servers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Mail-Inbound.md.</description>
-    <link type="designs" ref="story/Mail#aldfr"/>
-    <link type="designs" ref="story/Mail#abdb5"/>
-    <link type="designs" ref="story/Mail#a9yll"/>
-    <link type="designs" ref="story/Mail#at4iy"/>
-    <link type="designs" ref="story/Mail#a4mhw"/>
+    <link type="designs" ref="story/Mail#aldfr" pin="b1fa222a"/>
+    <link type="designs" ref="story/Mail#abdb5" pin="e596daa1"/>
+    <link type="designs" ref="story/Mail#a9yll" pin="5916f2f1"/>
+    <link type="designs" ref="story/Mail#at4iy" pin="b06ef2c3"/>
+    <link type="designs" ref="story/Mail#a4mhw" pin="9a4e6b0a"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.send#Email"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.test#EmailServer"/>

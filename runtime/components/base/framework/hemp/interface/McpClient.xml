@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <system-interface title="MCP servers of others" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AgentWork#angtd"/>
-    <link type="designs" ref="story/AgentWork#azhyl"/>
+    <link type="designs" ref="story/AgentWork#angtd" pin="4fa2ef06"/>
+    <link type="designs" ref="story/AgentWork#azhyl" pin="0ea1bc6f"/>
     <link type="implements" artifact="service:org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
     <link type="implements" artifact="service:org.moqui.agent.RemoteAgentServices.test#AgentMcpServer"/>
     <format>JSON-RPC (Model Context Protocol).</format>

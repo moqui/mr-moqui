@@ -17,15 +17,15 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dkhpk">
         <text>Entity Sync pulls or pushes the records of the entities it names, and has the time up to which it is
             done.</text>
-        <link type="designs" ref="story/EntitySync#aviv7"/>
-        <link type="designs" ref="story/EntitySync#a559w"/>
-        <link type="designs" ref="story/EntitySync#af8zw"/>
+        <link type="designs" ref="story/EntitySync#aviv7" pin="579b9a4a"/>
+        <link type="designs" ref="story/EntitySync#a559w" pin="dac5fed2"/>
+        <link type="designs" ref="story/EntitySync#af8zw" pin="3dc38c72"/>
         <link type="implements" artifact="entity:moqui.entity.sync.EntitySync"/>
         <link type="implements" artifact="entity:moqui.entity.sync.EntitySyncArtifact"/>
     </statement>
     <statement id="dj70a">
         <text>Entity Sync has a history of its runs.</text>
-        <link type="designs" ref="story/EntitySync#amd6l"/>
+        <link type="designs" ref="story/EntitySync#amd6l" pin="a1021bec"/>
         <link type="implements" artifact="entity:moqui.entity.sync.EntitySyncHistory"/>
     </statement>
 </data-concept>

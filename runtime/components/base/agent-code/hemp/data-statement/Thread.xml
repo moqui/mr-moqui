@@ -18,28 +18,28 @@ along with this software (see the LICENSE.md file). If not, see
         adds.</description>
     <statement id="d4oym">
         <text>For each user of a thread, whether it is pinned, set aside, settled and read is on record.</text>
-        <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
-        <link type="designs" ref="story/CodeWithAgents#a8fub"/>
+        <link type="designs" ref="story/CodeWithAgents#a2x4e" pin="b5ce7abb"/>
+        <link type="designs" ref="story/CodeWithAgents#a8fub" pin="7ac8ef07"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentConversationUser"/>
     </statement>
     <statement id="dte1i">
         <text>A thread may have any number of tags.</text>
-        <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
+        <link type="designs" ref="story/CodeWithAgents#a2x4e" pin="b5ce7abb"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentConversationTag"/>
     </statement>
     <statement id="drcb8">
         <text>Each command that was carried out has a receipt, kept for seven days.</text>
-        <link type="designs" ref="story/CodeWithAgents#agivm"/>
+        <link type="designs" ref="story/CodeWithAgents#agivm" pin="348752c0"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentCodeCommand"/>
     </statement>
     <statement id="du35v">
         <text>Each change of a thread has a number, higher than the one before.</text>
-        <link type="designs" ref="story/CodeWithAgents#a8fub"/>
+        <link type="designs" ref="story/CodeWithAgents#a8fub" pin="7ac8ef07"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentCodeChange"/>
     </statement>
     <statement id="d7p59">
         <text>A command may leave work to be done after it, with how often it was tried.</text>
-        <link type="designs" ref="story/CodeWithAgents#acmzc"/>
+        <link type="designs" ref="story/CodeWithAgents#acmzc" pin="5e29b6f6"/>
         <link type="implements" artifact="entity:moqui.agent.code.AgentCodeEffect"/>
     </statement>
 </data-concept>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <system-interface title="Push services" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Notify#a68np"/>
-    <link type="designs" ref="story/ClientsAndEdge#aa7y4"/>
+    <link type="designs" ref="story/Notify#a68np" pin="3570949a"/>
+    <link type="designs" ref="story/ClientsAndEdge#aa7y4" pin="5adddc76"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#WebPush"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.register#PushDevice"/>
     <link type="implements" artifact="service:org.moqui.ui.NotificationServices.ack#Push"/>

@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Run a scheduled job" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/logic/Services.md.</description>
-    <link type="designs" ref="story/JobsAndServices#auu33"/>
-    <link type="designs" ref="story/JobsAndServices#a9us9"/>
-    <link type="designs" ref="story/JobsAndServices#aj5a6"/>
-    <link type="designs" ref="story/JobsAndServices#alppi"/>
-    <link type="designs" ref="story/JobsAndServices#aan56"/>
-    <link type="designs" ref="story/JobsAndServices#a60ga"/>
+    <link type="designs" ref="story/JobsAndServices#auu33" pin="23e33327"/>
+    <link type="designs" ref="story/JobsAndServices#a9us9" pin="5e972923"/>
+    <link type="designs" ref="story/JobsAndServices#aj5a6" pin="91430b4f"/>
+    <link type="designs" ref="story/JobsAndServices#alppi" pin="609e72a1"/>
+    <link type="designs" ref="story/JobsAndServices#aan56" pin="fbeb0753"/>
+    <link type="designs" ref="story/JobsAndServices#a60ga" pin="428afe54"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.store#Job"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.apply#JobRecovery"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.find#JobRuns"/>

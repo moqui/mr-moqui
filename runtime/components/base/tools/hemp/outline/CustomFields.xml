@@ -25,8 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
                 chosen</interaction>
             <response>an ended field goes from every screen and its values stay with the records; one brought back is
                 there again with them</response>
-            <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
-            <link type="designs" ref="story/ConfigureInstance#ah8cy"/>
+            <link type="designs" ref="story/ConfigureInstance#ak3vx" pin="fd062083"/>
+            <link type="designs" ref="story/ConfigureInstance#ah8cy" pin="94f84234"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields.xml#CustomFieldFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields.xml#CustomFieldList"/>
         </element>
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
                 line</interaction>
             <response>the field is on its screens at once; what records already hold keeps the type as it is, and an
                 option that is left out ends</response>
-            <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
+            <link type="designs" ref="story/ConfigureInstance#ak3vx" pin="fd062083"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields/EditField.xml#CustomField"/>
         </element>
     </section>

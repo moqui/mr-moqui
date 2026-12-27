@@ -16,11 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The one way a file of a component is written by Dev AIDE, its guided editors, the HEMP screens and
         an agent's accepted change set.</description>
-    <link type="designs" ref="story/EditFiles#ao39s"/>
-    <link type="designs" ref="story/EditFiles#aefbw"/>
-    <link type="designs" ref="story/EditFiles#am0v7"/>
-    <link type="designs" ref="story/DelegateToAgents#abwem"/>
-    <link type="designs" ref="story/SetUpInstance#a7z0m"/>
+    <link type="designs" ref="story/EditFiles#ao39s" pin="f6451e12"/>
+    <link type="designs" ref="story/EditFiles#aefbw" pin="8054963d"/>
+    <link type="designs" ref="story/EditFiles#am0v7" pin="6eff0dd9"/>
+    <link type="designs" ref="story/DelegateToAgents#abwem" pin="d5e57b27"/>
+    <link type="designs" ref="story/SetUpInstance#a7z0m" pin="ededc063"/>
     <link type="implements" artifact="service:org.moqui.devaide.WorkspaceServices.save#File"/>
     <link type="code" file="src/workspace.rs"/>
     <link type="code" file="src/confine.rs"/>

@@ -17,11 +17,11 @@ along with this software (see the LICENSE.md file). If not, see
     <description>The state of an activity, derived and never typed in: one rule that the story rows, the Existing
         System and the Overview read, so a story becomes the overview of what is supported and what is
         not.</description>
-    <link type="designs" ref="story/AnalyseExistingSystem#ak3he"/>
-    <link type="designs" ref="story/AnalyseExistingSystem#axacs"/>
-    <link type="designs" ref="story/AnalyseExistingSystem#axnw5"/>
-    <link type="designs" ref="story/DesignUserInterface#abwbk"/>
-    <link type="designs" ref="story/Implement#afj9h"/>
+    <link type="designs" ref="story/AnalyseExistingSystem#ak3he" pin="3b44f829"/>
+    <link type="designs" ref="story/AnalyseExistingSystem#axacs" pin="77c9652e"/>
+    <link type="designs" ref="story/AnalyseExistingSystem#axnw5" pin="98158a82"/>
+    <link type="designs" ref="story/DesignUserInterface#abwbk" pin="9f228fe6"/>
+    <link type="designs" ref="story/Implement#afj9h" pin="7b79431c"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempStory"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempAnalysis"/>
     <link type="implements" artifact="service:org.moqui.devaide.OverviewServices.get#HempOverview"/>

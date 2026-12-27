@@ -17,27 +17,27 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dxp65">
         <text>Notification Topic has its wording, whom it reaches by default, what can be decided in it and the pages its
             link can open, one or more in an order.</text>
-        <link type="designs" ref="story/Notify#ae6m3"/>
-        <link type="designs" ref="story/Notify#a3t7f"/>
+        <link type="designs" ref="story/Notify#ae6m3" pin="00b40b90"/>
+        <link type="designs" ref="story/Notify#a3t7f" pin="7406dcf2"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopic"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopicLink"/>
     </statement>
     <statement id="de3wn">
         <text>User can choose for a topic whether they are told here, on devices and by mail.</text>
-        <link type="designs" ref="story/Notify#a92f3"/>
-        <link type="designs" ref="story/Notify#apnyq"/>
+        <link type="designs" ref="story/Notify#a92f3" pin="c573dd66"/>
+        <link type="designs" ref="story/Notify#apnyq" pin="e12cb4c2"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopicUser"/>
     </statement>
     <statement id="dlj8l">
         <text>Notification is of one topic, can be about a record, and has for each user whether they have seen it, and
             their link where it is not everybody's.</text>
-        <link type="designs" ref="story/Notify#aoepi"/>
+        <link type="designs" ref="story/Notify#aoepi" pin="4c034678"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationMessage"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationMessageUser"/>
     </statement>
     <statement id="dd59r">
         <text>User has browsers and phones that are told.</text>
-        <link type="designs" ref="story/Notify#a68np"/>
+        <link type="designs" ref="story/Notify#a68np" pin="3570949a"/>
         <link type="implements" artifact="entity:moqui.security.user.WebPushSubscription"/>
     </statement>
 </data-concept>

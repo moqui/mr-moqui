@@ -22,27 +22,27 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e1kiq" kind="table" label="Recordings">
             <shows>each recorded call with who was in it, how long it is, who recorded it, and whether it is
                 ready</shows>
-            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#amf16" pin="e68667aa"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/RecordingsTui.xml#RecordingList"/>
         </element>
         <element id="ee4as" kind="button" label="Play">
             <shows>the sound of each person or of all, the picture, and the boards shown in the call</shows>
-            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#amf16" pin="e68667aa"/>
         </element>
         <element id="e2z2l" kind="button" label="Transcribe, Save the transcript">
             <response>who said what is written down in the background, and can be saved as a page</response>
-            <link type="designs" ref="story/MeetInCalls#amf16"/>
-            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
-            <link type="designs" ref="framework:story/CallRouting#aeasi"/>
+            <link type="designs" ref="story/MeetInCalls#amf16" pin="e68667aa"/>
+            <link type="designs" ref="story/MeetInCalls#ae4ky" pin="30c74a5e"/>
+            <link type="designs" ref="framework:story/CallRouting#aeasi" pin="eb000842"/>
         </element>
         <element id="eyld3" kind="button" label="Export video, Export audio, Download">
             <response>one file is made and put into the user's own files</response>
-            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
-            <link type="designs" ref="framework:story/CallRouting#ayywu"/>
+            <link type="designs" ref="story/MeetInCalls#ae4ky" pin="30c74a5e"/>
+            <link type="designs" ref="framework:story/CallRouting#ayywu" pin="f25c84c8"/>
         </element>
         <element id="eq6ib" kind="button" label="Delete">
             <shows>only for who recorded it</shows>
-            <link type="designs" ref="story/MeetInCalls#avudx"/>
+            <link type="designs" ref="story/MeetInCalls#avudx" pin="ea240fc5"/>
         </element>
     </section>
 </screen-outline>

@@ -17,14 +17,14 @@ along with this software (see the LICENSE.md file). If not, see
     <description>What a dev instance asks of the instance that hosts a team's repositories. The REST answered is the
         framework's git hosting or that of the application that keeps the repository (docs/interfaces/Git-Hosting.md,
         REST).</description>
-    <link type="designs" ref="story/SetUpInstance#a7nrh"/>
-    <link type="designs" ref="story/PickUpTask#akj5u"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#aumz3"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#acfgb"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#awrfc"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#al6w2"/>
+    <link type="designs" ref="story/SetUpInstance#a7nrh" pin="fa75423e"/>
+    <link type="designs" ref="story/PickUpTask#akj5u" pin="9518cfde"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#adknr" pin="76d7a598"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#aumz3" pin="3b5fade6"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#acfgb" pin="3eaf7ab3"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#awrfc" pin="7a428181"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#a360x" pin="453ac38f"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#al6w2" pin="266aa130"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.resolve#RootHosting"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.get#MergeRequests"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.get#Checks"/>

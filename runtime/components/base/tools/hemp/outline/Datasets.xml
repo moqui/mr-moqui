@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each dataset with its state, source, scope and last build, and for a steward what waits for
                 review</shows>
             <interaction>Preview or Explore; a steward opens one</interaction>
-            <link type="designs" ref="story/GovernDatasets#acfvp"/>
-            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="designs" ref="story/GovernDatasets#acfvp" pin="0276504d"/>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl" pin="8e976d30"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#DatasetList"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#DatasetFind"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#OtherDatasetList"/>
@@ -34,8 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ell0q" kind="form" label="New dataset">
             <interaction>a name, a source, the time field and the rule for its rows chosen</interaction>
             <response>the dataset is there, and cannot be used until it is admitted</response>
-            <link type="designs" ref="story/GovernDatasets#aaxxy"/>
-            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="designs" ref="story/GovernDatasets#aaxxy" pin="631b0a00"/>
+            <link type="designs" ref="framework:story/Reporting#aax68" pin="95edff06"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#CreateDatasetForm"/>
         </element>
     </section>
@@ -45,18 +45,18 @@ along with this software (see the LICENSE.md file). If not, see
                 is known</shows>
             <interaction>Admit, Rebuild index or Retire</interaction>
             <response>Admit is refused while a check fails; a retired dataset can no longer be read</response>
-            <link type="designs" ref="story/GovernDatasets#afb4q"/>
-            <link type="designs" ref="story/GovernDatasets#azdnn"/>
-            <link type="designs" ref="story/GovernDatasets#agygx"/>
-            <link type="designs" ref="story/GovernDatasets#az1h1"/>
-            <link type="designs" ref="framework:story/Reporting#apfwp"/>
+            <link type="designs" ref="story/GovernDatasets#afb4q" pin="8af1ecfe"/>
+            <link type="designs" ref="story/GovernDatasets#azdnn" pin="6e7acd7b"/>
+            <link type="designs" ref="story/GovernDatasets#agygx" pin="14ad5137"/>
+            <link type="designs" ref="story/GovernDatasets#az1h1" pin="cdadd0b7"/>
+            <link type="designs" ref="framework:story/Reporting#apfwp" pin="7f582d13"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#DatasetValidation"/>
         </element>
         <element id="ev5z0" kind="form" label="Identity and scope">
             <interaction>its title, steward, time field and the rule for its rows changed</interaction>
             <response>a change of the time field or the rule takes it back to review</response>
-            <link type="designs" ref="story/GovernDatasets#aihnq"/>
-            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="designs" ref="story/GovernDatasets#aihnq" pin="6716806a"/>
+            <link type="designs" ref="framework:story/Reporting#aax68" pin="95edff06"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#EditDataDocument"/>
             <field id="fr9ce" label="Steward">
                 <link type="maps" artifact="field:moqui.report.BusinessDataset.stewardUserId"/>
@@ -64,14 +64,14 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ee2un" kind="table" label="Used in">
             <shows>the definitions that read it</shows>
-            <link type="designs" ref="story/GovernDatasets#a72kr"/>
+            <link type="designs" ref="story/GovernDatasets#a72kr" pin="0512f010"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#DatasetUses"/>
         </element>
         <element id="eqns4" kind="table" label="Fields and conditions">
             <interaction>one added, changed or removed; a field in use cannot be removed</interaction>
             <response>the index is to be built again</response>
-            <link type="designs" ref="story/GovernDatasets#azu4w"/>
-            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="designs" ref="story/GovernDatasets#azu4w" pin="d7242994"/>
+            <link type="designs" ref="framework:story/Reporting#aax68" pin="95edff06"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#FieldList"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#AddFieldForm"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#ConditionList"/>
@@ -83,8 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the rows the user may read</shows>
             <interaction>taken out as CSV or JSON, up to a limit</interaction>
             <response>the export is on record</response>
-            <link type="designs" ref="story/GovernDatasets#a7u8q"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="designs" ref="story/GovernDatasets#a7u8q" pin="0bd54795"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#DataViewList"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#DatasetOptions"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#ExportDocumentsForm"/>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Certify the instance's names" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Operate#a47rm"/>
-    <link type="designs" ref="story/WorkByTheClock#azafy"/>
+    <link type="designs" ref="story/Operate#a47rm" pin="74b08bc6"/>
+    <link type="designs" ref="story/WorkByTheClock#azafy" pin="b63a6855"/>
     <link type="implements" artifact="service:org.moqui.admin.CertificateServices.setup#AcmeName"/>
     <link type="implements" artifact="service:org.moqui.admin.CertificateServices.renew#AcmeCertificates"/>
     <trigger>An administrator records a name to be certified, or the daily job runs.</trigger>

@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an interface opened; New system interface</interaction>
             <response>the interface's fields; interface/(Name).xml made</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#InterfaceRows"/>
-            <link type="designs" ref="story/TechnicalDesign#ax25o"/>
-            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+            <link type="designs" ref="story/TechnicalDesign#ax25o" pin="149b73e6"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7" pin="5e2045df"/>
         </element>
     </section>
     <section id="sx7pm" title="A system interface">
@@ -42,9 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the interface's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:post"/>
-            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
-            <link type="designs" ref="story/Implement#anbte"/>
-            <link type="designs" ref="story/Implement#ak9e9"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7" pin="5e2045df"/>
+            <link type="designs" ref="story/Implement#anbte" pin="79289b69"/>
+            <link type="designs" ref="story/Implement#ak9e9" pin="2b85cb83"/>
         </element>
         <element id="efbih" kind="form" label="Maps to">
             <shows>the entity fields a field carries: the interface's data mapping</shows>
@@ -52,15 +52,15 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the maps link written in the interface file (usage: no tag), or taken out</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#AddMap"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#addMap:post"/>
-            <link type="designs" ref="story/TechnicalDesign#aieqk"/>
-            <link type="designs" ref="story/TechnicalDesign#agw6l"/>
+            <link type="designs" ref="story/TechnicalDesign#aieqk" pin="85e46f97"/>
+            <link type="designs" ref="story/TechnicalDesign#agw6l" pin="ce6a3165"/>
         </element>
         <element id="e1x4n" kind="form" label="Built as">
             <shows>the service or REST path the interface became</shows>
             <interaction>what was built picked from the artifact index; Remove</interaction>
             <response>the implements link and its tag written together, or taken out together</response>
-            <link type="designs" ref="story/TechnicalDesign#avhcw"/>
-            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+            <link type="designs" ref="story/TechnicalDesign#avhcw" pin="85338797"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7" pin="5e2045df"/>
         </element>
     </section>
 </screen-outline>

@@ -23,39 +23,39 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s0ptj" title="Into the call">
         <element id="eo4d9" kind="button" label="Answer, Decline, Decline with a message, Hold and answer, End and answer">
             <shows>who calls, and the queue the call comes from</shows>
-            <link type="designs" ref="story/MeetInCalls#af8o0"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a2vbt"/>
-            <link type="designs" ref="story/AnswerQueues#a5n1l"/>
-            <link type="designs" ref="framework:story/CallRouting#az3t7"/>
+            <link type="designs" ref="story/MeetInCalls#af8o0" pin="3d0113a5"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a2vbt" pin="b186896a"/>
+            <link type="designs" ref="story/AnswerQueues#a5n1l" pin="02468010"/>
+            <link type="designs" ref="framework:story/CallRouting#az3t7" pin="c137f884"/>
         </element>
         <element id="ew74v" kind="form" label="Join">
             <shows>the user's own picture, and who is already in the call</shows>
             <interaction>microphone and camera chosen</interaction>
-            <link type="designs" ref="story/MeetInCalls#a9ebh"/>
-            <link type="designs" ref="story/MeetInCalls#aylnq"/>
+            <link type="designs" ref="story/MeetInCalls#a9ebh" pin="ed0d2b50"/>
+            <link type="designs" ref="story/MeetInCalls#aylnq" pin="5f979e36"/>
         </element>
     </section>
     <section id="s6tlr" title="With each other">
         <element id="ewbvp" kind="label" label="Grid view, Speaker view">
             <shows>the people in the call, who speaks, and what is shared</shows>
             <interaction>Mute, camera on or off, Raise your hand, React</interaction>
-            <link type="designs" ref="story/MeetInCalls#aubxh"/>
+            <link type="designs" ref="story/MeetInCalls#aubxh" pin="d0dfe3b9"/>
         </element>
         <element id="e6tvu" kind="button" label="Share the screen, This tab, Whiteboard">
             <interaction>a screen, window, tab or board chosen; Annotate, or Snapshot to board</interaction>
             <response>the others see it on the stage; those who may draw on it</response>
-            <link type="designs" ref="story/MeetInCalls#a2rt7"/>
-            <link type="designs" ref="story/DrawOnBoards#a6jmy"/>
-            <link type="designs" ref="story/DrawOnBoards#ae808"/>
-            <link type="designs" ref="story/DrawOnBoards#a66km"/>
-            <link type="designs" ref="framework:story/CallRouting#a344o"/>
+            <link type="designs" ref="story/MeetInCalls#a2rt7" pin="f3208f63"/>
+            <link type="designs" ref="story/DrawOnBoards#a6jmy" pin="d6bbcdef"/>
+            <link type="designs" ref="story/DrawOnBoards#ae808" pin="fcf0fa03"/>
+            <link type="designs" ref="story/DrawOnBoards#a66km" pin="ee10bdeb"/>
+            <link type="designs" ref="framework:story/CallRouting#a344o" pin="d6508d7b"/>
             <link type="target" ref="outline/Boards"/>
         </element>
         <element id="e4s5v" kind="table" label="Captions, Keep a transcript">
             <shows>what is said, by whom; and who had a transcript kept</shows>
-            <link type="designs" ref="story/MeetInCalls#azemj"/>
-            <link type="designs" ref="story/MeetInCalls#aujc4"/>
-            <link type="designs" ref="framework:story/CallRouting#aeasi"/>
+            <link type="designs" ref="story/MeetInCalls#azemj" pin="0e421ab5"/>
+            <link type="designs" ref="story/MeetInCalls#aujc4" pin="1b1e486a"/>
+            <link type="designs" ref="framework:story/CallRouting#aeasi" pin="eb000842"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/CallTui.xml#TranscriptSave"/>
         </element>
     </section>
@@ -64,19 +64,19 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>who is in the call, and which guests wait</shows>
             <interaction>Let in or Turn away, for anyone in the call; Add people; Remove from the call and who can
                 present, for a host</interaction>
-            <link type="designs" ref="story/MeetInCalls#a5fvs"/>
-            <link type="designs" ref="story/MeetInCalls#ahm5d"/>
-            <link type="designs" ref="framework:story/CallRouting#aie63"/>
+            <link type="designs" ref="story/MeetInCalls#a5fvs" pin="762bfc85"/>
+            <link type="designs" ref="story/MeetInCalls#ahm5d" pin="aca60a53"/>
+            <link type="designs" ref="framework:story/CallRouting#aie63" pin="fc830bce"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/CallTui.xml#People"/>
         </element>
         <element id="ehqp7" kind="form" label="Add Assist presenter, Assist">
             <shows>for a host, whether an agent presents or listens, and what was asked of it</shows>
             <interaction>who presents and who may direct it chosen; Pause, Stop or End; what others ask approved or
                 refused</interaction>
-            <link type="designs" ref="story/MeetInCalls#acgdr"/>
-            <link type="designs" ref="story/MeetInCalls#at8z0"/>
-            <link type="designs" ref="framework:story/AgentWork#apw6m"/>
-            <link type="designs" ref="framework:story/AgentWork#a83ig"/>
+            <link type="designs" ref="story/MeetInCalls#acgdr" pin="34a17954"/>
+            <link type="designs" ref="story/MeetInCalls#at8z0" pin="ce9e0d25"/>
+            <link type="designs" ref="framework:story/AgentWork#apw6m" pin="f780b158"/>
+            <link type="designs" ref="framework:story/AgentWork#a83ig" pin="711b88e9"/>
             <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:post"/>
             <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:post"/>
         </element>
@@ -84,28 +84,28 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>to everyone, that the call is recorded and by whom</shows>
             <interaction>a host starts it; each person acknowledges, or withdraws their consent</interaction>
             <response>the recording pauses while someone who withdrew is in the call</response>
-            <link type="designs" ref="story/MeetInCalls#aujc4"/>
-            <link type="designs" ref="story/MeetInCalls#azgfg"/>
-            <link type="designs" ref="framework:story/CallRouting#a1ev7"/>
-            <link type="designs" ref="framework:story/CallRouting#aujrw"/>
+            <link type="designs" ref="story/MeetInCalls#aujc4" pin="1b1e486a"/>
+            <link type="designs" ref="story/MeetInCalls#azgfg" pin="0b467fb4"/>
+            <link type="designs" ref="framework:story/CallRouting#a1ev7" pin="a023c606"/>
+            <link type="designs" ref="framework:story/CallRouting#aujrw" pin="a8fb7def"/>
         </element>
     </section>
     <section id="sqfjk" title="Go on or end">
         <element id="e3xof" kind="form" label="Transfer, Hold, Swap, Merge, Keypad">
             <interaction>a person, number or queue chosen; handed on at once, or after speaking to them</interaction>
             <response>a call handed on at once that nobody answers goes to that person's voicemail</response>
-            <link type="designs" ref="story/CallsAndVoicemail#acfhu"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a2vbt"/>
-            <link type="designs" ref="story/AnswerQueues#amybr"/>
-            <link type="designs" ref="framework:story/CallRouting#aqmgd"/>
+            <link type="designs" ref="story/CallsAndVoicemail#acfhu" pin="c6800947"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a2vbt" pin="b186896a"/>
+            <link type="designs" ref="story/AnswerQueues#amybr" pin="5729436a"/>
+            <link type="designs" ref="framework:story/CallRouting#aqmgd" pin="38939c69"/>
         </element>
         <element id="en6bc" kind="button" label="Move to this device, Leave, End for everyone">
             <response>a call moved goes on here and ends on the other device; a call that is ended is over for
                 all</response>
-            <link type="designs" ref="story/MeetInCalls#a5cpt"/>
-            <link type="designs" ref="story/MeetInCalls#ap3pt"/>
-            <link type="designs" ref="story/MeetInCalls#a1k72"/>
-            <link type="designs" ref="framework:story/CallRouting#avs34"/>
+            <link type="designs" ref="story/MeetInCalls#a5cpt" pin="cf8d9acb"/>
+            <link type="designs" ref="story/MeetInCalls#ap3pt" pin="eeaf5847"/>
+            <link type="designs" ref="story/MeetInCalls#a1k72" pin="370805d6"/>
+            <link type="designs" ref="framework:story/CallRouting#avs34" pin="f0499e29"/>
         </element>
     </section>
 </screen-outline>

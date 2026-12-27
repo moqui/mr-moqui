@@ -26,18 +26,18 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a view, folder or label chosen; New folder or New label; Sync now</interaction>
             <response>the list shows its conversations; Sync now fetches the mail of each account, and names one
                 that cannot be reached</response>
-            <link type="designs" ref="story/ReadInbox#atotj"/>
-            <link type="designs" ref="story/ReadInbox#ap8c5"/>
-            <link type="designs" ref="story/ReadInbox#as5vx"/>
-            <link type="designs" ref="story/ReadInbox#a29lz"/>
-            <link type="designs" ref="story/HandleMail#a5qki"/>
-            <link type="designs" ref="framework:story/Mail#aldfr"/>
+            <link type="designs" ref="story/ReadInbox#atotj" pin="73a57cba"/>
+            <link type="designs" ref="story/ReadInbox#ap8c5" pin="9e3502a6"/>
+            <link type="designs" ref="story/ReadInbox#as5vx" pin="7a4e27f9"/>
+            <link type="designs" ref="story/ReadInbox#a29lz" pin="54087cc8"/>
+            <link type="designs" ref="story/HandleMail#a5qki" pin="3f6adf90"/>
+            <link type="designs" ref="framework:story/Mail#aldfr" pin="b1fa222a"/>
         </element>
         <element id="e4wot" kind="form" label="Search, Advanced search, Save search">
             <interaction>words typed, with who, when, where or files as conditions; the search saved under a
                 name</interaction>
             <response>the list shows what matches, and a saved search stays among the views</response>
-            <link type="designs" ref="story/ReadInbox#avy26"/>
+            <link type="designs" ref="story/ReadInbox#avy26" pin="2bb328f9"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MailTui.xml#MailTuiSearch"/>
         </element>
     </section>
@@ -48,22 +48,22 @@ along with this software (see the LICENSE.md file). If not, see
                 conversation in the view</interaction>
             <response>the conversations leave the view or change in place, and Undo brings them back; in Trash,
                 Delete forever asks first</response>
-            <link type="designs" ref="story/ReadInbox#atotj"/>
-            <link type="designs" ref="story/ReadInbox#a4b08"/>
-            <link type="designs" ref="story/ReadInbox#ap8c5"/>
-            <link type="designs" ref="story/ReadInbox#as5vx"/>
-            <link type="designs" ref="story/ReadInbox#a29lz"/>
-            <link type="designs" ref="story/HandleMail#a62ah"/>
-            <link type="designs" ref="framework:story/Mail#abdb5"/>
+            <link type="designs" ref="story/ReadInbox#atotj" pin="73a57cba"/>
+            <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+            <link type="designs" ref="story/ReadInbox#ap8c5" pin="9e3502a6"/>
+            <link type="designs" ref="story/ReadInbox#as5vx" pin="7a4e27f9"/>
+            <link type="designs" ref="story/ReadInbox#a29lz" pin="54087cc8"/>
+            <link type="designs" ref="story/HandleMail#a62ah" pin="abaa205c"/>
+            <link type="designs" ref="framework:story/Mail#abdb5" pin="e596daa1"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MailTui.xml#MailTuiThreads"/>
         </element>
         <element id="epm6k" kind="table" label="Outbox">
             <shows>messages that wait to be sent, and those that failed with the reason</shows>
             <interaction>Edit and retry, or Cancel send</interaction>
             <response>the message opens in the composer, or goes back to Drafts</response>
-            <link type="designs" ref="story/HandleMail#apbs7"/>
-            <link type="designs" ref="story/HandleMail#a2p64"/>
-            <link type="designs" ref="framework:story/Mail#a4mhw"/>
+            <link type="designs" ref="story/HandleMail#apbs7" pin="29d4a9cb"/>
+            <link type="designs" ref="story/HandleMail#a2p64" pin="14898081"/>
+            <link type="designs" ref="framework:story/Mail#a4mhw" pin="9a4e6b0a"/>
         </element>
     </section>
     <section id="s7bvi" title="Reading pane">
@@ -71,35 +71,35 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the conversation's messages with their files; pictures from outside only after the user allowed
                 the sender's</shows>
             <interaction>a file downloaded, saved to the user's files or given to Assist</interaction>
-            <link type="designs" ref="story/ReadInbox#a4b08"/>
-            <link type="designs" ref="story/ReadInbox#au5he"/>
+            <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+            <link type="designs" ref="story/ReadInbox#au5he" pin="762bd276"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MailTui.xml#MailTuiThreadMessages"/>
         </element>
         <element id="ekxou" kind="button" label="Reply, Reply all, Forward">
-            <link type="designs" ref="story/HandleMail#axpst"/>
-            <link type="designs" ref="framework:story/Mail#a6tor"/>
+            <link type="designs" ref="story/HandleMail#axpst" pin="f7aaeee1"/>
+            <link type="designs" ref="framework:story/Mail#a6tor" pin="2a582fd2"/>
             <link type="target" ref="outline/Compose"/>
         </element>
         <element id="exo4m" kind="link" label="Move to, Labels, Link to a record, Report spam, Not spam, Block sender">
             <shows>linking only where an application keeps records</shows>
             <response>a reported conversation goes to Spam; mail of a blocked sender goes there from then on</response>
-            <link type="designs" ref="story/ReadInbox#ap8c5"/>
-            <link type="designs" ref="story/ReadInbox#aqify"/>
-            <link type="designs" ref="story/ReadInbox#az10w"/>
-            <link type="designs" ref="story/ReadInbox#avfjx"/>
-            <link type="designs" ref="framework:story/Mail#aagh2"/>
+            <link type="designs" ref="story/ReadInbox#ap8c5" pin="9e3502a6"/>
+            <link type="designs" ref="story/ReadInbox#aqify" pin="866e3bd7"/>
+            <link type="designs" ref="story/ReadInbox#az10w" pin="f5c28846"/>
+            <link type="designs" ref="story/ReadInbox#avfjx" pin="4430e7fe"/>
+            <link type="designs" ref="framework:story/Mail#aagh2" pin="eca1ab85"/>
         </element>
         <element id="e8g53" kind="button" label="Unsubscribe; Yes, Maybe, No">
             <shows>Unsubscribe where the message offers it, and an invitation's event with the answers to it</shows>
             <response>the mailing is ended or its page opens; the answer goes to who invited</response>
-            <link type="designs" ref="story/ReadInbox#adkzv"/>
-            <link type="designs" ref="story/ReadInbox#a2vc4"/>
+            <link type="designs" ref="story/ReadInbox#adkzv" pin="29ed3beb"/>
+            <link type="designs" ref="story/ReadInbox#a2vc4" pin="e9e3dc6d"/>
         </element>
         <element id="e49xg" kind="form" label="Contact card">
             <shows>who the sender is, and the contact where one is known</shows>
             <interaction>Write or Add to contacts</interaction>
-            <link type="designs" ref="story/ReadInbox#ar03k"/>
-            <link type="designs" ref="story/HandleMail#aqy2a"/>
+            <link type="designs" ref="story/ReadInbox#ar03k" pin="c58a9285"/>
+            <link type="designs" ref="story/HandleMail#aqy2a" pin="28af031c"/>
         </element>
     </section>
 </screen-outline>

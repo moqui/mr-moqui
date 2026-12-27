@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="evjbb" kind="table" label="Jobs">
             <shows>each job with its state, kind, database, who planned it and when it ran; keys that were dropped
                 and not created again are named</shows>
-            <link type="designs" ref="story/WorkWithDatabase#arf31"/>
+            <link type="designs" ref="story/WorkWithDatabase#arf31" pin="3b61c8d4"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Database/Jobs.xml#JobList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Database/Jobs.xml#FilterForm"/>
         </element>
@@ -31,23 +31,23 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sy2hf" title="Job">
         <element id="evqpy" kind="table" label="Statements">
             <shows>the statements in their order, each with its table, state, time and error</shows>
-            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
-            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
-            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn" pin="d555c053"/>
+            <link type="designs" ref="story/WorkWithDatabase#anklb" pin="db3322fd"/>
+            <link type="designs" ref="framework:story/Operate#awgne" pin="f25a60dc"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Database/JobDetailTui.xml#StatementList"/>
         </element>
         <element id="emaq8" kind="button" label="Run statements">
             <interaction>confirmed, with the database and the number of statements named</interaction>
             <response>they run in the background one after the other; one that fails does not stop those that do not
                 need it</response>
-            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+            <link type="designs" ref="story/WorkWithDatabase#anklb" pin="db3322fd"/>
         </element>
         <element id="ed6m0" kind="label" label="Progress">
             <shows>how far the statement of now is, and the sessions it waits for</shows>
             <interaction>Cancel the job, or cancel or end a session that blocks it</interaction>
             <response>the user is told when the job ends</response>
-            <link type="designs" ref="story/WorkWithDatabase#arf31"/>
-            <link type="designs" ref="story/WorkWithDatabase#akf1f"/>
+            <link type="designs" ref="story/WorkWithDatabase#arf31" pin="3b61c8d4"/>
+            <link type="designs" ref="story/WorkWithDatabase#akf1f" pin="9a178649"/>
         </element>
     </section>
 </screen-outline>

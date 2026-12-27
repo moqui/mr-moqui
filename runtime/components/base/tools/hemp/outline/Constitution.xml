@@ -26,12 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ekwp2" kind="label" label="Rules">
             <shows>the principles by group, each with whether it holds firmly or is a note, its references, and the
                 languages it is there in</shows>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
         </element>
         <element id="eqeqn" kind="form" label="Customize, Reset">
             <response>the instance gets principles of its own to change, or goes back to those that came with
                 it</response>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Rules.xml#CustomizeForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Rules.xml#ResetForm"/>
         </element>
@@ -40,14 +40,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e1gtx" kind="form" label="Document">
             <interaction>the title, where the principles come from and the instructions to agents changed</interaction>
             <response>a save is refused when someone else changed the principles in between</response>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
-            <link type="designs" ref="framework:story/AgentWork#aejq7"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
+            <link type="designs" ref="framework:story/AgentWork#aejq7" pin="e7a85935"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#DocumentForm"/>
         </element>
         <element id="e3d6f" kind="table" label="Rules">
             <interaction>a rule added, changed, moved up or down, put in another group or removed</interaction>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
-            <link type="designs" ref="framework:story/AgentWork#aejq7"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
+            <link type="designs" ref="framework:story/AgentWork#aejq7" pin="e7a85935"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#RuleList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddRuleForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditRuleForm"/>
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the groups of the rules, the texts they refer to, and the notes on how they apply in a field of
                 work</shows>
             <interaction>one added, changed or removed</interaction>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#GroupList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddGroupForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditGroupForm"/>
@@ -71,13 +71,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e3a90" kind="table" label="Languages">
             <shows>the languages the principles are in</shows>
             <interaction>the default language chosen, or a translation removed</interaction>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#DefaultLocaleForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#LocaleList"/>
         </element>
         <element id="ew440" kind="form" label="JSON">
             <interaction>the whole document downloaded, or a changed one checked or saved</interaction>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Json.xml#JsonForm"/>
         </element>
     </section>
@@ -85,14 +85,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ek32r" kind="label" label="Agent Prompt">
             <shows>the principles as a run that starts now is given them, their size, and the texts not there in the
                 language</shows>
-            <link type="designs" ref="story/SetUpAgents#a33kt"/>
-            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="story/SetUpAgents#a33kt" pin="7ae14620"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou" pin="21e5e0ec"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Preview.xml#FallbackList"/>
         </element>
         <element id="ecr8q" kind="table" label="Origins">
             <shows>the sites whose pages may be read inside the application</shows>
             <interaction>a site added or removed</interaction>
-            <link type="designs" ref="story/SetUpAgents#adoq4"/>
+            <link type="designs" ref="story/SetUpAgents#adoq4" pin="5c6c1dc8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Origins.xml#OriginList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Constitution/Origins.xml#AddOriginForm"/>
         </element>

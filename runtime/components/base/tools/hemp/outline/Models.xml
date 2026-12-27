@@ -25,27 +25,27 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each endpoint with its protocol and address, and what is wrong in the setup</shows>
             <interaction>an endpoint chosen</interaction>
             <response>its page opens</response>
-            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="designs" ref="story/ServeModels#a03pl" pin="31cab462"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#EndpointList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#ProblemList"/>
         </element>
         <element id="egmdo" kind="form" label="Add Endpoint">
             <interaction>an id, a protocol and an address given, and whether it is on the site</interaction>
-            <link type="designs" ref="story/ServeModels#a03pl"/>
-            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="designs" ref="story/ServeModels#a03pl" pin="31cab462"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l" pin="344df4e1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateEndpoint"/>
         </element>
         <element id="evgh7" kind="form" label="Endpoint">
             <shows>its settings and its models</shows>
             <interaction>values changed, or the row removed so that the configuration files hold again</interaction>
-            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="designs" ref="story/ServeModels#a03pl" pin="31cab462"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#EndpointRow"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#EndpointModels"/>
         </element>
         <element id="ebx3b" kind="form" label="Key">
             <interaction>a key given</interaction>
             <response>it is kept encrypted and never shown; another address clears it</response>
-            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="designs" ref="story/ServeModels#a03pl" pin="31cab462"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#ApiKey"/>
         </element>
     </section>
@@ -53,15 +53,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e4kbu" kind="table" label="Models">
             <shows>each model with its endpoint, size and prices</shows>
             <interaction>a model added or chosen</interaction>
-            <link type="designs" ref="story/ServeModels#a27jv"/>
+            <link type="designs" ref="story/ServeModels#a27jv" pin="3eb957fa"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#ModelList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateModel"/>
         </element>
         <element id="e9v3p" kind="form" label="Model">
             <shows>its context, its limits and its prices</shows>
             <interaction>values changed</interaction>
-            <link type="designs" ref="story/ServeModels#a27jv"/>
-            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="designs" ref="story/ServeModels#a27jv" pin="3eb957fa"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l" pin="344df4e1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelDetail.xml#ModelRow"/>
             <field id="f6fx1" label="Context window">
                 <link type="maps" artifact="field:moqui.llm.LlmModel.contextWindow"/>
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what the model can do, as tried or as an administrator recorded</shows>
             <interaction>Test, or Probe Capabilities</interaction>
             <response>the model is asked and the answers are recorded; an administrator's own verdict stays</response>
-            <link type="designs" ref="story/ServeModels#aj9cq"/>
+            <link type="designs" ref="story/ServeModels#aj9cq" pin="3f28c62d"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelDetail.xml#CapabilityList"/>
         </element>
     </section>
@@ -80,8 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>for each kind of work the model, the one to fall back on, and whether the work must stay on the
                 site</shows>
             <interaction>a binding added, changed or removed</interaction>
-            <link type="designs" ref="story/ServeModels#ai54k"/>
-            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="designs" ref="story/ServeModels#ai54k" pin="701ef22a"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l" pin="344df4e1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#BindingList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateBinding"/>
             <field id="f4tot" label="Model">

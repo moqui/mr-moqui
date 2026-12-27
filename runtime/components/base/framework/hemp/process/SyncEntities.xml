@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Keep records the same with another instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/EntitySync#aviv7"/>
-    <link type="designs" ref="story/EntitySync#a559w"/>
-    <link type="designs" ref="story/EntitySync#af8zw"/>
-    <link type="designs" ref="story/EntitySync#amd6l"/>
+    <link type="designs" ref="story/EntitySync#aviv7" pin="579b9a4a"/>
+    <link type="designs" ref="story/EntitySync#a559w" pin="dac5fed2"/>
+    <link type="designs" ref="story/EntitySync#af8zw" pin="3dc38c72"/>
+    <link type="designs" ref="story/EntitySync#amd6l" pin="a1021bec"/>
     <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.run#EntitySyncAll"/>
     <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.internalRun#EntitySync"/>
     <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.put#EntitySyncData"/>

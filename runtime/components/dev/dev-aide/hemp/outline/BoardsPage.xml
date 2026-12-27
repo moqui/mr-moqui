@@ -22,16 +22,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>a drawing kept with the designs, an Excalidraw file in hemp/ saved and committed like any file, its shapes
                 linked to HEMP artifacts and to entities, services and screens; that the artifacts stay the record, and a
                 board is one person's at a time</shows>
-            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
-            <link type="designs" ref="story/DesignUserInterface#absk7"/>
-            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="designs" ref="story/GatherRequirements#a6ntv" pin="419f1bda"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7" pin="17238b09"/>
+            <link type="designs" ref="story/DesignUserInterface#adb3r" pin="0a52f611"/>
         </element>
         <element id="eyk4t" kind="table" label="Kinds of board">
             <shows>a row for each kind: layout sketch, design or interview board, story on a board, figure</shows>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/Summary.xml#BoardKinds"/>
-            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
-            <link type="designs" ref="story/DesignUserInterface#absk7"/>
-            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="designs" ref="story/GatherRequirements#a6ntv" pin="419f1bda"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7" pin="17238b09"/>
+            <link type="designs" ref="story/DesignUserInterface#adb3r" pin="0a52f611"/>
             <field id="fn3wq" label="Board"><description>the kind's name</description></field>
             <field id="fr8ze" label="What it is"><description>what the kind holds and where its file is</description></field>
         </element>
@@ -39,12 +39,12 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the list of the component's boards</response>
             <link type="target" ref="outline/BoardList"/>
-            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/GatherRequirements#a6ntv" pin="419f1bda"/>
         </element>
         <element id="e6dfa" kind="link" label="About Boards">
             <interaction>clicked</interaction>
             <response>the Book at Wireframe and prototype</response>
-            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7" pin="17238b09"/>
         </element>
     </section>
 </screen-outline>

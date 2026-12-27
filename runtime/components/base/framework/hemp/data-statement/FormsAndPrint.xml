@@ -31,20 +31,20 @@ along with this software (see the LICENSE.md file). If not, see
     </statement>
     <statement id="d0ug6">
         <text>Workbook has its sheets and each edit of them.</text>
-        <link type="designs" ref="story/PrintAndConvert#a9g2v"/>
+        <link type="designs" ref="story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>
         <link type="implements" artifact="entity:moqui.calc.CalcDocumentHead"/>
         <link type="implements" artifact="entity:moqui.calc.CalcDocumentEdit"/>
     </statement>
     <statement id="d7jip">
         <text>Print Job is of one document to one printer, and has its state.</text>
-        <link type="designs" ref="story/PrintAndConvert#a83io"/>
-        <link type="designs" ref="story/PrintAndConvert#amejr"/>
+        <link type="designs" ref="story/PrintAndConvert#a83io" pin="25c68b50"/>
+        <link type="designs" ref="story/PrintAndConvert#amejr" pin="000667d1"/>
         <link type="implements" artifact="entity:moqui.basic.print.PrintJob"/>
         <link type="implements" artifact="entity:moqui.basic.print.NetworkPrinter"/>
     </statement>
     <statement id="dho00">
         <text>Import has its rows, each with its check and its outcome.</text>
-        <link type="designs" ref="story/PrintAndConvert#a3pf0"/>
+        <link type="designs" ref="story/PrintAndConvert#a3pf0" pin="1e9695e5"/>
         <link type="implements" artifact="entity:moqui.server.TransferBatch"/>
         <link type="implements" artifact="entity:moqui.server.TransferItem"/>
     </statement>

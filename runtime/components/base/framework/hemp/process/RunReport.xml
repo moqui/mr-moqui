@@ -14,15 +14,15 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Run and deliver a report" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Reporting#aeouu"/>
-    <link type="designs" ref="story/Reporting#azhd4"/>
-    <link type="designs" ref="story/Reporting#aax68"/>
-    <link type="designs" ref="story/Reporting#apfwp"/>
-    <link type="designs" ref="story/Reporting#a7089"/>
-    <link type="designs" ref="story/Reporting#anjkk"/>
-    <link type="designs" ref="story/Reporting#afrez"/>
-    <link type="designs" ref="story/Reporting#af5kf"/>
-    <link type="designs" ref="story/Reporting#auvai"/>
+    <link type="designs" ref="story/Reporting#aeouu" pin="8dd5c35e"/>
+    <link type="designs" ref="story/Reporting#azhd4" pin="15e8564e"/>
+    <link type="designs" ref="story/Reporting#aax68" pin="95edff06"/>
+    <link type="designs" ref="story/Reporting#apfwp" pin="7f582d13"/>
+    <link type="designs" ref="story/Reporting#a7089" pin="58d5076d"/>
+    <link type="designs" ref="story/Reporting#anjkk" pin="5203ec15"/>
+    <link type="designs" ref="story/Reporting#afrez" pin="f308c574"/>
+    <link type="designs" ref="story/Reporting#af5kf" pin="e454a65a"/>
+    <link type="designs" ref="story/Reporting#auvai" pin="c5613305"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.run#Query"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.save#Definition"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.validate#BusinessDataset"/>

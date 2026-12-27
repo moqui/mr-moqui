@@ -15,13 +15,13 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Collect telemetry and find regressions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/tools/Monitoring.md.</description>
-    <link type="designs" ref="story/Telemetry#ajtlc"/>
-    <link type="designs" ref="story/Telemetry#aklgc"/>
-    <link type="designs" ref="story/Telemetry#a176e"/>
-    <link type="designs" ref="story/Telemetry#abzff"/>
-    <link type="designs" ref="story/Telemetry#arjgg"/>
-    <link type="designs" ref="story/WorkByTheClock#alcva"/>
-    <link type="designs" ref="story/WorkByTheClock#a4lt3"/>
+    <link type="designs" ref="story/Telemetry#ajtlc" pin="777747ec"/>
+    <link type="designs" ref="story/Telemetry#aklgc" pin="1a599913"/>
+    <link type="designs" ref="story/Telemetry#a176e" pin="a4654b88"/>
+    <link type="designs" ref="story/Telemetry#abzff" pin="ffc8c55e"/>
+    <link type="designs" ref="story/Telemetry#arjgg" pin="59087268"/>
+    <link type="designs" ref="story/WorkByTheClock#alcva" pin="d2adb0a1"/>
+    <link type="designs" ref="story/WorkByTheClock#a4lt3" pin="31fe453f"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.receive#BrowserTelemetry"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.scrape#Targets"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.run#Checks"/>

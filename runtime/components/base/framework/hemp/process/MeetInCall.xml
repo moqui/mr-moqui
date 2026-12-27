@@ -15,13 +15,13 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Hold a call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/WebRTC.md, TURN.md.</description>
-    <link type="designs" ref="story/WorkByTheClock#aakl2"/>
-    <link type="designs" ref="story/CallRouting#a7845"/>
-    <link type="designs" ref="story/CallRouting#az3t7"/>
-    <link type="designs" ref="story/CallRouting#a50oj"/>
-    <link type="designs" ref="story/CallRouting#aie63"/>
-    <link type="designs" ref="story/CallRouting#a344o"/>
-    <link type="designs" ref="story/CallRouting#avs34"/>
+    <link type="designs" ref="story/WorkByTheClock#aakl2" pin="1e14b866"/>
+    <link type="designs" ref="story/CallRouting#a7845" pin="ee91e7eb"/>
+    <link type="designs" ref="story/CallRouting#az3t7" pin="c137f884"/>
+    <link type="designs" ref="story/CallRouting#a50oj" pin="e4d819cd"/>
+    <link type="designs" ref="story/CallRouting#aie63" pin="fc830bce"/>
+    <link type="designs" ref="story/CallRouting#a344o" pin="d6508d7b"/>
+    <link type="designs" ref="story/CallRouting#avs34" pin="f0499e29"/>
     <link type="implements" artifact="service:org.moqui.call.CallServices.start#Call"/>
     <link type="implements" artifact="service:org.moqui.call.CallServices.answer#Call"/>
     <link type="implements" artifact="service:org.moqui.call.CallServices.join#Call"/>

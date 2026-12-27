@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Still fits: the pin of each link that a user confirms made the pin of what its activity says
         now.</description>
-    <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+    <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.confirm#HempLinks"/>
     <link type="code" file="src/hemp/changed.rs"/>
     <link type="code" file="template/HempTransitions.xml"/>

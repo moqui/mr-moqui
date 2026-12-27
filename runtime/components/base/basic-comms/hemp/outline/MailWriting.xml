@@ -24,21 +24,21 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each settings page, how many accounts need attention, and whether an automatic reply is on</shows>
             <interaction>a page chosen</interaction>
             <response>it opens</response>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="story/MailAccounts#aogx6"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="story/MailAccounts#aogx6" pin="e65cea1d"/>
         </element>
     </section>
     <section id="sqadx" title="Identities">
         <element id="eubkv" kind="table" label="Identities">
             <shows>by account, each name and address the user may write under, and which is used first</shows>
             <interaction>Make default or Delete</interaction>
-            <link type="designs" ref="story/MailAccounts#axgnq"/>
+            <link type="designs" ref="story/MailAccounts#axgnq" pin="6aa6e5f6"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#IdentityList"/>
         </element>
         <element id="epm1z" kind="form" label="Add an identity, Edit">
             <interaction>the name, address, where replies go, and the signature with its place</interaction>
             <response>the composer offers it and adds the signature</response>
-            <link type="designs" ref="story/MailAccounts#axgnq"/>
+            <link type="designs" ref="story/MailAccounts#axgnq" pin="6aa6e5f6"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#NewIdentity"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#EditIdentity"/>
         </element>
@@ -46,14 +46,14 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s410h" title="Text blocks">
         <element id="ec0mx" kind="table" label="Text blocks">
             <shows>the user's own blocks and those a group shares, and who shares them</shows>
-            <link type="designs" ref="story/MailAccounts#abr2u"/>
+            <link type="designs" ref="story/MailAccounts#abr2u" pin="5556e505"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#TextBlockList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#TextBlockSearch"/>
         </element>
         <element id="er8gt" kind="form" label="Add a text block, Edit">
             <interaction>a name, a shortcut, the text, and the group it is for</interaction>
             <response>it can be used in the composer; only its owner can change it</response>
-            <link type="designs" ref="story/MailAccounts#abr2u"/>
+            <link type="designs" ref="story/MailAccounts#abr2u" pin="5556e505"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#NewTextBlock"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#EditTextBlock"/>
         </element>

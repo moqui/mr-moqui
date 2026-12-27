@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Model helpers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Ml-Helper.md.</description>
-    <link type="designs" ref="story/AgentWork#adw9r"/>
-    <link type="designs" ref="story/AgentWork#a5d7l"/>
+    <link type="designs" ref="story/AgentWork#adw9r" pin="f9431fd1"/>
+    <link type="designs" ref="story/AgentWork#a5d7l" pin="344df4e1"/>
     <link type="implements" artifact="service:org.moqui.agent.MlHelperServices.get#MlHelpers"/>
     <link type="implements" artifact="service:org.moqui.agent.MlHelperServices.manage#MlHelper"/>
     <link type="code" file="crate://moqui-ml-proto/src/lib.rs"/>

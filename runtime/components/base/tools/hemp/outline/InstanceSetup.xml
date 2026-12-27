@@ -26,8 +26,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>one recorded, with who approves and whether it may work with nobody there</interaction>
             <interaction>a change that needs fewer people than before, approved or cancelled by another of its
                 group</interaction>
-            <link type="designs" ref="story/ManageInstances#a6y4v"/>
-            <link type="designs" ref="framework:story/Operate#aei8g"/>
+            <link type="designs" ref="story/ManageInstances#a6y4v" pin="97df83f1"/>
+            <link type="designs" ref="framework:story/Operate#aei8g" pin="3726a9c2"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#EnvironmentList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#StoreEnvironment"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#StoreApprovers"/>
@@ -36,21 +36,21 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eji4d" kind="form" label="Deploy">
             <interaction>a new image, or a component's commit, chosen for the environment or one of its
                 clusters</interaction>
-            <link type="designs" ref="story/ManageInstances#azubm"/>
-            <link type="designs" ref="framework:story/Operate#a2c8h"/>
+            <link type="designs" ref="story/ManageInstances#azubm" pin="0e38bb3d"/>
+            <link type="designs" ref="framework:story/Operate#a2c8h" pin="dc103b72"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#DeployEnvironment"/>
         </element>
         <element id="e87so" kind="table" label="Hosts">
             <shows>the servers that containers run on and how each is reached</shows>
             <interaction>one recorded, with the vault its key is in</interaction>
-            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="designs" ref="story/ManageInstances#a6y4v" pin="97df83f1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Hosts.xml#HostList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Hosts.xml#StoreHost"/>
         </element>
         <element id="eu5zt" kind="table" label="Database Hosts">
             <shows>the database servers not managed here</shows>
             <interaction>one recorded, with the vault its login is in</interaction>
-            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="designs" ref="story/ManageInstances#a6y4v" pin="97df83f1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/DatabaseHosts.xml#DatabaseHostList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/DatabaseHosts.xml#StoreDatabaseHost"/>
         </element>
@@ -59,13 +59,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ee5so" kind="table" label="Images">
             <shows>each image with its kind, registry and revision</shows>
             <interaction>one recorded</interaction>
-            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="designs" ref="story/ManageInstances#a6y4v" pin="97df83f1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Images.xml#ImageList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Images.xml#StoreImage"/>
         </element>
         <element id="elbb8" kind="table" label="Kinds">
             <shows>for each kind of instance the secrets it needs and what it depends on</shows>
-            <link type="designs" ref="story/ManageInstances#ayr5y"/>
+            <link type="designs" ref="story/ManageInstances#ayr5y" pin="169a2f9c"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindSecretList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindDependencyList"/>

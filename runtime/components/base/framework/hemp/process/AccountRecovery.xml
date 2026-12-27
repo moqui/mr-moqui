@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Register and recover an account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/SignIn#a75ic"/>
-    <link type="designs" ref="story/SignIn#atkjj"/>
-    <link type="designs" ref="story/SignIn#anebf"/>
+    <link type="designs" ref="story/SignIn#a75ic" pin="eb8d9959"/>
+    <link type="designs" ref="story/SignIn#atkjj" pin="605924e4"/>
+    <link type="designs" ref="story/SignIn#anebf" pin="c27fac61"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.reset#Password"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.create#InitialAdminAccount"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.begin#Registration"/>

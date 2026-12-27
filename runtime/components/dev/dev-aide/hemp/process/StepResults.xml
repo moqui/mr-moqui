@@ -16,8 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>What the last run of a step's features came to, beside the step and beside the activity it tests. It
         changes no activity's state and writes nothing.</description>
-    <link type="designs" ref="story/ReviewImplementation#alc4u"/>
-    <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+    <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
+    <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempScenarios"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempReview"/>
     <link type="code" file="src/hemp/results.rs"/>

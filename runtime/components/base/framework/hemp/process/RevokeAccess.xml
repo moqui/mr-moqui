@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="End an account's access" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AccessControl#a1t32"/>
-    <link type="designs" ref="story/AccessControl#arjtp"/>
-    <link type="designs" ref="story/SignIn#anb06"/>
+    <link type="designs" ref="story/AccessControl#a1t32" pin="231b7b23"/>
+    <link type="designs" ref="story/AccessControl#arjtp" pin="924e895b"/>
+    <link type="designs" ref="story/SignIn#anb06" pin="f4ef6975"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.revoke#AccountAccess"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.get#AccountCredentials"/>

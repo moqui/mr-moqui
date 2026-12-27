@@ -15,11 +15,11 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Share a location" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/tools/Maps.md.</description>
-    <link type="designs" ref="story/MapsAndLocation#an3dj"/>
-    <link type="designs" ref="story/MapsAndLocation#adsvo"/>
-    <link type="designs" ref="story/MapsAndLocation#azpsa"/>
-    <link type="designs" ref="story/WorkByTheClock#ad0gj"/>
-    <link type="designs" ref="story/WorkByTheClock#asdy5"/>
+    <link type="designs" ref="story/MapsAndLocation#an3dj" pin="16e77ec3"/>
+    <link type="designs" ref="story/MapsAndLocation#adsvo" pin="bd164302"/>
+    <link type="designs" ref="story/MapsAndLocation#azpsa" pin="dc0e21c9"/>
+    <link type="designs" ref="story/WorkByTheClock#ad0gj" pin="cb9dca51"/>
+    <link type="designs" ref="story/WorkByTheClock#asdy5" pin="ad710656"/>
     <link type="implements" artifact="service:org.moqui.maps.LocationServices.create#Share"/>
     <link type="implements" artifact="service:org.moqui.maps.LocationServices.report#Position"/>
     <link type="implements" artifact="service:org.moqui.maps.LocationServices.stop#Share"/>

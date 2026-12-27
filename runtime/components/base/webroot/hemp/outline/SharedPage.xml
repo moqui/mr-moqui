@@ -20,8 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s9286" title="Shared">
         <element id="ecbqo" kind="label" label="What was shared">
             <shows>that alone, with no menu and no sign-in</shows>
-            <link type="designs" ref="story/UseApplications#ajwik"/>
-            <link type="designs" ref="framework:story/FilesAndPages#al3cz"/>
+            <link type="designs" ref="story/UseApplications#ajwik" pin="5605ded4"/>
+            <link type="designs" ref="framework:story/FilesAndPages#al3cz" pin="8535f9ed"/>
         </element>
     </section>
 </screen-outline>

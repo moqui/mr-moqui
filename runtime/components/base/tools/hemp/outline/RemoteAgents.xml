@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e2cel" kind="table" label="Remote Agents">
             <shows>each agent elsewhere with its address and whether it is disabled</shows>
             <interaction>one added by the address of its card, or one chosen</interaction>
-            <link type="designs" ref="story/SetUpAgents#aoufg"/>
+            <link type="designs" ref="story/SetUpAgents#aoufg" pin="f4a0c907"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentList.xml#AgentList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentList.xml#CreateAgent"/>
         </element>
@@ -35,8 +35,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>which agents here may give it tasks, and what its card says of it</shows>
             <interaction>values changed; its credential set; Read Card</interaction>
             <response>the credential is kept encrypted and never shown</response>
-            <link type="designs" ref="story/SetUpAgents#aoufg"/>
-            <link type="designs" ref="framework:story/AgentWork#a6muq"/>
+            <link type="designs" ref="story/SetUpAgents#aoufg" pin="f4a0c907"/>
+            <link type="designs" ref="framework:story/AgentWork#a6muq" pin="9fd68820"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentDetail.xml#EditAgent"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentDetail.xml#SetCredential"/>
         </element>
@@ -45,14 +45,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exuiw" kind="table" label="MCP Servers">
             <shows>each tool server with its address and whether it is disabled</shows>
             <interaction>one added or chosen</interaction>
-            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
+            <link type="designs" ref="story/SetUpAgents#a4pf2" pin="c0f003d8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerList.xml#ServerList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerList.xml#CreateServer"/>
         </element>
         <element id="eg67i" kind="form" label="MCP Server">
             <shows>which agents may use it, and whether each user has their own token for it</shows>
             <interaction>values changed; its credential set</interaction>
-            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
+            <link type="designs" ref="story/SetUpAgents#a4pf2" pin="c0f003d8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#EditServer"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#SetCredential"/>
         </element>
@@ -60,8 +60,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the tools allowed with their class, and after List Tools Now those the server offers</shows>
             <interaction>a tool allowed with a class, changed or disabled</interaction>
             <response>agents get only the allowed tools; one without a class asks for approval at each call</response>
-            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
-            <link type="designs" ref="framework:story/AgentWork#azhyl"/>
+            <link type="designs" ref="story/SetUpAgents#a4pf2" pin="c0f003d8"/>
+            <link type="designs" ref="framework:story/AgentWork#azhyl" pin="0ea1bc6f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#ToolList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#RemoteToolList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#AllowTool"/>
@@ -72,28 +72,28 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>which user let which program work for them, with what access and when it was last used</shows>
             <interaction>Revoke</interaction>
             <response>the program's access stops at once</response>
-            <link type="designs" ref="story/SetUpAgents#ass2k"/>
-            <link type="designs" ref="framework:story/AgentWork#a1qvr"/>
+            <link type="designs" ref="story/SetUpAgents#ass2k" pin="309f958f"/>
+            <link type="designs" ref="framework:story/AgentWork#a1qvr" pin="24211eb0"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/McpOAuth.xml#GrantList"/>
         </element>
         <element id="e8miw" kind="table" label="Clients">
             <shows>the programs that made themselves known</shows>
             <interaction>Delete</interaction>
             <response>the program and every grant to it are gone</response>
-            <link type="designs" ref="story/SetUpAgents#ass2k"/>
+            <link type="designs" ref="story/SetUpAgents#ass2k" pin="309f958f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/McpOAuth.xml#ClientList"/>
         </element>
     </section>
     <section id="s1bje" title="Tasks from other agents">
         <element id="e2q7k" kind="table" label="A2A Tasks">
             <shows>each task with who sent it, its agent, its status and what it waits for</shows>
-            <link type="designs" ref="story/FollowAgents#atsu2"/>
-            <link type="designs" ref="framework:story/AgentWork#a6muq"/>
+            <link type="designs" ref="story/FollowAgents#atsu2" pin="fba1f323"/>
+            <link type="designs" ref="framework:story/AgentWork#a6muq" pin="9fd68820"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#TaskList"/>
         </element>
         <element id="efmb5" kind="table" label="Push">
             <shows>where senders asked to be told, and each attempt with the last answer</shows>
-            <link type="designs" ref="story/FollowAgents#atsu2"/>
+            <link type="designs" ref="story/FollowAgents#atsu2" pin="fba1f323"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#PushConfigList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#DeliveryList"/>
         </element>

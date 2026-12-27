@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Merge a change" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/GitHosting#ah6ro"/>
-    <link type="designs" ref="story/GitHosting#ai69z"/>
-    <link type="designs" ref="story/GitHosting#ae8yh"/>
+    <link type="designs" ref="story/GitHosting#ah6ro" pin="2cf87d42"/>
+    <link type="designs" ref="story/GitHosting#ai69z" pin="94c7f5a6"/>
+    <link type="designs" ref="story/GitHosting#ae8yh" pin="3325e0b5"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.create#MergeRequest"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.check#MergeRequest"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.submit#MergeRequestReview"/>

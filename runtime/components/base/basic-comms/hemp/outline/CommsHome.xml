@@ -22,20 +22,20 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exkie" kind="link" label="Home, Inbox, Chat, Calls, Boards, Settings">
             <interaction>a part opened, or a key pressed for it</interaction>
             <response>the part opens; Comms opens on the Inbox when none is named</response>
-            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
             <link type="target" ref="outline/Inbox"/>
         </element>
         <element id="ebmwg" kind="link" label="Email, Chat message">
             <response>the composer or a new conversation opens over the page the user is on</response>
-            <link type="designs" ref="story/HandleMail#aqy2a"/>
-            <link type="designs" ref="story/TalkInRooms#amj04"/>
+            <link type="designs" ref="story/HandleMail#aqy2a" pin="28af031c"/>
+            <link type="designs" ref="story/TalkInRooms#amj04" pin="394b1131"/>
             <link type="target" ref="outline/Compose"/>
         </element>
         <element id="eckqh" kind="form" label="Messages, Chat rooms, People to message">
             <interaction>words, a room or a person typed in the application's search</interaction>
             <response>the message, room or conversation opens</response>
-            <link type="designs" ref="story/ReadInbox#avy26"/>
-            <link type="designs" ref="story/TalkInRooms#amwt1"/>
+            <link type="designs" ref="story/ReadInbox#avy26" pin="2bb328f9"/>
+            <link type="designs" ref="story/TalkInRooms#amwt1" pin="d96895b3"/>
         </element>
     </section>
     <section id="sngok" title="What is new">
@@ -43,42 +43,42 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>how many of each there are, unread mail by account; voicemail only for a user who has it</shows>
             <interaction>one chosen</interaction>
             <response>the list of just these opens</response>
-            <link type="designs" ref="story/Communicate#atw3w"/>
-            <link type="designs" ref="story/ReadInbox#atotj"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
+            <link type="designs" ref="story/ReadInbox#atotj" pin="73a57cba"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5" pin="012218d4"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
         </element>
         <element id="e4f8c" kind="table" label="Needs reply">
             <shows>up to ten conversations that wait for the user's answer</shows>
             <interaction>one opened</interaction>
             <response>it opens in the Inbox</response>
-            <link type="designs" ref="story/Communicate#atw3w"/>
-            <link type="designs" ref="story/HandleMail#avy4b"/>
+            <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
+            <link type="designs" ref="story/HandleMail#avy4b" pin="02942cd9"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#NeedsReply"/>
         </element>
         <element id="edngn" kind="table" label="Rooms with unread">
             <shows>up to ten rooms with their unread messages and mentions</shows>
-            <link type="designs" ref="story/Communicate#atw3w"/>
-            <link type="designs" ref="story/TalkInRooms#ai4xv"/>
+            <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
+            <link type="designs" ref="story/TalkInRooms#ai4xv" pin="1a97c17f"/>
             <link type="target" ref="outline/Chat"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#RoomsUnread"/>
         </element>
         <element id="ea7ue" kind="table" label="Boxes of the applications">
             <shows>what an installed application adds, each in a box of its own</shows>
-            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#SourceCardRows"/>
         </element>
     </section>
     <section id="stxtc" title="Start">
         <element id="e3eeo" kind="link" label="Fix">
             <shows>each account whose mail is not syncing</shows>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="framework:story/Mail#axrtw" pin="6ef2e7bb"/>
             <link type="target" ref="outline/MailAccount"/>
         </element>
         <element id="eg84h" kind="link" label="Add your email account">
             <shows>shown while the user has no mail account</shows>
-            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="designs" ref="story/MailAccounts#a4z6l" pin="ea3bed3f"/>
             <link type="target" ref="outline/AddMailAccount"/>
         </element>
     </section>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Evaluate agents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AgentWork#ar1qy"/>
-    <link type="designs" ref="story/AgentWork#asn4g"/>
+    <link type="designs" ref="story/AgentWork#ar1qy" pin="a2e14149"/>
+    <link type="designs" ref="story/AgentWork#asn4g" pin="617fc705"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.start#Experiment"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.advance#Experiments"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.score#LiveRuns"/>

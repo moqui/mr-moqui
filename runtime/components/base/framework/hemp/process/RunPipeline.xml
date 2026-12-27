@@ -15,11 +15,11 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Run a pipeline" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Pipelines.md.</description>
-    <link type="designs" ref="story/GitHosting#a75tb"/>
-    <link type="designs" ref="story/GitHosting#ag8ft"/>
-    <link type="designs" ref="story/GitHosting#aq58a"/>
-    <link type="designs" ref="story/GitHosting#atig8"/>
-    <link type="designs" ref="story/WorkByTheClock#al4jm"/>
+    <link type="designs" ref="story/GitHosting#a75tb" pin="41c99c76"/>
+    <link type="designs" ref="story/GitHosting#ag8ft" pin="7a607e9d"/>
+    <link type="designs" ref="story/GitHosting#aq58a" pin="72b39f68"/>
+    <link type="designs" ref="story/GitHosting#atig8" pin="00692efa"/>
+    <link type="designs" ref="story/WorkByTheClock#al4jm" pin="f44ccad3"/>
     <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#PushRuns"/>
     <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#MergeRequestRuns"/>
     <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#ScheduledRuns"/>

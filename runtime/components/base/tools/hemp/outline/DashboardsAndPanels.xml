@@ -25,8 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e3toc" kind="table" label="Dashboards, Library panels">
             <shows>the dashboards or panels the user may read, those starred and those opened lately first</shows>
             <interaction>narrowed by folder, tag or star; Star, Definition and versions, New dashboard</interaction>
-            <link type="designs" ref="story/AnalyseFigures#ad2cg"/>
-            <link type="designs" ref="story/AnalyseFigures#ac5s3"/>
+            <link type="designs" ref="story/AnalyseFigures#ad2cg" pin="c302402a"/>
+            <link type="designs" ref="story/AnalyseFigures#ac5s3" pin="8b179263"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#Definitions"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#DashboardFolders"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#StarredDefinitions"/>
@@ -38,8 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eg5u2" kind="form" label="Time and variables">
             <interaction>a time range chosen, and a value for each variable of the dashboard</interaction>
             <response>every panel shows that time and those values</response>
-            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
-            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2" pin="7624f23b"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4" pin="15e8564e"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#DashboardTime"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#SetDashboardVariable"/>
         </element>
@@ -48,15 +48,15 @@ along with this software (see the LICENSE.md file). If not, see
                 cut</shows>
             <interaction>in a panel's menu Drill, inspect, export, or a new alert rule; while editing, a panel
                 added, moved, changed or removed</interaction>
-            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
-            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
-            <link type="designs" ref="framework:story/Reporting#azhd4"/>
-            <link type="designs" ref="framework:story/Reporting#aeouu"/>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2" pin="7624f23b"/>
+            <link type="designs" ref="story/AnalyseFigures#aghnh" pin="d52792eb"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4" pin="15e8564e"/>
+            <link type="designs" ref="framework:story/Reporting#aeouu" pin="8dd5c35e"/>
         </element>
         <element id="er4v5" kind="form" label="Share">
             <interaction>a group chosen</interaction>
             <response>its members can read the dashboard; each sees only the data they may read</response>
-            <link type="designs" ref="story/AnalyseFigures#agiw5"/>
+            <link type="designs" ref="story/AnalyseFigures#agiw5" pin="348fcad0"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#ShareDashboardForm"/>
         </element>
     </section>
@@ -64,8 +64,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="esbtr" kind="form" label="Breakdown">
             <shows>the parts it consists of, or why it cannot be broken down so</shows>
             <interaction>a value of the panel chosen, and one more dimension to break it down by</interaction>
-            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
-            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="designs" ref="story/AnalyseFigures#aghnh" pin="d52792eb"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4" pin="15e8564e"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#Breakdown"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#PanelBucketList"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#BreakdownList"/>
@@ -73,8 +73,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exiqt" kind="table" label="Source records">
             <shows>the records behind the value, page by page, or that the user may read the total and not the
                 records</shows>
-            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
-            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="designs" ref="story/AnalyseFigures#aghnh" pin="d52792eb"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4" pin="15e8564e"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#SourceRows"/>
         </element>
     </section>

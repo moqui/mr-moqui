@@ -25,55 +25,55 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e4px8" kind="table" label="Load scripts">
             <shows>the scripts of the loaded components with their scenarios, and the error of one that cannot be
                 read</shows>
-            <link type="designs" ref="story/TestLoad#aun18"/>
+            <link type="designs" ref="story/TestLoad#aun18" pin="98f0351b"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Load/Scripts.xml#ScriptList"/>
         </element>
         <element id="e8yf0" kind="form" label="New run">
             <interaction>this server's services, this server over HTTP or another allowed server; the script's
                 parameters; for each scenario users, ramp up, duration and iterations</interaction>
             <response>Start opens the run's page</response>
-            <link type="designs" ref="story/TestLoad#a4k9j"/>
-            <link type="designs" ref="story/TestLoad#ap1z6"/>
-            <link type="designs" ref="story/TestLoad#a5dk2"/>
+            <link type="designs" ref="story/TestLoad#a4k9j" pin="f6775619"/>
+            <link type="designs" ref="story/TestLoad#ap1z6" pin="d49767d5"/>
+            <link type="designs" ref="story/TestLoad#a5dk2" pin="81e418c3"/>
         </element>
     </section>
     <section id="s8whw" title="Run">
         <element id="ewth9" kind="label" label="Requests, errors, response times">
             <shows>figures and charts that follow the run, a table by the name of the request, the first errors, and
                 how busy the generator and this server are</shows>
-            <link type="designs" ref="story/TestLoad#abdn8"/>
+            <link type="designs" ref="story/TestLoad#abdn8" pin="dee13502"/>
         </element>
         <element id="edwec" kind="form" label="Scenarios">
             <interaction>a scenario's users or rate changed, and Apply</interaction>
-            <link type="designs" ref="story/TestLoad#ae6vl"/>
+            <link type="designs" ref="story/TestLoad#ae6vl" pin="37e3fd16"/>
         </element>
         <element id="etu3h" kind="button" label="Stop, Stop now">
             <response>each user ends its round first, or stops at once</response>
-            <link type="designs" ref="story/TestLoad#a4zm9"/>
+            <link type="designs" ref="story/TestLoad#a4zm9" pin="c88eb6c5"/>
         </element>
         <element id="eu31e" kind="table" label="Thresholds">
             <shows>each limit the script sets, and whether it was kept</shows>
-            <link type="designs" ref="story/TestLoad#a8s2d"/>
+            <link type="designs" ref="story/TestLoad#a8s2d" pin="ad7caafc"/>
         </element>
         <element id="e2rd4" kind="button" label="Download result, Run again, Delete">
             <response>the result is a file; Run again opens a new run with the same values</response>
-            <link type="designs" ref="story/TestLoad#am87p"/>
-            <link type="designs" ref="story/TestLoad#a5dk2"/>
+            <link type="designs" ref="story/TestLoad#am87p" pin="1bba7664"/>
+            <link type="designs" ref="story/TestLoad#a5dk2" pin="81e418c3"/>
         </element>
     </section>
     <section id="sqzu3" title="Runs">
         <element id="ev66z" kind="table" label="Runs">
             <shows>the running tests and the results kept</shows>
             <interaction>Import result, or two to four chosen to compare</interaction>
-            <link type="designs" ref="story/TestLoad#am87p"/>
-            <link type="designs" ref="story/TestLoad#aflr7"/>
+            <link type="designs" ref="story/TestLoad#am87p" pin="1bba7664"/>
+            <link type="designs" ref="story/TestLoad#aflr7" pin="4bbd72ca"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#RunList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#RunsFind"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#ImportResult"/>
         </element>
         <element id="e9c1f" kind="table" label="Compare">
             <shows>the runs side by side, each value with its change from the first</shows>
-            <link type="designs" ref="story/TestLoad#aflr7"/>
+            <link type="designs" ref="story/TestLoad#aflr7" pin="4bbd72ca"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Load/Compare.xml#CompareRows"/>
         </element>
     </section>

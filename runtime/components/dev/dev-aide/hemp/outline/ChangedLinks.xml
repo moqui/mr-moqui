@@ -39,8 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
                 phase pages; nothing where no link is changed since</shows>
             <interaction>clicked</interaction>
             <response>the dialog of the activity's changed links, or of the item's or file's own</response>
-            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
-            <link type="designs" ref="story/DevelopSite#ap6cv"/>
+            <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
+            <link type="designs" ref="story/DevelopSite#ap6cv" pin="d0d4c738"/>
         </element>
     </section>
     <section id="sw0nu" title="The dialog">
@@ -49,26 +49,26 @@ along with this software (see the LICENSE.md file). If not, see
                 its story, and the sentence as it is, the words that differ struck out in the old one and bold in the new one, in
                 square brackets in the terminal; where no version that was read says it, that it was not found, and
                 the sentence as it is alone; then what was made from it, each with its kind and its file</shows>
-            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
         </element>
         <element id="eftno" kind="button" label="Still fits">
             <shows>on each link; disabled with why where the user may not write its component</shows>
             <interaction>clicked</interaction>
             <response>the link is confirmed as its activity reads now, and its mark is gone; refused when the activity was
                 reworded again while the dialog was open</response>
-            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
         </element>
         <element id="ex04n" kind="button" label="All still fit">
             <shows>above the links when the user may confirm more than one</shows>
             <interaction>clicked</interaction>
             <response>every link shown that the user may write is confirmed in one change</response>
-            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
         </element>
         <element id="ep7zj" kind="link" label="Open">
             <interaction>clicked</interaction>
             <response>what was made from the activity opens in its screen; the activity named above the sentences opens in
                 its story</response>
-            <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+            <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
             <link type="target" ref="outline/StoryEditor"/>
             <link type="target" ref="outline/Outlines"/>
         </element>

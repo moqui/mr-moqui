@@ -33,23 +33,23 @@ along with this software (see the LICENSE.md file). If not, see
                 where a supporting document is named; and read only with the reason for an upstream set</shows>
             <interaction>another component picked and Show clicked</interaction>
             <response>its stories, with no story picked</response>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#ajadn"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn" pin="001a8a35"/>
         </element>
         <element id="eh5vr" kind="label" label="Story">
             <shows>the story's title, whether it is a story or a time flow, and its reference; View, and in More its title
                 and description, Rename, New actor, Add period (a time flow) and Paste at the end</shows>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj" pin="1d7368d0"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
         </element>
         <element id="eir2g" kind="form" label="Filters">
             <interaction>an actor picked, a text recorded, a state picked or the links changed since, and Find
                 clicked</interaction>
             <response>only the activities that pass the filters; Show every row takes the filters off</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryFilter"/>
-            <link type="designs" ref="story/GatherRequirements#abpg4"/>
-            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <link type="designs" ref="story/GatherRequirements#abpg4" pin="18a3c8b9"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp" pin="af86f273"/>
             <field id="fm3xq" label="Actor"><description>the actors the story names</description></field>
             <field id="fk8tz" label="Text"><description>a text in the sentence, any case</description></field>
             <field id="fw1jd" label="State"><description>the activity's derived state, where the rows have one</description></field>
@@ -61,8 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Paste at the end, or Clear</interaction>
             <response>the activities below the last row, or the clipboard emptied</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#ClipboardItems"/>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
         </element>
     </section>
     <section id="sbn6w" title="Rows">
@@ -78,14 +78,14 @@ along with this software (see the LICENSE.md file). If not, see
                 Artifact Browser on the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:post"/>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#axxjj"/>
-            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
-            <link type="designs" ref="story/GatherRequirements#asyg9"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
-            <link type="designs" ref="story/DesignUserInterface#aruri"/>
-            <link type="designs" ref="story/GatherRequirements#ajadn"/>
-            <link type="designs" ref="story/Implement#as5f0"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj" pin="0f6316b3"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj" pin="1d7368d0"/>
+            <link type="designs" ref="story/GatherRequirements#asyg9" pin="7dd6e424"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri" pin="66182332"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn" pin="001a8a35"/>
+            <link type="designs" ref="story/Implement#as5f0" pin="e3107bf2"/>
             <link type="target" ref="outline/StoryView"/>
             <link type="target" ref="outline/ArtifactBrowser"/>
             <link type="target" ref="outline/ChangedLinks"/>
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a row dragged, or moved with Alt and an arrow key</interaction>
             <response>the row at its new place, an activity with its alternate flow (process/PlaceItem); refused where it means
                 nothing, with where it may go</response>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#placeRow:post"/>
         </element>
         <element id="el8wz" kind="table" label="Lanes">
@@ -113,8 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a step moved to another place or lane; Add an activity in a lane</interaction>
             <response>the activity at its new place, the actor of the lane its first, in one change, with the links made from
                 it marked Changed since when that is another actor; or the dialog of a new activity with that actor</response>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
-            <link type="designs" ref="story/GatherRequirements#ae3dv"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/GatherRequirements#ae3dv" pin="1eaf66a5"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#placeStep:post"/>
         </element>
         <element id="eb459" kind="button" label="More of a row">
@@ -122,25 +122,25 @@ along with this software (see the LICENSE.md file). If not, see
                 or Delete</interaction>
             <response>an activity added below the row or in its alternate flow (a dialog), a break or the clipboard put
                 below it, the dialogs of its detailed story and its objectives, or the row deleted</response>
-            <link type="designs" ref="story/GatherRequirements#atelo"/>
-            <link type="designs" ref="story/GatherRequirements#ae3dv"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
-            <link type="designs" ref="story/DesignUserInterface#aruri"/>
-            <link type="designs" ref="story/Implement#as5f0"/>
+            <link type="designs" ref="story/GatherRequirements#atelo" pin="78e8fe0b"/>
+            <link type="designs" ref="story/GatherRequirements#ae3dv" pin="1eaf66a5"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri" pin="66182332"/>
+            <link type="designs" ref="story/Implement#as5f0" pin="e3107bf2"/>
         </element>
         <element id="eyyg4" kind="form" label="Detailed story">
             <shows>the activity and its detailed story</shows>
             <interaction>a story of any component picked, or a new one made, or the detailed story cleared</interaction>
             <response>the high-level activity names the story; a loop of detailed stories is refused with the loop
                 named</response>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj" pin="0f6316b3"/>
         </element>
         <element id="e8vhh" kind="form" label="Objectives of the activity">
             <shows>every objective of the business case, those the activity serves checked</shows>
             <interaction>objectives checked and Save clicked</interaction>
             <response>the business case links exactly the objectives checked to the activity</response>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
             <link type="target" ref="outline/BusinessCase"/>
         </element>
         <element id="evjgx" kind="button" label="Selected rows">
@@ -149,18 +149,18 @@ along with this software (see the LICENSE.md file). If not, see
                 row of it, a moved activity keeping its id and every link and tag to it rewritten; made a detailed story
                 that a new high-level activity names; or deleted, an activity left as its tombstone</response>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:post"/>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
-            <link type="designs" ref="story/GatherRequirements#ajs4m"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
+            <link type="designs" ref="story/GatherRequirements#ajs4m" pin="bf12b0ea"/>
         </element>
         <element id="ec7mt" kind="button" label="Commits of an activity">
             <shows>on the row of an activity that commits name in an Activity: line, how many; the column only when some
                 row has one</shows>
             <interaction>clicked</interaction>
             <response>a dialog lists those commits of every repository, newest first, whoever made them</response>
-            <link type="designs" ref="story/Implement#ar4da"/>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
-            <link type="designs" ref="story/Implement#agw9d"/>
+            <link type="designs" ref="story/Implement#ar4da" pin="5dff8fa7"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
+            <link type="designs" ref="story/Implement#agw9d" pin="9f52fc67"/>
             <field id="fk3wd" label="Commit"><description>its short id and subject</description></field>
             <field id="fr6ty" label="Author and date"><description>who made it and when, and its repository</description></field>
         </element>
@@ -169,7 +169,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Restore</interaction>
             <response>the activity back where it was</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#RemovedActivities"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
         </element>
     </section>
 </screen-outline>

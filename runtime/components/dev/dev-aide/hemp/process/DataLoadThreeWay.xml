@@ -16,9 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>How a data file and the database are reconciled record by record, so a load neither loses a user's
         change nor writes what did not change.</description>
-    <link type="designs" ref="story/ModelData#a1dh8"/>
-    <link type="designs" ref="story/ModelData#a2939"/>
-    <link type="designs" ref="story/ModelData#agz0j"/>
+    <link type="designs" ref="story/ModelData#a1dh8" pin="14e3e0c8"/>
+    <link type="designs" ref="story/ModelData#a2939" pin="546b30a1"/>
+    <link type="designs" ref="story/ModelData#agz0j" pin="870b7814"/>
     <link type="implements" artifact="service:org.moqui.devaide.EntityServices.plan#DataLoad"/>
     <link type="implements" artifact="service:org.moqui.devaide.EntityServices.load#ChangedRecords"/>
     <link type="code" file="src/data_load.rs"/>

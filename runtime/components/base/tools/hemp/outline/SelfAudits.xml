@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ea1hs" kind="table" label="Audits">
             <shows>each audit with its period, state, findings and cost</shows>
             <interaction>one chosen</interaction>
-            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="designs" ref="story/FollowAgents#aq7sa" pin="5a01742e"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/Audits.xml#AuditList"/>
         </element>
     </section>
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ea2nw" kind="form" label="New audit">
             <shows>how many conversations would be read and about what it would cost</shows>
             <interaction>a period, what is read and a model chosen, then the audit started</interaction>
-            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="designs" ref="story/FollowAgents#aq7sa" pin="5a01742e"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/NewAudit.xml#NewAuditForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/NewAudit.xml#StartForm"/>
         </element>
@@ -46,14 +46,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ea3fd" kind="table" label="Findings">
             <shows>what is wrong, by weight, with how many people it met; how far a running audit is</shows>
             <interaction>a finding chosen; the audit stopped or gone on with</interaction>
-            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="designs" ref="story/FollowAgents#aq7sa" pin="5a01742e"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#FindingList"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#ResumeForm"/>
         </element>
         <element id="ea4rp" kind="form" label="Reports">
             <shows>the text for the project, and the one of security problems with where to send it</shows>
             <interaction>a text edited, copied or downloaded</interaction>
-            <link type="designs" ref="story/FollowAgents#aw3up"/>
+            <link type="designs" ref="story/FollowAgents#aw3up" pin="b9d15b5a"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#UpstreamForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#SecurityForm"/>
         </element>
@@ -62,14 +62,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ea5ex" kind="table" label="Examples">
             <shows>what is wrong, what to do, and the conversations it comes from</shows>
             <interaction>a conversation opened by who may read it; the finding marked as known, wrong or done</interaction>
-            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="designs" ref="story/FollowAgents#aq7sa" pin="5a01742e"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#ExampleList"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#StateForm"/>
         </element>
         <element id="ea6pj" kind="form" label="For the project">
             <shows>why it stays internal, or its words for the project</shows>
             <interaction>the words changed, how to reproduce it added, or the finding kept out</interaction>
-            <link type="designs" ref="story/FollowAgents#aw3up"/>
+            <link type="designs" ref="story/FollowAgents#aw3up" pin="b9d15b5a"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#ProjectForm"/>
         </element>
     </section>
@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ea7in" kind="form" label="Instructions">
             <shows>the text an audit works by, and how it differs from the shipped one</shows>
             <interaction>the text changed, or the shipped one taken back</interaction>
-            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="designs" ref="story/FollowAgents#aq7sa" pin="5a01742e"/>
             <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/Instructions.xml#InstructionsForm"/>
         </element>
     </section>
