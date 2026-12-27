@@ -615,7 +615,8 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
 
 /// A form whose map a script makes names its record by the id of the request. Its draft is not for a user who was not given that
 /// record: a filter kept it from them, or the screen's own check refused them after a read with authorization disabled. It is
-/// for one whose own find gave it, whom the screen's script says it was given to, or whom the app's rule lets see it.
+/// for one whose own find gave it, whom the screen's script says it was given to, or whom the app's rule lets see it; not for one
+/// whose page asks whether another user sees it.
 #[test]
 fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
     let page = Page::open("kept");
@@ -624,10 +625,13 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
         "<screen require-authentication=\"false\"><transition name=\"save\"><default-response type=\"none\"/></transition>\
          <actions><script>const {{id, how}} = ec.web.parameters; context.made = {{ printJobId: id }};\
          if (how === \"hidden\") {hidden}.one(); if (how === \"checked\") {own}.disableAuthz().one();\
-         if (how === \"found\") {own}.one(); if (how === \"said\") ec.entity.watchRecord(\"{JOB}\", id);</script></actions>\
+         if (how === \"found\") {own}.one(); if (how === \"said\") ec.entity.watchRecord(\"{JOB}\", id);\
+         if (how === \"asked\") context.other = ec.service.sync().name(\"org.moqui.chat.ChatServices.check#RecordVisible\")\
+         .parameters({{ recordEntityName: \"{JOB}\", recordId: id, userId: \"bob\" }}).disableAuthz().call().recordVisible;</script></actions>\
          <widgets><context record-entity=\"{JOB}\" record-id=\"${{ec.web.parameters.id}}\"/>\
          <form-single name=\"Made\" transition=\"save\" map=\"made\" co-edit=\"{JOB}\">\
-         <field name=\"jobName\"><default-field><text-line/></default-field></field></form-single></widgets></screen>",
+         <field name=\"jobName\"><default-field><text-line/></default-field></field></form-single>\
+         <label text=\"other: ${{other}}\" condition=\"other != null\"/></widgets></screen>",
         hidden = find("\"GONE\""),
         own = find("id"),
     );
@@ -664,7 +668,8 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
     let rule = "<services><service verb=\"check\" noun=\"Seen\" authenticate=\"anonymous-all\"><in-parameters>\
          <parameter name=\"recordEntityName\"/><parameter name=\"recordId\"/><parameter name=\"checkOnly\"/></in-parameters>\
          <out-parameters><parameter name=\"recordVisible\" type=\"Boolean\"/></out-parameters>\
-         <actions><script>recordVisible = ec.user.userId === \"ada\" &amp;&amp; recordId === \"P1\"</script></actions></service></services>";
+         <actions><script>const job = ec.entity.find(recordEntityName).condition(\"printJobId\", recordId).one();\
+         recordVisible = !!job &amp;&amp; (ec.user.userId === \"bob\" || recordId === \"P1\")</script></actions></service></services>";
     std::fs::write(&service, rule).unwrap();
     let chat = crate::context::framework_dir().join("service/org/moqui/chat/ChatServices.xml");
     let context = page.world.factory.new_context();
@@ -688,6 +693,13 @@ fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
     }
     hook.create(&page.world.facade).unwrap();
     assert_eq!(["P1", "P2"].map(|id| shared("qvt", id, "checked")), [1, 0]);
+    // what is read to answer whether bob sees it, ada was not given
+    page.world.user("bob", None);
+    assert_eq!(["P1", "P2"].map(|id| shared("qvt", id, "asked")), [1, 0]);
+    let mut asked = request("GET", "/Kept.qvt");
+    asked.query = [("id", "P2"), ("how", "asked")].map(|(name, value)| (name.to_string(), value.to_string())).into();
+    let answer = page.send(asked, "t3;;page;1");
+    assert!(answer.body_text().contains("other: true"), "{}", answer.body_text());
     // a page that looks for changes may ask it too
     let looked = page.check("/Kept.qvt", "t1;;page;2");
     assert_eq!(header_value(&looked, WATCHED_HEADER).as_deref(), Some("1"));
