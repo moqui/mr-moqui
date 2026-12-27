@@ -120,6 +120,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
   - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
     common, and are not when each user changed most of theirs alone and then kept their own or saved it.
+  - Words are there once that two users each meant for themselves. What two type at one place at the same moment is taken for one
+    text when a third or more of it is the same: "Call Ada" and "Call Bob" become "Call Ada Bob".
   - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
     its way.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
@@ -310,8 +312,8 @@ that has only the record they belong to is not. A new row that a list's find wou
 - **A work item that comes into a project**, made there or moved, for the Backlog, the Timeline and any page that read the
   project.
 
-A page is not told of what a program outside Moqui changes in a folder on the disk, nor of the first file of a drive nobody has put
-anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
+A page is told nothing of the files of a drive that is a folder on the server's disk, whoever writes them: they are no records, and
+no repository has them. Nor is it told of the first file of a drive nobody has put anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
 
