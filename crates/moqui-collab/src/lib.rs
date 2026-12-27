@@ -836,7 +836,8 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
 
 /// [`load`], or None when the page or its document was written meanwhile.
 fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<Mutex<Room>>>, Refusal> {
-    if let Some(room) = room_of(key) {
+    // one that closed is loaded again; one being loaded is waited for
+    if let Some(room) = room_of(key).filter(|room| !lock(room).closed) {
         return Ok(Some(room));
     }
     let Kept {
@@ -880,6 +881,7 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         wiki_space_id: target.wiki_space_id.clone(),
         ..Present::default()
     }));
+    let board = matches!(target.codec, Codec::Board);
     let room = Arc::new(Mutex::new(Room {
         saving: Arc::default(),
         doc,
@@ -898,10 +900,44 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         state_bytes,
         stamp,
     }));
-    // another join may have loaded it meanwhile: keep the first
-    let mut all = lock(rooms());
-    let open = all.entry(key.to_string()).or_insert(Open { room, present });
-    Ok(Some(Arc::clone(&open.room)))
+    // who finds it from here on waits until it is known to be the page's
+    let mut loaded = lock(&room);
+    {
+        let mut all = lock(rooms());
+        // another join may have loaded it meanwhile: keep the first
+        if let Some(open) = all.get(key) {
+            return Ok(Some(Arc::clone(&open.room)));
+        }
+        let room = Arc::clone(&room);
+        all.insert(key.to_string(), Open { room, present });
+    }
+    if board {
+        // a write of the board that saw no room here may not be committed yet; the next one finds this room, and is refused
+        // (page::before_board_write)
+        let same = board_is(page_id, on_database, &text);
+        if !matches!(same, Ok(true)) {
+            loaded.closed = true;
+            lock(rooms()).remove(key);
+            return same.map(|_| None);
+        }
+    }
+    drop(loaded);
+    Ok(Some(room))
+}
+
+/// Whether the board of `page_id` has the scene `text`, read when no transaction that writes the page is open any more.
+fn board_is(page_id: &str, on_database: bool, text: &str) -> Result<bool, Refusal> {
+    let facade = entity()?;
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let tx = facade.transactions_for(COLLAB_DOCUMENT).map_err(Error::from)?;
+    tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+        let page = facade
+            .find("moqui.resource.wiki.WikiPage")?
+            .eq("wikiPageId", Value::string(page_id));
+        page.for_update(true).one()?;
+        Ok(read_page(page_id, on_database).map(|(_, now, _)| now == text))
+    })
+    .map_err(Error::from)?
 }
 
 /// How a row's stored state is taken.
@@ -1998,7 +2034,7 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     if !access.can_edit {
         return Err(Refusal::new(403, "you may not change this page"));
     }
-    let room = match room_of(key) {
+    let room = match room_of(key).filter(|room| !lock(room).closed) {
         Some(room) => {
             flush(key, &room)?;
             room

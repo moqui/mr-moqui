@@ -1332,6 +1332,8 @@ fn a_board_is_not_written_by_another_while_it_is_open() {
     };
     let written = (String::new(), false);
     let refused = |(said, conflict): (String, bool)| said.contains("whiteboard is open") && conflict;
+    // nobody can close it: it is to be opened and saved
+    let left = |(said, conflict): (String, bool)| said.contains("Open it and save it") && conflict;
 
     let document = client(&super::join(&key, "restorer", &[]).unwrap());
     assert!(
@@ -1346,7 +1348,7 @@ fn a_board_is_not_written_by_another_while_it_is_open() {
     super::apply(&key, "restorer", &board_edit(&document, &scene("Newer", 3))).unwrap();
     super::flush(&key, &super::room_of(&key).unwrap()).unwrap();
     let room = super::lock(super::rooms()).remove(&key).unwrap();
-    assert!(refused(write(&first)));
+    assert!(left(write(&first)));
     super::lock(super::rooms()).insert(key.clone(), room);
     super::leave_as(&key, Some("restorer"));
     super::tick();

@@ -1127,10 +1127,15 @@ pub fn before_board_write(key: &str, file: &str, text: &str) -> Result<(), Refus
     if text == file || moqui_core::watch::saving_document(key) {
         return Ok(());
     }
-    if room_of(key).is_none() && stored_editors(key)?.is_empty() {
+    // one who opens it from here on waits for this write (load_once)
+    let text = if room_of(key).is_some() {
+        "This whiteboard is open, or has changes that are in no version yet. Close it wherever it is open, wait a moment, and try again."
+    } else if !stored_editors(key)?.is_empty() {
+        // left by a server that ended, or by editors who may not save it any more: nothing makes their version by itself
+        "This whiteboard has changes that are in no version yet. Open it and save it, close it wherever it is open, wait a moment, and try again."
+    } else {
         return Ok(());
-    }
-    let text = "This whiteboard is open, or has changes that are in no version yet. Close it wherever it is open, wait a moment, and try again.";
+    };
     Err(Refusal::new(409, said(text)))
 }
 
