@@ -784,6 +784,9 @@ From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/imp
   screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
   would make it one declaration.
 
+**A calendar that changes hands**: its new owner sees the coming events, but the person who left stays their organizer. At the hand-over
+the new owner could become the organizer, with a new invitation to those invited.
+
 **Not supported by the applications yet** (from the HEMP sets of Mantle, Marble, BOSS and PASS, 2026-12-22): payroll rules of any
 country (only a group calculated by an outside provider can be live), tax filing, the accrual of goods received and not invoiced,
 revaluation of foreign currency, consolidation, a cash forecast, conversion of transfer suggestions, SSCC labels, EDI 860, 865, 824,
