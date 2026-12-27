@@ -549,11 +549,7 @@ impl MessageFacade {
 /// A line of a thrown text, compared: its whitespace collapsed, and a leading `Error: ` (a script's throw) left out.
 fn normalized_line(line: &str) -> String {
     let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut rest = collapsed.as_str();
-    while let Some(after) = rest.strip_prefix("Error: ") {
-        rest = after;
-    }
-    rest.to_string()
+    crate::service::optional::thrown_words(&collapsed).to_string()
 }
 
 /// Whether `text`'s lines, normalized, are whole consecutive lines of `lines`. A blank text holds nowhere.

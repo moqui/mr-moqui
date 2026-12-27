@@ -342,7 +342,7 @@ pub fn coded_line(line: &str) -> Option<(&str, &str)> {
 }
 
 /// `text` without the name a script error's text starts with, once for each script it was thrown through.
-fn thrown_words(text: &str) -> &str {
+pub(crate) fn thrown_words(text: &str) -> &str {
     let mut rest = text.trim_start();
     while let Some(after) = rest.strip_prefix("Error: ") {
         rest = after.trim_start();

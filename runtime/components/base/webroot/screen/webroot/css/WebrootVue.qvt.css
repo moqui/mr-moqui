@@ -183,6 +183,8 @@ body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:va
 strong, .text-strong { font-weight:bold; }
 
 form, fieldset { border:none; display:contents; }
+/* the form of a link that posts takes the gutter of its row, as the links beside it do */
+[class*="q-gutter-"] > .m-link-form { display:inline-block; width:auto; }
 
 /* Quasar styles have huge h? sizes by default, trim down to something more reasonable */
 h1, .text-h1 { font-size:calc(2.5rem * var(--m-fs-large-scale)); line-height:calc(2.5rem * var(--m-fs-large-scale)); letter-spacing:initial; }
@@ -433,6 +435,8 @@ form.q-form { width:100%; }
 
 .big-row { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:4px 8px; }
 .big-row.text-center { justify-content:center; }
+/* a drop-down is as wide as its chosen text: no wider than the row, or a phone's page is */
+.big-row-item { max-width:100%; }
 .big-row-item .q-field { display:inline-flex; }
 
 .form-date-find { display:inline-flex; }

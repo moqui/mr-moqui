@@ -43,10 +43,10 @@ fn a_line_loses_its_code_and_a_sentence_stays_whole() {
     for text in [
         "USD: there is no rate for today",
         "SKU: write one",
-        "Error: the file is empty",
         "SQLITE_BUSY: database is locked",
         "The order is closed: ORDER_CLOSED",
         "ORDER_CLOSED: ",
+        "Error: ",
         "",
     ] {
         assert_eq!(off(text), (text.to_string(), vec![]), "{text}");
@@ -66,4 +66,81 @@ fn a_line_loses_its_code_and_a_sentence_stays_whole() {
             vec!["STEP_FAILED".to_string(), "ORDER_CLOSED".to_string()]
         )
     );
+}
+
+/// A person has no use for the name of a script's error, but a program's fault keeps its own.
+#[test]
+fn a_thrown_line_loses_the_name_of_the_error() {
+    for (text, words) in [
+        ("Error: the file is empty", "the file is empty"),
+        ("Error: Error: Give a reason", "Give a reason"),
+        ("STEP_FAILED: Error: the file is empty", "the file is empty"),
+        ("TypeError: x is not a function", "TypeError: x is not a function"),
+        ("Error: TypeError: x is null", "TypeError: x is null"),
+        ("Error: Error: ", "Error: Error: "),
+        ("The step says Error: 5", "The step says Error: 5"),
+        ("  by hand", "  by hand"),
+    ] {
+        assert_eq!(in_words(text), words, "{text}");
+    }
+}
+
+/// A service that stops on another's error throws its text again.
+#[test]
+fn a_refusal_thrown_again_is_told_once() {
+    for (text, words) in [
+        ("Error: Give a reason\nError: Error: Give a reason", "Give a reason"),
+        ("Give a reason\nError: Give a reason", "Give a reason"),
+        ("Error: Give a reason\nGive a reason", "Give a reason"),
+        (
+            "LINE_OPEN: Close line 1\nError: LINE_OPEN: Close line 1",
+            "Close line 1",
+        ),
+        // only the first line of a thrown text has the name in front
+        (
+            "Give a reason\nGive a date\nError: Give a reason\nGive a date\nTry again",
+            "Give a reason\nGive a date\nTry again",
+        ),
+        // two rows of a list, a blank line and an indent
+        ("Row: no price\nRow: no price", "Row: no price\nRow: no price"),
+        ("Two are held:\n\n  A 1\n\n  B 2", "Two are held:\n\n  A 1\n\n  B 2"),
+        ("Error: Give a reason\nError: Give a date", "Give a reason\nGive a date"),
+    ] {
+        assert_eq!(in_words(text), words, "{text}");
+    }
+    let errors = ["Error: Give a reason", "Error: Error: Give a reason", "Give a date"].map(String::from);
+    assert_eq!(errors_in_words(&errors), ["Give a reason", "Give a date"]);
+}
+
+/// A list of errors is looked over as one text is; a field's own message stays at its field.
+#[test]
+fn an_answer_with_a_list_of_errors_drops_the_items_that_say_nothing_new() {
+    let list = |texts: &[&str]| Value::List(texts.iter().map(|text| Value::string(*text)).collect());
+    let mut answer = Value::Map(moqui_lib::object::ValueMap::from_iter([
+        (
+            "errors".to_string(),
+            list(&[
+                "Error: STEP_FAILED: Give a reason",
+                "Error: Error: Give a reason",
+                "Row",
+                "Row",
+            ]),
+        ),
+        (
+            "validationErrors".to_string(),
+            Value::List(vec![Value::Map(moqui_lib::object::ValueMap::from_iter([(
+                "message".to_string(),
+                Value::string("Error: Give a reason"),
+            )]))]),
+        ),
+    ]));
+    Codes::default().of_answer(&mut answer);
+    let Value::Map(answer) = answer else { unreachable!() };
+    assert_eq!(answer["errors"], list(&["Give a reason", "Row", "Row"]));
+    assert_eq!(answer["reasonCodes"], list(&["STEP_FAILED"]));
+    let Value::List(fields) = &answer["validationErrors"] else {
+        unreachable!()
+    };
+    let Value::Map(field) = &fields[0] else { unreachable!() };
+    assert_eq!(field["message"], Value::string("Give a reason"));
 }

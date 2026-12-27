@@ -1163,6 +1163,16 @@
             return (st.fieldForm || xn(l.formName)) + "_" + l.fieldName + entry() + sec() + l.urlId;
         };
 
+        // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
+        // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
+        const linkFormIds = new Map();
+        const linkFormId = (id) => {
+            const count = (linkFormIds.get(id) || 0) + 1;
+            linkFormIds.set(id, count);
+            return count === 1 ? id : id + "_" + count;
+        };
+
         // The link text and URL of a link element, or null when the link shows nothing; whether the link is disabled is asked
         // once, for the element and its form.
         const linkParts = (n) => {
@@ -1315,7 +1325,7 @@
             const open = labelWrapper ? "<m-field" + A({ label: label(n), "compact-text": st.textBox || null }) + ">" : "";
             const close = labelWrapper ? "</m-field>" : "";
             if (inField) {
-                const id = linkFieldId(n);
+                const id = linkFormId(linkFieldId(n));
                 const form = linkForm(n, parts, id);
                 if (form) sri.appendToAfterScreenWriter(form);
                 w(open + linkElement(n, parts, id) + close);

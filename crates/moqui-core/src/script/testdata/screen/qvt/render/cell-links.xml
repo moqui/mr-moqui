@@ -1,0 +1,13 @@
+<screen require-authentication="false">
+    <transition name="move"><default-response type="none"/></transition>
+    <actions><set field="rowList" from="[{id: 'A1', first: true}, {id: 'A2', first: false}]"/></actions>
+    <widgets>
+        <!-- two links of a cell to one transition; the first row's first one is shown disabled -->
+        <form-list name="Order" list="rowList" skip-form="true" paginate="false">
+            <field name="actions"><default-field title="">
+                <link url="move" text="Up" link-type="hidden-form" parameter-map="{id: id, to: 'up'}" disable-condition="first" disable-message="It is first"/>
+                <link url="move" text="Down" link-type="hidden-form" parameter-map="{id: id, to: 'down'}"/>
+            </default-field></field>
+        </form-list>
+    </widgets>
+</screen>

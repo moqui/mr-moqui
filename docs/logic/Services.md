@@ -93,8 +93,14 @@ a JSON answer has the codes in a field of its own, `reasonCodes`: a list with ea
 - **What is changed:** `errors` (also when the page's script wrote it), `validationErrors`, the `danger` ones of
   `messageInfos` and `messages`, the answer for an error the transition threw, `sendJsonError`, `sendError`,
   `sendTextResponse`'s errors, and what the next page shows after a redirect (`ec.web.savedErrors`). Each line of a text
-  is read by itself, and `Error: ` before a code goes with it.
-- **What keeps the code in the text:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
+  is read by itself.
+- **`Error: ` in front of a line** is what a script's throw puts there, once for each script it went through. It comes off,
+  before a code or without one. Other names stay (`TypeError: ...`): those are faults of a program, and somebody has to
+  be able to report them.
+- **A thrown error is told once.** A service that stops on an error of a service it called throws the same text again, and
+  both are recorded. Of `errors` (its items too, when it is a list) and of the saved errors, a line goes when it says the
+  same as one before it and one of the two was thrown. Equal lines that nobody threw stay: they may be two rows of a list.
+- **What keeps the text as it is:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
   tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
 - **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or
   one of a short list of single words (`FAILED`, `FORBIDDEN`, `OVERDUE`), then a colon and words; also with the field it is about

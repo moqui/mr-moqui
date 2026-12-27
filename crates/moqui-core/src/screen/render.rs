@@ -3122,7 +3122,7 @@ fn path_parameters(info: &ScreenUrlInfo, names: &[String]) -> Result<BTreeMap<St
 /// with its type, the errors, and the validation errors for the fields of the form that was submitted. Those of a
 /// page's transition go in words, without their refusal codes ([`web::told`]).
 fn save_messages() {
-    let (messages, mut errors, mut validation) = ExecutionContext::with_current(|ec| {
+    let (messages, errors, mut validation) = ExecutionContext::with_current(|ec| {
         let facade = ec.message();
         let messages: Vec<(String, String)> = facade
             .messages()
@@ -3137,9 +3137,7 @@ fn save_messages() {
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
-    for text in &mut errors {
-        *text = web::told(std::mem::take(text));
-    }
+    let errors = web::told_errors(errors);
     for error in &mut validation {
         error.message = web::told(std::mem::take(&mut error.message));
     }
