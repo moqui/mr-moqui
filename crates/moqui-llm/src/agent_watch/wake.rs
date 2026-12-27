@@ -24,7 +24,7 @@
 use std::sync::Arc;
 
 use moqui_core::context::{ErrorKind, ExecutionContextFactory};
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::json;
@@ -109,6 +109,49 @@ fn allowed(before: &[Before], settings: &Settings, now: i64) -> Woke {
     Woke::Started
 }
 
+/// The conversation `conversation_id` and its surface, when a change may start a turn of it at all: the settings allow that,
+/// and it is one the user sits at, not archived, no other agent's work and not private. What is so for the moment only (a run
+/// at work, a quota) is no part of it.
+fn wakeable(
+    facade: &EntityFacade,
+    settings: &Settings,
+    conversation_id: &str,
+) -> Result<Option<(EntityValue, Surface)>, Error> {
+    if settings.wakes_per_hour == 0 || settings.wakes_unattended == 0 {
+        return Ok(None);
+    }
+    let conversation = quietly(|| {
+        facade
+            .find(CONVERSATION)?
+            .eq("conversationId", Value::string(conversation_id))
+            .disable_authz()
+            .one()
+    })?;
+    let Some(conversation) = conversation else {
+        return Ok(None);
+    };
+    let surface = text_of(&conversation, "surfaceEnumId").and_then(|id| Surface::parse(&id));
+    let Some(surface) = surface.filter(|surface| matches!(surface, Surface::Drawer | Surface::Tui)) else {
+        return Ok(None);
+    };
+    if text_of(&conversation, "statusId").as_deref() != Some("AgcActive")
+        || text_of(&conversation, "parentRunId").is_some()
+        || crate::private::is_private(facade, conversation_id)
+    {
+        return Ok(None);
+    }
+    Ok(Some((conversation, surface)))
+}
+
+/// Whether a change may start a turn of `conversation_id` ([`wakeable`]), as its agent is told when it asks for that.
+///
+/// # Errors
+///
+/// Returns an error when the conversation cannot be read.
+pub(crate) fn may_wake(facade: &EntityFacade, conversation_id: &str) -> Result<bool, Error> {
+    Ok(wakeable(facade, &Settings::now(), conversation_id)?.is_some())
+}
+
 /// Start a turn of `conversation_id` for the changes it was not told of, where a watch asked for that and nothing is
 /// against it.
 ///
@@ -121,35 +164,15 @@ pub(crate) fn wake(
     conversation_id: &str,
 ) -> Result<Woke, Error> {
     let settings = Settings::now();
-    if settings.wakes_per_hour == 0 || settings.wakes_unattended == 0 {
-        return Ok(Woke::Not);
-    }
     let watches = quietly(|| of_conversation(facade, conversation_id))?;
     let news: Vec<WatchRow> = watches.into_iter().filter(WatchRow::has_news).collect();
     // that a watch ended is told with what comes next, and is no reason for a turn
     let Some(asked) = news.iter().rev().find(|watch| watch.wake && watch.ended.is_none()) else {
         return Ok(Woke::Not);
     };
-    let conversation = quietly(|| {
-        facade
-            .find(CONVERSATION)?
-            .eq("conversationId", Value::string(conversation_id))
-            .disable_authz()
-            .one()
-    })?;
-    let Some(conversation) = conversation else {
+    let Some((conversation, surface)) = wakeable(facade, &settings, conversation_id)? else {
         return Ok(Woke::Not);
     };
-    let surface = text_of(&conversation, "surfaceEnumId").and_then(|id| Surface::parse(&id));
-    let Some(surface) = surface.filter(|surface| matches!(surface, Surface::Drawer | Surface::Tui)) else {
-        return Ok(Woke::Not);
-    };
-    if text_of(&conversation, "statusId").as_deref() != Some("AgcActive")
-        || text_of(&conversation, "parentRunId").is_some()
-        || crate::private::is_private(facade, conversation_id)
-    {
-        return Ok(Woke::Not);
-    }
     if let Some(active) = text_of(&conversation, "activeRunId") {
         // it is told at its next step, or this is asked again when it ended
         if quietly(|| load_run(facade, &active))?.is_some_and(|run| !run.state.is_terminal()) {

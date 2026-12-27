@@ -33,7 +33,7 @@ use super::schema::{object, Property};
 use super::{AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use crate::agent_watch::target::{self, look, Look, Seen, Target};
 use crate::agent_watch::{
-    self, as_watcher, count_of, end, of_conversation, outside, Asker, EndReason, Settings, WatchRow, TOOL, WATCH,
+    self, as_watcher, count_of, end, of_conversation, outside, wake, Asker, EndReason, Settings, WatchRow, TOOL, WATCH,
 };
 use crate::run::context::TurnContext;
 use crate::run::waits::{self, Ended, Why};
@@ -264,10 +264,20 @@ fn start(place: &Place, args: &Json) -> ToolOutcome {
         Err(error) => return error.outcome(),
     };
     let again = if begun.known { "still watched" } else { "watched" };
-    let woken = if wakes {
-        " A change starts a turn when you are not at work."
-    } else {
-        ""
+    let woken = match wakes.then(|| wake::may_wake(&place.facade, &place.conversation_id)) {
+        None => "",
+        Some(Ok(true)) => " A change starts a turn when you are not at work.",
+        Some(Ok(false)) => {
+            " No change starts a turn of this conversation, so do not say that one will: what changes when you are not at work is \
+             told to you at the next turn."
+        }
+        Some(Err(error)) => {
+            tracing::warn!(
+                "whether a change may start a turn of conversation {} was not read: {error}",
+                place.conversation_id
+            );
+            " It is not known now whether a change starts a turn when you are not at work."
+        }
     };
     ToolOutcome::text(format!(
         "{} is {again} as {} for {hours} hours. A change is told to you before your next step.{woken} Read it now if you have \
