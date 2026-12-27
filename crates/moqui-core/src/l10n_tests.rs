@@ -502,8 +502,10 @@ fn spanish_catalog_files_match_the_message_keys() {
                 // A missing row returns the original, so a copy of it is not stored.
                 assert_ne!(localized, original, "identity row {original}");
                 assert!(!locked.contains(&original.as_str()), "{original}");
+                // a phone is a teléfono, and a moving average is a promedio móvil
+                let words = localized.replace("promedio móvil", "");
                 for word in ["ordenador", "fichero", "ficheros", "vosotros", "móvil"] {
-                    assert!(!has_word(&localized, word), "{original} -> {localized}");
+                    assert!(!has_word(&words, word), "{original} -> {localized}");
                 }
             }
         }

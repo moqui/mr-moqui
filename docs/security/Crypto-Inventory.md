@@ -99,6 +99,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-lib/src/lan.rs` | certificate | The TLS verifier of the local network path, by the pinned key |
 | `crates/moqui-lib/src/signer.rs` | sign, hash, random | RSA signatures with a PEM key |
 | `crates/moqui-lib/src/sigv4.rs` | mac, hash | Signs requests to S3 and AWS KMS (Signature Version 4) |
+| `crates/moqui-llm/src/agent_watch/endpoint.rs` | hash | The name an agent's connection has in the list an administrator chooses a wake endpoint's from, in place of its id, which may hold the hash of a key (SHA-256, 64 bits kept) |
 | `crates/moqui-llm/src/agent_watch/target.rs` | hash | What a watched page, sheet, record or screen was, to tell that it is another (SHA-256 with the watch's id, 64 bits kept) |
 | `crates/moqui-llm/src/mcp/oauth/proof.rs` | sign, hash | The proofs of an MCP client's key (ES256 and Ed25519, checked alone; SHA-256 for a key's thumbprint and the token a proof names) |
 | `crates/moqui-llm/src/mcp/state.rs` | mac, hash, random | The MCP server's state of a write that waits (HMAC-SHA256) |
