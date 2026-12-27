@@ -1877,7 +1877,8 @@ fn a_nav_card_is_a_container_of_its_link_its_text_and_its_child_links() {
 }
 
 /// A `status-chip` (Big-Reviews1 5.1) is a strong text whose tone is its color, among the widgets and in a list's cells; a
-/// color that is no color name is grey-7, and a chip with no text or a false condition is left out.
+/// color that is no color name is grey-7, a filled one (a record's key) has no tone, and a chip with no text or a false
+/// condition is left out.
 #[test]
 fn a_status_chip_is_a_strong_text_in_its_tone() {
     let context = ExecutionContextFactory::test_context();
@@ -1908,6 +1909,13 @@ fn a_status_chip_is_a_strong_text_in_its_tone() {
         ],
         "{body}"
     );
+    let key = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("id") == Some(&json!("RecordKey")))
+        .unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(key.get("text"), Some(&json!("RK-100")), "{body}");
+    assert_eq!(key.get("style"), Some(&json!("strong")), "{body}");
+    assert!(!key.contains_key("tone"), "{body}");
     assert!(!body.contains("Hidden chip") && !body.contains("onclick"), "{body}");
     let model = client_model(&body);
     assert!(client_nodes(&model).iter().any(|node| matches!(

@@ -744,6 +744,9 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   is seeded on its StatusItem (`statusColor`), not kept in an app's map; a `color` at the call is for a state that is
   not a StatusItem, or a status that means something else in that app. Where a `render-mode` is still needed, a `tui`
   text must be JSON produced by `JSON.stringify({t: "text", text: ...})`, never JSON with `${}` pasted into it.
+- **A record's key before its name** in the header card is the filled chip: `<status-chip id="InvoiceKey"
+  text="${invoiceId}" look="filled" style="q-mr-sm text-mono"/>`, grey in the browser and strong in the terminal, with no
+  color. The value of a `${}` is never translated, so an id is shown as it is.
 - **Row actions in the row** (style-guide §4.4): inline `container-dialog`s for the common actions (Schedule, Correct,
   End), and a "More" menu for the rest; not a box of per-row forms below the list.
 - **Bulk actions** are `row-selection` actions on the list, not a separate screen where the user types IDs.
