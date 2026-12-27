@@ -474,11 +474,12 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
 | `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
-| `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digestText` of the text that was read, nothing is written when the file is not that text any more: `conflict` is true (no error), `gone` says that no file is there, and else `currentDigest` and `diff` (`ec.resource.textDiff` from the file to `text`; null for a file that is no text or over 2 MB) are of the file as it is. It has its own transaction, begun after the malware scan: call it with none in place |
+| `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
 | `move#Resource`, `copy#Resource` | `driveId*`, `path` or `pathList`, `toDriveId`, `toPath`, `conflictPolicy` → `movedList`, `copiedList` |
 | `trash#Resource`, `restore#Resource`, `empty#Trash` | `driveId*`, `path` or `pathList` → `trashList` |
+| `get#TextDiff` | `driveId*`, `path*`, `text` → `gone` (no file is there), and else `currentDigest`, for the `expectedDigest` of a save over it, and `diff` (`ec.resource.textDiff` from the file to `text`; null for a file that is no text or over 2 MB). Writes nothing |
 | `get#Versions`, `get#VersionDiff`, `restore#Version` | `driveId*`, `path*` → `versionList` |
 | `share#Resource` | `driveId*`, `path`, `sharedWithUserId` (or a group, party, email, or `isLink`), `permissionEnumId`, `expireDate`, `password` → `shareId`, `linkToken`, `linkPath` |
 | `download#Zip` | `driveId*`, `path` or `pathList` → `zipLocation`, `zipFilename`, `fileCount` |

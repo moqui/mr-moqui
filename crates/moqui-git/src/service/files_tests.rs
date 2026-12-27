@@ -1688,6 +1688,20 @@ fn a_text_save_with_a_digest_writes_only_over_the_text_it_was_made_of() {
         )));
         assert_eq!(read(&format!("{root}/a.txt")), "one\nalice\n", "{storage}");
 
+        // the same text is there already, as when the answer to its save was lost: saved, and no version more
+        let versions = || {
+            let out = ok("get#Versions", &[("driveId", text(&drive)), ("path", text("a.txt"))]);
+            maps(&out, "versionList")
+                .iter()
+                .map(|row| field(row, "versionName"))
+                .collect::<Vec<_>>()
+        };
+        let before = versions();
+        let out = save("a.txt", "one\nalice\n", Some(&digest("one\nbob\n")));
+        assert!(!conflict(&out), "{storage}: {out:?}");
+        assert_eq!(versions(), before, "{storage}");
+        assert_eq!(out_text(&out, "versionName"), before[0], "{storage}");
+
         // an empty file is there, and has a digest of its own
         save("a.txt", "", None);
         let out = save("a.txt", "mine", Some(&digest("one\nalice\n")));
@@ -1743,6 +1757,94 @@ fn a_text_save_with_a_digest_writes_only_over_the_text_it_was_made_of() {
         assert_eq!(out_text(&out, "currentDigest"), digest(&long));
         assert!(matches!(out.get("diff"), None | Some(Value::Null)));
     }
+}
+
+#[test]
+fn a_text_of_a_folder_on_the_servers_disk_is_checked_by_its_bytes() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    install();
+    users(&facade);
+    row(
+        &facade,
+        "moqui.resource.ResourceDrive",
+        &[
+            ("driveId", text("DISK")),
+            ("driveName", text("Disk")),
+            ("rootLocation", text("runtime://drive-disk")),
+            ("ownerUserId", text("alice")),
+        ],
+    );
+    login("alice");
+    let digest = |bytes: &[u8]| {
+        use sha2::Digest;
+        let bytes = sha2::Sha256::digest(bytes);
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    };
+    let save = |body: &str, expected: &str| {
+        ok(
+            "save#Text",
+            &[
+                ("driveId", text("DISK")),
+                ("path", text("a.csv")),
+                ("text", text(body)),
+                ("expectedDigest", text(expected)),
+            ],
+        )
+    };
+    let conflict = |out: &BTreeMap<String, Value>| out_text(out, "conflict") == "true";
+    let disk = on_disk("runtime://drive-disk/a.csv");
+    std::fs::create_dir_all(disk.parent().unwrap()).unwrap();
+    // what getText leaves out or replaces: a byte order mark, and Latin-1
+    for bytes in [&b"\xef\xbb\xbfone\n"[..], &b"caf\xe9\n"[..]] {
+        std::fs::write(&disk, bytes).unwrap();
+        // nobody changed it: saved
+        let out = save("mine\n", &digest(bytes));
+        assert!(!conflict(&out), "{out:?}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"mine\n");
+
+        // someone did: a conflict once, and saved over what was compared
+        std::fs::write(&disk, bytes).unwrap();
+        let out = save("yours\n", &digest(b"mine\n"));
+        assert!(conflict(&out), "{out:?}");
+        assert!(matches!(out.get("diff"), Some(Value::Map(_))), "{out:?}");
+        assert_eq!(std::fs::read(&disk).unwrap(), bytes);
+        let out = save("yours\n", &out_text(&out, "currentDigest"));
+        assert!(!conflict(&out), "{out:?}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"yours\n");
+    }
+}
+
+#[test]
+fn a_text_is_compared_with_the_file_as_it_is_by_who_may_see_it_and_nothing_is_written() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    install();
+    users(&facade);
+    login("alice");
+    let drive = drive("folder", "Compared", &[]);
+    let of = |path: &str, body: &str| vec![("driveId", text(&drive)), ("path", text(path)), ("text", text(body))];
+    ok("save#Text", &of("a.txt", "one\r\ntwo\r\n"));
+    let out = ok("get#TextDiff", &of("a.txt", "one\nTWO\n"));
+    let Some(Value::Map(diff)) = out.get("diff") else {
+        panic!("no diff: {out:?}");
+    };
+    let unified = field(diff, "unifiedDiff");
+    assert!(unified.contains("+TWO") && !unified.contains("-one"), "{unified}");
+    let versions = ok("get#Versions", &[("driveId", text(&drive)), ("path", text("a.txt"))]);
+    assert_eq!(maps(&versions, "versionList").len(), 1);
+    // its digest is the one a save over that file expects
+    let mut save = of("a.txt", "one\nTWO\n");
+    save.push(("expectedDigest", text(&out_text(&out, "currentDigest"))));
+    assert_ne!(out_text(&ok("save#Text", &save), "conflict"), "true");
+
+    let out = ok("get#TextDiff", &of("no.txt", "mine"));
+    assert_eq!(out_text(&out, "gone"), "true");
+    assert!(matches!(out.get("currentDigest"), None | Some(Value::Null)), "{out:?}");
+
+    refused("get#TextDiff", &of("../a.txt", "mine"), "File not found");
+    login("bob");
+    refused("get#TextDiff", &of("a.txt", "mine"), "File not found");
 }
 
 #[test]

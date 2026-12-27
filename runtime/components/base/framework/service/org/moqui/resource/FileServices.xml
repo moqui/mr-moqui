@@ -1495,15 +1495,17 @@ along with this software (see the LICENSE.md file). If not, see
             in place where you can.
 
             With expectedDigest a file that is not as the caller read it is left as it is, and conflict (no error) says so,
-            with currentDigest, which a save over it then expects, and the diff from the file's text to this one. The file
-            is not locked: of two saves in the same instant both may pass, the first then an earlier version.</description>
+            with currentDigest, which a save over it then expects, and the diff from the file's text to this one. A file
+            that has exactly this text already is saved, not a conflict: nothing is written, and versionName is the one that
+            is there. The file is not locked: of two saves in the same instant both may pass, the first then an earlier
+            version.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
             <parameter name="text" allow-html="any"/>
             <parameter name="versionNote"/>
-            <parameter name="expectedDigest"><description>ec.resource.digestText of the file's text as it was read (an empty
-                file's has one too); none writes over whatever is there</description></parameter>
+            <parameter name="expectedDigest"><description>ec.resource.digest of the file as it was read, taken before its text
+                (an empty file has one too); none writes over whatever is there</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="versionName"/>
@@ -1557,25 +1559,21 @@ along with this software (see the LICENSE.md file). If not, see
             const body = text == null ? '' : String(text)
             if (expectedDigest) {
                 const file = ec.resource.getLocationReference(`${root}/${path}`)
-                gone = !file.exists || !file.file
-                // of its bytes, as anything may be there by now: for a text the same as the digest of the text
-                currentDigest = gone ? null : ec.resource.digest(file.location)
-                if (currentDigest !== expectedDigest) {
-                    conflict = true
-                    if (!gone && Number(file.size || 0) <= 2 * 1024 * 1024) {
-                        let now = null
-                        try { now = file.getText() } catch (e) { ec.logger.info(`Drive ${driveId} file ${path} is not a text to compare: ${e}`) }
-                        if (now != null) {
-                            // the digest of what is compared, so a save over it goes over nothing unseen
-                            currentDigest = ec.resource.digestText(now)
-                            // a browser's text has no \r
-                            const lines = (value) => value.replace(/\r\n/g, '\n')
-                            diff = ec.resource.textDiff(lines(now), lines(body), ec.l10n.localize('In the file now'), ec.l10n.localize('Yours'))
-                        }
+                const present = file.exists && file.file ? ec.resource.digest(file.location) : null
+                if (present !== expectedDigest) {
+                    // the text is there already: its own save, whose answer was lost, or someone else's same edit
+                    if (present != null && present === ec.resource.digestText(body)) {
+                        versionName = ec.resource.getLastChange(file.location)?.versionName ?? null
+                        return
                     }
+                    const now = ec.service.sync().name('org.moqui.resource.FileServices.get#TextDiff').parameters({driveId: driveId, path: path, text: body}).call()
+                    if (ec.message.hasError()) return
+                    conflict = true
+                    gone = now.gone === true
+                    currentDigest = now.currentDigest ?? null
+                    diff = now.diff ?? null
                     return
                 }
-                currentDigest = null
             }
             if (access.drive.quotaBytes != null || access.drive.quotaFiles != null) {
                 // the text's UTF-8 bytes, less the file it replaces, as upload#Resource counts a write
@@ -2343,6 +2341,40 @@ along with this software (see the LICENSE.md file). If not, see
             const contentType = ec.resource.contentTypeOf(name)
             if (contentType && !ec.resource.isTextFilename(name)) { ec.message.addError(ec.l10n.localize('Compare is for text files')); return }
             diff = ec.resource.getLocationReference(`${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`).getVersionDiff(fromVersion || '', toVersion || '')
+        ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="TextDiff">
+        <description>The line diff from a file as it is now to a text that is not saved (ec.resource.textDiff; no difference is
+            made of line ends, as a browser sends a text without its \r), with the digest save#Text expects for a save over
+            that file. Nothing is written. View permission.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="text" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="gone" type="Boolean"><description>No file is there</description></parameter>
+            <parameter name="currentDigest"><description>ec.resource.digest of the file, null when gone</description></parameter>
+            <parameter name="diff" type="Map"><description>Null when the file is gone, not a text, or over 2 MB</description></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const {pathWithin} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            gone = false; currentDigest = null; diff = null
+            path = pathWithin(path)
+            const access = path ? ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call() : {}
+            if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
+            const file = ec.resource.getLocationReference(`${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`)
+            gone = !file.exists || !file.file
+            if (gone) return
+            // before the text: a change between the two is then met by the save, not gone over
+            currentDigest = ec.resource.digest(file.location)
+            if (Number(file.size || 0) > 2 * 1024 * 1024) return
+            let now = null
+            try { now = file.getText() } catch (e) { ec.logger.info(`Drive ${driveId} file ${path} is not a text to compare: ${e}`) }
+            if (now == null) return
+            const lines = (value) => value.replace(/\r\n/g, '\n')
+            diff = ec.resource.textDiff(lines(now), lines(text == null ? '' : String(text)), ec.l10n.localize('In the file now'), ec.l10n.localize('Yours'))
         ]]></script></actions>
     </service>
 
