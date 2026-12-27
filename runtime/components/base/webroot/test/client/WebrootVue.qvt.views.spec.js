@@ -132,7 +132,7 @@ feature("the rows of a view read on their own are read again when Entity Watch t
         run(() => moqui.loadScript("/js/WebrootWatch.js", null, () => !!moqui.watch))
         page.waitFor(() => !!moqui.watch)
         run(() => {
-            Object.assign(moqui.watch, { on: true, tab: "t", random: () => 0 })
+            Object.assign(moqui.watch, { on: true, tab: "t", random: () => 0, LOOK: 20 })
             window.parts = () => Array.from(moqui.watch.parts.values())
             window.told = () => { const part = parts()[0]; part.step = 0; moqui.watch.tell(part, { scope: part.id, load: part.load, changed: true, records: [] }, 0) }
         })
@@ -217,7 +217,8 @@ feature("a list made anew from the page's first answer is at the view the user p
 feature("a change saved after another view was picked is in that view, and pressing the shown view ends the read of another", {
     expect() {
         const page = viewsPage()
-        const pick = (name) => page.locator("#Items_views_" + name).click()
+        // the features above click with the mouse, which takes its time
+        const pick = (name) => page.evaluate((name) => { const button = document.getElementById("Items_views_" + name); button.focus(); button.click(); return true }, name)
         const answer = (count, view) => {
             page.waitFor((count) => answers.length === count, { arg: count })
             page.evaluate(({ count, view }) => { answers[count - 1](view === "tree" ? tree : cards(["One"])); return true }, { count, view })
@@ -244,7 +245,8 @@ feature("a change saved after another view was picked is in that view, and press
         // a view never read waits for the move, so its rows have it
         move()
         pick("tree")
-        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 100)))
+        // a view that did not wait is asked for as it is picked
+        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 30)))
         assert.equal(page.evaluate(() => answers.length), 2)
         saved()
         answer(3, "tree")
@@ -280,7 +282,7 @@ feature("a change saved after another view was picked is in that view, and press
         page.waitFor(() => answers.length === 9)
         pick("tree")
         page.waitFor(() => signals[8].aborted && !look().busy)
-        page.evaluate(() => { answers[8](cards(["Late"])); return new Promise((done) => setTimeout(() => done(true), 100)) })
+        page.evaluate(() => { answers[8](cards(["Late"])); return new Promise((done) => setTimeout(() => done(true), 30)) })
         assert.equal(page.evaluate(() => look().view), "tree")
         assert.deepEqual([kept(), before[0]], [before, "tree"])
 
