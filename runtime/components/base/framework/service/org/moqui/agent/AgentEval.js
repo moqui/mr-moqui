@@ -189,7 +189,9 @@ function summarize(e){
 // The job's each minute (no user: each experiment as its starter), or a user's Check now, which needs MONITOR_EVAL_RUN.
 function advance(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
  const list=p.experimentId?[one('AgentExperiment',{experimentId:p.experimentId})].filter(Boolean):rows('AgentExperiment',{statusId:'EvRunning'})
- for(const e of list){if(e.statusId!=='EvRunning')continue;try{asStarter(e,()=>advanceOne(e,20))}catch(err){ec.logger.error('Experiment '+e.experimentId+' could not advance: '+err)}}
+ for(const e of list){if(e.statusId!=='EvRunning')continue
+  if(!ec.user.userId&&!e.startedByUserId){if(ec.cache.getCache('agent.eval.noStarter').putIfAbsent(e.experimentId,true))ec.logger.warn('Experiment '+e.experimentId+' has no startedByUserId: skipped by background advance');continue}
+  try{asStarter(e,()=>advanceOne(e,20))}catch(err){ec.logger.error('Experiment '+e.experimentId+' could not advance: '+err)}}
  return{experimentCount:list.length}
 }
 function cancel(p){need('MONITOR_EVAL_RUN');const e=one('AgentExperiment',{experimentId:p.experimentId});if(!e||e.statusId!=='EvRunning')throw new Error(ec.l10n.localize('Experiment is not running'))

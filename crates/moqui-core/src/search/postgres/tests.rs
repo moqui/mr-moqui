@@ -563,3 +563,189 @@ fn vector_columns_and_indexes_are_named_from_the_table() {
     );
     assert!(indexes[2].contains("(embedding_model)"), "{}", indexes[2]);
 }
+
+type Responder = Arc<dyn Fn(&str) -> Vec<DbRow> + Send + Sync>;
+
+/// A driver that records every SQL statement and returns scripted rows for queries matching a predicate.
+struct ScriptedDriver {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    responder: Responder,
+}
+
+struct ScriptedConn {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    responder: Responder,
+}
+
+impl crate::driver::DbDriver for ScriptedDriver {
+    fn connect(&self) -> Result<Box<dyn crate::driver::DbConnection>, Error> {
+        Ok(Box::new(ScriptedConn {
+            seen: Arc::clone(&self.seen),
+            responder: Arc::clone(&self.responder),
+        }))
+    }
+}
+
+impl crate::driver::DbConnection for ScriptedConn {
+    fn execute(&mut self, sql: &str, _params: &[Value]) -> Result<u64, Error> {
+        lock(&self.seen).push(sql.to_string());
+        Ok(0)
+    }
+    fn query(&mut self, sql: &str, _params: &[Value]) -> Result<Vec<DbRow>, Error> {
+        lock(&self.seen).push(sql.to_string());
+        Ok((self.responder)(sql))
+    }
+    fn query_once(&mut self, sql: &str, params: &[Value]) -> Result<Vec<DbRow>, Error> {
+        self.query(sql, params)
+    }
+    fn open_stream(&mut self, _sql: &str, _params: &[Value]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn next_row(&mut self) -> Result<Option<DbRow>, Error> {
+        Ok(None)
+    }
+    fn close_stream(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn stream_open(&self) -> bool {
+        false
+    }
+    fn begin(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn rollback(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn rollback_to_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn release_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn canceller(&self) -> Box<dyn crate::driver::DbCancel> {
+        Box::new(NoCancel)
+    }
+}
+
+fn test_backend(
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    partitioning: Option<super::partitions::Partitioning>,
+    responder: impl Fn(&str) -> Vec<DbRow> + Send + Sync + 'static,
+) -> PostgresBackend {
+    let tx = TransactionManager::new(
+        Arc::new(ScriptedDriver {
+            seen,
+            responder: Arc::new(responder),
+        }),
+        crate::transaction::PoolConfig {
+            min: 0,
+            max: 2,
+            reserve: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    PostgresBackend {
+        tx,
+        read: None,
+        fallbacks: std::sync::atomic::AtomicU64::new(0),
+        schema: "search".to_string(),
+        trigram: false,
+        text: TextSetup::default(),
+        accent: false,
+        vectors: None,
+        vector_version: (0, 0, 0),
+        known: std::sync::Mutex::new(std::collections::HashMap::new()),
+        absent: std::sync::Mutex::new(std::collections::HashMap::new()),
+        ensuring: std::sync::Mutex::new(()),
+        partitioning,
+        partitioned: std::sync::Mutex::new(std::collections::HashMap::new()),
+        maintained: std::sync::Mutex::new(std::collections::HashSet::new()),
+        maintaining: std::sync::Mutex::new(std::collections::HashMap::new()),
+        warned: std::sync::Mutex::new(std::collections::HashSet::new()),
+    }
+}
+
+#[test]
+fn stale_registry_entry_for_missing_telemetry_table_recreates_the_table() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend = test_backend(
+        Arc::clone(&seen),
+        Some(super::partitions::Partitioning { days_ahead: 1 }),
+        |sql| {
+            if sql.contains("FROM \"search\".document_index") {
+                return vec![DbRow::new(vec![
+                    ("signature".into(), Value::string("stale-sig")),
+                    ("existing".into(), Value::Null),
+                ])];
+            }
+            if sql.contains("SELECT to_regclass(?)::text AS existing") {
+                return vec![DbRow::new(vec![("existing".into(), Value::Null)])];
+            }
+            if sql.contains("AS present") {
+                return vec![DbRow::new(vec![
+                    ("present".into(), Value::Bool(false)),
+                    ("partitioned".into(), Value::Bool(false)),
+                ])];
+            }
+            Vec::new()
+        },
+    );
+    let mut logs = (*mapping("otel_logs", "otel_logs")).clone();
+    logs.root.fields.insert(
+        "observed_at".into(),
+        FieldMapping {
+            kind: FieldKind::Date,
+            sortable: true,
+        },
+    );
+    assert_eq!(backend.registered("otel_logs").unwrap(), None);
+    backend.ensure_index(&logs).unwrap();
+    let statements = lock(&seen).clone();
+    assert!(
+        statements
+            .iter()
+            .any(|sql| sql.starts_with("CREATE TABLE \"search\".\"otel_logs\"")),
+        "{statements:?}"
+    );
+    assert!(
+        lock(&backend.warned).is_empty(),
+        "missing telemetry table must not emit an unpartitioned warning"
+    );
+}
+
+#[test]
+fn skip_total_omits_count_query_and_returns_candidates_relation() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend = test_backend(Arc::clone(&seen), None, |sql| {
+        if sql.contains("AS body") {
+            return vec![DbRow::new(vec![
+                ("document_id".into(), Value::string("otel_metrics")),
+                ("doc_id".into(), Value::string("m1")),
+                ("index_name".into(), Value::string("otel_metrics")),
+                ("score".into(), Value::F64(1.0)),
+                ("body".into(), Value::string(r#"{"bucket_start":1000}"#)),
+            ])];
+        }
+        Vec::new()
+    });
+    let metrics = mapping("otel_metrics", "otel_metrics");
+    let mut request = SearchRequest::new(Query::MatchAll);
+    request.limit = 1;
+    request.skip_total = true;
+    let page = backend.search(&[metrics], &request).unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.total_relation, crate::search::TotalRelation::Candidates);
+    let statements = lock(&seen).clone();
+    assert!(
+        !statements.iter().any(|sql| sql.contains("AS total")),
+        "skip_total must not run COUNT(*): {statements:?}"
+    );
+}

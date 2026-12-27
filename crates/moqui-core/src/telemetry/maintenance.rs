@@ -222,6 +222,7 @@ pub fn rollup_metrics(factory: &ExecutionContextFactory) -> Result<Document, Err
 fn boundary(facade: &SearchFacade, granularity: &str, descending: bool) -> Result<Option<i64>, Error> {
     let mut query = SearchRequest::new(Query::eq("granularity", Value::string(granularity)));
     query.limit = 1;
+    query.skip_total = true;
     query.sort.push(SortField {
         field: "bucket_start".into(),
         descending,
@@ -247,6 +248,7 @@ fn read_period(
         Query::range("bucket_start", Some(Value::I64(start)), Some(Value::I64(end))),
     ]));
     request.limit = 1000;
+    request.skip_total = true;
     request.sort = vec![
         SortField {
             field: "bucket_start".into(),
