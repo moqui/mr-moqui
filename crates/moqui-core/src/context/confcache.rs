@@ -38,6 +38,8 @@ pub(super) struct ConfCache {
     /// The `name`s of the `user-facade` `authz` children, by element (`sealed-permission`, `privileged-group`,
     /// `recent-auth-job`), in conf order: what the components add to the attribute lists.
     authz_names: HashMap<String, Vec<String>>,
+    /// The `own-preference` children of `user-facade` `authz`: the preference to the values of its `others-may-set`.
+    own_preferences: HashMap<String, Vec<String>>,
     /// `webapp` attributes: `(webapp name, attribute)` to the raw value, `${}` not yet expanded.
     webapp: HashMap<(String, String), String>,
     /// `web-protection` attributes of a `webapp`: `(webapp name, child, attribute)` to the raw value, the child empty
@@ -90,6 +92,13 @@ impl ConfCache {
             if let Some(authz) = facade.first_named("authz") {
                 for child in authz.child_iter() {
                     if let Some(name) = child.attribute("name").filter(|name| !name.trim().is_empty()) {
+                        if &*child.name_rc() == "own-preference" {
+                            let values = child.attribute("others-may-set").unwrap_or_default();
+                            let values = values.split(',').map(str::trim).filter(|value| !value.is_empty());
+                            cache
+                                .own_preferences
+                                .insert(name.trim().to_string(), values.map(str::to_string).collect());
+                        }
                         cache
                             .authz_names
                             .entry(child.name())
@@ -174,6 +183,11 @@ impl ConfCache {
         self.authz_names.get(element).cloned().unwrap_or_default()
     }
 
+    /// The values others may set of the preference `key`, which else only its user sets; none for any other preference.
+    pub(super) fn own_preference(&self, key: &str) -> Option<Vec<String>> {
+        self.own_preferences.get(key).cloned()
+    }
+
     pub(super) fn webapp_attr(&self, webapp: &str, name: &str) -> Option<String> {
         self.webapp.get(&(webapp.to_string(), name.to_string())).cloned()
     }
@@ -229,6 +243,7 @@ mod tests {
             r#"<moqui-conf><user-facade><authz privileged-groups="ADMIN">
                     <privileged-group name="APP_ADMIN"/><sealed-permission name="APP_GLOBAL"/>
                     <privileged-group name="APP_BACKUP"/><privileged-group name=" "/>
+                    <own-preference name="SEEN" others-may-set="none, off"/><own-preference name="LOOK"/>
                 </authz></user-facade></moqui-conf>"#,
         );
         assert_eq!(
@@ -238,6 +253,12 @@ mod tests {
         assert_eq!(cache.authz_names("privileged-group"), ["APP_ADMIN", "APP_BACKUP"]);
         assert_eq!(cache.authz_names("sealed-permission"), ["APP_GLOBAL"]);
         assert!(cache.authz_names("other").is_empty());
+        assert_eq!(
+            cache.own_preference("SEEN"),
+            Some(vec!["none".to_string(), "off".to_string()])
+        );
+        assert_eq!(cache.own_preference("LOOK"), Some(Vec::new()));
+        assert_eq!(cache.own_preference("THEME"), None);
     }
 
     #[test]

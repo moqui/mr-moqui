@@ -307,6 +307,7 @@ pub static CATALOG: &[Unit] = &[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
             keyed("recent-auth-job", &["name"], Class::Live),
+            keyed("own-preference", &["name"], Class::Live),
         ]),
     ]),
     single(

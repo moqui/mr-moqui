@@ -1275,8 +1275,8 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="authz">
         <xs:annotation><xs:documentation>Grants that only a holder may make. No Java counterpart. The attributes hold the
             framework's lists; a component adds to them with privileged-group and sealed-permission elements, and names its
-            services that ask for a recent sign-in and run as a job with recent-auth-job elements, which the
-            conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
+            services that ask for a recent sign-in and run as a job with recent-auth-job elements and the preferences
+            that only their user sets with own-preference elements, which the conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
         </xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -1293,6 +1293,19 @@ along with this software (see the LICENSE.md file). If not, see
                         (UserSecurityChecks.assertRecentAuth) and also runs as a job, whose run has no session to ask: who
                         starts or changes a job of it is asked instead. The schedule is not asked.</xs:documentation></xs:annotation>
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
+                </xs:element>
+                <xs:element name="own-preference">
+                    <xs:annotation><xs:documentation>The key of a user preference that is a consent or a decision of the
+                        person's own, such as who may see them. ec.user.setPreference, and what calls it
+                        (/apps/setPreference), refuses it in what an agent does for the user, under an access token, an app
+                        password or a key made for one use, in a presenter's session, and in the session of someone who
+                        signed in as another user (Login as).</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="name" type="xs:string" use="required"/>
+                        <xs:attribute name="others-may-set" type="xs:string" default=""><xs:annotation><xs:documentation>
+                            Comma separated values that all of these may set for the user too, such as the one that shares
+                            nothing.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
                 </xs:element>
             </xs:choice>
             <xs:attribute name="queued-context-service" type="xs:string" default="">

@@ -128,8 +128,9 @@ pub fn get_preferences() -> Result<BTreeMap<String, String>, Error> {
 ///
 /// # Errors
 ///
-/// Returns an error when nobody is logged in, or when `key` is an appearance preference the user's Quasar theme does
-/// not let the user change (`STRT_APPEARANCE_POLICY`, docs/ui/Qvt-Client.md).
+/// Returns an error when nobody is logged in, when `key` is an appearance preference the user's Quasar theme does
+/// not let the user change (`STRT_APPEARANCE_POLICY`, docs/ui/Qvt-Client.md), or when it is one that only the user sets
+/// and somebody or something else is at work ([`is_themselves`]).
 pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
     let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::new(format!(
@@ -141,6 +142,12 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         if let Some(reason) = policy.denial(key) {
             return Err(Error::new(format!("Cannot set preference {key}: {reason}")));
         }
+    }
+    let own = ExecutionContext::with_current(|ec| ec.factory().own_preference(key)).flatten();
+    if own.is_some_and(|open| !open.iter().any(|one| Some(one.as_str()) == value)) && !is_themselves() {
+        return Err(Error::new(format!(
+            "Cannot set preference {key}: only the user can choose it, on a page of their own"
+        )));
     }
     if crate::watch::check::checking() {
         return Ok(());
@@ -159,6 +166,13 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         Ok(_) => crate::web::note_changed_preference(key, value),
     }
     Ok(())
+}
+
+/// Whether the user is at work here themselves: no agent for them, no credential made for less than all they may do, and
+/// nobody in their name.
+fn is_themselves() -> bool {
+    use super::withhold;
+    withhold::agent_at_work().is_none() && !withhold::acts_by_narrow_credential() && session::is_own()
 }
 
 /// `ALL_USERS` and each group `user_id` has an open membership in now, by the clock, as Java's `getUserGroupIdSet`
