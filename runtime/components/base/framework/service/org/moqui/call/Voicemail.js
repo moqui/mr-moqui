@@ -48,16 +48,7 @@ const PAGE_MAX = 100
 const STATUS_CODES = { VmsStored: 'stored', VmsAudioFailed: 'audioFailed' }
 const TRANSCRIPT_CODES = { CtsPending: 'pending', CtsDone: 'done', CtsFailed: 'failed' }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
-const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {yes, blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // a conf attribute by its selector (it has an @, plans/archive/Conf-Paths.md §1), else a property not yet moved to the conf
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)

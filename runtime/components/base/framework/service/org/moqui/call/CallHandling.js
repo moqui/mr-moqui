@@ -60,16 +60,7 @@ const MAX_RULES = 50
 const MAX_LISTS = 50
 const MAX_ENTRIES = 500
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
-const {yes, blank, calendarDateText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {yes, blank, calendarDateText, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)

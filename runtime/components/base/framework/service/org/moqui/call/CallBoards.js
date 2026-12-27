@@ -4,7 +4,7 @@ const CB = 'moqui.call.CallBoard'
 const wiki = 'org.moqui.resource.WikiServices.'
 const rooms = 'org.moqui.chat.RoomBoardServices.'
 const invoke = (name, params) => ec.service.sync().name(name).parameters(params).disableAuthz().call() || {}
-const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // The servers ask the call's board grants again after the commit (collab-recheck); a socket's frames are answered
 // from the grant in memory between those checks. A build without co-editing has no boards to tell.
 const recheck = (callSessionId) => {

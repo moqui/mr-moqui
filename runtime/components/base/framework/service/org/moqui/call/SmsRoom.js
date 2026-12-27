@@ -31,15 +31,7 @@ const ACCOUNT = 'moqui.security.UserAccount'
 const DEFAULTS = { smsRoomMaxMembers: 10, smsRoomAddsPerDay: 20 }
 const DAY = 86400000
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 const message = (err) => (err && err.message ? err.message : String(err))
 const today = () => new Date(nowMs()).toISOString().slice(0, 10)

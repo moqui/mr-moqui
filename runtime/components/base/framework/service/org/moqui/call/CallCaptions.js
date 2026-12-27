@@ -56,13 +56,7 @@ const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: nu
 /** The media protection captions work with: hop-by-hop DTLS-SRTP through the SFU. Anything else is end to end. */
 const SERVER_READABLE = ['', 'dtls-srtp']
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
+const {find, one, toMillis: ms} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))

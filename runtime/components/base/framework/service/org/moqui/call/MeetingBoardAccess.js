@@ -1,6 +1,6 @@
 // A meeting grants access to the board opened in it, on behalf of the person who opened it.
 // The signed-in wiki page, its history and other files in the wiki space have their own grants.
-const find = (name, map) => ec.entity.find(name).disableAuthz().condition(map)
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const call = (name, params) => ec.service.sync().name(name).parameters(params).disableAuthz().call() || {}
 const denied = () => ({canView:false, canEdit:false})
 function grant(p) {
