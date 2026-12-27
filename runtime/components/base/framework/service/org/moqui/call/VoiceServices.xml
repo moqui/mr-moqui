@@ -553,7 +553,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="smsSystemNumber"><description>C4-SMS: the number the system's own texts go from (one with messaging, on an
                 SMS bridge: one on an RCS bridge is refused, reasonCode systemNumber)</description></parameter>
             <parameter name="smsMaxPromotionalPerNumber"><description>Promotional texts one of our numbers sends a day (a
-                campaign's, apart from the system's own budget)</description></parameter>
+                campaign's, apart from the system's own budget), and as many notices from a number other than the
+                system's</description></parameter>
             <parameter name="smsRoomMaxMembers"><description>Text members a room has at most (plans/archive/Comms-Messaging.md §18.3 phase 18)</description></parameter>
             <parameter name="smsRoomMaxPerDay"><description>Texts a room sends its text members a day</description></parameter>
             <parameter name="smsRoomAddsPerDay"><description>Text members one user adds a day</description></parameter>

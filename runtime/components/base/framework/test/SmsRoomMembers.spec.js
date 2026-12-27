@@ -4,7 +4,8 @@
 // makes one delivery a text member, an edit or a reaction none, and reactions stay in the room; a member's reply posts as
 // the member and goes to the other members, not back; check#SmsSend's room mode and inRoomByText; the room's own name for
 // a member; HELP once a day; STOP takes them out; taking one out ends the mapping; an archived room's texts go to the pair
-// room. No provider is reached: deliveries are rows, and receive#Sms is called as the webhook would after its check.
+// room; the day's count of a number's notices, apart from the system's own texts. No provider is reached: deliveries are rows,
+// and receive#Sms is called as the webhook would after its check.
 // Run: ./moq test framework --spec SmsRoomMembers
 const MOD = "SMS_ROOM_MOD"
 const MATE = "SMS_ROOM_MATE"
@@ -263,7 +264,8 @@ feature("taking a member out ends its mapping, and an archived room's texts go t
 
 const policy = (fields) => make("moqui.call.VoicePolicy", Object.assign({voicePolicyId: "DEFAULT"}, fields))
 const NEXT = "+15552228103"
-const check = (parameters) => sys(() => ec.service.sync().name("org.moqui.call.SmsServices.check#SmsSend").parameters(parameters).call())
+const run = (name, parameters) => sys(() => ec.service.sync().name("org.moqui.call.SmsServices." + name).parameters(parameters).call())
+const check = (parameters) => run("check#SmsSend", parameters)
 
 feature("an archived room's member still takes the number, and two mappings of one person route to the pair room", {
     when() {
@@ -355,5 +357,38 @@ feature("a day's count of a room or a user with a 40-character id is kept", {
     },
     then({kept}) {
         kept == 1
+    }
+})
+
+// a notice the system sends from another number than its own (Mantle's, from an organization's sending profile) leaves the
+// day of the sign-in codes alone (Big-Reviews1 D-11)
+feature("a text of the system from a number other than its own counts for that number, and a sign-in code still goes at its limit", {
+    when() {
+        const before = sys(() => ec.entity.find("moqui.call.VoicePolicy").condition("voicePolicyId", "DEFAULT").one()) || {}
+        const send = (fromNumber, reserve = true) => check({fromNumber, toNumber: "+15552228121", reserve})
+        const counts = () => [counted("notice:" + OURS2), counted("system")]
+        const start = counted("system")
+        policy({smsSystemNumber: OURS1, smsMaxPromotionalPerNumber: 2})
+        const first = send(OURS2)
+        run("release#SmsSend", {fromNumber: OURS2, counterDay: first.counterDay})
+        const released = counts()
+        send(OURS2)
+        run("note#SmsSent", {fromNumber: OURS2})
+        const over = send(OURS2)
+        const full = counts()
+        const code = send(OURS1)
+        const coded = counts()
+        run("release#SmsSend", {fromNumber: OURS1, counterDay: code.counterDay})
+        policy({smsSystemNumber: before.smsSystemNumber || null, smsMaxPromotionalPerNumber: before.smsMaxPromotionalPerNumber ?? null})
+        return {first, released, over, full, code, coded, start, end: counts()}
+    },
+    then({first, released, over, full, code, coded, start, end}) {
+        first.allowed == true
+        released == [0, start]
+        full == [2, start]
+        over.reasonCode == "dailyLimit"
+        code.allowed == true
+        coded == [2, start + 1]
+        end == [2, start]
     }
 })
