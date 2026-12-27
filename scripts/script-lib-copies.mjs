@@ -1,35 +1,50 @@
-// The equality harness of the script library sweep (Big-Reviews1 5.2): finds each local definition of a ScriptLib function
-// (by its name or an alias) in the server scripts of the components, runs it and the library's function of the same
-// meaning over the same inputs, and writes per site whether they answer the same.
+// The copies of the framework's script library (Big-Reviews1 5.2): finds each local definition of a ScriptLib function (by
+// its name or an alias) in the server scripts of the components, runs it and the library's function of the same meaning
+// over the same inputs, and writes for each copy whether the library's can take its place. It changes nothing.
 //
-//     node plans/big-reviews1/scan/libeq.mjs [out.tsv]      (from the repository root; plans/big-reviews1/scriptlib-copies.tsv)
+//     node scripts/script-lib-copies.mjs [out.tsv]      (to standard output with no file; the counts go to standard error)
 //
 // It reads `.js` files under a `service/` directory and the `<script>` bodies of `.xml` files, leaving out `test/`,
 // `target/`, `node_modules/` and `libs/` (as `moqui lint --scripts` does for its script-lib-copy rule). A copy runs with the
 // names it uses bound to its own file's definitions (the nearest one before it), modules it loads read from their files, and
 // a stub `ec` that records what is asked of it: an entity find as its entity, conditions, authorization and cache; a service
-// call as its name, parameters and authorization; side effects (a log line, an error frame) in order. Times are read in a
+// call as its name, parameters and authorization; side effects (a log line, an error frame) in order. condition(field, value)
+// is recorded apart from the entry of a map, and never equal to it: one() applies the first beside a whole key and leaves out
+// a map's other fields, so a copy that sets its fields one by one may be the check of an owner. Times are read in a
 // session zone of Asia/Kolkata while JavaScript's own zone is America/Chicago, so a copy that parses local text itself
 // differs; text it does not read itself goes to a model of ec.user.timestampMillis (epoch text, yyyy-MM-dd, and ISO-8601
 // with or without an offset). Each input runs in four worlds: a find's row is there, is not, or has every field empty, and
 // a call leaves errors or does not.
 //
-// When in doubt, a copy differs. "equal" means: it declares no more parameters than the library's function (every
-// parameter of which some input passes); every answer, side effect and thrown error was the same in every world; and what
-// it reads from outside itself is ec, the decimal globals, a constant, the library, or a helper of its file proved equal
-// itself (another module, or any other helper, makes it differ). Such a copy can go, imported under its own name
-// (`const {textOrNull: text} = lib`). "differs" lists the first reasons, for reading by hand; "never swap" marks a read
-// or call that keeps authorization where the library's turns it off, and a denied that throws itself (EntityLib's).
+// The classes, the cautious one when in doubt:
+// - equal: it declares no more parameters than the library's function; every answer, side effect and thrown error was the
+//   same for every input tried (INPUTS) in every world; and what it reads from outside itself is ec, the decimal globals, a
+//   constant, the library, or a copy proved equal itself (of its file or of a module it loads). It can go, imported under its
+//   own name (`const {textOrNull: text} = lib`).
+// - near: each difference is one of the RULES below, an input no caller gives. Read its callers before it goes.
+// - keeps-authorization: a read or a call it makes keeps the caller's authorization. It is never compared with a function
+//   that turns authorization off, so the library's function named for it, if any, is a checked one (`call` and `probe` are);
+//   what differs starts with the class it has beside that one.
+// - stays: it means something else, or the harness cannot tell: also a copy whose source has a find or a call that no run
+//   reached, for its authorization was not seen (no library function is named for it).
+// A copy with authorization off is likewise never compared with a checked function. `const ms = other.ms`, which takes
+// another module's function, is no copy: it goes with that one.
 process.env.TZ = "America/Chicago"
 import fs from "fs"
 import path from "path"
+import {fileURLToPath} from "url"
 
-const ROOT = "runtime/components"
-const OUT = process.argv[2] || "plans/big-reviews1/scriptlib-copies.tsv"
+const TOP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..")
+const ROOT = path.join(TOP, "runtime/components")
+const OUT = process.argv[2]
+// the copies `moqui lint --scripts` lets be
+const BASELINE = path.join(TOP, "crates/moqui-devkit/script-lint-baseline/library-copies.txt")
 const LIBRARY = "component://framework/service/org/moqui/ScriptLib.js"
 const SESSION_ZONE = "Asia/Kolkata"
 const SESSION_OFFSET = 330 * 60000
 const NOW = 1709647629000
+// JavaScript's own clock, which a copy that reads it differs by
+Date.now = () => NOW + 1
 
 // ----- what is compared: each local name and the library functions it may mean -----
 const CANDIDATES = {
@@ -52,11 +67,16 @@ const CANDIDATES = {
     truthy: ["yes"],
     likeText: ["likeText"],
     unique: ["unique"],
-    find: ["find"],
-    one: ["one"],
-    oneWith: ["oneWith"],
-    rows: ["rows"],
-    rowsIn: ["rowsIn"],
+    find: ["find", "checkedFind"],
+    one: ["one", "checkedOne"],
+    oneWith: ["oneWith", "checkedOneWith"],
+    rows: ["rows", "checkedRows"],
+    rowsIn: ["rowsIn", "checkedRowsIn"],
+    checkedFind: ["checkedFind"],
+    checkedOne: ["checkedOne"],
+    checkedOneWith: ["checkedOneWith"],
+    checkedRows: ["checkedRows"],
+    checkedRowsIn: ["checkedRowsIn"],
     map: ["map"],
     pick: ["pick"],
     active: ["active"],
@@ -73,9 +93,56 @@ const CANDIDATES = {
     reasonCode: ["reasonCode"],
     check: ["check"],
     errorsError: ["errorsError"],
-    call: ["call"],
-    probe: ["probe"],
-    json: ["json"]
+    call: ["call", "uncheckedCall"],
+    probe: ["probe", "uncheckedProbe"],
+    checkedCall: ["checkedCall"],
+    checkedProbe: ["checkedProbe"],
+    uncheckedCall: ["uncheckedCall"],
+    uncheckedProbe: ["uncheckedProbe"],
+    json: ["json"],
+    maskedAddress: ["maskedAddress"],
+    maskedAddresses: ["maskedAddresses"]
+}
+
+// ----- the differences of a near copy: inputs no caller gives, each with the reason -----
+const NOT_TIME = "space pad nulltext false true ttrue TRUE Y y yes on bad dec inner tab tabbed invalidDate array".split(" ")
+const NOT_NUMBER = "space pad nulltext false true ttrue TRUE Y y yes on iso day local bad date inner tab tabbed invalidDate array"
+const TIMES = ["toMillis", "dayKey", "dayText"]
+// inputs that are not of the kind a function is for
+const NOT_ITS_KIND = {
+    toMillis: NOT_TIME,
+    dayKey: NOT_TIME,
+    dayText: NOT_TIME,
+    active: ["badRow", "badDate"],
+    quantityText: NOT_NUMBER.split(" "),
+    unique: ["zeros"]
+}
+const NO_ANSWER = /^(NaN|null|THROW [^|]*)$/
+const thrown = answer => answer.startsWith("THROW ")
+// each rule by its name in the output: whether a difference (the library's function, the input's name, the two answers) is one
+const RULES = {
+    // the copy fails on a blank value the library answers for: a caller that gave one would fail today
+    "throws on a blank": (_, input, mine, theirs) =>
+        ["null", "undef", "empty"].includes(input) && thrown(mine) && !thrown(theirs),
+    // text that is no time: the copy's NaN is the library's null, so a caller that tests isNaN must change with it
+    "NaN for no time": (name, input, mine) => name === "toMillis" && NOT_TIME.includes(input) && mine === "NaN",
+    // words, a flag or a list where a time or a number belongs, 0 or false among ids
+    "not of its kind": (name, input) => (NOT_ITS_KIND[name] || []).includes(input),
+    // text that is no yyyy-MM-dd day, for which the copy has no answer either (NaN or an error, the library's null)
+    "no day": (name, input, mine) => name === "dayNumber" && NO_ANSWER.test(mine),
+    // a time as text without an offset: the copy reads it in UTC or the server's zone, the library in the session's
+    "no offset": (name, input) => TIMES.includes(name) && ["day", "local"].includes(input),
+    // a JavaScript Date: the copy loses its milliseconds or cannot read it
+    "a Date": (name, input) => TIMES.includes(name) && input === "date",
+    // the copy reads epoch text only: it has no answer for ISO text
+    "no ISO text": (name, input, mine) => name === "toMillis" && input === "iso" && NO_ANSWER.test(mine),
+    // a time of 0, the first moment of 1970
+    "the epoch": (name, input) => TIMES.includes(name) && input === "zero",
+    // "" to show: a row's time or number is null, never ""
+    "empty text": (name, input) => ["dayKey", "dayText", "quantityText"].includes(name) && input === "empty",
+    // the same error, which the library also marks as the refusal it is (a 4xx, not retried)
+    "error unmarked": (_, input, mine, theirs) =>
+        thrown(mine) && mine === theirs.replace(/(,(moquiRefusal|moquiErrorKind)=\w+)+/, "")
 }
 
 // ----- values: decimals, rows, finds and service calls that record what was asked -----
@@ -134,6 +201,8 @@ function toNumber(value) {
 const basicConvert = (value, type) => (type === "Boolean" ? value === true || /^(true|y)$/i.test(String(value)) : value)
 
 let effects = []
+// how the finds and calls of a run stand: "on" and "off", and "around" when ec.artifactExecution turned authorization off
+let authorizations = new Set()
 // a copy that loops on what it is given would record without end: it fails instead
 const effect = text => {
     if (effects.length > 200) throw new Error("too many calls")
@@ -163,19 +232,28 @@ const rowOf = from =>
         }
     )
 class Find {
-    constructor(entity) {
+    constructor(entity, given = false) {
         this.entity = String(entity)
-        this.conditions = {}
+        // an input's own find, which says nothing of the copy it is given to
+        this.given = given
+        this.conditions = []
         this.authz = true
         this.cache = null
         this.other = []
     }
+    // As the host keeps them (docs/dev/JS-Core-API.md, EntityFind): each is ANDed, one set on its own replaces those of its
+    // field but a comparison's, and null adds none.
     condition(field, operator, value) {
-        if (field != null && typeof field === "object" && !(field instanceof Find)) {
-            for (const [name, item] of Object.entries(field)) this.conditions[name] = shown(item)
-        } else if (arguments.length === 2) this.conditions[field] = shown(operator)
-        else if (arguments.length >= 3) this.conditions[field] = operator + ":" + shown(value)
-        else this.other.push("condition(" + shown(field) + ")")
+        const add = (name, form, text) => {
+            if (!this.conditions.some(each => each.text === text)) this.conditions.push({name, form, text})
+        }
+        if (arguments.length >= 3) add(field, "compared", `${field} ${operator} ${shown(value)}`)
+        else if (arguments.length === 2) {
+            this.conditions = this.conditions.filter(each => each.name !== field || each.form === "compared")
+            add(field, "own", `${field}(own)=${shown(operator)}`)
+        } else if (field != null && typeof field === "object" && !(field instanceof Find)) {
+            for (const [name, item] of Object.entries(field)) add(name, "map", name + "=" + shown(item))
+        } else if (field != null) this.other.push("condition(" + shown(field) + ")")
         return this
     }
     disableAuthz() {
@@ -189,9 +267,10 @@ class Find {
         return this
     }
     sig() {
-        const conditions = Object.keys(this.conditions)
+        if (!this.given) authorizations.add(this.authz ? "on" : "off")
+        const conditions = this.conditions
+            .map(each => each.text)
             .sort()
-            .map(name => name + "=" + this.conditions[name])
             .join(",")
         return `find(${this.entity}){${conditions}}${this.authz ? "" : "[authz off]"}${this.cache == null ? "" : "[cache " + this.cache + "]"}${this.other.join("")}`
     }
@@ -208,7 +287,20 @@ class Find {
         return world.rows === "none" ? 0 : 1
     }
 }
-for (const name of ["orderBy", "selectField", "selectFields", "limit", "offset", "forUpdate", "distinct", "ignoreCase", "having"])
+for (const name of [
+    "orderBy",
+    "orderByKey",
+    "conditionDate",
+    "selectField",
+    "selectFields",
+    "limit",
+    "offset",
+    "forUpdate",
+    "forNoKeyUpdate",
+    "distinct",
+    "ignoreCase",
+    "having"
+])
     Find.prototype[name] = function (...args) {
         this.other.push("." + name + "(" + args.map(shown).join(",") + ")")
         return this
@@ -216,18 +308,21 @@ for (const name of ["orderBy", "selectField", "selectFields", "limit", "offset",
 class Service {
     constructor() {
         this.parts = {}
+        this.values = {}
         this.authz = true
     }
     name(name) {
         this.parts.name = String(name)
         return this
     }
+    // each adds to those given before, null none
     parameters(parameters) {
-        this.parts.parameters = shown(parameters)
+        if (typeof parameters === "function") this.parts.context = shown(parameters)
+        else if (typeof parameters === "object") Object.assign(this.values, parameters)
         return this
     }
     parameter(name, value) {
-        this.parts["parameter " + name] = shown(value)
+        this.values[name] = value
         return this
     }
     disableAuthz() {
@@ -243,13 +338,32 @@ class Service {
         return this
     }
     call() {
-        const sig = `service(${Object.entries(this.parts)
+        const {name, ...options} = this.parts
+        const sig = `service(${Object.entries({name, parameters: shown(this.values), ...options})
             .map(([key, value]) => key + "=" + value)
             .join(",")})${this.authz ? "" : "[authz off]"}`
+        authorizations.add(this.authz ? "on" : "off")
         effect(sig)
         return {out: sig}
     }
 }
+// the other options, none of which the library's calls use
+for (const name of [
+    "throwOnError",
+    "optional",
+    "softValidate",
+    "multi",
+    "generic",
+    "distribute",
+    "ignoreTransaction",
+    "transactionTimeout",
+    "useTransactionCache",
+    "noRememberParameters"
+])
+    Service.prototype[name] = function (on) {
+        this.parts[name] = shown(on)
+        return this
+    }
 
 // what anything else of ec gives: a value named by its path, which records its calls
 function recorder(trace) {
@@ -265,6 +379,7 @@ function recorder(trace) {
         },
         apply(_, __, args) {
             const called = trace + "(" + args.map(shown).join(",") + ")"
+            if (trace === "ec.artifactExecution.disableAuthz") authorizations.add("around")
             effect(called)
             return recorder(called)
         }
@@ -345,7 +460,7 @@ function formatted(value, pattern, locale, zone) {
     }
     const pattern2 = text || "yyyy-MM-dd HH:mm"
     let out = ""
-    for (let at = 0; at < pattern2.length; ) {
+    for (let at = 0; at < pattern2.length;) {
         if (pattern2[at] === "'") {
             const end = pattern2.indexOf("'", at + 1)
             out += pattern2.slice(at + 1, end < 0 ? undefined : end)
@@ -418,11 +533,7 @@ function makeEc() {
         ),
         resource: new Proxy(
             {
-                script: location => {
-                    // a copy that loads a module calls more than the library's own calls
-                    accessed?.push({name: "ec.resource.script", def: null})
-                    return loadModule(String(location))
-                }
+                script: location => tracked(String(location))
             },
             {get: (target, key) => (key in target ? target[key] : recorder("ec.resource")[key])}
         )
@@ -458,8 +569,11 @@ function shown(value, depth = 0) {
         "}"
     )
 }
-function run(fn, args) {
+// an input's lists and finds anew for each run, so one run does not change the next one's
+const fresh = args => args.map(arg => (arg instanceof Find ? new Find(arg.entity, true) : Array.isArray(arg) ? arg.slice() : arg))
+function run(fn, given) {
     effects = []
+    const args = fresh(given)
     let answer
     try {
         answer = shown(fn(...args))
@@ -522,16 +636,26 @@ const INPUTS = {
     single,
     dayNumber: {...single, march: ["2026-03-05"], leap: ["2024-02-29"]},
     ids: {null: [null], undef: [undefined], empty: [""], id: ["ID_A"]},
-    unique: {mixed: [[null, "", "a", "b", "a", 0, 0, undefined]], one: [["x"]], none: [[]], null: [null]},
+    unique: {
+        ids: [["b", "a", "b"]],
+        blanks: [[null, "a", undefined]],
+        emptyText: [["", "a"]],
+        zeros: [["a", 0, 0, false]],
+        one: [["x"]],
+        none: [[]],
+        null: [null]
+    },
+    quantityText: {...single, fraction: ["1234.56789"], small: [new Dec("-0.25")]},
     nowMillis: {now: []},
-    find: {map: ["app.Thing", {thingId: "T1"}], none: ["app.Thing"]},
-    one: {map: ["app.Thing", {thingId: "T1"}]},
-    rows: {map: ["app.Thing", {typeId: "X"}], none: ["app.Thing"]},
+    find: {map: ["app.Thing", {thingId: "T1"}], none: ["app.Thing"], nullMap: ["app.Thing", null]},
+    one: {map: ["app.Thing", {thingId: "T1"}], nullMap: ["app.Thing", null]},
+    rows: {map: ["app.Thing", {typeId: "X"}], none: ["app.Thing"], nullMap: ["app.Thing", null]},
     rowsIn: {
         two: ["app.Thing", "thingId", ["T1", "T2"]],
         repeated: ["app.Thing", "thingId", ["T1", "T2", "T1", "T3"]],
         conditions: ["app.Thing", "thingId", ["T1", "T2", "T3"], {typeId: "X"}],
-        none: ["app.Thing", "thingId", []]
+        none: ["app.Thing", "thingId", []],
+        nullMap: ["app.Thing", "thingId", ["T1", "T2"], null]
     },
     oneWith: {match: ["app.Thing", {thingId: "T1"}, {ownerId: "O1"}]},
     map: {null: [null], plain: [{a: 1}], row: [rowOf("row")]},
@@ -542,6 +666,9 @@ const INPUTS = {
         later: [{fromDate: at(1000)}],
         ended: [{thruDate: at(0)}],
         atDate: [{fromDate: at(1000)}, at(2000)],
+        // no date is now, where a copy may take it for 1970: a caller's date can be a row's empty field
+        nullDate: [{fromDate: at(-1000), thruDate: null}, null],
+        emptyDate: [{fromDate: at(-1000), thruDate: null}, ""],
         badRow: [{fromDate: "xyz"}],
         badDate: [{fromDate: null}, "xyz"]
     },
@@ -549,7 +676,9 @@ const INPUTS = {
         latest: [effective],
         none: [[effective[2], effective[3]]],
         ranked: [effective, at(0), row => (row.id === "b" ? 1 : 0)],
-        atDate: [effective, at(2000), () => 0]
+        atDate: [effective, at(2000), () => 0],
+        nullDate: [effective, null],
+        emptyDate: [effective, ""]
     },
     refusal: {two: ["CODE", "Reason"], extra: ["CODE", "Reason", {rowCount: 0}], nullExtra: ["CODE", "Reason", null]},
     page: {
@@ -562,6 +691,18 @@ const INPUTS = {
         last: [list45, {pageSize: 10, pageIndex: 9}, "items"],
         defaults: [list45, {}, "items"],
         options: [list45, {}, "items", {pageSize: 25, pageIndex: 1}]
+    },
+    maskedAddress: {
+        ...single,
+        email: ["jonathan@example.com"],
+        more: ["jonathan@example.com", true],
+        phone: ["+1 801 555 0123"],
+        phoneMore: ["+1 801 555 0123", true]
+    },
+    maskedAddresses: {
+        none: [[]],
+        alike: [["jon@example.com", "joe@example.com", "ann@example.com"]],
+        same: [["+18015550123", "+18015550123"]]
     },
     denied: {text: ["PERMISSION_DENIED: X is required"]},
     reasonCode: {
@@ -587,8 +728,8 @@ const INPUTS = {
         ]
     },
     errorsError: {none: []},
-    call: {params: ["app.Svc.do#Thing", {a: 1}], none: ["app.Svc.do#Thing"]},
-    probe: {params: ["app.Svc.do#Thing", {a: 1}]},
+    call: {params: ["app.Svc.do#Thing", {a: 1}], none: ["app.Svc.do#Thing"], nullMap: ["app.Svc.do#Thing", null]},
+    probe: {params: ["app.Svc.do#Thing", {a: 1}], nullMap: ["app.Svc.do#Thing", null]},
     json: {
         null: [null],
         empty: [""],
@@ -605,6 +746,7 @@ const INPUT_OF = {
     enumText: "ids",
     statusText: "ids",
     unique: "unique",
+    quantityText: "quantityText",
     nowMillis: "nowMillis",
     find: "find",
     one: "one",
@@ -624,7 +766,18 @@ const INPUT_OF = {
     errorsError: "errorsError",
     call: "call",
     probe: "probe",
-    json: "json"
+    json: "json",
+    maskedAddress: "maskedAddress",
+    maskedAddresses: "maskedAddresses",
+    checkedFind: "find",
+    checkedOne: "one",
+    checkedOneWith: "oneWith",
+    checkedRows: "rows",
+    checkedRowsIn: "rowsIn",
+    checkedCall: "call",
+    uncheckedCall: "call",
+    checkedProbe: "probe",
+    uncheckedProbe: "probe"
 }
 
 // ----- reading source: the end of a statement, minding strings, templates, regular expressions and comments -----
@@ -665,8 +818,8 @@ function skipToken(text, at, regexAllowed) {
         let inClass = false
         while (index < text.length && text[index] !== "\n") {
             if (text[index] === "\\") index += 2
-            else if (text[index] === "[") (inClass = true), index++
-            else if (text[index] === "]") (inClass = false), index++
+            else if (text[index] === "[") ((inClass = true), index++)
+            else if (text[index] === "]") ((inClass = false), index++)
             else if (text[index] === "/" && !inClass) break
             else index++
         }
@@ -678,11 +831,11 @@ function skipToken(text, at, regexAllowed) {
 }
 const regexAfter = previous =>
     !previous || /[(,=:[!&|?{};+\-*%<>~^]$/.test(previous) || /\b(return|typeof|case|in|of)$/.test(previous)
-// the index of the closer `close` at depth 0 from `at`
+// the index of the first of the characters `close` at depth 0 from `at`
 function scanTo(text, at, close) {
     let depth = 0
     let previous = ""
-    for (let index = at; index < text.length; ) {
+    for (let index = at; index < text.length;) {
         const skipped = skipToken(text, index, regexAfter(previous.trimEnd()))
         if (skipped >= 0) {
             index = skipped
@@ -690,7 +843,7 @@ function scanTo(text, at, close) {
             continue
         }
         const char = text[index]
-        if (char === close && depth === 0) return index
+        if (depth === 0 && close.includes(char)) return index
         if ("([{".includes(char)) depth++
         else if (")]}".includes(char)) depth--
         if (!/\s/.test(char)) previous = (previous + char).slice(-12)
@@ -704,7 +857,7 @@ function scanTo(text, at, close) {
 function expressionEnd(text, at) {
     let depth = 0
     let previous = ""
-    for (let index = at; index < text.length; ) {
+    for (let index = at; index < text.length;) {
         const skipped = skipToken(text, index, regexAfter(previous.trimEnd()))
         if (skipped >= 0) {
             index = skipped
@@ -733,7 +886,7 @@ function expressionEnd(text, at) {
 function depthAt(text, from, at) {
     let depth = 0
     let previous = ""
-    for (let index = from; index < at; ) {
+    for (let index = from; index < at;) {
         const skipped = skipToken(text, index, regexAfter(previous.trimEnd()))
         if (skipped >= 0) {
             index = skipped
@@ -756,7 +909,7 @@ function blocks(source) {
     const found = []
     const open = []
     let previous = ""
-    for (let index = 0; index < source.length; ) {
+    for (let index = 0; index < source.length;) {
         const skipped = skipToken(source, index, regexAfter(previous.trimEnd()))
         if (skipped >= 0) {
             index = skipped
@@ -784,6 +937,7 @@ function scopeAt(ranges, at, length) {
 // holds it, the innermost, then the nearest before.
 function definitions(file, text, xml) {
     const parts = []
+    const sources = []
     if (xml) {
         const rx = /<script\b[^>]*>([\s\S]*?)<\/script>/g
         let match
@@ -795,6 +949,7 @@ function definitions(file, text, xml) {
         const body = text.slice(part.start, part.end)
         const source = xml ? unescapeXml(body.replace(/<!\[CDATA\[/g, "         ").replace(/\]\]>/g, "   ")) : body
         const ranges = blocks(source)
+        sources.push(source)
         const place = at => ({part: partIndex, at, scope: scopeAt(ranges, at, source.length)})
         const rx =
             /(^|[^\w$.])(?:(const|let|var)\s+(?:([A-Za-z_$][\w$]*)|(\{[^}=]*\}))\s*=(?!=)|(async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\()/g
@@ -828,9 +983,30 @@ function definitions(file, text, xml) {
                 const init = at + match[0].length - match[1].length
                 const end = expressionEnd(source, init)
                 const code = source.slice(init, end).trim()
-                if (match[3])
+                if (match[3]) {
                     found.push({file, line, depth, name: match[3], kind: "value", code, offset: part.start + at, ...place(at)})
-                else
+                    // the other names of `const a = 1, b = 2`
+                    for (let comma = end; source[comma] === ",";) {
+                        const next = /^((?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*)([A-Za-z_$][\w$]*)\s*(=(?!=))?/.exec(
+                            source.slice(comma + 1)
+                        )
+                        if (!next) break
+                        const nameAt = comma + 1 + next[1].length
+                        const from = comma + 1 + next[0].length
+                        comma = next[3] ? expressionEnd(source, from) : from
+                        if (next[3])
+                            found.push({
+                                file,
+                                line: line + source.slice(at, nameAt).split("\n").length - 1,
+                                depth,
+                                name: next[2],
+                                kind: "value",
+                                code: source.slice(from, comma).trim(),
+                                offset: part.start + nameAt,
+                                ...place(nameAt)
+                            })
+                    }
+                } else
                     for (const piece of match[4].slice(1, -1).split(",")) {
                         const [key, alias] = piece.split(":").map(item => item.trim().split("=")[0].trim())
                         if (key)
@@ -849,7 +1025,80 @@ function definitions(file, text, xml) {
             }
         }
     }
-    return found
+    return {defs: found, sources}
+}
+
+// ----- the calls of a copy -----
+// the script with its strings and comments blanked, each character in its place
+function masked(source) {
+    let out = ""
+    let previous = ""
+    for (let index = 0; index < source.length;) {
+        const skipped = skipToken(source, index, regexAfter(previous.trimEnd()))
+        // a template keeps its text, whose ${...} may call
+        if (skipped >= 0) {
+            const token = source.slice(index, skipped)
+            out += source[index] === "`" ? token : token.replace(/[^\n]/g, " ")
+            index = skipped
+            previous += "x"
+            continue
+        }
+        out += source[index]
+        if (!/\s/.test(source[index])) previous = (previous + source[index]).slice(-12)
+        else previous += source[index]
+        index++
+    }
+    return out
+}
+function argumentCount(source, open) {
+    let count = 0
+    for (let at = open + 1; at < source.length;) {
+        // to the comma or the closer, over any line breaks and without the comments before it
+        const end = scanTo(source, at, ",)")
+        const argument = source.slice(at, end).replace(/^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/, "")
+        if (argument.startsWith("...")) return null
+        if (argument) count++
+        if (source[end] !== ",") return count
+        at = end + 1
+    }
+    return null
+}
+// How many arguments the calls of a copy give: of its own script, and of the other modules when its file gives it to them.
+// {counts, unknown}: unknown when it is passed on as a value or called with a spread list.
+function callsOf(file, def) {
+    if (def.calls) return def.calls
+    const calls = {counts: new Set(), unknown: false}
+    const source = file.sources[def.part]
+    const mask = (file.masks[def.part] ??= masked(source))
+    const name = def.name.replace(/\$/g, "\\$")
+    const add = (text, open) => {
+        const count = argumentCount(text, open)
+        if (count == null) calls.unknown = true
+        else calls.counts.add(count)
+    }
+    const given = file.file.endsWith(".js") ? Math.max(mask.lastIndexOf("\n;({"), mask.lastIndexOf("\n({")) : -1
+    let shared = false
+    for (const match of mask.matchAll(new RegExp(`(?<![\\w$.]|\\.\\s*)${name}(?![\\w$])(\\s*\\()?`, "g"))) {
+        const at = match.index
+        if (at === def.at || boundTo(file, def.name, {part: def.part, at}) !== def) continue
+        if (/\b(const|let|var|function)\s*$/.test(mask.slice(Math.max(0, at - 12), at))) continue
+        if (given >= 0 && at > given) shared = true
+        else if (match[1]) add(source, at + match[0].length - 1)
+        // a key of a map ({name: ...}) or a declaration's own name is no use of it
+        else if (!/^\s*(:|=(?![=>]))/.test(mask.slice(at + def.name.length))) calls.unknown = true
+    }
+    if (shared) {
+        const module = "/" + path.basename(file.file)
+        for (const other of allFiles()) {
+            if (other === file || !other.text.includes(module)) continue
+            for (const [index, text] of other.sources.entries()) {
+                const mask = (other.masks[index] ??= masked(text))
+                for (const match of mask.matchAll(new RegExp(`(?<![\\w$])${name}\\s*\\(`, "g")))
+                    add(text, match.index + match[0].length - 1)
+            }
+        }
+    }
+    return (def.calls = calls)
 }
 
 // ----- evaluation: a definition with the names it uses bound to its file's definitions -----
@@ -857,25 +1106,26 @@ const memo = new Map()
 const evaluating = new Set()
 // the names a copy's runs read from outside it, each with the definition it was (none for a host name or a free one)
 let accessed = null
+// the definition a name is bound to where it is used, null for none
+function boundTo(file, name, from) {
+    // the same script's definitions whose block holds the user, the innermost block first, then the nearest before it
+    const defs = file.defs.filter(
+        def => def.name === name && def.part === from.part && def.scope[0] <= from.at && from.at <= def.scope[1]
+    )
+    if (!defs.length) return null
+    const inner = Math.max(...defs.map(def => def.scope[0]))
+    const scoped = defs.filter(def => def.scope[0] === inner)
+    const before = scoped.filter(def => def.at < from.at)
+    return before.length ? before[before.length - 1] : scoped[0]
+}
 function resolve(file, name, from) {
     if (name in HOST) {
         accessed?.push({name, def: null})
         return HOST[name]
     }
-    // the same script's definitions whose block holds the user, the innermost block first, then the nearest before it
-    const defs = file.defs.filter(
-        def => def.name === name && def.part === from.part && def.scope[0] <= from.at && from.at <= def.scope[1]
-    )
-    if (!defs.length) {
-        accessed?.push({name, def: null})
-        return recorder("free:" + name)
-    }
-    const inner = Math.max(...defs.map(def => def.scope[0]))
-    const scoped = defs.filter(def => def.scope[0] === inner)
-    const before = scoped.filter(def => def.at < from.at)
-    const def = before.length ? before[before.length - 1] : scoped[0]
+    const def = boundTo(file, name, from)
     accessed?.push({name, def})
-    return evaluate(file, def)
+    return def ? evaluate(file, def) : recorder("free:" + name)
 }
 function scopeOf(file, from) {
     return new Proxy(
@@ -893,9 +1143,11 @@ function evaluate(file, def) {
     evaluating.add(key)
     // what making a definition reads is not what a copy that uses it reads when it runs: the names a run reads are
     // judged by their values, so the first run to make a definition must not take its reads (the answer would depend
-    // on which copy of the file is judged first)
-    const reading = accessed
+    // on which copy of the file is judged first); nor is what it asks of ec
+    const kept = {accessed, effects, authorizations}
     accessed = null
+    effects = []
+    authorizations = new Set()
     let value
     try {
         const scope = scopeOf(file, def)
@@ -905,7 +1157,7 @@ function evaluate(file, def) {
     } catch (error) {
         value = recorder("unevaluated:" + def.name)
     }
-    accessed = reading
+    ;({accessed, effects, authorizations} = kept)
     evaluating.delete(key)
     memo.set(key, value)
     return value
@@ -927,14 +1179,18 @@ function componentDirs() {
     return components
 }
 const modules = new Map()
-function loadModule(location) {
-    if (modules.has(location)) return modules.get(location)
+function moduleFile(location) {
     const match = /^component:\/\/([^/]+)\/(.+)$/.exec(location)
     const dir = match && componentDirs().get(match[1])
+    return dir ? path.join(dir, match[2]) : null
+}
+function loadModule(location) {
+    if (modules.has(location)) return modules.get(location)
+    const full = moduleFile(location)
     let value = recorder("module:" + location)
     modules.set(location, value)
-    if (dir && fs.existsSync(path.join(dir, match[2]))) {
-        const text = fs.readFileSync(path.join(dir, match[2]), "utf8")
+    if (full && fs.existsSync(full)) {
+        const text = fs.readFileSync(full, "utf8")
         const last = Math.max(text.lastIndexOf("\n;({"), text.lastIndexOf("\n({"))
         if (last >= 0) {
             const body = text.slice(0, last) + "\nreturn " + text.slice(last + 1).replace(/^;/, "")
@@ -956,6 +1212,33 @@ function loadModule(location) {
     }
     modules.set(location, value)
     return value
+}
+// a module as a script has it: what it takes of the module is noted, to be judged as the module's own copy
+const trackedModules = new Map()
+const isTracked = new WeakSet()
+// the module a function was first taken from, and its name there
+const owners = new WeakMap()
+function tracked(location) {
+    const module = loadModule(location)
+    if (location === LIBRARY || typeof module !== "object" || !module) {
+        if (location !== LIBRARY) accessed?.push({name: "ec.resource.script", def: null})
+        return module
+    }
+    if (!trackedModules.has(location)) {
+        const proxy = new Proxy(module, {
+            get(target, key) {
+                const value = target[key]
+                if (typeof key === "string" && typeof value === "function") {
+                    if (!owners.has(value)) owners.set(value, {name: key, location})
+                    accessed?.push({name: key, location})
+                }
+                return value
+            }
+        })
+        isTracked.add(proxy)
+        trackedModules.set(location, proxy)
+    }
+    return trackedModules.get(location)
 }
 
 // ----- the sites -----
@@ -997,6 +1280,18 @@ const libraryFiles = ["ScriptLib.js", "Refusals.js"].map(name =>
 const files = []
 walk(ROOT, files, new Set())
 files.sort()
+// a file with its definitions, null for one with no script
+const read = new Map()
+function fileOf(full) {
+    if (read.has(full)) return read.get(full)
+    const text = fs.readFileSync(full, "utf8")
+    const xml = full.endsWith(".xml")
+    const site = path.relative(ROOT, full)
+    const file = xml && !text.includes("<script") ? null : {file: site, text, masks: [], ...definitions(site, text, xml)}
+    read.set(full, file)
+    return file
+}
+const allFiles = () => files.map(fileOf).filter(Boolean)
 // how many parameters a function's source declares
 function parameterCount(source) {
     let text = String(source)
@@ -1009,8 +1304,8 @@ function parameterCount(source) {
     } else if (text.startsWith("(")) list = text.slice(1, scanTo(text, 1, ")"))
     else return /^[A-Za-z_$][\w$]*\s*=>/.test(text) ? 1 : -1
     let count = 0
-    for (let at = 0; at < list.length; ) {
-        const end = expressionEnd(list, at)
+    for (let at = 0; at < list.length;) {
+        const end = scanTo(list, at, ",")
         if (list.slice(at, end).trim()) count++
         at = end + 1
     }
@@ -1028,132 +1323,206 @@ for (const [name, fn] of Object.entries(library)) {
 // host names a copy may read: the library's own (ec, the decimal globals)
 const ALLOWED_HOST = new Set(["ec", "toDecimal", "toNumber", "basicConvert"])
 
-// The verdict on a definition: equal to a library function (every input in every world answers the same, it declares no
-// more parameters, and what it reads from outside is a host name the library uses, a constant, or a copy proved equal
-// itself), or the reasons it differs. When in doubt, it differs.
+// the functions that turn authorization off, and those that keep it
+const UNCHECKED = new Set([
+    "find",
+    "one",
+    "oneWith",
+    "rows",
+    "rowsIn",
+    "enumText",
+    "statusText",
+    "uncheckedCall",
+    "uncheckedProbe"
+])
+const CHECKED = new Set(["call", "probe", ...Object.keys(library).filter(name => name.startsWith("checked"))])
+const CLASSES = ["equal", "near", "stays"]
+
+// a find or a service call in a source, over line breaks too
+const ASKS = /\bec\s*\.\s*(entity\s*\.\s*find|service\s*\.\s*a?sync)/
+// The class of a definition beside the library's functions its name may mean, and what differs (the header has the classes).
 const verdicts = new Map()
 function judge(file, def) {
     const key = def.file + "@" + def.offset + ":" + def.name
     if (verdicts.has(key)) return verdicts.get(key)
-    verdicts.set(key, {result: "differs", candidate: null, detail: "depends on itself"})
-    const candidates = Object.hasOwn(CANDIDATES, def.name) ? CANDIDATES[def.name] : null
-    const local = evaluate(file, def)
-    let verdict
-    if (!candidates || def.kind === "take") verdict = {result: "differs", candidate: null, detail: "not a library function"}
-    else if (typeof local !== "function" || local.__trace) verdict = {result: "unparsed", candidate: candidates[0], detail: ""}
-    else {
-        let best = null
-        const declared = parameterCount(def.code)
-        for (const candidate of candidates) {
-            const differences = []
-            const notes = new Set()
-            if (declared < 0 || declared > libraryParameters[candidate])
-                differences.push(
-                    `takes ${declared < 0 ? "unread" : declared} parameters, the library's ${libraryParameters[candidate]}`
-                )
-            const saved = accessed
-            accessed = []
-            for (const each of WORLDS) {
-                world = each
-                for (const [input, args] of Object.entries(INPUTS[INPUT_OF[candidate] || "single"])) {
-                    const mine = run(local, args)
-                    const theirs = run(library[candidate], args)
-                    if (mine === theirs) continue
-                    differences.push(`${input} (${each.name}): ${mine.slice(0, 80)} ≠ ${theirs.slice(0, 80)}`)
-                    if (/(find|service)\(/.test(mine) && !/authz off/.test(mine) && /authz off/.test(theirs))
-                        notes.add("keeps authorization: never swap")
-                    if (candidate === "denied" && mine.startsWith("THROW") && !theirs.startsWith("THROW"))
-                        notes.add("throws where the library's gives the error to throw (EntityLib style): never swap")
-                }
-            }
-            world = WORLDS[0]
-            const reads = accessed
-            accessed = saved
-            for (const {name, def: used} of reads) {
-                if (!used) {
-                    if (!ALLOWED_HOST.has(name)) differences.push(`reads ${name}, which the library does not`)
-                    continue
-                }
-                if (used === def) continue
-                const value = evaluate(file, used)
-                if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) continue
-                // the library itself, or one of its functions (after the sweep has swapped a file's helper)
-                if (value === library || Object.values(library).includes(value)) continue
-                const dependency = judge(file, used)
-                if (dependency.result !== "equal") differences.push(`calls its file's ${name}, not a proved copy`)
-            }
-            const unique = [...new Set(differences)]
-            if (!best || unique.length < best.differences.length) best = {candidate, differences: unique, notes: [...notes]}
-            if (!unique.length) break
-        }
-        if (!best.differences.length)
-            verdict = {
-                result: "equal",
-                candidate: best.candidate,
-                alias: best.candidate === def.name ? `{${def.name}}` : `{${best.candidate}: ${def.name}}`
-            }
-        else {
-            const detail = best.notes
-                .concat(`${best.differences.length} differ; ` + best.differences.slice(0, 2).join(" ‖ "))
-                .join("; ")
-            verdict = {result: "differs", candidate: best.candidate, detail: detail.replace(/[\t\n]/g, " ")}
-        }
-    }
+    verdicts.set(key, {result: "stays", candidate: "", detail: "depends on itself"})
+    const verdict = judged(file, def)
     verdicts.set(key, verdict)
     return verdict
 }
-
-const rows = []
-for (const full of files) {
-    if (libraryFiles.includes(path.resolve(full))) continue
-    const text = fs.readFileSync(full, "utf8")
-    const xml = full.endsWith(".xml")
-    if (xml && !text.includes("<script")) continue
-    const site = path.relative(ROOT, full)
-    const file = {defs: definitions(site, text, xml)}
-    for (const def of file.defs) {
-        const candidates = Object.hasOwn(CANDIDATES, def.name) ? CANDIDATES[def.name] : null
-        if (!candidates || def.kind === "take") continue
-        const where = `${site}:${def.line}`
-        const scope = def.depth === 0 ? "top" : "nested"
-        const verdict = judge(file, def)
-        if (verdict.result === "unparsed") {
-            if (def.kind === "function" || /^(async\s+)?(function\b|[A-Za-z_$][\w$]*\s*=>|\([^()]*\)\s*=>)/.test(def.code))
-                rows.push(["unparsed", where, def.name, candidates[0], "", scope, ""])
-            continue
-        }
-        rows.push([verdict.result, where, def.name, verdict.candidate, verdict.alias || "", scope, verdict.detail || ""])
+function judged(file, def) {
+    const candidates = Object.hasOwn(CANDIDATES, def.name) ? CANDIDATES[def.name] : null
+    if (!candidates || def.kind === "take") return {result: "stays", candidate: "", detail: "not a library function"}
+    const local = evaluate(file, def)
+    if (typeof local !== "function" || local.__trace) return {result: "not run", candidate: "", detail: "not run"}
+    const compared = candidates.map(candidate => compare(file, def, local, candidate))
+    const authorization = new Set(compared.flatMap(each => [...each.authorization]))
+    // a find or a call in the source that no run reached (each threw or refused its input before): on or off, nobody saw
+    if (!authorization.size && compared.some(each => each.asks))
+        return {result: "stays", candidate: "", detail: "authorization not seen: no run reached its find or call"}
+    // authorization turned off around a read is off, but in a way of its own: no library function takes its place
+    const keeps = authorization.has("on") && !authorization.has("around")
+    const fits = compared.filter(
+        ({candidate}) =>
+            !(authorization.has("on") && UNCHECKED.has(candidate)) && !(authorization.has("off") && CHECKED.has(candidate))
+    )
+    fits.sort((a, b) => CLASSES.indexOf(a.result) - CLASSES.indexOf(b.result) || a.differences.length - b.differences.length)
+    const best = fits[0]
+    const result = best && !authorization.has("around") ? best.result : "stays"
+    let detail
+    if (!best) detail = "no library function of its meaning " + (keeps ? "keeps" : "turns off") + " authorization"
+    else if (authorization.has("around")) detail = "turns authorization off around the read, with ec.artifactExecution"
+    else detail = described(best, result)
+    if (!keeps) return {result, candidate: authorization.has("around") ? "" : best?.candidate || "", detail}
+    return {
+        result: "keeps-authorization",
+        beside: result,
+        candidate: best?.candidate || "",
+        detail: result + ": " + (detail || "the same")
     }
 }
 
-const counts = {}
-for (const [result, , name] of rows) {
-    counts[name] = counts[name] || {equal: 0, differs: 0, unparsed: 0}
-    counts[name][result]++
+// a copy beside one library function: each difference with the rule that makes it one no caller sees, if any
+function compare(file, def, local, candidate) {
+    const differences = []
+    const differ = (text, rule = null, input = "") => {
+        if (!differences.some(each => each.text === text)) differences.push({text, rule, input})
+    }
+    const declared = parameterCount(def.code)
+    if (declared < 0 || declared > libraryParameters[candidate])
+        differ(`takes ${declared < 0 ? "unread" : declared} parameters, the library's ${libraryParameters[candidate]}`)
+    const saved = accessed
+    accessed = []
+    authorizations = new Set()
+    const authorization = new Set()
+    let agreed = false
+    for (const each of WORLDS) {
+        world = each
+        for (const [input, args] of Object.entries(INPUTS[INPUT_OF[candidate] || "single"])) {
+            authorizations = authorization
+            const mine = run(local, args)
+            authorizations = new Set()
+            const theirs = run(library[candidate], args)
+            if (mine === theirs) {
+                agreed = true
+                continue
+            }
+            let rule = Object.keys(RULES).find(name => RULES[name](candidate, input, mine, theirs))
+            if (!rule) {
+                const calls = callsOf(file, def)
+                if (!calls.unknown && calls.counts.size && !calls.counts.has(args.length)) rule = "arguments no call gives"
+            }
+            differ(`${input} (${each.name}): ${mine.slice(0, 80)} ≠ ${theirs.slice(0, 80)}`, rule, input)
+        }
+    }
+    if (!agreed) differ("answers no input as the library does")
+    world = WORLDS[0]
+    const reads = accessed
+    accessed = saved
+    const asks = [def, ...reads.map(each => each.def)].some(each => each && ASKS.test(each.code))
+    for (const {name, def: used, location} of reads) {
+        if (location) {
+            taken(loadModule(location)[name])
+            continue
+        }
+        if (!used) {
+            if (!ALLOWED_HOST.has(name)) differ(`reads ${name}, which the library does not`)
+            continue
+        }
+        if (used === def) continue
+        const value = evaluate(file, used)
+        if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) continue
+        // the library itself, or one of its functions (after the sweep has swapped a file's helper)
+        if (value === library || Object.values(library).includes(value)) continue
+        if (owners.has(value)) {
+            taken(value)
+            continue
+        }
+        // a module, whose functions are judged where they are taken, and a function that only loads one
+        if (isTracked.has(value) || /^\(\)\s*=>\s*ec\.resource\.script\([^()]*\)$/.test(used.code)) continue
+        helper(judge(file, used), `its file's ${name}`)
+    }
+    // another module's function, judged in its file
+    function taken(value) {
+        if (Object.values(library).includes(value)) return
+        const {name, location} = owners.get(value)
+        const owner = fileOf(moduleFile(location))
+        const theirs = owner.defs.filter(each => each.name === name && each.depth === 0).pop()
+        helper(theirs ? judge(owner, theirs) : null, `${name} of ${path.basename(location)}`)
+    }
+    function helper(verdict, name) {
+        const result = verdict?.beside || verdict?.result
+        if (result === "near") differ(`calls ${name}, a near copy`, "a near copy", name)
+        else if (result !== "equal") differ(`calls ${name}, not a proved copy`)
+    }
+    const result = !differences.length ? "equal" : differences.every(({rule}) => rule) ? "near" : "stays"
+    return {candidate, result, differences, authorization, asks}
 }
-const total = {equal: 0, differs: 0, unparsed: 0}
-for (const row of rows) total[row[0]]++
-const header = [
-    "# The local copies of ScriptLib functions and whether each answers as the library's (Big-Reviews1 5.2).",
-    "# Written by plans/big-reviews1/scan/libeq.mjs; run it again on the tree the sweep starts from.",
-    `# ${files.length} files read; ${rows.length} copies: ${total.equal} equal, ${total.differs} differ, ${total.unparsed} not run.`,
-    "# equal: the copy can go, imported as `const <import> = lib` (its file's other names unchanged). differs: read by hand.",
-    "# scope: top (the file's or script's top level) or nested (inside a function: the import goes there or at the top).",
-    "# A copy that calls its file's helper or another module differs; once the sweep swaps that helper for the library's,",
-    "# a run on the new tree can prove it.",
-    "result\tsite\tlocal\tlibrary\timport\tscope\tdetail"
-]
-fs.writeFileSync(OUT, header.concat(rows.map(row => row.join("\t"))).join("\n") + "\n")
-console.log(header[2].slice(2))
-for (const name of Object.keys(counts).sort(
-    (a, b) => counts[b].equal + counts[b].differs - (counts[a].equal + counts[a].differs)
-))
-    console.log(
-        name.padEnd(18),
-        "equal",
-        String(counts[name].equal).padStart(4),
-        " differs",
-        String(counts[name].differs).padStart(4),
-        " not run",
-        counts[name].unparsed
-    )
+
+// what differs: of a near copy each rule with its inputs, of another the first differences no rule covers
+function described({differences}, result) {
+    if (result === "near") {
+        const inputs = {}
+        for (const {rule, input} of differences) (inputs[rule] ??= new Set()).add(input)
+        return Object.entries(inputs)
+            .map(([rule, names]) => {
+                const all = [...names]
+                return `${rule}: ${all.slice(0, 5).join(" ")}${all.length > 5 ? ` and ${all.length - 5} more` : ""}`
+            })
+            .join("; ")
+    }
+    const open = differences.filter(({rule}) => !rule).map(({text}) => text)
+    return open.length ? `${open.length} differ; ` + open.slice(0, 2).join(" ‖ ") : ""
+}
+
+const baseline = new Set((fs.existsSync(BASELINE) ? fs.readFileSync(BASELINE, "utf8") : "").split("\n"))
+// a component of a set kept in a repository of its own, else the framework's
+const repositoryOf = site => {
+    const [set, component] = site.split(path.sep)
+    return fs.existsSync(path.join(ROOT, set, component, ".git")) ? component : "mr-moqui"
+}
+const rows = []
+for (const full of files) {
+    if (libraryFiles.includes(path.resolve(full))) continue
+    const file = fileOf(full)
+    if (!file) continue
+    for (const def of file.defs) {
+        if (!Object.hasOwn(CANDIDATES, def.name) || def.kind === "take") continue
+        // another module's function under a name of its own: it goes with that one
+        if (def.kind === "value" && /^(\w+(\(\))?|ec\.resource\.script\([^()]*\))\.\w+$/.test(def.code)) continue
+        const verdict = judge(file, def)
+        if (
+            verdict.result === "not run" &&
+            def.kind !== "function" &&
+            !/^(async\s+)?(function\b|[A-Za-z_$][\w$]*\s*=>|\([^()]*\)\s*=>)/.test(def.code)
+        )
+            continue
+        rows.push([
+            repositoryOf(def.file),
+            def.file,
+            def.name,
+            def.line,
+            verdict.result,
+            verdict.candidate,
+            verdict.detail.replace(/[\t\n]/g, " "),
+            baseline.has(def.file + " " + def.name) ? "yes" : ""
+        ])
+    }
+}
+
+const header = ["repository", "file", "name", "line", "class", "library", "differs", "baseline"]
+const table = [header, ...rows].map(row => row.join("\t")).join("\n") + "\n"
+if (OUT) fs.writeFileSync(OUT, table)
+else process.stdout.write(table)
+
+// the counts of each name, the commonest first
+const classes = ["equal", "near", "keeps-authorization", "stays", "not run"]
+const counts = {}
+for (const row of rows) for (const name of [row[2], "all"]) (counts[name] ??= classes.map(() => 0))[classes.indexOf(row[4])]++
+const sum = name => counts[name].reduce((total, count) => total + count, 0)
+console.error(
+    `${files.length} files read; ${rows.length} copies, ${rows.filter(row => row[7]).length} of them in the lint's baseline`
+)
+console.error("name".padEnd(18), ...classes.map(name => name.padStart(name.length + 2)))
+for (const name of Object.keys(counts).sort((a, b) => sum(b) - sum(a)))
+    console.error(name.padEnd(18), ...classes.map((each, index) => String(counts[name][index]).padStart(each.length + 2)))
