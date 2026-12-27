@@ -872,7 +872,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `terminal@remote` | `false` | `true` lets those be reached from other machines, over HTTPS with a recent sign-in; `moqui_conf__terminal__remote=true` in `runtime/.env` is the lightest way ([Terminal](ui/Terminal.md#who-may-open-what-and-from-where)) |
 | `terminal@recording`, `recording-days`, `recording-max-mb` | `offer`, `30`, `256` | Recording what a session shows: offered to its owner, `always` on every host session, or `off`; kept 30 days, each stopping at 256 MB ([Terminal](ui/Terminal.md#recording)) |
 | `terminal@run-as`, `terminal@run-as-sudo`, `terminal@run-as-exec` | `server`, `sudo`, empty | Host sessions as the server's OS user, or with `person` as each user's own OS account through sudo, on Linux, once the server is set up for it; `run-as-exec` is the binary sudo runs as root, empty for the server's own, which only root may be able to change (below; [Terminal](ui/Terminal.md#os-accounts)) |
-| `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated into `runtime/.env` ([Terminal](ui/Terminal.md#driving-a-session)) |
+| `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated and kept with the other secrets ([Terminal](ui/Terminal.md#driving-a-session)) |
 | `screen-facade/pdf@chromium-path` | empty | The Chromium for PDF and the browser tests; empty looks in `runtime/chromium`, then for an installed Chromium, Google Chrome or Microsoft Edge (the PATH and the OS's install locations) |
 | `load-runner@targets`, `load-runner@max-runs`, `load-runner@max-users` | empty, `1`, `1000` | Load runs from Tools: the URL prefixes a run may reach besides this server and loopback (any URL on a dev instance; plain http to another machine only when listed), the loads at once, and the users a run |
 | `maps@external-requests`, `maps@import-max-bytes`, `maps@max-features` | `true`, `536870912` (512 MiB), `5000` | Maps ([plan](../plans/archive/Maps.md#42-metadata-and-effective-settings)): `false` stops the server's outside map requests (a geocoder, a Geo data download) and its handing a browser a profile with outside URLs; the largest Geo data download or file and what it may unzip to; the most features one overlay or viewport query returns (`0`: record layers off) |
@@ -3312,7 +3312,8 @@ The conf, the `.env` names and the commands are in
   operator unseal --recovery`), unless `moqui operator rekey --method ... --recovery` gave it a method of its own before,
   which needs the shares and no server. Automation that starts it needs an automatic method (`tpm`, `kms`, `transit`).
   Its data is one of: the same external database; a replica that is promoted before it starts; or the last backup
-  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)).
+  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)). `load-save` asks nobody to open the
+  seal, so a standby that restores a backup needs an automatic method.
 - **Taking over.** With none of the pairing's members linked, the edge node admits the standby: it gets every name of
   the pairing, replication starts with full sends, and the queue delivers. The takeover is noted on the pairing
   (System › Edge Clients › Clients, Takeovers) and sent as a notification to the edge node's administrators. To have

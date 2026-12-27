@@ -313,7 +313,7 @@ with a line that is neither a field nor the continuation of one.
 ### Mail out
 
 On the local node, give `SYSTEM` and the accounts an `EmailServer` with `smtpHost` `edge:`. A send is queued for the
-edge node, which DKIM-signs it (`mail-delivery/dkim@key`, generated into `.env` the first time; selector `mail-delivery/dkim@selector`,
+edge node, which DKIM-signs it (`mail-delivery/dkim@key`, generated the first time and kept with the other secrets; selector `mail-delivery/dkim@selector`,
 default `moqui`; for `mail-delivery/dkim@domains`, else the hosted accounts' domains) and delivers it to each recipient domain's
 MX: STARTTLS when offered, MTA-STS honored (with `mode: enforce`, only the policy's MX hosts, with a valid
 certificate), a 4xx tried again from 5 minutes (`mail-delivery@retry-seconds`) doubling to 4 hours, for

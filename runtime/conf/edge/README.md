@@ -24,8 +24,9 @@ clients of the local node. Steps and limits: [Run-Deploy](../../../docs/Run-Depl
   port 25), `smtp-server@listen-host`, `smtp-server@hostname`, `mail-delivery@bounce-domain`; for calls `media-server@public-address`
   (the conf turns call media and TURN on); for phones `moqui_conf__sip_server__enabled=true`, `sip-server@port`, `sip-server@tls-port`,
   `sip-server@host`, `sip-server@public-address`, `sip-server/registrar@enabled`; for XMPP `edge@xmpp-port`, `edge@xmpp-tls-port`; for SSH
-  `edge@ssh-tunnel-port`; for PASS `pass@backend-web-url`. Generated at the first start: `edge@link-key`, and
-  `mail-delivery/dkim@key` on first use. A WebPKI certificate goes in `cert/`.
+  `edge@ssh-tunnel-port`; for PASS `pass@backend-web-url`. Not in `.env`: `edge@link-key`, generated at the first
+  start, and `mail-delivery/dkim@key`, on first use, are secrets in the database, so keep the recovery bundle (`moqui operator
+  export-seal FILE`) with its backup. A WebPKI certificate goes in `cert/`.
 - **Local node**: `webapp-list/webapp[webroot]@http-host`, and a certificate in `cert/` for each passthrough name; for XMPP
   `moqui_conf__xmpp_server__enabled=true` and `xmpp-server@domain` (the conf keeps its own client ports closed); SSH is
   on by default (`ssh-server@enabled`), which the SSH tunnel needs, and the conf keeps it on `127.0.0.1`, since the

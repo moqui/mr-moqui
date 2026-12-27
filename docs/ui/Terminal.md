@@ -303,7 +303,7 @@ apps session cannot be driven.
   take the status as what the terminal showed, not as proof.
 - **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
   `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
-  `terminal@token-key` (generated into `runtime/.env`), reaches your command lines and shells, only from the server's
+  `terminal@token-key` (generated and kept with the other secrets), reaches your command lines and shells, only from the server's
   own machine, only while its session runs, and holds through a restart of the server. Elsewhere `--server URL` uses
   the login key `moqui tui --server` keeps.
 - **At the `moqui>` prompt**, `capture <id>`, `send <id> [--keys …] text` and `wait <id> --prompt` do the same for your
