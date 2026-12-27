@@ -131,6 +131,14 @@
                 setParameters(parameters) { this.currentParameters = Object.assign({}, this.currentParameters, parameters || {}); },
                 getLinkPath(path) { return path; },
                 getRoute() { return { path: this.basePath, matched: [{ path: this.basePath }], params: {}, query: this.currentParameters }; },
+                // a form's answer may name the token of a session it began: this root sends it from now on, and so do the
+                // page's other islands
+                getCsrfToken(response) {
+                    const token = response && response.headers && response.headers.get ? response.headers.get("X-CSRF-Token") : null;
+                    if (!token) return;
+                    moqui.sessionToken = token;
+                    [this].concat(Object.values(moqui.publicIslands || {})).forEach((vm) => { vm.moquiSessionToken = token; });
+                },
                 addNotify(message, type) { this.notifyHistoryList.unshift({ message, type, time: Date.now() }); },
                 reLoginCheckShow() { root.location.reload(); },
                 setPreference() {},

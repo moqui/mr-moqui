@@ -1051,7 +1051,7 @@
         });
     };
     // The Quasar Notify action of a message with a link: a button that follows it.
-    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), color: "white", noCaps: true,
+    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), noCaps: true,
         handler: () => moqui.openLink(link) });
 
     // The messages, errors and validation errors of an answer as notifications. A message is a text or a map
@@ -4792,11 +4792,12 @@
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
         watch: { options(list) {
-            // A parent form render can recreate its empty initial-options array. The remote search owns
-            // its loaded pages; do not discard them when that unchanged seed is rendered again.
-            if (this.serverSearch && this.optionsUrl) {
-                if (list && list.length) this.setNewOptions(list);
-            } else { this.curOptions = list; this.allOptions = list; }
+            // A parent form render can recreate its empty initial-options array. Options that were fetched (a search's pages,
+            // what another field's change brought) are not discarded when that unchanged seed is rendered again: the value
+            // chosen from them would show as its bare key.
+            if (this.optionsUrl && !(list && list.length)) return;
+            if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
+            else { this.curOptions = list; this.allOptions = list; }
         } },
         methods: {
             t(text) { return moqui.t(text); },
@@ -7258,10 +7259,16 @@
                 // a cached or bundled component is given at once, before there is a request to keep: then none is
                 let given = false;
                 const load = rootVm_.navLoad && rootVm_.navLoad.live ? rootVm_.navLoad : null;
+                // The level may be asked for again before its answer is here (the page's width passes 600 px and back, a change made
+                // elsewhere beside a form's own reload): only the latest is shown. With both, the level below came up twice and
+                // registered one place too deep, where the path has no screen, so the page stayed empty.
+                const asked = this.asked_ = {};
                 const request = moqui.loadComponent(urlInfo, (comp) => {
                     given = true;
+                    if (this.asked_ !== asked) { rootVm_.loading = Math.max(0, rootVm_.loading - 1); return; }
                     rootVm_.currentLoadRequest = null;
                     this.load_ = load;
+                    rootVm_.activeSubscreens.splice(this.pathIndex + 1);
                     if (moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     // none when another load failed meanwhile, which counts from nothing again

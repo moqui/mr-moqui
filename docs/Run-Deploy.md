@@ -2594,13 +2594,16 @@ its directory, so a location begins with `components/`.
 2. The seed data: `moqui load types=seed`. On an external database whose user may not alter tables, add the new columns
    that step 5 of the steps names before this.
 3. Mantle's files in `runtime/components/addon/mr-mantle/data/15-seed-initial/`, each with `moqui load location=...`:
-   `AreaFilters.xml`, `OrganizationFilters.xml` and `ServicesAndJobs.xml` (the job that gives the weeks of before their
-   organization); and `Accounting.xml` before an organization sets an amount above which a payment needs a second person.
+   `AreaFilters.xml`, `OrganizationFilters.xml`, `ServicesAndJobs.xml` (the job that gives the weeks of before their
+   organization) and `Accounting.xml` (the notices of a customer's invoice and of a payment that wait for a second person).
 4. With MR BOSS, in `runtime/components/addon/mr-boss/data/`: `BossSetupData02Projects.xml`,
-   `BossSetupData06CommerceAndAdmin.xml`, `BossSetupData08CapabilityRegistry.xml`, `BossSetupData14PeopleAccess.xml` and
-   `BossSetupPeopleReportData.xml`; for the payment amount also `BossAccountingSetupData.xml` and
-   `BossSetupOperationGrantsData.xml`.
-5. With MR Marble, `runtime/components/addon/mr-marble/data/ZmeMarbleErpSetupGroupsData.xml`.
+   `BossSetupData06CommerceAndAdmin.xml`, `BossSetupData08CapabilityRegistry.xml`,
+   `BossSetupData12DeliveryAlertsAndFlows.xml`, `BossSetupData14PeopleAccess.xml`, `BossSetupPeopleReportData.xml`,
+   `BossSetupSalesData.xml`, `BossAccountingSetupData.xml`, `BossSetupServiceGrantsData.xml` and, last,
+   `BossSetupZRoleRegistry.xml`; `BossSetupOperationGrantsData.xml` before an organization sets an amount above which a
+   payment needs a second person.
+5. With MR Marble, in `runtime/components/addon/mr-marble/data/`: `ZmeMarbleErpSetupGroupsData.xml` and
+   `ZmeMarbleListPresetsData.xml`.
 6. The installation's own changes, made again.
 
 **After the start:**

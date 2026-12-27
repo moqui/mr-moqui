@@ -143,13 +143,15 @@ feature("remote choices retain a selection through form renders and search pages
     expect() {
         const page = mount(`<div><m-drop-down id="remote" name="remote" v-model="fields.one" allow-empty server-search :server-min-length="0"
             options-url="/choices" :options="[]" :fields="fields" :depends-on="{organization:'organization'}"></m-drop-down>
+            <m-drop-down id="dependent" name="dependent" v-model="fields.dependent" options-url="/choices" options-load-init
+                :options="[]" :fields="fields" :depends-on="{organization:'organization'}"></m-drop-down>
             <input id="reason" v-model="fields.reason"><input id="organization" v-model="fields.organization">
             <m-form ref="refusedForm" action="/ui099-refused" :fields-initial="{recipients:[]}" v-slot="form">
                 <m-drop-down id="multiple-remote" name="recipients" label="Recipients" v-model="form.fields.recipients" multiple server-search
                     :server-min-length="0" options-url="/choices" :options="[]"></m-drop-down>
                 <q-btn id="submit-recipients" type="submit" label="Submit recipients"></q-btn>
             </m-form></div>`,
-            { fields: { one: null, reason: "", organization: "first" }, loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
+            { fields: { one: null, dependent: null, reason: "", organization: "first" }, loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
             `moqui.request = (url, init) => Promise.resolve({json: String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}] : [{value:'A',label:'Alpha'}]});
             window.recipientPosts=[];window.recipientAnswer=null;
             const originalFetch=window.fetch;
@@ -171,6 +173,9 @@ feature("remote choices retain a selection through form renders and search pages
         page.locator("#organization").fill("second")
         page.waitFor(()=>window.vm.fields.one === null)
         page.keyboard.press("Escape")
+        // one with no empty choice takes the first of the options fetched for the change, and shows its label, not its key
+        page.waitFor(()=>window.vm.fields.dependent === "A")
+        assert.equal(page.evaluate(()=>document.querySelector("#dependent").closest(".q-field__native").textContent.trim()), "Alpha")
 
         // A multiple selection must be visible before submit, after a parent render, and after a refused save.
         const chipLabel = () => page.evaluate(()=>{

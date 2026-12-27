@@ -16,15 +16,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <!-- for fields available see NotificationMessageImpl.getWrappedMessageMap(), this is generic so nothing from the 'message' Map within it -->
     <actions>
-        <if condition="link">
-            <if condition="webHostName"><then>
-                <set field="linkUrl" from="'https://' + webHostName + (link.startsWith('/') ? '' : '/') + link"/>
-            </then><else>
-                <set field="rootUrl" from="ec.web.getWebappRootUrl(sri?.webappName || 'webroot', null, true, false)"/>
-                <set field="linkUrl" from="rootUrl &amp;&amp; !rootUrl.includes('localhost') ? rootUrl + '/' + link : link"/>
-                <!-- <log level="warn" message="rootUrl ${rootUrl} link ${link} linkUrl ${linkUrl}"/> -->
-            </else></if>
-        </if>
+        <!-- a whole address stays as it is; a path of this server's gets the start every link of a mail has (AccountNoticeEmail.xml) -->
+        <if condition="link &amp;&amp; /^https?:/.test(link)"><then>
+            <set field="linkUrl" from="link"/>
+        </then><else-if condition="link">
+            <set field="rootUrl" from="webHostName ? 'https://' + webHostName : ec.web.getWebappRootUrl(sri?.webappName || 'webroot', null, true, false)"/>
+            <set field="linkUrl" from="rootUrl &amp;&amp; !rootUrl.includes('localhost') ? rootUrl.replace(/\/+$/, '') + (link.startsWith('/') ? '' : '/') + link : link"/>
+        </else-if></if>
     </actions>
     <widgets><render-mode>
         <text type="html"><![CDATA[

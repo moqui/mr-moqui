@@ -533,6 +533,8 @@ test("a message info with a link notifies with a button that follows it: an app 
             { message: "Mail sent", link: "https://mail.example.org/m/1" }, "plain", { message: "no link", type: "info" }]), true);
         assert.deepEqual(seen.map((o) => [o.message, o.type, o.actions ? o.actions[0].label : null]),
             [["Task created", "positive", "Open task"], ["Mail sent", "info", "Open"], ["plain", "info", null], ["no link", "info", null]]);
+        // the button has the notification's own text color, dark on a light one
+        assert.equal(seen[0].actions[0].color, undefined);
         seen[0].actions[0].handler();
         seen[1].actions[0].handler();
         assert.deepEqual(went, ["/qapps/Hub/Task/T1"]);
