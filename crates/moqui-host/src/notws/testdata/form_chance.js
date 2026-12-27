@@ -40,7 +40,9 @@
             const watch = moqui.watch;
             Object.assign(moqui, { thousandSeparator: ",", decimalSeparator: ".", screenForms: [], notifyMessages() {}, stillHere: () => () => true });
             // the windows, the requests and the names of people are not of this
-            Object.assign(watch, { now: () => clock, random: () => 0.5, registerNotice() {}, drawNotice() {}, drawPeople() {}, offered() {}, place: () => null, putBack() {}, pump() {}, look() {} });
+            Object.assign(watch, { now: () => clock, random: () => 0.5, registerNotice() {}, drawNotice() {}, drawPeople() {}, offered() {}, place: () => null, putBack() {}, pump() {},
+                // a page that is to say whether it is of before a save is looked at, also when nothing was told
+                look: (part) => { this.looks = this.looks || part.passed; } });
             watch.begin({ userId: "u", notificationEndpoint: "/notws" });
             this.screen = { $parent: null, watchTake: (what) => this.draw(JSON.parse(what.text)) };
             this.part = this.screen.watchPart_ = { id: "s1", kind: "screen", vm: this.screen, owner: this.screen, live: true, load: 1, at: clock, told: null, pending: null, text: "" };
@@ -101,14 +103,14 @@
                 if (what.ok && what.screen) watch.goesOn(this.posted.form, this.posted.fields);
                 else if (what.ok) { watch.saved(this.posted.form, this.posted.fields); }
                 this.answer = this.posted = null;
-            } else if (op === "read") { this.part.load++; this.part.pending = null; this.part.text = JSON.stringify(what); this.draw(what); }
+            } else if (op === "read") { this.looks = false; this.part.load++; this.part.pending = null; this.part.text = JSON.stringify(what); this.draw(what); }
             // the page was looked at quietly: what differs is told, or taken at once
             else if (op === "look") {
                 const text = JSON.stringify(what);
                 this.part.at = clock;
                 this.part.load++;
                 const is = text === this.part.text && !this.part.passed && !watch.undone(this.part);
-                this.part.passed = false;
+                this.part.passed = this.looks = false;
                 if (is) together.looked(this.part);
                 this.part.pending = is ? null : { what: "page", told: { records: [] }, text, textAt: 0, result: { headers: null } };
                 if (this.part.pending && together.takes(this.part)) watch.apply({ part: this.part });
@@ -119,7 +121,7 @@
         }
         shown() {
             const { watch } = this.moqui;
-            return { fields: this.form.fields, notice: !!this.part.pending, lost: watch.state.lost.map((item) => item.text),
+            return { fields: this.form.fields, notice: !!this.part.pending, looks: !!this.looks, lost: watch.state.lost.map((item) => item.text),
                 asks: watch.state.conflicts.map((item) => ({ name: item.name, mine: item.mine.value, theirs: item.theirs.value })) };
         }
     }

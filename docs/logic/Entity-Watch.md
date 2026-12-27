@@ -93,6 +93,8 @@ field they are in, until they choose **Stop editing together** or leave the page
 - **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
   others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
   A save made without a connection is told to the others when there is one again, so no older value goes over it.
+  A page that was read while the user's own save was on its way may show what the record had before that. It is looked at again,
+  and until then nothing it shows is taken for what the record has.
 - **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
   is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
   themselves, and with all that a longer text has in their form; what another brings of the same text is there once.
@@ -111,7 +113,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
     its way.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
-    saved it at once, or when one was asked about it and took a value that the other had left the form with.
+    saved it at once, or when one was asked about it and took a value that the other had left the form with. A text area
+    may show some words to one and not to another in the same way, when two saved at once.
   - Who presses Save and closes the page before the answer leaves the others with the values from before that save in their form.
     The others' own save then waits for up to 20 seconds, as it does when the one who saves stops editing together meanwhile.
 

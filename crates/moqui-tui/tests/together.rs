@@ -1045,6 +1045,44 @@ fn typing_on_during_ones_own_save_asks_nothing() {
     assert!(ben.session.is_dirty("F.memo"));
 }
 
+/// A screen read again before the user's own save was written has not what they saved: the room is not told that the record
+/// has that older text still, which would take it out for all.
+#[test]
+fn a_screen_from_before_ones_own_save_is_not_told_after_it() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " two");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "2-1");
+    ben.session.focus_key("F.save");
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    let save = ben.session.take_requests().remove(0);
+    ben.session.on_key(&KeyPress::plain(Key::F(5)));
+    let screen = ben.session.take_requests().remove(0);
+    let reply = ben.server.answer(&screen);
+    ben.session.on_reply(screen.id, reply);
+    ben.session.focus_key("F.memo");
+    ben.session.on_key(&KeyPress::plain(Key::End));
+    for ch in " three".chars() {
+        ben.session.on_key(&KeyPress::plain(Key::Char(ch)));
+    }
+    let reply = ben.server.answer(&save);
+    ben.session.on_reply(save.id, reply);
+    // the screen that the save asked for is on its way
+    ben.session.take_frames();
+    ben.push(json!({ "watch": "open" }));
+    ben.sent(400);
+    ben.joined(json!({ "memo": ["One two", "2-1"] }), &[]);
+    ben.session.take_frames();
+    ben.session.on_time(Instant::now() + Duration::from_millis(300));
+    let frames = ben.session.take_frames().into_iter();
+    let told: Vec<Value> = frames
+        .filter(|frame| frame["form"] == "record")
+        .map(|frame| frame["value"].clone())
+        .collect();
+    assert_eq!(told, [json!("One two")]);
+    assert_eq!(ben.shows("F.memo"), "One two three");
+}
+
 /// A date with no time is one at midnight, as when it is saved: it goes to the others, and a question about it shows it.
 #[test]
 fn a_date_alone_is_the_users_answer() {

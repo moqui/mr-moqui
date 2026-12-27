@@ -927,6 +927,73 @@ test("what the record had is not told as the user saves, which makes it another"
     room.old = undefined;
 });
 
+test("a page read before the user's own save tells the room nothing until it is looked at again", async () => {
+    // the user is in the room as the save is answered, or without a connection
+    for (const here of [true, false]) {
+        await readAnew({ note: "one two" });
+        room.old = false;
+        await press("together");
+        await type("note", "one two mine");
+        await until("in the draft", () => room.draft.note && room.draft.note[0] === "one two mine");
+        answer = null;
+        form().submitForm();
+        await until("the save", () => answer);
+        // it comes with what the record had, and what the user typed goes on in it
+        const [before, from] = [form(), room.log.length];
+        watch.went = { vm: before, until: watch.now() + 60000 };
+        vm.shown = false;
+        await settle();
+        vm.shown = true;
+        await until("the next form", () => form() && form() !== before && form().fields.note === "one two mine");
+        await settle();
+        client.open = here;
+        answer({});
+        const said = (kind) => room.log.slice(from).filter(([mark, message]) => mark === "me" && message.form === kind).map(([, message]) => message);
+        if (here) await until("saved", () => said("saved").length); else await sleep(30);
+        await type("note", "one two mine more");
+        client.open = true;
+        await again();
+        await allSent();
+        assert.deepEqual(said("record"), []);
+        assert.deepEqual(said("saved").map((one) => "note" in one.fields), here ? [true] : [], "whether another saved over it is not known");
+        assert.equal(room.draft.note[0], "one two mine more");
+        // the page has that still, so another saved it since
+        together.looked(watch.partOf(form()));
+        assert.deepEqual(said("record").map((one) => [one.field, one.value]), [["note", "one two"]]);
+    }
+    room.old = undefined;
+});
+
+test("what the user saved is said to be saved when the page that is read after it has it", async () => {
+    for (const has of [true, false]) {
+        await readAnew({ name: "Fence" });
+        room.old = false;
+        await press("together");
+        await type("name", "Wall");
+        await until("in the draft", () => room.draft.name && room.draft.name[0] === "Wall");
+        answer = null;
+        form().submitForm();
+        await until("the save", () => answer);
+        const from = room.log.length;
+        const read = async () => { const before = form(); vm.shown = false; await settle(); vm.shown = true; await until("the page", () => form() && form() !== before); await settle(); };
+        await read();
+        client.open = false;
+        answer({});
+        await sleep(30);
+        client.open = true;
+        const said = () => room.log.slice(from).filter(([mark, message]) => mark === "me" && message.form === "saved" && "name" in message.fields).length;
+        await again();
+        assert.equal(said(), 0, "it is not known yet");
+        // with another's save after it the page has that
+        if (has) vm.first = Object.assign({}, vm.first, { name: "Wall" });
+        await read();
+        await again();
+        assert.equal(said() > 0, has);
+        assert.equal(form().fields.name, "Wall", "the draft has it");
+    }
+    room.old = undefined;
+});
+
 test("what was typed for a draft that is gone goes in what was saved since", async () => {
     // the draft that is gone had it, or not, and the room was told of the record or not, which it did not answer
     for (const [arrives, told] of [[true, false], [false, false], [true, true]]) {
@@ -968,8 +1035,13 @@ test("what was saved of a draft that is gone says nothing of the next, which may
     await until("saved", () => !watch.typedNames(form()).includes("note"));
     room.anew();
     room.draft.note = [room.texts["998-0"] = "one two more", "998-0"];
-    await again();
-    assert.equal(form().fields.note, "one two more");
+    // nor when the user comes back to it once more
+    const before = room.log.length;
+    for (let times = 0; times < 2; times++) {
+        await again();
+        assert.equal(form().fields.note, "one two more");
+    }
+    assert.deepEqual(room.log.slice(before).filter(([mark, message]) => mark === "me" && message.form === "saved"), []);
     room.old = undefined;
 });
 

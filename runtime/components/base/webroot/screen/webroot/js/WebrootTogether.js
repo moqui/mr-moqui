@@ -403,9 +403,10 @@
                 // asked: the number of the join that was sent last
                 // load: the load of its part that the form was made with
                 // anew: it was made again since it was in the room
+                // past: the form that was made while a save was on its way, of a page that may be from before that (isPast), and what was saved
                 share = raw({ key, entity, id: id.join(" "), at: { entity, id: id.join(" ") }, form: null, joined: false, draft: "", fields: {}, known: {}, versions: {}, flying: {}, first: {}, dirty: new Set(),
                     later: {}, held: null, put: {}, whole: {}, told: new Set(), refused: {}, owed: {}, saves: {}, safe: {}, seen: {}, record: {}, tell: new Map(), posted: {}, chosen: new Set(), stays: new Set(),
-                    over: {}, from: {}, sent: null, waits: false, asked: 0, load: 0, anew: false, hurry: false, peers: [], offers: [], saving: "", tries: 0, savedAt: 0, focus: "" });
+                    over: {}, from: {}, sent: null, waits: false, asked: 0, load: 0, anew: false, past: null, hurry: false, peers: [], offers: [], saving: "", tries: 0, savedAt: 0, focus: "" });
                 together.shares.set(key, share);
             }
             clearTimeout(share.goneTimer);
@@ -434,6 +435,7 @@
             const part = watch.partOf(form);
             const wasIn = share.joined;
             Object.assign(share, { load: part ? part.load : 0, put: {}, later: {}, held: null, joined: false, anew: true, first: {} });
+            together.isNow(share);
             [share.dirty, share.tell, share.stays].forEach((of) => of.clear());
             const carried = form.watchCarried_ || {};
             // what a user who left saved is what they made of what they left, as long as nobody else saved another
@@ -635,11 +637,29 @@
         },
         // Whether a field shows what another put there.
         theirs: (share, name) => !!share.form && own(share.put, name) && alike(share.put[name], share.form.vm.fields[name]),
+        // Whether the form is of a page that was read before the user's own save was answered: what it shows may be what the record had
+        // before that. The page is looked at again, and says then what the record has.
+        isPast(share) {
+            const part = watch.partOf(share.form.vm);
+            const passed = !!part && part.passed && !part.once;
+            if (passed) watch.look(part);
+            return passed || together.wasPast(share);
+        },
+        // The same of the form alone.
+        wasPast: (share) => !!share.past && share.past.form === share.form.vm,
+        // The page was read since: where it shows another value than the user saved, somebody saved that after them, so the version in
+        // the draft is not what the record has.
+        isNow(share) {
+            const { saved } = share.past || {};
+            share.past = null;
+            if (saved) Object.keys(share.saves).forEach((name) => { if (!alike(together.sentAs(share, name, saved[name]), together.began(share, name))) delete share.saves[name]; });
+        },
         // What the record has goes to the room after what the user typed, and once their own save was answered.
         tells(share) {
-            if (!share.joined || !share.form || share.sent) return;
+            if (!share.joined || !share.form || share.sent || !share.tell.size) return;
+            const past = together.isPast(share);
             share.tell.forEach((is, name) => {
-                if (share.dirty.has(name)) return;
+                if (share.dirty.has(name) || (past && is !== "own")) return;
                 share.tell.delete(name);
                 together.record(share, name, share.record[name], is === "own");
             });
@@ -653,7 +673,9 @@
         looked(part) {
             together.stays(part);
             together.shares.forEach((share) => {
-                if (!share.joined || !share.form || watch.partOf(share.form.vm) !== part) return;
+                if (!share.form || watch.partOf(share.form.vm) !== part) return;
+                together.isNow(share);
+                if (!share.joined) return;
                 Object.keys(share.fields).forEach((name) => {
                     if (!together.unsaved(share, name)) return;
                     share.record[name] = together.began(share, name);
@@ -686,12 +708,15 @@
             // the server says all anew, as some of it did not go through
             if (share.joined && message.draft && share.draft === message.draft) { together.toldAgain(share, message); return; }
             const form = share.form.vm;
-            const { known: before, flying: flew, versions, owed, saves, anew, posted, chosen, stays, over, from, record } = share;
-            // what was heard of a draft that is gone says nothing of what this one has
+            // what was heard of a draft that is gone says nothing of what this one has, nor do its versions
             const gone = !!share.draft && !!message.draft && share.draft !== message.draft;
+            if (gone) share.saves = {};
+            const { known: before, flying: flew, versions, owed, saves, anew, posted, chosen, stays, over, from, record } = share;
             // the record may have been changed since the page was read, by another, or by the user's own save that is on its way
             const anothers = message.old !== false;
             const old = anothers || !!share.sent;
+            // or was answered since: a field that shows another value than it had says nothing of the record
+            const past = together.wasPast(share) ? share.past.saved : {};
             // a field written in a way this page does not know is left alone
             const fields = Object.fromEntries(Object.entries(message.fields || {}).filter(([, kind]) => kindOf(kind)));
             Object.assign(share, { joined: true, tries: 0, draft: message.draft || "", fields, versions: {}, flying: {}, later: {}, held: null, known: {}, whole: {}, refused: {}, owed: {}, safe: {}, seen: {}, record: {}, posted: {}, over: {}, from: {},
@@ -710,6 +735,7 @@
                 const [value, version] = own(values, name) ? values[name] : [undefined, null];
                 const began = together.began(share, name);
                 share.record[name] = began;
+                const isOlder = own(past, name) && !alike(together.sentAs(share, name, past[name]), began);
                 // of a form made again only what the user typed goes on, and what they saved of what they left
                 const knew = (own(flew, name) || own(before, name)) && (!anew || users || stays.has(name));
                 const owes = own(owed, name) ? owed[name] : null;
@@ -752,7 +778,7 @@
                     if (own(message.kept || {}, name)) {
                         const [keptValue, at] = message.kept[name];
                         // somebody saved it since who was not in the room: the page has that
-                        const isRecords = !old && !alike(keptValue, began);
+                        const isRecords = !old && !isOlder && !alike(keptValue, began);
                         const is = isRecords ? began : keptValue;
                         // the user's own save, of which the room was not told, went over it, and they never saw it
                         if (isRecords && own(over, name) && alike(over[name].of[1], began) && !alike(together.sentAs(share, name, over[name].came), keptValue)) of[name] = over[name].of;
@@ -785,11 +811,12 @@
                     return;
                 }
                 // a save of the user's own had it, which the draft is told, and what was saved
-                const had = !gone && own(saves, name) && !later(version, saves[name]);
+                const had = own(saves, name) && !later(version, saves[name]);
                 if (had || (owes && (alike(value, owes.value) || (owes.flying !== undefined && alike(value, owes.flying))))) {
                     share.versions[name] = { version, value };
                     share.known[name] = value;
-                    told[name] = version;
+                    // whether that holds the page says when it is looked at again
+                    if (!isOlder) told[name] = version;
                     if (!anothers) share.tell.set(name, "read");
                     // what they took out since that save, which has left what was there before it, is taken out of what was saved
                     if (long && users && nothingSince && alike(mine, value) && !alike(owes.value, value)) { delete share.versions[name]; due(owes.value); return; }
@@ -1106,6 +1133,7 @@
                 const [fields, of, owns] = [{}, {}, {}];
                 const now = share.form && share.form.vm;
                 if (ok && now === form) Object.keys(shown).forEach((name) => { share.first[name] = copy(shown[name]); });
+                if (ok) share.past = now && now !== form ? { form: now, saved: shown } : null;
                 // the page may have come into the room meanwhile, and know only now which fields are shared
                 if (ok && now) Object.keys(share.fields).forEach((name) => together.wasSaved(share, name, shown[name], Object.assign({ ahead: true, anew: sent.anew }, was[name], own(sent.seen, name) ? { seen: sent.seen[name] } : null), fields, of, owns));
                 if (ok && share.joined) share.savedAt = watch.now();
