@@ -342,14 +342,17 @@ function sharedItems() {
     }
 }
 // All (every rule the viewer reads, where the screen is Tools' own or a mount keeps contact points), Mine (the rules
-// they own), Received (the rules that told them, with their own delivery) and Templates (the shipped rules to copy,
-// each over a dataset the viewer reads or not); with no mount also the state of each series and the shared contact
-// points, silences and mute timings. A viewer who may set no rule under a mount of audiences has Received alone.
+// they own), Firing (the rules firing now whose state is theirs to know, find#FiringAlerts: their own and others'),
+// Received (the rules that told them, with their own delivery) and Templates (the shipped rules to copy, each over a
+// dataset the viewer reads or not); with no mount also the state of each series and the shared contact
+// points, silences and mute timings. A viewer who may set no rule under a mount of audiences has Received and Firing.
 function list(p) {
     const m = mode()
     const sets = canSet(m)
-    const names = {all: "All", mine: "Mine", received: "Received", templates: "Templates"}
-    const views = m.audienceOnly ? (sets ? ["mine", "received", "templates"] : ["received"]) : Object.keys(names)
+    const names = {all: "All", mine: "Mine", firing: "Firing", received: "Received", templates: "Templates"}
+    const views = (
+        m.audienceOnly ? (sets ? ["mine", "firing", "received", "templates"] : ["received", "firing"]) : Object.keys(names)
+    ).filter(name => name !== "firing" || offered("find#FiringAlerts"))
     const view = views.includes(p.view) ? p.view : views[0]
     const out = {
         mounted: m.mounted,
@@ -398,9 +401,15 @@ function list(p) {
         }
         return out
     }
-    const wanted = all.filter(definition =>
-        view === "templates" ? definition.readOnly : view === "mine" ? owns(definition) : true
-    )
+    const fired = view === "firing" ? ask("find#FiringAlerts", {businessOnly: m.audienceOnly, hiddenComponents: m.hidden}) : null
+    if (fired?.failure) return Object.assign(out, {failure: fired.failure})
+    const firingIds = Array.from(fired?.out.alerts || []).map(alert => alert.definitionId)
+    const wanted =
+        view === "firing"
+            ? firingIds.map(definitionId => all.find(definition => definition.id === definitionId)).filter(Boolean)
+            : all.filter(definition =>
+                  view === "templates" ? definition.readOnly : view === "mine" ? owns(definition) : true
+              )
     const states = {}
     for (const definition of wanted) states[definition.id] = stateOf(definition.id)
     const rules = wanted.filter(definition => shown(m, definition, states[definition.id]))
@@ -422,6 +431,8 @@ function list(p) {
     }
     const audienceOf = audienceNames(m, rules)
     out.alerts = rules.map(definition => ruleRow(definition, states[definition.id], audienceOf, sets))
+    // a rule of several series may have one that says worse than that another fires; here it is listed for the one that fires
+    if (view === "firing") for (const row of out.alerts) [row.stateText, row.stateColor] = stateWords.Firing
     if (p.state === "active" || p.state === "paused") out.alerts = out.alerts.filter(row => row.paused === (p.state === "paused"))
     if (!m.audienceOnly)
         for (const definition of rules)

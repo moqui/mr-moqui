@@ -14,7 +14,7 @@
     (BOSS Insights › Business alerts takes copyAlert, pauseAlerts and deleteAlert; evaluate and deleteShared are not on
     its route). Its policy (template/ReportMount.js) is what the transitions here read, never a request: a rule is set
     only where features.alert says so, and where the mount tells every rule to an audience (alertAudience) the views
-    are Mine, Received and Templates, only business rules are listed, a copy has the mount's fixed parts and the series
+    are Mine, Firing, Received and Templates, only business rules are listed, a copy has the mount's fixed parts and the series
     states and shared items are not shown. The links to a rule and to a shared item are the mount's (alertRule,
     alertShared). -->
 <!-- hemp: tools:outline/AlertRules -->
@@ -90,8 +90,9 @@
             <field-layout><field-row><field-ref name="view"/><field-ref name="state"/><field-ref name="apply"/></field-row></field-layout>
         </form-single>
 
-        <section name="OwnAlerts" condition="view == 'all' || view == 'mine'"><widgets>
-            <label type="p" style="m-muted" condition="!alertList.length"
+        <section name="OwnAlerts" condition="['all', 'mine', 'firing'].includes(view)"><widgets>
+            <label type="p" style="m-muted" condition="!alertList.length &amp;&amp; view == 'firing'" text="No alert you may see is firing."/>
+            <label type="p" style="m-muted" condition="!alertList.length &amp;&amp; view != 'firing'"
                     text="${found.operational ? 'No alert rule yet. Create one to evaluate a query and track its state, or copy a template.' : 'You have no alert yet. Copy a template, or start one from a panel\'s menu on a dashboard.'}"/>
             <section name="AlertRulesSection" condition="alertList.length">
                 <widgets>
@@ -113,7 +114,7 @@
                                     parameter-map="{definitionId:definitionId, dashboardId:'', panelId:'', queryIndex:''}"/>
                             <label text="${title}" condition="!found.ruleUrl"/>
                         </default-field></field>
-                        <field name="kindText"><default-field title="Kind"><display text="${kindText}${view == 'all' ? ' · ' + ownerText : ''}"/></default-field></field>
+                        <field name="kindText"><default-field title="Kind"><display text="${kindText}${view == 'mine' ? '' : ' · ' + ownerText}"/></default-field></field>
                         <field name="conditionText"><default-field title="Fires when"><display/></default-field></field>
                         <field name="audienceText"><default-field title="Tells"><display/></default-field></field>
                         <field name="stateText"><default-field title="State">

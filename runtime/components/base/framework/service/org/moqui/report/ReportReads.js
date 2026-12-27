@@ -433,12 +433,46 @@ function findScreenSchedules(p) {
     }
 }
 
+// ===== find#FiringAlerts =====
+// find#FiringAlerts: the alert rules that are firing now, of those the caller reads and whose state is theirs to know. Both
+// are the engine's answers as the caller (list#Definitions, get#AlertState); nothing is read past them here. A shipped
+// rule is a template with no state, and a paused one is not evaluated: its last state says nothing of now. hiddenComponents
+// and businessOnly leave out what a mount of the alert screens does not list (template/ReportAlerts.js in Tools).
+function findFiringAlerts(p) {
+    signedIn()
+    const ask = (name, parameters) =>
+        ec.service.sync().name("org.moqui.report.ReportServices." + name).parameters(parameters).call() || {}
+    const hidden = Array.from(p.hiddenComponents || [])
+    const alerts = []
+    for (const definition of Array.from(ask("list#Definitions", {definitionType: "alert"}).definitions || [])) {
+        if (definition.readOnly || definition.body?.paused || hidden.includes(definition.component)) continue
+        const state = ask("get#AlertState", {definitionId: definition.id})
+        if (!state.available || (p.businessOnly && !state.business)) continue
+        const firing = Array.from(state.instances || []).filter(instance => instance.state === "Firing")
+        if (!firing.length) continue
+        const since = firing.map(instance => instance.stateSince).filter(time => time != null)
+        alerts.push({
+            definitionId: definition.id,
+            title: text(definition.title) || definition.id,
+            own: !!state.own,
+            ownerName: state.ownerName || null,
+            business: !!state.business,
+            firingCount: firing.length,
+            firingSince: since.length ? Math.min(...since.map(Number)) : null
+        })
+    }
+    // the one that fires longest first
+    alerts.sort((a, b) => (a.firingSince ?? Infinity) - (b.firingSince ?? Infinity) || a.title.localeCompare(b.title))
+    return {alerts, alertCount: alerts.length}
+}
+
 const operations = {
     getBusinessDataset,
     getBusinessDatasetOptions,
     findReportRecipients,
     findShareGroups,
-    findScreenSchedules
+    findScreenSchedules,
+    findFiringAlerts
 }
 ;({
     execute: (op, parameters) => {
