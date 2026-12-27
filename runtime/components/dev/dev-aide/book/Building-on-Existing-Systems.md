@@ -25,7 +25,7 @@ involve any system interaction and the result will be a simple statement why thi
 framework and Mantle, whose files are read only there. The analysis is done in [Existing System](/qapps/dev/ExistingSystem)
 › [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis): pick the component and one of its process stories, and its
 activities are listed in order, each with the descriptions that name it and its state. Select the rows of an activity or
-a run of activities and Describe the selected: an overlap, a partial overlap, a gap, or no system interaction with the
+a run of activities and Describe the selected (in the row actions, the ⋮ at the head of the list): an overlap, a partial overlap, a gap, or no system interaction with the
 reason. The descriptions of a story are one file, `hemp/analysis/<Story>.xml` beside `hemp/story/<Story>.xml`, made by
 its first description and renamed with the story; each description has its own id (`n` and four characters) and a link
 of the type `analysed` to each activity it covers, so the story does not have to be edited to point at it, and the
