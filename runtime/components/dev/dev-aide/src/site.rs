@@ -144,6 +144,14 @@ pub(crate) fn site_path(context: &Context, relative: &str) -> Option<SiteFile> {
     })
 }
 
+/// The site's `screen-extend` of the screen at `location`: the file the framework reads for it, the short path where only
+/// that is there ([`moqui_core::screen::screen_extend_path`]).
+pub(crate) fn extension_of(context: &Context, location: &str) -> Option<SiteFile> {
+    let (root, component) = site_component(context)?;
+    let relative = moqui_core::screen::screen_extend_path(&root.path.join(&component.path), location);
+    site_path(context, &relative)
+}
+
 /// Where a file at `path` opens in the Workspace: its root and its path there, and whether it is the site's.
 pub(crate) fn located(context: &Context, path: &str) -> Json {
     match crate::roots::locate(&context.roots, Path::new(path)) {

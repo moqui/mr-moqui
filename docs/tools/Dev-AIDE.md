@@ -873,9 +873,10 @@ subscreen from a gallery archetype, with a live preview of each.
 
 A screen opens on the **design canvas**: its real render in a frame, from the tab's unsaved buffers, each widget stamped
 with its source. A click selects the element; the Outline (the block tree) and Properties (from the schema digest) edit
-it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it (form merges
-with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions before
-and after), and the Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
+it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it, the file the
+render reads (`screen-extend/<component>/screen/<path>`, or `screen-extend/<path>` where only that is there): form
+merges with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions
+before and after. The Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
 and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add column, Add field (placed in the
 form's `field-layout` or columns), Add filter, Add section, Add button (a transition calling a service and its link) and
 Add row action. A double click edits a label's or link's text in place.

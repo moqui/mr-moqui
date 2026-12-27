@@ -193,8 +193,7 @@ fn extend_subscreens(
     add: bool,
 ) -> Result<Parameters, LibError> {
     let location = location_of(root, parent).ok_or_else(|| LibError::new(format!("{parent} is in no component")))?;
-    let after = location.strip_prefix("component://").unwrap_or(&location);
-    let target = site::site_path(context, &format!("screen-extend/{after}"))
+    let target = site::extension_of(context, &location)
         .ok_or_else(|| LibError::new("the parent is upstream and there is no site component to extend it in"))?;
     let site_root = context.root(&target.root_id)?.clone();
     edit_file(context, &site_root, &target.path, EMPTY_EXTEND, |outline| {
@@ -754,10 +753,7 @@ fn get_screen_view(
     let base = file_of(&context, &location);
     let base_site = base.as_ref().is_some_and(|file| file.site);
     let in_place = base_site || context.upstream_edits();
-    let after_scheme = location.strip_prefix("component://").unwrap_or(&location).to_string();
-    let extension = (!in_place)
-        .then(|| site::site_path(&context, &format!("screen-extend/{after_scheme}")))
-        .flatten();
+    let extension = (!in_place).then(|| site::extension_of(&context, &location)).flatten();
     let definition = moqui_core::screen::ScreenFacade::of(&context.factory).screen_def(&context.factory, &location)?;
     let parameters_list: Vec<Json> = definition
         .parameters

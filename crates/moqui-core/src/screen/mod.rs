@@ -91,7 +91,7 @@ use crate::web::{self, WebRequest, WebResponse};
 pub use agent_tools::{AgentSkill, AgentTool};
 pub use cache::{canonical_render_mode, ConfScreen, ScreenConf, ScreenFacade, TextOutput};
 pub use definition::{
-    client_context_names, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
+    client_context_names, screen_extend_path, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
     ResponseKind, ScreenDef, SectionDef, SectionKind, Subscreens, SubscreensItem, TransitionDef, TreeDef, WebSettings,
     XmlFragment,
 };

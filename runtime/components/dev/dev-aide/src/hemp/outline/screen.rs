@@ -771,7 +771,10 @@ fn create_outline_screen(
     )?;
     if let Some(other) = &parent.other {
         // this component's screen-extend of the parent mounts the new screen under it
-        let (extend_root, extend_path) = here(&format!("screen-extend/{other}/{}", parent.path))?;
+        let (extend_root, extend_path) = here(&moqui_core::screen::screen_extend_path(
+            &target.component_dir(),
+            &format!("component://{other}/{}", parent.path),
+        ))?;
         let extend = read_relative(&context, &extend_root, &extend_path)?;
         let mounted = crate::screens::mounted_text(
             extend.as_ref().map(|loaded| loaded.text.as_str()),

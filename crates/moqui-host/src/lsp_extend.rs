@@ -380,11 +380,10 @@ fn screen_changes(new: &OutlineNode, old: &OutlineNode, text: &str, upstream: &U
     if keyed(new)? != keyed(old)? {
         return None;
     }
-    let after_scheme = upstream
-        .location
-        .strip_prefix("component://")
-        .unwrap_or(&upstream.location);
-    let file = upstream.site_location.join("screen-extend").join(after_scheme);
+    let file = upstream.site_location.join(moqui_core::screen::screen_extend_path(
+        &upstream.site_location,
+        &upstream.location,
+    ));
     let mut new_forms = Vec::new();
     forms_of(new, &mut new_forms);
     let mut old_forms = Vec::new();

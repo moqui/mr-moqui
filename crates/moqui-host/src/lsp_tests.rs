@@ -1294,6 +1294,17 @@ fn a_field_and_a_column_added_to_upstream_forms_are_form_merges() {
         made.contains("xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\">\n    <form-single name=\"EditThing\">\n        <field name=\"note\" after=\"heading\"><default-field><text-area/></default-field></field>\n    </form-single>\n    <form-list name=\"ThingList\">\n        <field name=\"note\" after=\"heading\"><default-field><display/></default-field></field>\n    </form-list>\n</screen-extend>"),
         "{made}"
     );
+    // an extension the site has at the short path, which the render reads, gets the merge: no full one is made to hide it
+    let short = "<screen-extend>\n    <form-single name=\"EditThing\"/>\n</screen-extend>\n";
+    std::fs::create_dir_all(bed.dir.join("site/screen-extend")).unwrap();
+    std::fs::write(bed.dir.join("site/screen-extend/Things.xml"), short).unwrap();
+    let actions = bed.actions_at(path, 5);
+    let changes = actions[0]["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "no file made: {changes:?}");
+    assert_eq!(
+        changes[1]["textDocument"]["uri"],
+        bed.uri("site/screen-extend/Things.xml")
+    );
     // a field put first, which a merge's after= cannot place, is not mechanical
     let first = UP_SCREEN.replace(
         "<form-single name=\"EditThing\" transition=\"update\">\n",

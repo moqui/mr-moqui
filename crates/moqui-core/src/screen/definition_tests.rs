@@ -61,6 +61,35 @@ fn a_screen_extend_adds_client_libraries_by_library_and_mode() {
     }
 }
 
+/// The file of a component's screen-extend of a screen: the full path, or the short one where only that is there, so what
+/// writes an extension writes the file the render reads.
+#[test]
+fn a_screen_extend_is_written_where_the_render_reads_it() {
+    let location = "component://up/screen/Things/Edit.xml";
+    let (full, short) = (
+        "screen-extend/up/screen/Things/Edit.xml",
+        "screen-extend/Things/Edit.xml",
+    );
+    let site = std::env::temp_dir().join(format!("moqui-screen-extend-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    let write = |path: &str| {
+        std::fs::create_dir_all(site.join(path).parent().unwrap()).unwrap();
+        std::fs::write(site.join(path), "<screen-extend/>").unwrap();
+    };
+    let of = |location: &str| super::screen_extend_path(&site, location);
+    assert_eq!(of(location), full);
+    write(short);
+    assert_eq!(of(location), short);
+    // a screen that is in no component's screen directory has the full path only
+    assert_eq!(
+        of("component://up/template/Edit.xml"),
+        "screen-extend/up/template/Edit.xml"
+    );
+    write(full);
+    assert_eq!(of(location), full);
+    let _ = std::fs::remove_dir_all(&site);
+}
+
 /// `widgets-extend where="prepend|append"` puts its widgets first or last inside the named element: a section's
 /// widgets, a container-box's body, a container itself (plans/archive/design-dev-aide.md F16).
 #[test]
