@@ -1050,8 +1050,8 @@
             return names.indexOf(name.split(".")[0]) >= 0;
         });
     };
-    // The Quasar Notify action of a message with a link: a button that follows it.
-    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), color: "white", noCaps: true,
+    // The Quasar Notify action of a message with a link: a button that follows it, in the notification's own text color.
+    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), noCaps: true,
         handler: () => moqui.openLink(link) });
 
     // The messages, errors and validation errors of an answer as notifications. A message is a text or a map
@@ -1122,7 +1122,7 @@
     moqui.notifyGrowl = (jsonObj) => {
         if (!jsonObj) return;
         const options = Object.assign({}, moqui.notifyOptsInfo, { type: moqui.getQuasarColor(jsonObj.type) || "info", message: jsonObj.title });
-        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, "View")];
+        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, locText("View"))];
         notify(options);
         addNotify(jsonObj.title, jsonObj.type, jsonObj.link, jsonObj.icon);
     };

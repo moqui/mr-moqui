@@ -93,6 +93,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
         page.locator('#note-body').fill('Further draft edits')
         page.evaluate(() => {finishHide();return true})
         page.waitFor(() => document.querySelector('.q-notification button'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-notification button').classList.contains('text-white')), false, 'the panel is light: its button has its text color')
         assert.equal(page.evaluate(() => vm.$refs.noteForm.fields.noteText), 'Further draft edits')
         page.locator('.q-notification button').click()
         page.waitFor(() => routes.length === 1)
