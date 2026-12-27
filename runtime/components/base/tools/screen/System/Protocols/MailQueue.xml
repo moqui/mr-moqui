@@ -94,7 +94,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.outcomeList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {retryable: 'warning', permanent: 'negative', bounced: 'negative', uncertain: 'deep-orange', settled: 'blue-grey', sending: 'info', sent: 'positive', cancelled: 'grey-7'}
             const relays = ec.user.hasPermission('ADMIN_CONNECTION_VIEW')
             // the owner's own place: the mount's route for a mail account's message (a plain route by its href, a screen path by
