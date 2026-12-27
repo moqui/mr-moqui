@@ -44,7 +44,9 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="saveActivity" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: conditionText || '', action: actionText || '', phase: phase || ''}
+            // a sentence is one line, also when Enter broke it in the row
+            const line = text => String(text || '').replace(/\s+/g, ' ').trim()
+            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: line(conditionText), action: line(actionText), phase: phase || ''}
             if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
             else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
             else lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
@@ -176,7 +178,11 @@ along with this software (see the LICENSE.md file). If not, see
             const selected = lib.activityIds(keys)
             if (!selected.length) ec.message.addError('Select the activities of the detailed story')
             else {
-                const made = lib.write('split#HempActivities', {component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''})
+                // a title that begins with the story's actors, as a sentence of a story does, says who does the high-level activity
+                const told = lib.read('get#HempStory', {component, rootId, story})
+                const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(detailTitle || '', told.actors || [])
+                const activity = words.actors.length && words.action ? {actors: words.actors.join(' '), condition: words.condition, action: words.action} : {}
+                const made = lib.write('split#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''}, activity))
                 if (!ec.message.hasError()) ec.message.addMessage('The activities are now the detailed story ' + made.reference, 'success')
             }
             ]]></script></actions>
