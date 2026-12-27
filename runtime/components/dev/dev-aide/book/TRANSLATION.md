@@ -63,14 +63,17 @@ two files of a chapter have the same blocks, the same code, and links that open.
 | implementation / implementation review | 实现 / 实现评审 | |
 | quality assurance | 质量保证 | |
 | test scenario | 测试场景 | 高层（high level）与低层（task）两级 |
+| feature (of a spec) | 特性 | 测试文件里的一项测试 |
 | business implementation | 业务实施 | 上线、培训、迁移 |
 | packaged software | 套装软件 | 对外销售的产品形态 |
 | ongoing development | 持续开发 | |
 | deployment and migration plan | 部署与迁移计划 | |
 | environment / migration item / cut-over step | 环境 / 迁移项 / 切换步骤 | 部署与迁移计划的三个部分 |
 | end user documentation | 最终用户文档 | |
+| reword | 改写 | 界面标签 Changed since 与 Still fits 不译 |
 | trace / tag | 追踪 / 标签 | Dev AIDE 的 `hemp:` 标签把代码连回设计 |
 | board / layout sketch | 画板 / 布局草图 | |
+| note (on a board) | 便签 | Make activity 把它做成活动 |
 | workspace / component / upstream | 工作区 / 组件 / 上游 | 上游即站点组件所基于的组件 |
 | worktree / commit / branch | 工作树 / 提交 / 分支 | |
 | stakeholder | 利益相关者 | |
