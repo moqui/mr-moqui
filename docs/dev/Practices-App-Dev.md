@@ -596,6 +596,10 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   without choices, and no error says so: a screen that takes in a section of another file (`section-include`, a form's
   `extends`) needs the section's transitions too. mr-boss's and mr-marble's `LinkTargets` spec finds one, with the
   framework's reader (`component://framework/test/LinkReader.js`).
+- A form posts its own fields only. On a page with a `required` parameter (its screen's or that of a screen over it, as a tab has) each
+  form whose answer shows the page again has the parameter as a `hidden` field; without it the transition runs without the record and the
+  page is not found. In a row of a list whose rows have a value of the same name, the field and a posting link take the page's by another name
+  (`pageWorkEffortId`). mr-boss's `LinkTargets` spec finds a form that does not.
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
   (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
   names the tab (`Customer360/ServiceOverview`) or carries the parameter.
