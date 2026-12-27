@@ -28,7 +28,8 @@ browser.runInPage({
         "/libs/xterm/addon-web-links.js",
         "/libs/xterm/addon-unicode11.js",
         "/js/WebrootFloats.js",
-        "/js/WebrootTerminal.js"
+        "/js/WebrootTerminal.js",
+        "/files/component/webroot/test/client/pages/settled.js"
     ],
     test: "/files/component/webroot/test/client/pages/WebrootTerminalView.page.js"
 })

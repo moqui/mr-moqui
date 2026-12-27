@@ -16,10 +16,10 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The rule for actions that make or end a credential or sign-in factor, change another's account, or
         open a vault (docs/security/Recent-Auth.md).</description>
-    <link type="designs" ref="story/SignIn#aqbd3"/>
-    <link type="designs" ref="story/SignIn#ax6sv"/>
-    <link type="designs" ref="story/SignIn#aph84"/>
-    <link type="designs" ref="story/SignIn#a3ehx"/>
+    <link type="designs" ref="story/SignIn#aqbd3" pin="2be5c5df"/>
+    <link type="designs" ref="story/SignIn#ax6sv" pin="0dcb0eea"/>
+    <link type="designs" ref="story/SignIn#aph84" pin="09d512e1"/>
+    <link type="designs" ref="story/SignIn#a3ehx" pin="cbe0a436"/>
     <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
     <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.check#RecentAuth"/>
     <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.reauthenticate#User"/>

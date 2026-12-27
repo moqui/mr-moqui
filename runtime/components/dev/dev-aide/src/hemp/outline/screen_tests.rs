@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Create screen's text and change set, Finish and Link element (plans/Dev-HEMP.md §7.2, §3.3, §3.4).
+//! Create screen's text and change set, Finish and Link element (plans/archive/Dev-HEMP.md §7.2, §3.3, §3.4).
 
 use std::collections::HashMap;
 
@@ -417,4 +417,70 @@ fn an_outline_name_and_a_screen_place_are_checked() {
     assert_eq!(identifier("Packed quantities", false, "X"), "PackedQuantities");
     assert_eq!(identifier("2 dates", true, "field"), "field");
     assert_eq!(identifier("Due Date", true, "field"), "dueDate");
+}
+
+#[test]
+fn the_parents_of_other_components_are_offered_after_the_component_s_own() {
+    let own = || vec!["screen/Site.xml".to_string(), "screen/Site/Pack.xml".to_string()];
+    let others = || {
+        vec![
+            (
+                "mr-boss".to_string(),
+                vec!["screen/Sales.xml".to_string(), "screen/People.xml".to_string()],
+            ),
+            ("tools".to_string(), vec!["screen/Tools.xml".to_string()]),
+        ]
+        .into_iter()
+    };
+    let pair = |value: &str, label: &str| (value.to_string(), label.to_string());
+    assert_eq!(
+        parent_options(own(), others(), "pack"),
+        vec![pair("screen/Site/Pack.xml", "screen/Site/Pack.xml")]
+    );
+    assert_eq!(
+        parent_options(own(), others(), " Sales "),
+        vec![pair("component://mr-boss/screen/Sales.xml", "mr-boss/screen/Sales.xml")]
+    );
+    // a site's own screen that fits does not hide the one it extends
+    let own_sales = vec!["screen/Sales/Pack.xml".to_string()];
+    assert_eq!(
+        parent_options(own_sales, others(), "sales"),
+        vec![
+            pair("screen/Sales/Pack.xml", "screen/Sales/Pack.xml"),
+            pair("component://mr-boss/screen/Sales.xml", "mr-boss/screen/Sales.xml")
+        ]
+    );
+    // a new site component: every other one's
+    assert_eq!(parent_options(Vec::new(), others(), "").len(), 3);
+    // no more in all than the list takes
+    let many = (0..PARENTS_LIMIT - 1).map(|at| format!("screen/S{at}.xml")).collect();
+    assert_eq!(parent_options(many, others(), "").len(), PARENTS_LIMIT);
+}
+
+#[test]
+fn a_parent_is_a_screen_file_of_the_component_or_the_location_of_another_ones() {
+    let own = Parent {
+        other: None,
+        path: "screen/Site.xml".to_string(),
+        directory: "screen/Site".to_string(),
+    };
+    assert_eq!(parent_of("/screen/Site.xml", "site").unwrap(), own);
+    assert_eq!(parent_of("component://site/screen/Site.xml", "site").unwrap(), own);
+    assert_eq!(
+        parent_of("component://mr-boss/screen/Sales/Order.xml", "site").unwrap(),
+        Parent {
+            other: Some("mr-boss".to_string()),
+            path: "screen/Sales/Order.xml".to_string(),
+            directory: "screen/Sales/Order".to_string(),
+        }
+    );
+    for wrong in [
+        "",
+        "component://mr-boss",
+        "entity/Site.xml",
+        "screen/Site",
+        "screen/../Site.xml",
+    ] {
+        assert!(parent_of(wrong, "site").is_err(), "{wrong}");
+    }
 }

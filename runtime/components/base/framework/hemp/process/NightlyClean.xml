@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Delete what is past its time" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/WorkByTheClock#aa4t0"/>
-    <link type="designs" ref="story/FilesAndPages#ac9og"/>
+    <link type="designs" ref="story/WorkByTheClock#aa4t0" pin="417856d8"/>
+    <link type="designs" ref="story/FilesAndPages#ac9og" pin="cc281fae"/>
     <link type="implements" artifact="service:org.moqui.impl.ServerServices.purge#Visit"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#EntityAuditLog"/>
     <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#AccessRecords"/>

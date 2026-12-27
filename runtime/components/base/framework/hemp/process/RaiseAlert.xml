@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Raise an alert" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Reporting#af5ih"/>
-    <link type="designs" ref="story/Reporting#at7fb"/>
-    <link type="designs" ref="story/WorkByTheClock#ax0c6"/>
+    <link type="designs" ref="story/Reporting#af5ih" pin="a757e0cc"/>
+    <link type="designs" ref="story/Reporting#at7fb" pin="0305fedd"/>
+    <link type="designs" ref="story/WorkByTheClock#ax0c6" pin="792a3915"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.evaluate#Alerts"/>
     <link type="implements" artifact="service:org.moqui.report.ReportServices.get#AlertState"/>
     <trigger>The job runs each minute.</trigger>

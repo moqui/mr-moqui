@@ -2,6 +2,12 @@
 // dialogs and of a status bar, _openDialog, a box's memory, focus-field and a keep-open dialog's fresh form.
 spec({ server: false, timeout: 60 })
 
+// In a page, rest(): what a focus, a blur or a component just drawn does later is done. Each of those is a timer of no time that starts the
+// next, three at most, so eight in a row come after them on a busy machine too.
+const REST = "window.rest=async()=>{for(let i=0;i<8;i++)await new Promise(done=>setTimeout(done));return true;};"
+// and hold: while it is set an answer waits for release(), which is there once the request is.
+const HOLD = "window.hold=false;window.release=null;window.answered=async()=>{if(hold)await new Promise(done=>{window.release=()=>{window.release=null;done();return true;};});};"
+
 // MR Upgrade, fixes from the record passes (plans/archive/MR-Upgrade-Framework.md): in a real page the keys of a dynamic-dialog, of a
 // container-dialog in a section of a tab panel and of a status-bar's buttons open them as their clicks do; a capital key is the
 // character typed (Shift, or Caps Lock, or a key event of "B" alone), so Caps Lock's b is not the small b's; _openDialog in the
@@ -34,7 +40,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             </m-form-list>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            Quasar.QDialog.props.transitionDuration.default=0;
+            Quasar.QDialog.props.transitionDuration.default=0;${REST}
             window.posted=[];
             window.fetch=async(url,init)=>{ if(String(url)==='/status'){posted.push(Object.fromEntries(init.body.entries()));return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});} return new Response('',{status:404}); };
             localStorage.removeItem('moqui.boxOpen');
@@ -93,7 +99,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.waitFor(() => !document.querySelector('[data-dialog-id="ReviewDialog"]'))
         page.evaluate(() => { vm.asked = true; return true })
         page.waitFor(() => !!document.querySelector('[data-dialog-id="ReviewDialog"]'))
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 300)))
+        page.evaluate(() => rest())
         assert.equal(dialogs(), 0, "a reload after closing does not open it again")
         // the next URL (setUrl) asking for it again opens it again
         page.evaluate(() => { moqui.openedDialogs.clear(); vm.asked = false; return true })
@@ -174,7 +180,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
             </m-container-dialog>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            Quasar.QDialog.props.transitionDuration.default=0;
+            Quasar.QDialog.props.transitionDuration.default=0;${REST}
             window.fetch=async()=>new Response(JSON.stringify({messageInfos:['Added']}),{status:200,headers:{'Content-Type':'application/json'}});
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,solo:false,round:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
@@ -188,7 +194,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
         page.locator('#AddLine_productId').fill('W1')
         page.locator('#AddLine_add').click()
         page.waitFor(() => document.getElementById('AddLine_productId').value === '' && document.activeElement && document.activeElement.id)
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 300)))
+        page.evaluate(() => rest())
         assert.equal(page.evaluate(() => document.querySelectorAll('.q-dialog .q-field--error').length), 0, "no Required on the fresh form")
         assert.equal(page.evaluate(() => document.getElementById('AddLine_partyId').value), 'P1')
         page.keyboard.press("Escape")
@@ -198,10 +204,10 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
         page.evaluate(() => { moqui.formFocus.navigate(); vm.shown = true; return true })
         page.waitFor(() => !!document.getElementById('EntryRow_productId'))
         assert.equal(page.evaluate(() => document.activeElement.id), 'EntryRow_productId')
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 200)))
+        page.evaluate(() => rest())
         assert.equal(page.evaluate(() => Math.round(document.scrollingElement.scrollTop)), 0, "the page stays at its top")
         // the cursor leaving it untouched shows no Required (Quasar validates a field on its first blur)
-        page.evaluate(() => { document.activeElement.blur(); return new Promise((resolve) => setTimeout(() => resolve(true), 150)) })
+        page.evaluate(() => { document.activeElement.blur(); return rest() })
         // (NoteForm's required note had the cursor first, and lost it to the entry row drawn after it)
         assert.equal(page.evaluate(() => document.querySelectorAll('#NoteForm .q-field--error, #EntryRow .q-field--error').length), 0,
             "no Required on a field the user never typed in")
@@ -213,14 +219,14 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
         assert.ok(page.evaluate(() => document.scrollingElement.scrollTop) > 0, "scrolled to the row submitted")
         // another reload of the same screen draws the forms again and takes no focus
         page.evaluate(() => { document.activeElement.blur(); moqui.formFocus.reload(); vm.round++; return true })
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 200)))
+        page.evaluate(() => rest())
         assert.equal(page.evaluate(() => document.activeElement === document.body), true)
         // Enter in a field the form focused submits it, whose Required stays when the cursor then leaves
         page.evaluate(() => { moqui.formFocus.navigate(); vm.solo = true; return true })
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Solo_code')
         page.keyboard.press("Enter")
         page.waitFor(() => !!document.querySelector('#Solo .q-field--error'))
-        page.evaluate(() => { document.activeElement.blur(); return new Promise((resolve) => setTimeout(() => resolve(true), 150)) })
+        page.evaluate(() => { document.activeElement.blur(); return rest() })
         assert.equal(page.evaluate(() => document.querySelectorAll('#Solo .q-field--error').length), 1, "the submit's Required stays")
     },
 })
@@ -300,7 +306,7 @@ feature("an add row comes back to its field after its save, and the screen's key
     },
 })
 
-// A refused save of a form with a focus-field (m-form focusRefused): the cursor is in the field to be corrected, with its text
+// A refused save (m-form focusRefused): the cursor is in the field to be corrected, with its text
 // selected, so what is typed or scanned next takes its place; a user who has gone elsewhere stays there.
 feature("after a refusal the cursor is in the field with the error, else in the focus-field, and what is typed takes its place", {
     expect() {
@@ -311,11 +317,15 @@ feature("after a refusal the cursor is in the field with the error, else in the 
               <m-form id="Count" action="/count" focus-field="quantity" :fields-initial="{quantity:'',reason:'r'}" v-slot="form">
                 <m-text-line id="Count_quantity" name="quantity" label="Counted" v-model="form.fields.quantity"></m-text-line>
                 <m-text-line id="Count_reason" name="reason" label="Reason" v-model="form.fields.reason"></m-text-line>
-                <q-btn id="Count_enter" type="submit" label="Enter"></q-btn></m-form></div>
+                <q-btn id="Count_enter" type="submit" label="Enter"></q-btn></m-form>
+              <m-form id="Plain" action="/plain" :fields-initial="{note:'n',reason:'r'}" v-slot="form">
+                <m-text-line id="Plain_note" name="note" label="Note" v-model="form.fields.note"></m-text-line>
+                <m-text-line id="Plain_reason" name="reason" label="Reason" v-model="form.fields.reason"></m-text-line>
+                <q-btn id="Plain_enter" type="submit" label="Enter"></q-btn></m-form></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.refusal={status:400,body:{errors:['No']}};
-            window.fetch=async()=>{await new Promise(done=>setTimeout(done,150));
+            ${HOLD}window.fetch=async()=>{await answered();
                 return new Response(JSON.stringify(refusal.body),{status:refusal.status,headers:{'Content-Type':'application/json'}});};
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,currentLinkUrl:'/qapps/app/Count',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
@@ -327,7 +337,10 @@ feature("after a refusal the cursor is in the field with the error, else in the 
         const value = (id) => page.evaluate((of) => document.getElementById(of).value, id)
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_quantity')
         page.keyboard.type("-3")
+        page.evaluate(() => { hold = true; return true })
         page.keyboard.press("Enter")
+        page.waitFor(() => !!release)
+        page.evaluate(() => { hold = false; return release() })
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_quantity' && !moqui.formsSending.size)
         page.keyboard.type("7")
         assert.equal(value('Count_quantity'), '7')
@@ -335,11 +348,16 @@ feature("after a refusal the cursor is in the field with the error, else in the 
         page.evaluate(() => { window.refusal = {status: 200, body: {validationErrors: [{field: 'reason', message: 'Give another'}], errors: ['Give another']}}; return true })
         page.keyboard.press("Enter")
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_reason')
+        // the field with the error of a form that has no focus-field
+        page.locator('#Plain_note').click()
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Plain_reason')
         // gone elsewhere while it was sent
         page.locator('#Count_quantity').click()
+        page.evaluate(() => { hold = true; return true })
         page.keyboard.press("Enter")
-        page.waitFor(() => moqui.formsSending.size === 1)
-        page.evaluate(() => { document.getElementById('Elsewhere').focus(); return true })
+        page.waitFor(() => !!release)
+        page.evaluate(() => { document.getElementById('Elsewhere').focus(); return release() })
         page.waitFor(() => moqui.formsSending.size === 0)
         assert.equal(active(), 'Elsewhere')
     },
@@ -355,7 +373,7 @@ feature("a save that draws its page again gives the keyboard back to where the u
         // the refused save's
         page.allowProblems(/warning No/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body>
-            <div id="app"><a href="#top">Top</a><button id="Elsewhere">Elsewhere</button><div id="Lines" :key="round">
+            <div id="app"><a href="#top">Top</a><button id="Elsewhere">Elsewhere</button><q-btn-dropdown label="Kinds"><input id="Kind"></q-btn-dropdown><div id="Lines" :key="round">
               <div v-for="row in rows" :key="row"><m-container-dialog :id="'Edit_' + row" button-text="Edit">
                   <m-form :id="'EditForm_' + row" action="/save" :fields-initial="{name:row}" v-slot="form"><m-text-line name="name" label="Name" v-model="form.fields.name"></m-text-line>
                     <q-btn type="submit" label="Save"></q-btn></m-form></m-container-dialog>
@@ -364,18 +382,22 @@ feature("a save that draws its page again gives the keyboard back to where the u
                 <q-btn type="submit" label="Move it"></q-btn></m-form></m-container-dialog></q-btn-dropdown>
               <m-container-dialog v-if="!late" id="AddDialog" button-text="Add" keep-open><m-form id="AddForm" action="/add" v-slot="form"><m-text-line name="line" label="Line" v-model="form.fields.line"></m-text-line>
                 <q-btn type="submit" label="Add it"></q-btn></m-form></m-container-dialog>
-              <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn></div></div>
+              <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn>
+              <m-form v-for="(line, n) in lines" :key="'Line' + n" :id="'Line_' + n" action="/line" :fields-initial="{text:line}" v-slot="form"><m-text-line name="text" label="Text" v-model="form.fields.text"></m-text-line>
+                <q-btn type="submit" :label="line ? 'Keep' : 'Add line'"></q-btn></m-form></div></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
-            window.fetch=async(url)=>{ url=String(url); await new Promise(done=>setTimeout(done,300));
+            // the page is drawn a little after its answer, and the dialog that stays open when the spec says so (vm.late)
+            moqui.focusBack.LOOK=10;
+            ${HOLD}window.fetch=async(url)=>{ url=String(url); await answered();
                 if(vm.refuse)return new Response('{"errors":["No"]}',{status:400,headers:{'Content-Type':'application/json'}});
                 window.saved=url;
                 return new Response(JSON.stringify(vm.answer),{status:200,headers:{'Content-Type':'application/json'}}); };
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],open:true,refuse:false,late:false,
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],lines:['x',''],open:true,refuse:false,late:false,
                 answer:{screenUrl:'/qapps/app/Order',screenAgain:true},currentLinkUrl:'/qapps/app/Order?orderId=A&tab=lines',currentParameters:{}};},
-                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){setTimeout(()=>{this.round++;this.late=true;setTimeout(()=>{this.late=false;},300);},100);},
-                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;this.round++;},100);}}});
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){setTimeout(()=>{this.round++;this.late=true;},20);},
+                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;if(saved==='/line'){if(this.lines[0]==='x')this.lines.splice(-1,0,'y');else this.lines[0]='';}this.round++;},20);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -384,25 +406,35 @@ feature("a save that draws its page again gives the keyboard back to where the u
             </script></body></html>`)
         const press = (text, nth) => { page.evaluate(([text, nth]) => { named(text, nth).focus(); return true }, [text, nth || 0]); page.keyboard.press("Enter") }
         const drawnAgain = (round) => page.waitFor((round) => vm.round === round, {arg: round})
+        // what is pressed is sent, and answered when done has been done
+        const saving = (press, done) => {
+            page.evaluate(() => { hold = true; return true })
+            press()
+            page.waitFor(() => !!release)
+            done()
+            page.evaluate(() => { hold = false; return release() })
+        }
         // a dialog's save: the dialog has the focus while it saves, then the button of its row that opened it
         press("Edit", 1)
         page.waitFor(() => document.activeElement.name === 'name')
-        press("Save")
-        page.waitFor(() => named("Save").disabled && document.activeElement !== named("Save"))
-        page.keyboard.press("Tab")
-        assert.equal(page.evaluate(() => !!document.activeElement.closest('.q-dialog')), true, "Tab stays in the dialog that saves")
+        saving(() => press("Save"), () => {
+            page.waitFor(() => named("Save").disabled && document.activeElement !== named("Save"))
+            page.keyboard.press("Tab")
+            assert.equal(page.evaluate(() => !!document.activeElement.closest('.q-dialog')), true, "Tab stays in the dialog that saves")
+        })
         drawnAgain(1)
         page.waitFor(() => at("Edit", 1))
         // a refused one: on its button again, in the dialog that stays
         page.evaluate(() => { vm.refuse = true; return true })
         press("Edit", 1)
         page.waitFor(() => document.activeElement.name === 'name')
-        press("Save")
+        saving(() => press("Save"), () => page.waitFor(() => named("Save").disabled))
         page.waitFor(() => at("Save") && !named("Save").disabled)
         page.keyboard.press("Escape")
         page.waitFor(() => !document.querySelector('.q-dialog') && at("Edit", 1))
         page.evaluate(() => { vm.refuse = false; return true })
-        // an item of a menu: the menu's button
+        // an item of a menu: the menu's button, whose label is another now, so it is the one in its place
+        page.evaluate(() => { moqui.focusBack.LATE = 100; return true })
         press("More")
         page.waitFor(() => !!named("Move"))
         press("Move")
@@ -417,11 +449,12 @@ feature("a save that draws its page again gives the keyboard back to where the u
         press("Complete")
         drawnAgain(4)
         page.waitFor(() => at("Last"))
+        page.evaluate(() => { moqui.focusBack.LATE = 1000; return true })
         // the user went on while it saved
-        press("Remove", 0)
-        page.evaluate(() => { document.getElementById("Elsewhere").focus(); return true })
+        saving(() => press("Remove", 0), () => page.evaluate(() => { document.getElementById("Elsewhere").focus(); return true }))
         drawnAgain(5)
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 400)))
+        // looked for no more
+        page.waitFor(() => moqui.focusBack.now === null)
         assert.equal(page.evaluate(() => at("Elsewhere")), true)
         // a dialog that is a screen of its own answers with a way back: the address shown, or what of it names the record
         const saved = (screenUrl, round) => {
@@ -447,10 +480,37 @@ feature("a save that draws its page again gives the keyboard back to where the u
         page.waitFor(() => document.activeElement.name === 'line')
         press("Add it")
         drawnAgain(10)
+        page.waitFor(() => !document.querySelector('.q-dialog') && !named("Add"))
+        page.evaluate(() => { vm.late = false; return true })
         page.waitFor(() => document.activeElement.name === 'line')
         page.keyboard.press("Escape")
         page.waitFor(() => !document.querySelector('.q-dialog') && at("Add"))
-        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 400)))
+        // it is looked for every 10 ms: ten times more
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 100)))
         assert.equal(page.evaluate(() => at("Add")), true)
+        // a page that loads again and draws the button late: it is looked for some times, and no other takes its place so soon
+        page.evaluate(() => { moqui.focusBack.reload(); vm.reloadSubscreens(); return true })
+        drawnAgain(11)
+        assert.equal(page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(document.activeElement === document.body && !!moqui.focusBack.now), 50))), true)
+        page.evaluate(() => { vm.late = false; return true })
+        page.waitFor(() => at("Add"))
+        // it is drawn once more under a menu opened since: the cursor stays in the menu
+        page.evaluate(() => { named("Kinds").click(); return true })
+        page.waitFor(() => { const kind = document.getElementById("Kind"); if (kind) kind.focus(); return document.activeElement === kind })
+        page.evaluate(() => new Promise((resolve) => { vm.round++; setTimeout(() => resolve(true), 50) }))
+        assert.deepEqual(page.evaluate(() => [document.activeElement.id, !!moqui.focusBack.now]), ['Kind', true])
+        // an add row that is a row like the others: the line it added is in its place, and it is the next, its first field to type in
+        page.evaluate(() => { vm.answer = {screenUrl: '/qapps/app/Order', screenAgain: true}; return true })
+        page.keyboard.press("Escape")
+        page.waitFor(() => !document.getElementById("Kind"))
+        press("Add line")
+        drawnAgain(13)
+        page.waitFor(() => document.activeElement.name === 'text' && document.activeElement.form.id === 'Line_2')
+        // a record's row that has no such button after its save: not the next record, whose button is like it
+        page.evaluate(() => { vm.lines = ['first', 'second']; return true })
+        page.waitFor(() => !document.getElementById('Line_2'))
+        press("Keep")
+        drawnAgain(14)
+        page.waitFor(() => at("Add line") && document.activeElement.form.id === 'Line_0')
     },
 })

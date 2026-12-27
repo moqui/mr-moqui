@@ -184,8 +184,10 @@
     };
 
     // Quick entry in a drop-down search (a barcode scanner types fast and ends with ENTER or TAB): the key waits while options
-    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed.
-    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || 500));
+    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed. moqui.quickKeys has
+    // how long that is (tests set it).
+    const quickKeys = { quiet: 500 };
+    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || quickKeys.quiet));
 
     // The value a select keeps when its options are replaced: the current values still offered, or, as a native single
     // select with no empty option, the first option.
@@ -485,10 +487,11 @@
 
     const readValue = (id) => { const field = doc.getElementById(id); return field ? field.value : ""; };
 
-    const fetchOptions = (node, term) => {
+    // selected: the value whose label is asked for, with it as the term too, as the server's own render does (getFieldTransitionValue).
+    const fetchOptions = (node, term, selected) => {
         const params = dependsParams(parseJson(node.dataset.depends, []), readValue, node.hasAttribute("data-optional"));
         if (!params) return Promise.resolve(null);
-        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }))
+        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }, selected ? { selected } : null))
             .then((data) => optionList(data, node.dataset.value, node.dataset.label === "load" ? "label" : node.dataset.label));
     };
 
@@ -666,7 +669,7 @@
                 instance.on("change", (value) => { if (note) note.textContent = instance.options[value] ? instance.options[value].text : value; });
                 // The text of the value the page started with comes from the transition when the page did not give it.
                 if (select.dataset.label === "load" && select.value) {
-                    fetchOptions(select, select.value).then((options) => {
+                    fetchOptions(select, select.value, select.value).then((options) => {
                         const hit = (options || []).find((item) => item.value === select.value);
                         if (hit) { instance.updateOption(hit.value, { value: hit.value, text: hit.text }); if (note) note.textContent = hit.text; }
                     });
@@ -843,8 +846,10 @@
     // ---------- click to edit ----------
 
     const initEditable = (node) => {
+        // while the value of now is asked for, a second click would draw the editor again, over what is typed in the first
+        let asking = false;
         node.addEventListener("click", () => {
-            if (node.querySelector("form")) return;
+            if (asking || node.querySelector("form")) return;
             const originalHtml = node.innerHTML;
             const original = node.dataset.empty === "true" ? "" : node.textContent;
             const widget = node.dataset.widget;
@@ -879,15 +884,20 @@
                     }).catch((err) => { restore(); notify(String(err.message || err), "danger"); });
                 });
             };
+            const askValue = (currentValue, loaded) => {
+                asking = true;
+                post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue })).then((response) => {
+                    if (!response.ok) throw new Error(response.status + " " + response.statusText);
+                    return response.text();
+                }).then(loaded).catch((err) => notify(String(err.message || err), "danger")).finally(() => { asking = false; });
+            };
             if (widget === "select") {
                 const given = parseJson(node.dataset.options, []);
                 const current = node.dataset.value !== undefined ? node.dataset.value : ((given.find((option) => option.label === original) || {}).value ?? original);
                 if (node.dataset.loadUrl) {
-                    post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: current })).then((r) => r.json())
-                        .then((answer) => { const loaded = editableOptions(answer); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); })
-                        .catch((err) => notify(String(err.message || err), "danger"));
+                    askValue(current, (text) => { const loaded = editableOptions(JSON.parse(text)); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); });
                 } else render(current, given);
-            } else if (node.dataset.loadUrl) post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: original })).then((r) => r.text()).then((text) => render(text));
+            } else if (node.dataset.loadUrl) askValue(original, (text) => render(text));
             else render(original);
         });
     };
@@ -1174,5 +1184,5 @@
         connectNotifications();
     };
 
-    return { pure, client: { bind, notify, load, request, post, start, downloadData } };
+    return { pure, client: { bind, notify, load, request, post, start, downloadData, quickKeys } };
 });

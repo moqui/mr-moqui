@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Experience Stories (plans/Dev-HEMP.md 3, 4): a component's experience/ files, one per actor (get#HempExperience),
+<!-- Experience Stories (plans/archive/Dev-HEMP.md 3, 4): a component's experience/ files, one per actor (get#HempExperience),
     New experience story for an actor that has none (create#HempExperienceStory, named for the actor and renamed with it);
     and an actor's story, its paragraphs edited in their rows, a new one added in the last row or below a paragraph,
     deleted (left as its tombstone) and restored, each with the activities it tells of in its Activities dialog
@@ -97,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the actors with no experience story yet, for New experience story
             const told = new Set(storyRows.map(story => story.actor))
             const actors = actorName ? {actors: []} : lib.read('get#HempActors', {component: pick.component, rootId: pick.rootId})
+            anyActor = !!(actors.actors || []).length
             actorOptions = (actors.actors || []).filter(item => !told.has(item.id)).map(item => ({value: item.id, label: item.name}))
             const paragraphs = experience.paragraphs || []
             paragraphRows = paragraphs.filter(paragraph => !paragraph.removed).map((paragraph, index) => Object.assign({}, paragraph, {
@@ -115,12 +116,12 @@ along with this software (see the LICENSE.md file). If not, see
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
 
         <section name="StoryList" condition="!actorName"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs">
+            <container style="row items-center q-gutter-x-sm q-mb-xs">
                 <label text="Experience Stories of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewExperienceDialog" button-text="New experience story" type="primary"
                         disable-condition="!mayWrite || !actorOptions.length"
-                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : 'Every actor has an experience story: add an actor first (Actor Definition)'}">
+                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || ec.l10n.localize('This component cannot be written here')) : ec.l10n.localize(anyActor ? 'Every actor has an experience story: add an actor first (Actor Definition)' : 'No actor yet: add the actors first (Actor Definition)')}">
                     <form-single name="NewExperience" transition="createStory">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -134,6 +135,8 @@ along with this software (see the LICENSE.md file). If not, see
             </container>
             <label type="p" style="m-muted" condition="!storyRows.length &amp;&amp; !hempHead.error" id="ExperienceEmpty"
                     text="No Experience Stories yet. For a critical user of the system, a narrative of the process from that actor's view, written with users who act as that actor, finds activities the process story is missing."/>
+            <link url="../Actors" text="No actor yet: add the actors first, in Actor Definition" link-type="anchor" id="ExperienceNoActor"
+                    condition="mayWrite &amp;&amp; !anyActor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"/>
             <form-list name="ExperienceStories" list="storyRows" skip-form="true" paginate="false">
                 <field name="actorName"><default-field title="Actor"><link url="." text="${actorName}" link-type="anchor"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actor: actor}"/></default-field></field>
@@ -152,8 +155,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="StoryShown" condition="hasStory"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs">
+                <container style="col-xs-12 col-sm">
                     <label text="${storyTitle || 'Experience Story'}" type="h5" style="q-my-none"/>
                     <label text="The experience of ${actorLabel}" style="text-caption m-muted"/>
                 </container>
@@ -191,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="itemId"><default-field><hidden/></default-field></field>
                     <field name="number"><default-field title="#"><display/></default-field></field>
                     <field name="text">
-                        <conditional-field condition="mayWrite" title="Paragraph"><text-area rows="3" cols="70"/></conditional-field>
+                        <conditional-field condition="mayWrite" title="Paragraph"><text-area rows="3" cols="70" autogrow="true"/></conditional-field>
                         <default-field title="Paragraph"><display/></default-field></field>
                     <field name="linksText"><default-field title="Activities"><display/></default-field></field>
                     <field name="submitButton">
@@ -223,8 +226,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="number"/><field-ref name="text"/></column>
-                        <column><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="number"/><field-ref name="text"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="linksText"/><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>
                 <section name="RemovedParagraphs" condition="removedParagraphs.length"><widgets>

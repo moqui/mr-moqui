@@ -14,11 +14,11 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Send a system message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/SystemMessages#almzz"/>
-    <link type="designs" ref="story/SystemMessages#aew1o"/>
-    <link type="designs" ref="story/SystemMessages#a72bk"/>
-    <link type="designs" ref="story/SystemMessages#a3rz8"/>
-    <link type="designs" ref="story/SystemMessages#aqmpx"/>
+    <link type="designs" ref="story/SystemMessages#almzz" pin="d220011f"/>
+    <link type="designs" ref="story/SystemMessages#aew1o" pin="f9b94509"/>
+    <link type="designs" ref="story/SystemMessages#a72bk" pin="76b9473f"/>
+    <link type="designs" ref="story/SystemMessages#a3rz8" pin="1ae32c68"/>
+    <link type="designs" ref="story/SystemMessages#aqmpx" pin="3b2c1fc3"/>
     <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.queue#SystemMessage"/>
     <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage"/>
     <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#AllProducedSystemMessages"/>

@@ -17,10 +17,10 @@ along with this software (see the LICENSE.md file). If not, see
     <description>A design and what was built from it, written together: the link in the design's HEMP file and the
         tag in the screen, form, service, entity, data file or code file, in one change set, so the check finds the two
         equal. Create screen, Finish, Add to data model and Link to on a design item do it.</description>
-    <link type="designs" ref="story/Implement#ar4da"/>
-    <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
-    <link type="designs" ref="story/TechnicalDesign#asgsv"/>
-    <link type="designs" ref="story/TechnicalDesign#ao55s"/>
+    <link type="designs" ref="story/Implement#ar4da" pin="5dff8fa7"/>
+    <link type="designs" ref="story/DesignUserInterface#a8sb9" pin="c6431cf0"/>
+    <link type="designs" ref="story/TechnicalDesign#asgsv" pin="035a58c6"/>
+    <link type="designs" ref="story/TechnicalDesign#ao55s" pin="6414440e"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.link#HempBuilt"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.unlink#HempBuilt"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.add#HempDataModel"/>

@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reading process stories (plans/Dev-HEMP.md §3, H40): a story's rows with their sentences ("*When all items are
-//! picked,* **Packer** packs the shipment."), what each step leads to, the actors, and the story or activity that an
-//! earlier reference names. This is the one reader: Dev AIDE reads the sets of its roots with it, adding the derived
+//! Reading process stories (plans/archive/Dev-HEMP.md §3, H40): a story's rows with their sentences ("*When all items
+//! are picked,* **Packer** packs the shipment."), what each step leads to, the actors, and the story or activity that
+//! an earlier reference names. This is the one reader: Dev AIDE reads the sets of its roots with it, adding the derived
 //! states and the links changed since, and a production server, which has no Dev AIDE, the sets of its loaded
 //! components ([`components`], [`services`]). Where the files are is each one's own ([`StoryFiles`]); nothing here
 //! writes one.

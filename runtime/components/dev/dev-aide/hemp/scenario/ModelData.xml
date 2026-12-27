@@ -20,35 +20,35 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="spec" artifact="script:component://dev-aide/test/EntityModeler.spec.js"/>
     <step id="ctcz7">
         <text>Open an entity: each field says where it is defined, and the table's differences show.</text>
-        <link type="tests" ref="story/ModelData#ag9b5"/>
+        <link type="tests" ref="story/ModelData#ag9b5" pin="e6d72b2b"/>
     </step>
     <step id="cz5o9">
         <text>Plan a change that can lose data: it runs only with the table's name typed back, and is never offered
             to one who may only extend.</text>
-        <link type="tests" ref="story/ModelData#abyiz"/>
+        <link type="tests" ref="story/ModelData#abyiz" pin="8e8de506"/>
     </step>
     <step id="czxut">
         <text>Run a view entity: its statement and first rows show.</text>
-        <link type="tests" ref="story/ModelData#a8ebm"/>
+        <link type="tests" ref="story/ModelData#a8ebm" pin="89aff9b7"/>
     </step>
     <step id="czpt4">
         <text>Export records of an entity as a data file's elements and compare them with the database: nothing
             differs.</text>
-        <link type="tests" ref="story/ModelData#algum"/>
-        <link type="tests" ref="story/ModelData#a1dh8"/>
+        <link type="tests" ref="story/ModelData#algum" pin="f25ecb88"/>
+        <link type="tests" ref="story/ModelData#a1dh8" pin="14e3e0c8"/>
     </step>
     <step id="cc6ud">
         <text>Load the file for the first time: every record is written.</text>
-        <link type="tests" ref="story/ModelData#a2939"/>
+        <link type="tests" ref="story/ModelData#a2939" pin="546b30a1"/>
     </step>
     <step id="co3un">
         <text>Change a record in the file and in the database: the load asks which to keep, and writes what was
             chosen.</text>
-        <link type="tests" ref="story/ModelData#agz0j"/>
-        <link type="tests" ref="story/ModelData#a2939"/>
+        <link type="tests" ref="story/ModelData#agz0j" pin="870b7814"/>
+        <link type="tests" ref="story/ModelData#a2939" pin="546b30a1"/>
     </step>
     <step id="cswgx">
         <text>Change the file after the plan was made: the load is refused until it is planned again.</text>
-        <link type="tests" ref="story/ModelData#a2939"/>
+        <link type="tests" ref="story/ModelData#a2939" pin="546b30a1"/>
     </step>
 </test-scenario>

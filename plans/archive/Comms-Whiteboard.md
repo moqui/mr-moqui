@@ -10,11 +10,11 @@
 > left: the live checks of each OS and a real phone in [Testing-Needed](../Testing-Needed.md#desktop-and-mobile-apps);
 > §9's later items, several shares at once and process editing (§7) in [Future-Plans](../Future-Plans.md#comms); a
 > project's and Maintenance's boards in mr-boss `plan/impl-drawers-commons.md` §6; Dev-HEMP's boards in
-> [Dev-HEMP](../Dev-HEMP.md). Below is the plan as it was built, with the differences noted where they matter.
+> [Dev-HEMP](Dev-HEMP.md). Below is the plan as it was built, with the differences noted where they matter.
 
 Implementation, 2026-11-21. MW1, MS1, MW2, MA and MS2 are built. The whiteboard is a tool of its own: a board to draw and diagram on, used
 in Comms meetings, in wiki spaces, and in Dev AIDE's HEMP design work. It is built first (MW1, §11), with its drawing
-and diagram support, and [Dev-HEMP](../Dev-HEMP.md) depends on it. The plan covers:
+and diagram support, and [Dev-HEMP](Dev-HEMP.md) depends on it. The plan covers:
 
 1. **The whiteboard**: a new wiki page type drawn with Excalidraw and co-edited over the existing `yrs` rooms, also
    usable on a plain file with no co-editing (Dev AIDE's `hemp/` boards), with Mermaid frames that keep their source,
@@ -228,7 +228,7 @@ A Vue component in webroot over Excalidraw (React mounted in the component's ele
 - **File mode.** With no page, the screen gives the scene (`scene`, the `.excalidraw` JSON, and `files-url`, where
   its images are) and a save transition (`save-url`); the board is edited by one person with no co-editing and saved
   as a whole on Save. Dev AIDE uses it for the boards in a component's `hemp/` directory, saved through its own save
-  pipeline ([Dev-HEMP](../Dev-HEMP.md) H23). The file and its images are laid out as a page's are (§4.1), so the same
+  pipeline ([Dev-HEMP](Dev-HEMP.md) H23). The file and its images are laid out as a page's are (§4.1), so the same
   board can move between a component and a wiki space.
 - **A skeleton.** A screen may give `skeleton`: Excalidraw's element skeletons (a frame, a labelled rectangle, an
   arrow between two ids, text), which the component turns into full elements with `convertToExcalidrawElements`
@@ -351,7 +351,7 @@ A Vue component in webroot over Excalidraw (React mounted in the component's ele
 | Mail | Insert a drawing as an image in Compose | BasicComms, later |
 | Projects (BOSS) | A project's boards (its record room's space): planning, retrospectives, a story map | mr-boss |
 | Maintenance (BOSS) | Mark up a photo of an asset or a work order's image (§3.3's Markup) | mr-boss |
-| Dev AIDE, Dev-HEMP | Boards as files in a component's `hemp/` (file mode, §4.2), an optional tool: layout sketches for prototyping and talking about a screen's layout beside its Screen Outline (the Functional Wireframe, a prototype screen, is recommended once the general idea is known), interview and design boards whose elements link to activities and other artifacts, a story or the Screen Flow Diagram opened on a board as a Mermaid frame, the book's figures; later, stories edited on a bound board (§7) | [Dev-HEMP](../Dev-HEMP.md) H23 to H26, §7.6; needs MW1 |
+| Dev AIDE, Dev-HEMP | Boards as files in a component's `hemp/` (file mode, §4.2), an optional tool: layout sketches for prototyping and talking about a screen's layout beside its Screen Outline (the Functional Wireframe, a prototype screen, is recommended once the general idea is known), interview and design boards whose elements link to activities and other artifacts, a story or the Screen Flow Diagram opened on a board as a Mermaid frame, the book's figures; later, stories edited on a bound board (§7) | [Dev-HEMP](Dev-HEMP.md) H23 to H26, §7.6; needs MW1 |
 | Assist | Assist writes Mermaid for a board from a description (§9); a board's text as context | [LLM-A2A-Assist](LLM-A2A-Assist.md) |
 | mr-three venues | The venue's big screen shows the meeting's stage, a board included | mr-three |
 | PASS | Not planned: a board is internal; a portal customer sees a board only as a guest in a meeting | |
@@ -474,7 +474,7 @@ meeting and screen share phases follow in the order below.
 | **MD** | The desktop spike and then the picker, the permissions, the overlay window (§3.5). Built Nov 24: Chromium's picker on Linux and Windows, the app's own list on macOS through a patched tauri-runtime-cef | MS1, MA for the overlay |
 | **MM** | The Android spike (str0m and MediaCodec, or libwebrtc), the screen leg, MediaProjection, then SFrame for encrypted calls (§3.6). Built Nov 24–25: option A, str0m with aws-lc-rs and the platform's VP8 encoder ([MM-Spike](MM-Spike.md)) | MS1 |
 | **BOSS** | Knowledge and Notes open boards; Projects' and Maintenance's uses (§6), in mr-boss's own plans | MW1, MA |
-| **Dev-HEMP** | Boards in `hemp/` and their index, Draw sketch, Open as board, the book's figures ([Dev-HEMP](../Dev-HEMP.md) §11) | MW1 |
+| **Dev-HEMP** | Boards in `hemp/` and their index, Draw sketch, Open as board, the book's figures ([Dev-HEMP](Dev-HEMP.md) §11) | MW1 |
 | **MP** | Process editing (§7): its own plan first, with the comparison of §7.3; then the binding mode of `m-whiteboard`, Dev-HEMP's stories, and the BOSS editors in mr-boss's plans | MW1; Dev-HEMP P2 for the stories |
 
 ### 11.1 Done when

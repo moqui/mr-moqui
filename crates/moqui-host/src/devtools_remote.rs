@@ -327,8 +327,8 @@ impl Remote {
         self.call("artifact", args)
     }
 
-    /// The `trace` answer of the artifact tool (plans/Dev-HEMP.md §3.5): the trace's JSON from the artifact `id`
-    /// (looked up exactly), `toward` requirements or implementation when given, at most `limit` artifacts.
+    /// The `trace` answer of the artifact tool (plans/archive/Dev-HEMP.md §3.5): the trace's JSON from the artifact
+    /// `id` (looked up exactly), `toward` requirements or implementation when given, at most `limit` artifacts.
     ///
     /// # Errors
     ///

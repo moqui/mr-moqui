@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Take an instance under management" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/Run-Deploy.md.</description>
-    <link type="designs" ref="story/Operate#akobn"/>
+    <link type="designs" ref="story/Operate#akobn" pin="e839cca3"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.create#InstancePairingCode"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.pair#Manager"/>
     <trigger>An operator takes over an instance that was made elsewhere.</trigger>

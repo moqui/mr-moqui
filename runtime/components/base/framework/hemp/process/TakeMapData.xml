@@ -14,11 +14,11 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Take in map data" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/MapsAndLocation#a1vfn"/>
-    <link type="designs" ref="story/MapsAndLocation#ax12u"/>
-    <link type="designs" ref="story/MapsAndLocation#a4gkv"/>
-    <link type="designs" ref="story/MapsAndLocation#aua25"/>
-    <link type="designs" ref="story/MapsAndLocation#adznq"/>
+    <link type="designs" ref="story/MapsAndLocation#a1vfn" pin="cafa57a0"/>
+    <link type="designs" ref="story/MapsAndLocation#ax12u" pin="9d3a7bbf"/>
+    <link type="designs" ref="story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
+    <link type="designs" ref="story/MapsAndLocation#aua25" pin="50ca8dfd"/>
+    <link type="designs" ref="story/MapsAndLocation#adznq" pin="ec1f27cd"/>
     <link type="implements" artifact="service:org.moqui.maps.GeoDataServices.import#GeoData"/>
     <link type="implements" artifact="service:org.moqui.maps.GeoDataServices.acknowledge#GeoDataLicense"/>
     <link type="implements" artifact="service:org.moqui.maps.OvertureServices.run#OvertureImport"/>

@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each entity with its package and whether it has a table</shows>
             <interaction>filtered by name; Find, Auto Screen or Detail</interaction>
             <response>its records or its definition open</response>
-            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj" pin="e19a2717"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entities.xml#EntityList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entities.xml#FilterForm"/>
         </element>
@@ -32,34 +32,34 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what the check does: it creates what is missing and drops nothing</shows>
             <response>the missing tables, columns, indexes and keys are created, and the statements that ran are
                 listed</response>
-            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
-            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub" pin="3b2a8572"/>
+            <link type="designs" ref="framework:story/Operate#awgne" pin="f25a60dc"/>
         </element>
     </section>
     <section id="scsfa" title="Entity">
         <element id="euv9g" kind="table" label="Fields and relationships">
             <shows>the entity's fields, relationships, dependents and the rules that run on it</shows>
             <interaction>a related entity followed</interaction>
-            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj" pin="e19a2717"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#FieldList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#RelatedEntities"/>
         </element>
         <element id="eag8e" kind="label" label="Activity">
             <shows>how often its records were read and written in the last seven days</shows>
-            <link type="designs" ref="story/LookUpDefinitions#ao5dm"/>
+            <link type="designs" ref="story/LookUpDefinitions#ao5dm" pin="881783af"/>
         </element>
         <element id="ex1hs" kind="link" label="Edit in Dev AIDE">
             <shows>only on a development instance</shows>
             <response>the definition opens in Dev AIDE</response>
-            <link type="designs" ref="story/LookUpDefinitions#a3kb3"/>
+            <link type="designs" ref="story/LookUpDefinitions#a3kb3" pin="ca4b56b8"/>
         </element>
         <element id="e91yi" kind="table" label="The table against the model">
             <shows>what the table lacks or has beside the definition</shows>
             <interaction>Check table, or Plan changes</interaction>
-            <link type="designs" ref="story/WorkWithDatabase#awwaz"/>
-            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
-            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
-            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="designs" ref="story/WorkWithDatabase#awwaz" pin="7e3fc424"/>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub" pin="3b2a8572"/>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn" pin="d555c053"/>
+            <link type="designs" ref="framework:story/Operate#awgne" pin="f25a60dc"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#TableDiffList"/>
         </element>
     </section>
@@ -68,8 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each table that differs: missing tables and columns, missing, invalid and extra indexes, missing
                 and extra foreign keys</shows>
             <interaction>rows chosen, or Download DDL</interaction>
-            <link type="designs" ref="story/WorkWithDatabase#awwaz"/>
-            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="designs" ref="story/WorkWithDatabase#awwaz" pin="7e3fc424"/>
+            <link type="designs" ref="framework:story/Operate#awgne" pin="f25a60dc"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#DiffList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#FilterForm"/>
         </element>
@@ -77,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>which kinds of difference to put right for the rows chosen, or every missing index, or all
                 foreign keys to be dropped</interaction>
             <response>a job that waits to be run opens, with the statements planned &gt; outline/DatabaseJobs</response>
-            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
-            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn" pin="d555c053"/>
+            <link type="designs" ref="framework:story/Operate#awgne" pin="f25a60dc"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#PlanSelected"/>
         </element>
     </section>

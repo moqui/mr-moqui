@@ -310,12 +310,13 @@
         // the outermost unit of a render ($depth 0) starts afresh and gives back the state of a render it ran inside
         const enter = (depth) => {
             secText = null;
-            units.push({ st: Object.assign({}, st), saved: saved.slice(), displays, renderTexts, renderIcons });
+            units.push({ st: Object.assign({}, st), saved: saved.slice(), displays, renderTexts, renderIcons, linkFormIds });
             if (!depth) {
                 reset();
                 displays = new WeakMap();
                 renderTexts = new Map();
                 renderIcons = new Map();
+                linkFormIds = new Map();
             }
         };
         const leave = (depth) => {
@@ -329,6 +330,7 @@
             displays = outer.displays;
             renderTexts = outer.renderTexts;
             renderIcons = outer.renderIcons;
+            linkFormIds = outer.linkFormIds;
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
@@ -337,6 +339,8 @@
         // showed the first row's.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        // by the id of a field's link, how many of it a render has (linkFormId)
+        let linkFormIds = new Map();
         const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
@@ -738,6 +742,7 @@
         // A text area; editor-type rich or rich-light is the Tiptap editor of m-rich-text (inside m-text-area), whose mentions
         // search the mention-transition and whose record links search the record-transition (each its URL and fixed parameters).
         const textArea = (n) => {
+            const check = validate(n.parent);
             const name = fnm(n);
             const editorType = x(at(n, "editor-type")) || null;
             const rich = /^rich/.test(editorType || "");
@@ -747,7 +752,8 @@
                 name, id: fid(n), label: label(n), "editor-type": editorType, language: editorType === "code" ? at(n, "language") || null : null,
                 rows: at(n, "rows") || "3",
                 cols: at(n, "cols") || null, style: at(n, "cols") ? null : "width:100%;", readonly: at(n, "read-only") === "true",
-                autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, disable: st.disabled || null, form: owner(), tooltip: tip(n),
+                autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, ...requiredAttrs(n, check),
+                disable: st.disabled || null, form: owner(), tooltip: tip(n),
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
             }, defaultAttrs(n), (at(n, "default-transition") ? bind : bindOnly)(name, sri.getFieldValueString(n)))) + "></m-text-area>");
@@ -926,7 +932,8 @@
             let description = options.get(current);
             const optionsHasCurrent = !!description;
             if (!optionsHasCurrent && at(n, "current-description")) description = x(at(n, "current-description"));
-            else if (!optionsHasCurrent && dyn && current && !multiple) {
+            // the current value of a remote list shows its label when the page is written
+            if (!description && dyn && current && !multiple) {
                 description = sri.getFieldTransitionValue(at(dyn, "transition"), dyn, current, at(dyn, "label-field") || "label", false);
             }
             const check = validate(n.parent);
@@ -953,14 +960,6 @@
                     "options-load-init": remoteInfo.hasDepends || (dyn.children || []).length > 1 || undefined
                 });
                 if (!attrs["options-load-init"]) delete attrs["options-load-init"];
-                // the current value of a remote list shows its label when the page is written
-                if (current && !multiple && !optionsHasCurrent && !description) {
-                    try {
-                        const text = sri.getFieldTransitionValue ? sri.getFieldTransitionValue(at(dyn, "transition"), dyn, current, at(dyn, "label-field") || "label", true) : "";
-                        if (text) list[0].label = text;
-                        attrs[":options"] = js_(list);
-                    } catch (err) { /* the value is its own label */ }
-                }
             }
             const model = multiple ? bind(name, currentList.filter((item) => item)) : bind(name, current);
             if (!st.inForm && multiple) { delete model["model-value"]; model[":model-value"] = js_(currentList.filter((item) => item)); }
@@ -1168,8 +1167,8 @@
 
         // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
         // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
-        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
-        const linkFormIds = new Map();
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up. New at each
+        // render's outermost unit, as renderTexts is, so a page has the same ids each time (Entity Watch compares its text).
         const linkFormId = (id) => {
             const count = (linkFormIds.get(id) || 0) + 1;
             linkFormIds.set(id, count);

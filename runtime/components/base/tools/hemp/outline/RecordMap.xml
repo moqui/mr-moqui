@@ -20,12 +20,12 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eh7i6" kind="label" label="Map">
             <shows>where the record is, how exact that is and where it comes from, or that it has no place yet; an
                 address without a point shows its postal area</shows>
-            <link type="designs" ref="story/UseMaps#av9qs"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#asf93"/>
+            <link type="designs" ref="story/UseMaps#av9qs" pin="8b917061"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#asf93" pin="a01622bc"/>
         </element>
         <element id="ezh58" kind="link" label="Open in Maps">
             <response>the full map opens at the place</response>
-            <link type="designs" ref="story/UseMaps#av9qs"/>
+            <link type="designs" ref="story/UseMaps#av9qs" pin="8b917061"/>
             <link type="target" ref="outline/MapBrowse"/>
         </element>
         <element id="ehldl" kind="form" label="Choose location">
@@ -33,8 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a point chosen on the map, or its latitude and longitude typed, then Save
                 location</interaction>
             <response>the record has the point; it is refused when the record changed since it was opened</response>
-            <link type="designs" ref="story/UseMaps#a3pmd"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#aqlej"/>
+            <link type="designs" ref="story/UseMaps#a3pmd" pin="5de97ff2"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#aqlej" pin="f4d9224f"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/LocalMap.xml#ChooseLocation"/>
         </element>
     </section>

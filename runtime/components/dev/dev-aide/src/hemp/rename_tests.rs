@@ -101,6 +101,10 @@ fn an_actor_renamed_records_its_earlier_id() {
         rename_actor_text(actors, "Clerk", "Packer").is_err(),
         "an actor of the id is there"
     );
+    assert!(
+        rename_actor_text(actors, "Clerk", "packer").is_err(),
+        "one that differs by capitals only"
+    );
     // a new name with the same id changes only the name
     let spaced = rename_actor_text(actors, "Packer", "Pack er").unwrap();
     assert!(spaced.contains(r#"<actor name="Pack er"/>"#));

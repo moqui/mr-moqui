@@ -18,13 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="d0bg2">
         <text>On a demo every administrator may view Tools and System and not change them, the shared login among
             them.</text>
-        <link type="designs" ref="story/TryDemo#aus8f"/>
-        <link type="designs" ref="story/TryDemo#ag52c"/>
+        <link type="designs" ref="story/TryDemo#aus8f" pin="081defa7"/>
+        <link type="designs" ref="story/TryDemo#ag52c" pin="3221cdb3"/>
         <link type="implements" artifact="data:component://demo/data/DemoSecurityData.xml"/>
     </statement>
     <statement id="dwimh">
         <text>The shared login is in no user group that may act as another user.</text>
-        <link type="designs" ref="story/TryDemo#aus8f"/>
+        <link type="designs" ref="story/TryDemo#aus8f" pin="081defa7"/>
         <link type="implements" artifact="data:component://demo/data/DemoUserData.xml"/>
     </statement>
 </data-concept>

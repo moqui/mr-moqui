@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Approve what an agent proposes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AgentWork#a642u"/>
-    <link type="designs" ref="story/AgentWork#azhyl"/>
-    <link type="designs" ref="story/Notify#a3t7f"/>
+    <link type="designs" ref="story/AgentWork#a642u" pin="50d8fae5"/>
+    <link type="designs" ref="story/AgentWork#azhyl" pin="0ea1bc6f"/>
+    <link type="designs" ref="story/Notify#a3t7f" pin="7406dcf2"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.preview#AgentApproval"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.decide#AgentApproval"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentServices.get#AgentApproval"/>

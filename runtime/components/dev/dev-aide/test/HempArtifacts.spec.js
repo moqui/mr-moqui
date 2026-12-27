@@ -1,9 +1,9 @@
-// The last artifacts of the book's diagram (plans/Dev-HEMP.md H38; HempArtifactServices.xml): the example component's
-// Graphic Design, Deployment and Migration Plan and documentation page are read with what each links to; and on a
-// throw-away root (test/GuidedFixture.js) a graphic design keeps its rules, its mockup and its style sheet's tag through
-// a rename; a plan keeps each kind of item in its own list, a step's activity is marked when it is reworded, and an actor
-// a step names is not deleted; a design of another repository is changed from its page's dialog; and a page made from a
-// story has its steps as headings and goes with its link and tag.
+// The last artifacts of the book's diagram (plans/archive/Dev-HEMP.md H38; HempArtifactServices.xml): the example
+// component's Graphic Design, Deployment and Migration Plan and documentation page are read with what each links to;
+// and on a throw-away root (test/GuidedFixture.js) a graphic design keeps its rules, its mockup and its style sheet's
+// tag through a rename; a plan keeps each kind of item in its own list, a step's activity is marked when it is
+// reworded, and an actor a step names is not deleted; a design of another repository is changed from its page's dialog;
+// and a page made from a story has its steps as headings and goes with its link and tag.
 // Each of the three screens is rendered once, in the terminal's mode, on the example set.
 // Run: ./moq test dev-aide --spec HempArtifacts
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")

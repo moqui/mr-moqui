@@ -828,7 +828,7 @@ pub fn with_trailer(message: &str, task: Option<&str>) -> String {
     with_trailers(message, task, &[])
 }
 
-/// The key of the trailer that names an activity a commit delivers (plans/Dev-HEMP.md H21, §3.5):
+/// The key of the trailer that names an activity a commit delivers (plans/archive/Dev-HEMP.md H21, §3.5):
 /// `Activity: my-site:story/FulfilOrder#a7k2`, one a line.
 pub const ACTIVITY_KEY: &str = "Activity: ";
 
@@ -856,7 +856,7 @@ fn trailer_form(line: &str) -> bool {
 /// again. The `Key: value` lines go in one last
 /// paragraph, joining one the message ends with when every line of it has that form; a closing keyword (`Fixes #12`)
 /// has a paragraph of its own before it, since git's trailer parsing reads no paragraph that has a line not of that
-/// form (plans/Dev-HEMP.md §12).
+/// form (plans/archive/Dev-HEMP.md §12).
 #[must_use]
 pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -> String {
     let message = message.trim_end();
@@ -900,7 +900,7 @@ pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -
 /// The activities a commit message names: each line of its body (the subject left out) that is `Activity: ` and a
 /// value, whole, from its first character, so an indented line is no trailer, and the value whole, so `#a7k` is not
 /// `#a7k2`. Not git's trailer parsing, which reads nothing of a paragraph with a line such as `Fixes #12`, and not
-/// `git log --grep`, which matches a part of a line (plans/Dev-HEMP.md §3.5).
+/// `git log --grep`, which matches a part of a line (plans/archive/Dev-HEMP.md §3.5).
 #[must_use]
 pub fn activity_lines(message: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

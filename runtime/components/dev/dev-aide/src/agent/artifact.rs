@@ -13,8 +13,8 @@
  */
 
 //! `artifact` (plans/archive/design-dev-aide.md 13.2, READ): `find`, `describe`, `refs`, `at` and `trace` over the
-//! artifact index. `trace` is the HEMP trace (plans/Dev-HEMP.md §3.5): from code to the designs and activities it was
-//! built for, or from a requirement or design to its code, its name looked up exactly. An
+//! artifact index. `trace` is the HEMP trace (plans/archive/Dev-HEMP.md §3.5): from code to the designs and activities
+//! it was built for, or from a requirement or design to its code, its name looked up exactly. An
 //! answer gives each artifact's id, kind, name, location and line, its component and whether that component is the
 //! site's, developed here (in a root Settings marks so: changed in place) or upstream (D17), and the site components
 //! by name (`siteComponents`), so the model knows where an extension goes.

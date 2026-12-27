@@ -21,8 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="enp3i" kind="button" label="Emergency stop">
             <shows>whether recovery is stopped</shows>
             <interaction>Stop all recovery actions, with a reason; or Turn the emergency stop off</interaction>
-            <link type="designs" ref="story/AnswerIncidents#ajzuf"/>
-            <link type="designs" ref="framework:story/Telemetry#aww2v"/>
+            <link type="designs" ref="story/AnswerIncidents#ajzuf" pin="ddc935bb"/>
+            <link type="designs" ref="framework:story/Telemetry#aww2v" pin="9e1c8d84"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StopRecovery"/>
         </element>
     </section>
@@ -30,8 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ed49r" kind="table" label="Policies">
             <shows>the policies in their order; the first that fits an incident holds</shows>
             <interaction>one added or changed</interaction>
-            <link type="designs" ref="story/AnswerIncidents#ahal3"/>
-            <link type="designs" ref="framework:story/Telemetry#a7zn7"/>
+            <link type="designs" ref="story/AnswerIncidents#ahal3" pin="5fc47a5f"/>
+            <link type="designs" ref="framework:story/Telemetry#a7zn7" pin="323ec839"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#PolicyList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StorePolicy"/>
             <field id="f85yc" label="Mode">
@@ -55,14 +55,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="evgtg" kind="table" label="Adapters">
             <shows>the means that carry out the steps: a person, the instance itself, or a deployment controller</shows>
             <interaction>one added or changed</interaction>
-            <link type="designs" ref="story/AnswerIncidents#atv7y"/>
+            <link type="designs" ref="story/AnswerIncidents#atv7y" pin="a0155f39"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#AdapterList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StoreAdapter"/>
         </element>
         <element id="elunq" kind="table" label="Newest actions">
             <shows>what was done lately, for which incident, and how it ended</shows>
-            <link type="designs" ref="story/AnswerIncidents#ahal3"/>
-            <link type="designs" ref="story/AnswerIncidents#ajzuf"/>
+            <link type="designs" ref="story/AnswerIncidents#ahal3" pin="5fc47a5f"/>
+            <link type="designs" ref="story/AnswerIncidents#ajzuf" pin="ddc935bb"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#ActionList"/>
         </element>
     </section>

@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the plan; deployment/(Name).xml made</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#FileRows"/>
             <link type="target" ref="outline/ChangedLinks"/>
-            <link type="designs" ref="story/Implement#a6a4g"/>
+            <link type="designs" ref="story/Implement#a6a4g" pin="460c4873"/>
         </element>
     </section>
     <section id="sgz02" title="A plan">
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the plan's file saved, given its hash as read; a warning for what looks like a secret</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#EnvironmentRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateEnvironment:post"/>
-            <link type="designs" ref="story/Implement#a6a4g"/>
+            <link type="designs" ref="story/Implement#a6a4g" pin="460c4873"/>
         </element>
         <element id="ejrxf" kind="table" label="Migration items">
             <shows>what comes from the old source, how, how it is checked, the entities and fields it goes to and
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the plan's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#MigrationRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateMigrationItem:post"/>
-            <link type="designs" ref="story/Implement#aemf9"/>
+            <link type="designs" ref="story/Implement#aemf9" pin="1ec198d1"/>
         </element>
         <element id="eb1aq" kind="form" label="Maps to">
             <shows>the entities and fields a migration item's data goes to</shows>
@@ -59,13 +59,13 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the maps link written in the plan, or taken out</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment/Maps.xml#AddMap"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment/Maps.xml#addMap:post"/>
-            <link type="designs" ref="story/Implement#aemf9"/>
+            <link type="designs" ref="story/Implement#aemf9" pin="1ec198d1"/>
         </element>
         <element id="e2j9p" kind="form" label="Built as">
             <shows>the service or the data file that moves a migration item's data</shows>
             <interaction>one picked from the artifact index; Remove</interaction>
             <response>the implements link and its tag written together, or taken out together</response>
-            <link type="designs" ref="story/Implement#aemf9"/>
+            <link type="designs" ref="story/Implement#aemf9" pin="1ec198d1"/>
         </element>
         <element id="exgy0" kind="table" label="Cut-over steps">
             <shows>each step in order: what is done, who does it, the activity it serves, and changed since where
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#StepRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateCutoverStep:post"/>
             <link type="target" ref="outline/ChangedLinks"/>
-            <link type="designs" ref="story/Implement#a6a4g"/>
+            <link type="designs" ref="story/Implement#a6a4g" pin="460c4873"/>
         </element>
     </section>
 </screen-outline>

@@ -16,32 +16,32 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dsbp9">
         <text>Environment has instances, a vault, who approves in it and the pipeline a version must pass.</text>
-        <link type="designs" ref="story/Operate#a2c8h"/>
-        <link type="designs" ref="story/Secrets#akb4b"/>
+        <link type="designs" ref="story/Operate#a2c8h" pin="dc103b72"/>
+        <link type="designs" ref="story/Secrets#akb4b" pin="09efb66d"/>
         <link type="implements" artifact="entity:moqui.server.instance.InstanceEnvironment"/>
     </statement>
     <statement id="divf7">
         <text>Instance is of a kind and an image, on a host, and has the state wanted and the state seen.</text>
-        <link type="designs" ref="story/Operate#aei8g"/>
+        <link type="designs" ref="story/Operate#aei8g" pin="3726a9c2"/>
         <link type="implements" artifact="entity:moqui.server.instance.AppInstance"/>
         <link type="implements" artifact="entity:moqui.server.instance.AppInstanceObserved"/>
         <link type="implements" artifact="entity:moqui.server.instance.InstanceHost"/>
     </statement>
     <statement id="dnm7i">
         <text>Instance is paired with the one that manages it.</text>
-        <link type="designs" ref="story/Operate#akobn"/>
+        <link type="designs" ref="story/Operate#akobn" pin="e839cca3"/>
         <link type="implements" artifact="entity:moqui.server.instance.AppInstancePairing"/>
     </statement>
     <statement id="d2umw">
         <text>Each thing done to an instance has who asked, who approved and its outcome.</text>
-        <link type="designs" ref="story/Operate#a2c8h"/>
-        <link type="designs" ref="story/Operate#aei8g"/>
+        <link type="designs" ref="story/Operate#a2c8h" pin="dc103b72"/>
+        <link type="designs" ref="story/Operate#aei8g" pin="3726a9c2"/>
         <link type="implements" artifact="entity:moqui.server.instance.InstanceAction"/>
     </statement>
     <statement id="dathy">
         <text>Component deployed to an instance has its commit and its earlier ones.</text>
-        <link type="designs" ref="story/Operate#ak2ks"/>
-        <link type="designs" ref="story/Operate#a2c8h"/>
+        <link type="designs" ref="story/Operate#ak2ks" pin="de70e9e3"/>
+        <link type="designs" ref="story/Operate#a2c8h" pin="dc103b72"/>
         <link type="implements" artifact="entity:moqui.server.DeployedComponent"/>
         <link type="implements" artifact="entity:moqui.server.DeployedComponentHistory"/>
     </statement>

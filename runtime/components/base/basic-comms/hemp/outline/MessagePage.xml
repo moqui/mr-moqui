@@ -21,33 +21,33 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e9x6n" kind="label" label="Message">
             <shows>the message, who sent and received it and when, its files, and the record it is about</shows>
             <response>a message that is not the user's to see is not found</response>
-            <link type="designs" ref="story/ReadInbox#a4b08"/>
-            <link type="designs" ref="framework:story/Mail#afq4g"/>
+            <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+            <link type="designs" ref="framework:story/Mail#afq4g" pin="aabe38f6"/>
         </element>
         <element id="ebys1" kind="label" label="Headers and source">
             <shows>how the message travelled, as it was received</shows>
-            <link type="designs" ref="story/ReadInbox#a4b08"/>
+            <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
         </element>
     </section>
     <section id="sv9jw" title="Actions">
         <element id="em3v1" kind="button" label="Reply, Open in Inbox">
-            <link type="designs" ref="story/HandleMail#axpst"/>
+            <link type="designs" ref="story/HandleMail#axpst" pin="f7aaeee1"/>
         </element>
         <element id="e4c0j" kind="button" label="Download, Print">
-            <link type="designs" ref="story/ReadInbox#au5he"/>
+            <link type="designs" ref="story/ReadInbox#au5he" pin="762bd276"/>
         </element>
         <element id="eikjh" kind="button" label="Resend">
             <shows>only on a message of the system or one that could not be delivered</shows>
             <response>after confirming, the message is sent again</response>
-            <link type="designs" ref="story/HandleMail#apbs7"/>
-            <link type="designs" ref="framework:story/Mail#a4mhw"/>
-            <link type="designs" ref="framework:story/Mail#afq4g"/>
+            <link type="designs" ref="story/HandleMail#apbs7" pin="29d4a9cb"/>
+            <link type="designs" ref="framework:story/Mail#a4mhw" pin="9a4e6b0a"/>
+            <link type="designs" ref="framework:story/Mail#afq4g" pin="aabe38f6"/>
         </element>
         <element id="ek63a" kind="form" label="Link to a record">
             <shows>the records it is linked to, where an application keeps records</shows>
             <interaction>a record found and chosen</interaction>
             <response>the message shows on the record</response>
-            <link type="designs" ref="story/ReadInbox#aqify"/>
+            <link type="designs" ref="story/ReadInbox#aqify" pin="866e3bd7"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MessageDetail.xml#LinkRecordForm"/>
         </element>
     </section>

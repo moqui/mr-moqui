@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The derived state of an activity (plans/Dev-HEMP.md §3.6, H10), the one rule the story rows (`get#HempStory`), the
-//! Existing System screen (`get#HempAnalysis`) and the Overview's counts (`src/overview.rs`) all read.
+//! The derived state of an activity (plans/archive/Dev-HEMP.md §3.6, H10), the one rule the story rows
+//! (`get#HempStory`), the Existing System screen (`get#HempAnalysis`) and the Overview's counts (`src/overview.rs`) all
+//! read.
 //!
 //! - **Analysis**: not analysed, overlap, partial overlap, gap or no system interaction, as the analysis items naming
 //!   the activity say. Of several, the one that says most of what is left to build: a partial overlap (an overlap

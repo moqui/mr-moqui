@@ -16,14 +16,14 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>What a vault client, a screen or the command line, asks of the server. All it carries is sealed or
         signed in the client.</description>
-    <link type="designs" ref="story/Secrets#ar512"/>
-    <link type="designs" ref="story/Secrets#aqsbi"/>
-    <link type="designs" ref="story/Secrets#ams7r"/>
-    <link type="designs" ref="story/Secrets#a6h9s"/>
-    <link type="designs" ref="story/Secrets#acx4s"/>
-    <link type="designs" ref="story/Secrets#ahi2b"/>
-    <link type="designs" ref="story/Secrets#appvg"/>
-    <link type="designs" ref="story/Secrets#avl8o"/>
+    <link type="designs" ref="story/Secrets#ar512" pin="2d826c55"/>
+    <link type="designs" ref="story/Secrets#aqsbi" pin="82195fcd"/>
+    <link type="designs" ref="story/Secrets#ams7r" pin="3e8ef103"/>
+    <link type="designs" ref="story/Secrets#a6h9s" pin="e2fe6947"/>
+    <link type="designs" ref="story/Secrets#acx4s" pin="0ef18783"/>
+    <link type="designs" ref="story/Secrets#ahi2b" pin="a8639ee8"/>
+    <link type="designs" ref="story/Secrets#appvg" pin="c3b3ed34"/>
+    <link type="designs" ref="story/Secrets#avl8o" pin="978e72f4"/>
     <link type="implements" artifact="rest:/vault"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.setup#PersonalKey"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.create#Vault"/>

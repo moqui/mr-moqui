@@ -27,8 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
                 live</shows>
             <interaction>one made for a conversation, opened or removed</interaction>
             <response>a worktree with uncommitted changes is not removed</response>
-            <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
-            <link type="designs" ref="story/DelegateToAgents#aau9x"/>
+            <link type="designs" ref="story/DelegateToAgents#a7lfj" pin="a18d586f"/>
+            <link type="designs" ref="story/DelegateToAgents#aau9x" pin="6602fca7"/>
         </element>
     </section>
     <section id="svdab" title="Change set">
@@ -36,27 +36,27 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what the change does, artifact by artifact, with the problems found</shows>
             <interaction>Preview, Accept all, Review or Reject</interaction>
             <response>the page shows with the change in place, or the change is written, or nothing is</response>
-            <link type="designs" ref="story/DelegateToAgents#ajb8g"/>
-            <link type="designs" ref="story/DelegateToAgents#aezx1"/>
-            <link type="designs" ref="story/DelegateToAgents#abwem"/>
+            <link type="designs" ref="story/DelegateToAgents#ajb8g" pin="d24a80d5"/>
+            <link type="designs" ref="story/DelegateToAgents#aezx1" pin="00cfea5c"/>
+            <link type="designs" ref="story/DelegateToAgents#abwem" pin="d5e57b27"/>
         </element>
         <element id="eefte" kind="form" label="Review">
             <shows>each file with the text on disk beside the proposed one</shows>
             <interaction>parts accepted or rejected; Save accepted</interaction>
             <response>the accepted parts are saved as any save</response>
-            <link type="designs" ref="story/DelegateToAgents#abwem"/>
+            <link type="designs" ref="story/DelegateToAgents#abwem" pin="d5e57b27"/>
         </element>
         <element id="ern5h" kind="form" label="Plan">
             <shows>the plan's steps, open to change</shows>
             <interaction>the plan changed, approved or sent back</interaction>
             <response>the agent carries out an approved plan, each change still asking</response>
-            <link type="designs" ref="story/DelegateToAgents#adhr4"/>
+            <link type="designs" ref="story/DelegateToAgents#adhr4" pin="b1bb10f0"/>
         </element>
         <element id="e2t0r" kind="table" label="Workers">
             <shows>each worker's task, state and cost, and its answer</shows>
-            <link type="designs" ref="story/DelegateToAgents#a75fw"/>
-            <link type="designs" ref="story/DelegateToAgents#aysxe"/>
-            <link type="designs" ref="story/DelegateToAgents#a8lor"/>
+            <link type="designs" ref="story/DelegateToAgents#a75fw" pin="f81b5d79"/>
+            <link type="designs" ref="story/DelegateToAgents#aysxe" pin="4fa896cd"/>
+            <link type="designs" ref="story/DelegateToAgents#a8lor" pin="899ce295"/>
         </element>
     </section>
     <section id="s7int" title="Landing">
@@ -66,12 +66,12 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>files opened one by one; Approve or Reject</interaction>
             <response>the work is merged into the main tree and reloaded, nothing pushed; a change of either side
                 meanwhile ends the approval</response>
-            <link type="designs" ref="story/DelegateToAgents#a34if"/>
+            <link type="designs" ref="story/DelegateToAgents#a34if" pin="0ef3b176"/>
         </element>
         <element id="e24og" kind="button" label="Build clean and run the specs">
             <shows>how the build goes, then its result beside each spec</shows>
             <response>the server builds what would land and runs the specs named on that build</response>
-            <link type="designs" ref="story/DelegateToAgents#af1q3"/>
+            <link type="designs" ref="story/DelegateToAgents#af1q3" pin="208046ed"/>
         </element>
     </section>
 </screen-outline>

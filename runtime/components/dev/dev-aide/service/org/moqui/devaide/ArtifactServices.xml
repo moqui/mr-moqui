@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="center" type="Map"/>
             <parameter name="hemp" type="Boolean"><description>A HEMP item or file: the sides are by the links' flow, usedBy
-                toward requirements and uses toward implementation (plans/Dev-HEMP.md H9).</description></parameter>
+                toward requirements and uses toward implementation (plans/archive/Dev-HEMP.md H9).</description></parameter>
             <parameter name="usedByTitle"/>
             <parameter name="usesTitle"/>
             <parameter name="usedBy" type="List"/>
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="get" noun="ArtifactFlow" type="rust" location="dev_aide::browser::flow::get_artifact_flow" allow-remote="false" read-only="true">
-        <description>The Artifact Browser's groups of an artifact by the links' flow (plans/Dev-HEMP.md H9, §3.3, §6), as
+        <description>The Artifact Browser's groups of an artifact by the links' flow (plans/archive/Dev-HEMP.md H9, §3.3, §6), as
             references for its cards: for a HEMP item or file what it came from toward requirements, what it led to toward
             implementation (through its designs, the screens, entities and services built), and the boards it is drawn on;
             for any other artifact the design items naming it (Designed by) and its boards. Each side is the trace's one
@@ -100,11 +100,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="get" noun="ArtifactTrace" type="rust" location="dev_aide::browser::flow::get_artifact_trace" allow-remote="false" read-only="true">
-        <description>The trace of an artifact both ways (plans/Dev-HEMP.md §3.5) as one list by step, the farthest
+        <description>The trace of an artifact both ways (plans/archive/Dev-HEMP.md §3.5) as one list by step, the farthest
             requirement first and the farthest implementation last, with the links to nothing (broken, not verifiable) and
             the files with no tag; a removed item is marked. The artifact is looked up by its exact id (or a name that
             spells one, such as a HEMP reference with its component); any other name answers a null center, a message
-            and the candidates to offer, never the trace of its nearest match (plans/Dev-HEMP.md §3.5).</description>
+            and the candidates to offer, never the trace of its nearest match (plans/archive/Dev-HEMP.md §3.5).</description>
         <in-parameters>
             <parameter name="artifactId" required="true"/>
             <parameter name="limit" type="Integer"><description>The nodes of each way at most; 500 when not given.</description></parameter>

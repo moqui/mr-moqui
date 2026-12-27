@@ -210,8 +210,7 @@ impl Session {
         let Some((url, mut parameters)) = self.index.option_query(id, &values) else {
             return;
         };
-        parameters.insert("term".to_string(), value);
-        parameters.insert("pageIndex".to_string(), "0".to_string());
+        label_parameters(&mut parameters, value);
         // kept over a reload, whose choices are those of the record's own value
         self.start_loads
             .entry(id.to_string())
@@ -306,8 +305,7 @@ impl Session {
                 }
                 let (url, mut parameters) = self.index.option_query(&field.id, &values)?;
                 if *server_search {
-                    parameters.insert("term".to_string(), value);
-                    parameters.insert("pageIndex".to_string(), "0".to_string());
+                    label_parameters(&mut parameters, value);
                 }
                 Some((field.id.clone(), url, parameters))
             })
@@ -466,4 +464,12 @@ impl Session {
             _ => {}
         }
     }
+}
+
+/// What a search is asked for the label of `value`: with it as the term and as the selected value, as the server's own
+/// render asks (`getFieldTransitionValue`), since some choices find a value by its term and others give the selected one.
+fn label_parameters(parameters: &mut BTreeMap<String, String>, value: String) {
+    parameters.insert("term".to_string(), value.clone());
+    parameters.insert("selected".to_string(), value);
+    parameters.insert("pageIndex".to_string(), "0".to_string());
 }

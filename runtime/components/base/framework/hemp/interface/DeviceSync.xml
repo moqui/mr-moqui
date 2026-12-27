@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Calendars, contacts and files for devices" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Sync.md. An application gives the calendars and contacts.</description>
-    <link type="designs" ref="story/FilesAndPages#avosv"/>
-    <link type="designs" ref="story/SignIn#a3ehx"/>
+    <link type="designs" ref="story/FilesAndPages#avosv" pin="8d54a7ea"/>
+    <link type="designs" ref="story/SignIn#a3ehx" pin="cbe0a436"/>
     <link type="implements" artifact="service:org.moqui.resource.DavServices.serve#DavRequest"/>
     <link type="implements" artifact="service:org.moqui.resource.DavServices.get#SyncAddresses"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.create#UserAppPassword"/>

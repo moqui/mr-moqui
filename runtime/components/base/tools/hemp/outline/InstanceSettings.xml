@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what the instance is called and its defaults, each with its value, where that comes from and its
                 last change</shows>
             <interaction>Change chosen, with the value and a reason</interaction>
-            <link type="designs" ref="story/ConfigureInstance#aybed"/>
-            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="designs" ref="story/ConfigureInstance#aybed" pin="c5202a2d"/>
+            <link type="designs" ref="framework:story/Operate#an2e2" pin="9c08da56"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#InstancePresentation"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#ChangePreference"/>
         </element>
@@ -33,8 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each setting of the server with its value in effect, its source and when a change takes effect;
                 never a secret</shows>
             <interaction>Open in the conf chosen</interaction>
-            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
-            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="designs" ref="story/ConfigureInstance#aypsx" pin="49c837f1"/>
+            <link type="designs" ref="framework:story/Operate#an2e2" pin="9c08da56"/>
             <link type="target" ref="outline/Configuration"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#ConfigurationSources"/>
         </element>
@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ready</shows>
             <interaction>one chosen</interaction>
             <response>the application's own settings open</response>
-            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
+            <link type="designs" ref="story/ConfigureInstance#aypsx" pin="49c837f1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/SettingsHome.xml#SettingsFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/SettingsHome.xml#SettingsIndex"/>
         </element>
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a language and what is missing in it chosen; Translate or Change chosen, with a
                 reason</interaction>
             <response>the translation is kept if the values in the original are still in it</response>
-            <link type="designs" ref="story/ConfigureInstance#aai5g"/>
+            <link type="designs" ref="story/ConfigureInstance#aai5g" pin="96362f06"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#LocalizationFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#MessageTranslations"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#EntityTranslations"/>
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ezc5r" kind="table" label="Stored rows">
             <shows>for the instance administrator the translations as they are stored</shows>
             <interaction>one added, changed or deleted directly</interaction>
-            <link type="designs" ref="story/ConfigureInstance#aai5g"/>
+            <link type="designs" ref="story/ConfigureInstance#aai5g" pin="96362f06"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#UpdateLocalizedMessages"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#UpdateLocalizedEntityFields"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#CreateLocalizedMessage"/>
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="egzhr" kind="form" label="Theme">
             <shows>the theme's own resources, such as style sheets and logo, and those it has from its parent</shows>
             <interaction>a theme chosen; a resource added, changed or removed, or a parent's overridden</interaction>
-            <link type="designs" ref="story/ConfigureInstance#adkp9"/>
+            <link type="designs" ref="story/ConfigureInstance#adkp9" pin="bc3a977f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#SelectTheme"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#ResourceList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#InheritedList"/>
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e1tel" kind="table" label="Color Schemes, Colors">
             <shows>each scheme's fonts and its colors, light and dark, and whether text on them can be read</shows>
             <interaction>a scheme or a color added, changed or removed</interaction>
-            <link type="designs" ref="story/ConfigureInstance#adkp9"/>
+            <link type="designs" ref="story/ConfigureInstance#adkp9" pin="bc3a977f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#SchemeList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#ColorList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#AddScheme"/>

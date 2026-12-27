@@ -25,9 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eq5fh" kind="table" label="Ring groups">
             <interaction>the people of a group, the way they are rung, and where the call goes when nobody
                 answers</interaction>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
-            <link type="designs" ref="framework:story/CallRouting#a2eee"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz" pin="10ce8d98"/>
+            <link type="designs" ref="framework:story/CallRouting#a2eee" pin="2ee7b00d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#NewGroup"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#EditGroup"/>
@@ -36,15 +36,15 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="e1l9a" kind="form" label="The voicemail of a group">
             <response>the members hear the messages left for the group</response>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#azzt0"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#azzt0" pin="3f1157c9"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupVoicemail"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupGreeting"/>
         </element>
         <element id="e29fa" kind="table" label="IVR menus">
             <interaction>what each key leads to</interaction>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#ahlml"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#ahlml" pin="6f5ffb05"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#MenuList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#NewMenu"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#EditMenu"/>
@@ -53,8 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ep3sc" kind="form" label="Prompt">
             <interaction>a sound file uploaded, or a text written to be spoken</interaction>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#ahlml"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#ahlml" pin="6f5ffb05"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#UploadPrompt"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#SpeakPrompt"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#UploadOptionPrompt"/>
@@ -63,8 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eq1of" kind="table" label="Queues">
             <interaction>the agents, who of them is called first, how long a caller waits, and where the call goes
                 then</interaction>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0" pin="fe031f76"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#QueueList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#NewQueue"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#EditQueue"/>
@@ -72,8 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#AddAgent"/>
         </element>
         <element id="e32lk" kind="form" label="Hold music and position prompt">
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0" pin="fe031f76"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#UploadAudio"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#SpeakPositionPrompt"/>
         </element>
@@ -82,8 +82,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epm9f" kind="table" label="Schedules">
             <shows>whether each is open now</shows>
             <interaction>the hours of the week and the days that differ</interaction>
-            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
-            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj" pin="adf4a759"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx" pin="8e9d078d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#ScheduleList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#NewSchedule"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#EditSchedule"/>
@@ -95,16 +95,16 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ey6nf" kind="form" label="Spam filter, Rules">
             <shows>the rules a text is judged by</shows>
             <interaction>a rule added or turned off</interaction>
-            <link type="designs" ref="story/ConnectNetworks#a1dws"/>
-            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="story/ConnectNetworks#a1dws" pin="67663b9d"/>
+            <link type="designs" ref="framework:story/Chat#ady7s" pin="9ca9e498"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#SpamFilter"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#Rules"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#NewRule"/>
         </element>
         <element id="erpfq" kind="table" label="Votes">
             <shows>what is known of numbers, from users' reports and by hand</shows>
-            <link type="designs" ref="story/ConnectNetworks#a1dws"/>
-            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="story/ConnectNetworks#a1dws" pin="67663b9d"/>
+            <link type="designs" ref="framework:story/Chat#ady7s" pin="9ca9e498"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#Votes"/>
             <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#NewVote"/>
         </element>

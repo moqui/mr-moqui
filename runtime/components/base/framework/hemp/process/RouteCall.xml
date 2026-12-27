@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Route a phone call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/SIP.md.</description>
-    <link type="designs" ref="story/CallRouting#a2eee"/>
-    <link type="designs" ref="story/CallRouting#ahlml"/>
-    <link type="designs" ref="story/CallRouting#ayhv0"/>
-    <link type="designs" ref="story/CallRouting#a8fgx"/>
-    <link type="designs" ref="story/CallRouting#az3t7"/>
-    <link type="designs" ref="story/CallRouting#amkuz"/>
+    <link type="designs" ref="story/CallRouting#a2eee" pin="2ee7b00d"/>
+    <link type="designs" ref="story/CallRouting#ahlml" pin="6f5ffb05"/>
+    <link type="designs" ref="story/CallRouting#ayhv0" pin="fe031f76"/>
+    <link type="designs" ref="story/CallRouting#a8fgx" pin="8e9d078d"/>
+    <link type="designs" ref="story/CallRouting#az3t7" pin="c137f884"/>
+    <link type="designs" ref="story/CallRouting#amkuz" pin="10ce8d98"/>
     <link type="implements" artifact="service:org.moqui.call.VoiceServices.receive#PhoneCall"/>
     <link type="implements" artifact="service:org.moqui.call.CallHandlingServices.inbound#PhoneCall"/>
     <link type="implements" artifact="service:org.moqui.call.CallHandlingServices.evaluate#CallHandling"/>

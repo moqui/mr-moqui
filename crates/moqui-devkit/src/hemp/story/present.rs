@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where the story or the activity is that a reference names by an earlier one (its `was`, plans/Dev-HEMP.md §3.2), as
-//! the artifact index resolves it: what is at a reference itself goes before what was there once. A link may keep an
-//! earlier reference where a rename could not write its file (an upstream one under the lock) or came by a pull, and it
-//! counts as any other.
+//! Where the story or the activity is that a reference names by an earlier one (its `was`, plans/archive/Dev-HEMP.md
+//! §3.2), as the artifact index resolves it: what is at a reference itself goes before what was there once. A link may
+//! keep an earlier reference where a rename could not write its file (an upstream one under the lock) or came by a
+//! pull, and it counts as any other.
 
 use std::collections::{HashMap, HashSet};
 

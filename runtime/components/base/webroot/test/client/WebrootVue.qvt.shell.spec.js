@@ -18,7 +18,7 @@ browser.runInPage({
 // moqui.push.endHere, with a service worker's registration of the test's own
 feature("a sign-out ends the browser's push subscription and closes the push notifications it has shown", {
     when() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><script>
             window.ended = [];
             const note = (tag) => ({ tag, close: () => window.ended.push(tag) });
@@ -38,12 +38,13 @@ feature("a sign-out ends the browser's push subscription and closes the push not
 // session token of now only, as the real one does, and answers with it.
 feature("a page of the user before says so, has its writes refused, and loads anew by itself unless a form is changed or a call is on", {
     when() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.allowProblems(/401|request failed/i)
         const open = (setUp) => {
             page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"></div>
                 <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
                 <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+                Quasar.QDialog.props.transitionDuration.default = 0;
                 window.sent = []; window.reloads = 0;
                 moqui.reloadPage = () => { window.reloads++; window.noticeFirst = !!document.querySelector(".q-dialog"); };
                 window.fetch = async (url, init) => {

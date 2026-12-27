@@ -23,8 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s9ghq" title="Entities">
         <element id="evtdk" kind="table" label="Entities">
             <interaction>filtered by name, package or component; one opened</interaction>
-            <link type="designs" ref="story/ModelData#ag9b5"/>
-            <link type="designs" ref="story/FindArtifacts#ayxtk"/>
+            <link type="designs" ref="story/ModelData#ag9b5" pin="e6d72b2b"/>
+            <link type="designs" ref="story/FindArtifacts#ayxtk" pin="634e12a6"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml#EntityList"/>
         </element>
     </section>
@@ -36,27 +36,27 @@ along with this software (see the LICENSE.md file). If not, see
                 values</interaction>
             <response>the change is in the entity, or in the site's extension of it when others maintain it, with
                 its first data</response>
-            <link type="designs" ref="story/ModelData#ag9b5"/>
-            <link type="designs" ref="story/ModelData#abjf9"/>
+            <link type="designs" ref="story/ModelData#ag9b5" pin="e6d72b2b"/>
+            <link type="designs" ref="story/ModelData#abjf9" pin="32fd5027"/>
             <field id="fwp71" label="Name"/>
             <field id="f9r6x" label="Type"/>
         </element>
         <element id="euobp" kind="table" label="Relationships and indexes">
             <shows>the entity's relationships, those that point to it, and its indexes</shows>
-            <link type="designs" ref="story/ModelData#ato8z"/>
+            <link type="designs" ref="story/ModelData#ato8z" pin="eede07e1"/>
         </element>
         <element id="eo59d" kind="table" label="View members, aliases and condition">
             <shows>a view entity's members as a diagram or a table, and the statement a find makes with its first
                 rows</shows>
             <interaction>Run</interaction>
-            <link type="designs" ref="story/ModelData#a8ebm"/>
+            <link type="designs" ref="story/ModelData#a8ebm" pin="89aff9b7"/>
         </element>
         <element id="ee00y" kind="form" label="Table">
             <shows>the differences between the table and the entity, and the statements a change would run</shows>
             <interaction>drop a column, change a type, copy a renamed field or make the table anew, the table's name
                 typed to confirm</interaction>
             <response>the statements run and are recorded</response>
-            <link type="designs" ref="story/ModelData#abyiz"/>
+            <link type="designs" ref="story/ModelData#abyiz" pin="8e8de506"/>
         </element>
     </section>
 </screen-outline>

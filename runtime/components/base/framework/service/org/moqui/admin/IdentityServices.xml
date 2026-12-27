@@ -293,8 +293,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What userId owns of the owner's kind, for an offboarding preview: resourceList, each {resourceId,
             resourceName, resourceKind, transferable, note}, with organizationPartyId (the organization it belongs to, for one that
             an organization owns and the user alone manages: it is handed on when they leave that organization, also when they work
-            for another) and movedByStaff (true for one that the caller may not move, but the owner's own staff may: its name says
-            who); names only, never contents. The caller's own, or another user's with the owner's own permission.</description>
+            for another), movedByStaff (true for one that the caller may not move, but the owner's own staff may: its name says
+            who) and ofPerson (true for what belongs to the user's person and not to the account, so that it stays with a person who
+            goes on with another account when this one is closed); names only, never contents. The caller's own, or another user's with the owner's own permission.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="resourceList" type="List"/></out-parameters>
     </service>

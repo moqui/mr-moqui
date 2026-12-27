@@ -125,6 +125,11 @@ function build(ec, sri, options) {
             keysList: ec.l10n.localize('A list row'), listMove: ec.l10n.localize('Move to the row before or after'), listEnds: ec.l10n.localize('Go to the first or last row'),
             listOpen: ec.l10n.localize('Open the row'), listEdit: ec.l10n.localize('Edit the row'), listSelect: ec.l10n.localize('Select the row'),
             listFind: ec.l10n.localize('Find in the list'), listNothingToOpen: ec.l10n.localize('Nothing to open on this row'), listKeysHint: ec.l10n.localize('Up and Down move between rows, Enter opens, e edits, Space selects, f finds'),
+            // the keys that move a row of a tree and a card of the lanes
+            keysTree: ec.l10n.localize('A row that moves'), treeUpDown: ec.l10n.localize('Move the row up or down'),
+            treeInOut: ec.l10n.localize('Put the row under the one before it, or out of it'),
+            keysLanes: ec.l10n.localize('A card of the lanes'), lanesMove: ec.l10n.localize('Move the card: the arrow keys choose the place, Enter puts it there'),
+            lanesArrows: ec.l10n.localize('Move the card up, down or to the lane beside it'),
             // a record opened from a list: [ and ] (plans/archive/MR-Upgrade-Framework.md F5)
             recordPrevious: ec.l10n.localize('Previous record'), recordNext: ec.l10n.localize('Next record'), recordOf: ec.l10n.localize('{n} of {total}'),
             recordFirst: ec.l10n.localize("This is the list's first record"), recordLast: ec.l10n.localize("This is the list's last record"),

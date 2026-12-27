@@ -21,19 +21,19 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ez7ba" kind="form" label="New app password for XMPP">
             <interaction>the app or device named</interaction>
             <response>the password is shown once</response>
-            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="designs" ref="story/ConnectNetworks#aioen" pin="e5598860"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#NewXmppPassword"/>
         </element>
         <element id="e9ln9" kind="table" label="Settings for the app">
             <shows>the address and server to give the app</shows>
-            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="designs" ref="story/ConnectNetworks#aioen" pin="e5598860"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#XmppSettings"/>
         </element>
         <element id="et6zi" kind="table" label="App passwords">
             <shows>each app, when its password was made and last used</shows>
             <interaction>Revoke</interaction>
             <response>the app can no longer sign in</response>
-            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="designs" ref="story/ConnectNetworks#aioen" pin="e5598860"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#AppPasswords"/>
         </element>
     </section>
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what JMP offers for the number</shows>
             <interaction>a command run, and its questions answered step by step</interaction>
             <response>what JMP answered</response>
-            <link type="designs" ref="story/ConnectNetworks#a2v59"/>
+            <link type="designs" ref="story/ConnectNetworks#a2v59" pin="ae257aed"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/JmpCommands.xml#JmpCommandList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/JmpCommands.xml#CommandFields"/>
         </element>

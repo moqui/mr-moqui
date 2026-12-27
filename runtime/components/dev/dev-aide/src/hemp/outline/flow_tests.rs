@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Screen Flow Diagram (plans/Dev-HEMP.md H26).
+//! The Screen Flow Diagram (plans/archive/Dev-HEMP.md H26).
 
 use moqui_devkit::hemp::Reference;
 

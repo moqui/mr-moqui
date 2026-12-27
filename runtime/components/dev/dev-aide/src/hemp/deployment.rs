@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Deployment and Migration Plan (plans/Dev-HEMP.md H38): `deployment/<Name>.xml`, the environments (a name, what
-//! it is for, notes; ids `e` and four characters), the migration items (what comes from the old source, how, and how it
-//! is checked; ids `m`; to which entity or field, `maps`, and by which service or data file, `implements` with its tag)
-//! and the steps of the cut-over in order (who does it, `actors`, as an activity's; ids `c`; and the activity a step
-//! serves, `serves`, a link that carries a pin). A plan names no password, key or token: the check warns on what looks
-//! like one (`moqui_devkit::hemp::secret`).
+//! The Deployment and Migration Plan (plans/archive/Dev-HEMP.md H38): `deployment/<Name>.xml`, the environments (a
+//! name, what it is for, notes; ids `e` and four characters), the migration items (what comes from the old source, how,
+//! and how it is checked; ids `m`; to which entity or field, `maps`, and by which service or data file, `implements`
+//! with its tag) and the steps of the cut-over in order (who does it, `actors`, as an activity's; ids `c`; and the
+//! activity a step serves, `serves`, a link that carries a pin). A plan names no password, key or token: the check
+//! warns on what looks like one (`moqui_devkit::hemp::secret`).
 //!
 //! Its file is one of [`super::sections`]. A delete is `delete#HempItem`'s tombstone, a `maps` or `serves` link
 //! `add#HempLink`, a built-for link `link#HempBuilt`, and Rename `move#HempFile`.
@@ -202,9 +202,9 @@ fn actor_choices(catalog: &Catalog<'_>, set: &Set, steps: &[Json]) -> Vec<Json> 
         .map(|actor| (actor.id, actor.name))
         .collect();
     let named = steps.iter().filter_map(|step| step["actors"].as_str());
-    for token in named.flat_map(str::split_whitespace) {
-        if !actors.iter().any(|(id, _)| id == token) {
-            actors.push((token.to_string(), catalog.actor_name(&set.component, token)));
+    for actor in named.flat_map(str::split_whitespace) {
+        if !actors.iter().any(|(id, _)| id == actor) {
+            actors.push((actor.to_string(), catalog.actor_name(&set.component, actor)));
         }
     }
     actors.sort_by_cached_key(|(_, name)| name.to_lowercase());

@@ -23,8 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e7znl" kind="table" label="Access review">
             <shows>each chosen group's permissions, applications and members as of a date and time</shows>
             <interaction>another date chosen; Print chosen</interaction>
-            <link type="designs" ref="story/AdministerAccess#aush1"/>
-            <link type="designs" ref="framework:story/AccessControl#aeg0e"/>
+            <link type="designs" ref="story/AdministerAccess#aush1" pin="1580f9f9"/>
+            <link type="designs" ref="framework:story/AccessControl#aeg0e" pin="080e99d3"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/AccessReview.xml#ReviewDate"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/AccessReview.xml#AccessReviewList"/>
         </element>
@@ -34,22 +34,22 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>for each secret the people, agents, jobs and servers that could read it at the date, and through
                 what</shows>
             <interaction>narrowed by date, secret, user and kind of identity</interaction>
-            <link type="designs" ref="story/AdministerAccess#ag6a9"/>
-            <link type="designs" ref="framework:story/AccessControl#acd4f"/>
+            <link type="designs" ref="story/AdministerAccess#ag6a9" pin="42bb7d06"/>
+            <link type="designs" ref="framework:story/AccessControl#acd4f" pin="b2f38500"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/SecretAccess.xml#SecretAccessFilters"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/SecretAccess.xml#SecretAccessMapList"/>
         </element>
         <element id="er0p6" kind="table" label="Who read">
             <shows>each reading of a secret on record, with who or what read it and for which record</shows>
-            <link type="designs" ref="story/AdministerAccess#ag6a9"/>
-            <link type="designs" ref="framework:story/AccessControl#acd4f"/>
+            <link type="designs" ref="story/AdministerAccess#ag6a9" pin="42bb7d06"/>
+            <link type="designs" ref="framework:story/AccessControl#acd4f" pin="b2f38500"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/SecretAccess.xml#SecretAccessLogList"/>
         </element>
         <element id="eo28x" kind="table" label="Credentials">
             <shows>the keys, passwords and devices of the user chosen, when each was last used and until when it
                 holds</shows>
-            <link type="designs" ref="story/AdministerAccess#ag6a9"/>
-            <link type="designs" ref="framework:story/AccessControl#arjtp"/>
+            <link type="designs" ref="story/AdministerAccess#ag6a9" pin="42bb7d06"/>
+            <link type="designs" ref="framework:story/AccessControl#arjtp" pin="924e895b"/>
             <link type="implements" artifact="form:component://tools/screen/System/Access/SecretAccess.xml#SecretAccessCredentialList"/>
         </element>
     </section>
@@ -57,15 +57,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e63lk" kind="table" label="Changes">
             <shows>who changed what, when, from which value to which, and the reason; never a secret's value</shows>
             <interaction>narrowed by area, kind, person and date; Print chosen</interaction>
-            <link type="designs" ref="story/AdministerAccess#a346c"/>
-            <link type="designs" ref="framework:story/AccessControl#acd4f"/>
+            <link type="designs" ref="story/AdministerAccess#a346c" pin="c827061b"/>
+            <link type="designs" ref="framework:story/AccessControl#acd4f" pin="b2f38500"/>
             <link type="implements" artifact="form:component://tools/screen/System/Audit/AuditChanges.xml#AuditFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Audit/AuditChanges.xml#AuditList"/>
         </element>
         <element id="e8y6a" kind="table" label="Whole audit log">
             <shows>for the instance administrator every audited field of every entity, as stored</shows>
-            <link type="designs" ref="story/AdministerAccess#a346c"/>
-            <link type="designs" ref="framework:story/AccessControl#acd4f"/>
+            <link type="designs" ref="story/AdministerAccess#a346c" pin="c827061b"/>
+            <link type="designs" ref="framework:story/AccessControl#acd4f" pin="b2f38500"/>
             <link type="implements" artifact="form:component://tools/screen/System/Audit/AuditChanges.xml#EntityAuditLogList"/>
         </element>
     </section>

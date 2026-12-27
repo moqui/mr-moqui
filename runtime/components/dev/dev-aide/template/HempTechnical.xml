@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The parts the Technical Design screens share (plans/Dev-HEMP.md 7.3, 7.4; screen/DevAide/TechnicalDesign/**), and the
+<!-- The parts the Technical Design screens share (plans/archive/Dev-HEMP.md 7.3, 7.4; screen/DevAide/TechnicalDesign/**), and the
     Graphic Design and Deployment and Migration Plan screens with them (H38): the Built dialog of a design item, each one a
     transition a screen takes in by transition-include (one include a transition) and the section HempBuilt.
 

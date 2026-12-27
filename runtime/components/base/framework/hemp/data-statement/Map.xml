@@ -16,39 +16,39 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dnefv">
         <text>Map Layer has its source, its format and its attribution.</text>
-        <link type="designs" ref="story/MapsAndLocation#a4gkv"/>
-        <link type="designs" ref="story/MapsAndLocation#asf93"/>
+        <link type="designs" ref="story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
+        <link type="designs" ref="story/MapsAndLocation#asf93" pin="a01622bc"/>
         <link type="implements" artifact="entity:moqui.maps.MapLayer"/>
         <link type="implements" artifact="entity:moqui.maps.MapProvider"/>
     </statement>
     <statement id="daneo">
         <text>Overlay is a user's own drawing or file on a map.</text>
-        <link type="designs" ref="story/MapsAndLocation#asf93"/>
+        <link type="designs" ref="story/MapsAndLocation#asf93" pin="a01622bc"/>
         <link type="implements" artifact="entity:moqui.maps.MapOverlay"/>
     </statement>
     <statement id="dvr6x">
         <text>Package is a part of a map a user takes along.</text>
-        <link type="designs" ref="story/MapsAndLocation#aua25"/>
+        <link type="designs" ref="story/MapsAndLocation#aua25" pin="50ca8dfd"/>
         <link type="implements" artifact="entity:moqui.maps.MapPackage"/>
     </statement>
     <statement id="d4yvh">
         <text>Data Set has its publisher, its license and who confirmed it.</text>
-        <link type="designs" ref="story/MapsAndLocation#a1vfn"/>
-        <link type="designs" ref="story/MapsAndLocation#ax12u"/>
+        <link type="designs" ref="story/MapsAndLocation#a1vfn" pin="cafa57a0"/>
+        <link type="designs" ref="story/MapsAndLocation#ax12u" pin="9d3a7bbf"/>
         <link type="implements" artifact="entity:moqui.maps.GeoDataSet"/>
         <link type="implements" artifact="entity:moqui.maps.OvertureTheme"/>
     </statement>
     <statement id="dj8zy">
         <text>Place has a point, and can be below another, as a town in a country.</text>
-        <link type="designs" ref="story/MapsAndLocation#aqlej"/>
-        <link type="designs" ref="story/MapsAndLocation#adznq"/>
+        <link type="designs" ref="story/MapsAndLocation#aqlej" pin="f4d9224f"/>
+        <link type="designs" ref="story/MapsAndLocation#adznq" pin="ec1f27cd"/>
         <link type="implements" artifact="entity:moqui.basic.Geo"/>
         <link type="implements" artifact="entity:moqui.basic.GeoPoint"/>
     </statement>
     <statement id="dgjg9">
         <text>Location Share is one user's, for an audience, until a time, exact or approximate.</text>
-        <link type="designs" ref="story/MapsAndLocation#an3dj"/>
-        <link type="designs" ref="story/MapsAndLocation#adsvo"/>
+        <link type="designs" ref="story/MapsAndLocation#an3dj" pin="16e77ec3"/>
+        <link type="designs" ref="story/MapsAndLocation#adsvo" pin="bd164302"/>
         <link type="implements" artifact="entity:moqui.maps.LocationShare"/>
         <link type="implements" artifact="entity:moqui.maps.LocationShareAudience"/>
         <link type="implements" artifact="entity:moqui.maps.LocationLatest"/>

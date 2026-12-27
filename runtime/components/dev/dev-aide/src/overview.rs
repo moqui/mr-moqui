@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.devaide.OverviewServices.get#HempOverview`: the counts of the Overview's map (plans/Dev-HEMP.md §6, H8,
-//! H18), a card per artifact type of the book's diagram with its count, its coverage line and its split by component.
+//! `org.moqui.devaide.OverviewServices.get#HempOverview`: the counts of the Overview's map (plans/archive/Dev-HEMP.md
+//! §6, H8, H18), a card per artifact type of the book's diagram with its count, its coverage line and its split by
+//! component.
 //!
 //! A component's `hemp/` files are read directly ([`read_set`]; a worktree root is never indexed), and the index only
 //! answers the joins to what is built ([`Joins`]): whether a design's `implements`, `prototype` or `spec` link names an
@@ -791,7 +792,7 @@ pub(crate) struct Part {
     pub upstream: bool,
 }
 
-/// A card of the map (plans/Dev-HEMP.md §6's table), by the artifact's name as the book spells it (H1).
+/// A card of the map (plans/archive/Dev-HEMP.md §6's table), by the artifact's name as the book spells it (H1).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Card {

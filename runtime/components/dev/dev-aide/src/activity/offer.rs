@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The activities Publish offers from what changed (plans/Dev-HEMP.md §3.5, H21): for each changed hunk of a file the
-//! index reads, the nearest artifact by line and the trace from it toward requirements to its activities (an activity
-//! changed in a story file is its own); for a file the index has nothing of, its `hemp:` tags, or the activities of a
-//! story file by line; and the files that gave none. Bounded: each artifact is traced once, at most [`MAX_ARTIFACTS`]
-//! of them, each trace at most [`TRACE_LIMIT`] nodes, over at most [`MAX_FILES`] files.
+//! The activities Publish offers from what changed (plans/archive/Dev-HEMP.md §3.5, H21): for each changed hunk of a
+//! file the index reads, the nearest artifact by line and the trace from it toward requirements to its activities (an
+//! activity changed in a story file is its own); for a file the index has nothing of, its `hemp:` tags, or the
+//! activities of a story file by line; and the files that gave none. Bounded: each artifact is traced once, at most
+//! [`MAX_ARTIFACTS`] of them, each trace at most [`TRACE_LIMIT`] nodes, over at most [`MAX_FILES`] files.
 
 // hemp: dev-aide:process/PublishSite
 use std::collections::HashMap;

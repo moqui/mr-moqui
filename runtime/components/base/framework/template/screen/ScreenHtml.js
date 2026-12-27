@@ -164,6 +164,8 @@
         // whose localization holds a ${ (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        // by the id of a field's link, how many of it a render has (linkFormId)
+        let linkFormIds = new Map();
         const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
@@ -226,12 +228,13 @@
         const units = [];
         const enter = (depth) => {
             secText = null;
-            units.push({ st: Object.assign({}, st), renderTexts, renderIcons });
+            units.push({ st: Object.assign({}, st), renderTexts, renderIcons, linkFormIds });
             if (!depth) {
                 reset();
                 resetMenu();
                 renderTexts = new Map();
                 renderIcons = new Map();
+                linkFormIds = new Map();
             }
         };
         const leave = (depth) => {
@@ -242,6 +245,7 @@
             Object.assign(st, outer.st);
             renderTexts = outer.renderTexts;
             renderIcons = outer.renderIcons;
+            linkFormIds = outer.linkFormIds;
         };
 
         // The id suffix of a section-iterate entry, read once a unit: each entry is a unit of its own (enter and leave
@@ -409,7 +413,8 @@
             const byDefault = at(n, "default-transition") ? Object.assign(remote(n, at(n, "default-transition")), { "data-default": true }) : null;
             w("<textarea" + A(Object.assign({
                 name: fnm(n), id: fid(n), cols: at(n, "cols") || null, rows: at(n, "rows") || "3", "data-wide": at(n, "cols") ? null : true,
-                readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, title: tip(n), form: owner()
+                readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, required: validate(n.parent).required || null,
+                title: tip(n), form: owner()
             }, byDefault)) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
         };
 
@@ -814,8 +819,8 @@
 
         // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
         // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
-        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
-        const linkFormIds = new Map();
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up. New at each
+        // render's outermost unit, as renderTexts is, so a page has the same ids each time (Entity Watch compares its text).
         const linkFormId = (id) => {
             const count = (linkFormIds.get(id) || 0) + 1;
             linkFormIds.set(id, count);

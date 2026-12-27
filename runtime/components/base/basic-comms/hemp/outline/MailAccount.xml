@@ -21,22 +21,22 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ewi24" kind="form" label="Password, Sign in again">
             <shows>whether the sign-in works, and what the server said if it does not</shows>
             <interaction>a new password given, signed in again at the provider, or signed out there</interaction>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="story/MailAccounts#acvp6"/>
-            <link type="designs" ref="framework:story/Mail#art3m"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="story/MailAccounts#acvp6" pin="91da2b3a"/>
+            <link type="designs" ref="framework:story/Mail#art3m" pin="b5ff0cf0"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountSignIn"/>
         </element>
         <element id="e0fim" kind="form" label="Sign-in and servers">
             <interaction>the servers corrected; signing in without encryption allowed only for a server that offers
                 none</interaction>
-            <link type="designs" ref="story/MailAccounts#aalq9"/>
-            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="designs" ref="story/MailAccounts#aalq9" pin="67bc582d"/>
+            <link type="designs" ref="framework:story/Mail#axrtw" pin="6ef2e7bb"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountServers"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountPlainSignIn"/>
         </element>
         <element id="e0ed7" kind="button" label="Test the connection, Send a test message">
             <response>each step says whether it works</response>
-            <link type="designs" ref="story/MailAccounts#a5exf"/>
+            <link type="designs" ref="story/MailAccounts#a5exf" pin="9746503c"/>
         </element>
     </section>
     <section id="skim6" title="Mail">
@@ -44,21 +44,21 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each folder with its use, its counts and whether it is synced</shows>
             <interaction>a folder's use changed, or a folder left out</interaction>
             <response>the choice stays when the server's folders change</response>
-            <link type="designs" ref="story/MailAccounts#ajwpc"/>
+            <link type="designs" ref="story/MailAccounts#ajwpc" pin="b4d96f90"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountFolderUse"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountFolders"/>
         </element>
         <element id="em2zm" kind="form" label="Options">
             <interaction>the name, how far back mail is taken in, whose mail it is, and whether it is put on
                 records; the size a mailbox kept here may have</interaction>
-            <link type="designs" ref="story/MailAccounts#ajwpc"/>
+            <link type="designs" ref="story/MailAccounts#ajwpc" pin="b4d96f90"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountOptionsEdit"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountQuotaEdit"/>
         </element>
         <element id="ear6i" kind="form" label="Import mail">
             <interaction>a file of old mail and a folder chosen</interaction>
             <response>its messages are added to the folder here, except those already in it</response>
-            <link type="designs" ref="story/MailAccounts#ajwpc"/>
+            <link type="designs" ref="story/MailAccounts#ajwpc" pin="b4d96f90"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#ImportMail"/>
         </element>
     </section>
@@ -67,21 +67,21 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>who shares the account, and whether each may read, send or manage it</shows>
             <interaction>people added, a right changed, a person taken out</interaction>
             <response>each sees this account from then on, and nothing else of its owner</response>
-            <link type="designs" ref="story/MailAccounts#ai4bb"/>
+            <link type="designs" ref="story/MailAccounts#ai4bb" pin="4ecaf02a"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountMembers"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AddAccountMembers"/>
         </element>
         <element id="e6abd" kind="button" label="Leave this account">
             <response>the account is gone from the user's mail, and stays with the others</response>
-            <link type="designs" ref="story/MailAccounts#am2xs"/>
+            <link type="designs" ref="story/MailAccounts#am2xs" pin="1ae945ae"/>
         </element>
     </section>
     <section id="sgk6p" title="Stop">
         <element id="eal71" kind="button" label="Pause; Remove, keep the mail here; Remove and delete its mail here">
             <response>a paused account fetches no mail until it is resumed; after confirming the account is gone;
                 the mail at the provider stays as it is</response>
-            <link type="designs" ref="story/MailAccounts#a1p2b"/>
-            <link type="designs" ref="story/MailAccounts#agmo6"/>
+            <link type="designs" ref="story/MailAccounts#a1p2b" pin="b1bb9e3c"/>
+            <link type="designs" ref="story/MailAccounts#agmo6" pin="8a8fc127"/>
         </element>
     </section>
 </screen-outline>

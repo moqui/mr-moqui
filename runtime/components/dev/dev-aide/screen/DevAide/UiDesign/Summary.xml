@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- User Interface Design's page (plans/Dev-HEMP.md 4, 7.2): the high-level activity, who does it, its artifacts and
+<!-- User Interface Design's page (plans/archive/Dev-HEMP.md 4, 7.2): the high-level activity, who does it, its artifacts and
     its chapter (template/HempParts.xml). The Screen Outlines are Outlines.xml, the Screen Flow Diagram Flow.xml. -->
 <!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"

@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Call a phone number" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/CallRouting#a7845"/>
-    <link type="designs" ref="story/CallRouting#au6gx"/>
-    <link type="designs" ref="story/CallRouting#aqmgd"/>
+    <link type="designs" ref="story/CallRouting#a7845" pin="ee91e7eb"/>
+    <link type="designs" ref="story/CallRouting#au6gx" pin="d2c3c1f0"/>
+    <link type="designs" ref="story/CallRouting#aqmgd" pin="38939c69"/>
     <link type="implements" artifact="service:org.moqui.call.VoiceServices.place#PhoneCall"/>
     <link type="implements" artifact="service:org.moqui.call.CallTransferServices.transfer#Call"/>
     <trigger>A user calls a number, or hands a call on to one.</trigger>

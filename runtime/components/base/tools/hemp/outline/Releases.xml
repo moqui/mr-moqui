@@ -22,8 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each version with when it was released, the instances that run it now and its open
                 regressions</shows>
             <interaction>a version chosen, or compared with the one before</interaction>
-            <link type="designs" ref="story/WatchServers#aaez3"/>
-            <link type="designs" ref="story/WatchServers#aae12"/>
+            <link type="designs" ref="story/WatchServers#aaez3" pin="f3833105"/>
+            <link type="designs" ref="story/WatchServers#aae12" pin="4d59b0e8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Releases.xml#ReleaseFilter"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Releases.xml#ReleaseList"/>
         </element>
@@ -33,16 +33,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each figure before and now, how sure the difference is, how severe, on which instances, and its
                 incident</shows>
             <interaction>Dismiss, or the incident chosen</interaction>
-            <link type="designs" ref="story/WatchServers#aaez3"/>
-            <link type="designs" ref="story/AnswerIncidents#aaqwm"/>
-            <link type="designs" ref="framework:story/Telemetry#arjgg"/>
-            <link type="designs" ref="framework:story/WorkByTheClock#a4lt3"/>
+            <link type="designs" ref="story/WatchServers#aaez3" pin="f3833105"/>
+            <link type="designs" ref="story/AnswerIncidents#aaqwm" pin="d0e20191"/>
+            <link type="designs" ref="framework:story/Telemetry#arjgg" pin="59087268"/>
+            <link type="designs" ref="framework:story/WorkByTheClock#a4lt3" pin="31fe453f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReleaseDetail.xml#RegressionList"/>
         </element>
         <element id="eprp2" kind="table" label="Error groups first seen since this release">
             <shows>the errors first seen since the release</shows>
-            <link type="designs" ref="story/WatchServers#aaez3"/>
-            <link type="designs" ref="story/WatchServers#anvo0"/>
+            <link type="designs" ref="story/WatchServers#aaez3" pin="f3833105"/>
+            <link type="designs" ref="story/WatchServers#anvo0" pin="c23fa838"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReleaseDetail.xml#NewErrorList"/>
         </element>
     </section>

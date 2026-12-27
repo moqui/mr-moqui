@@ -31,8 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
                 label</shows>
             <interaction>Open in Text, Try, Data, Preview, List view, Doc or Copy name clicked</interaction>
             <response>the artifact opens in that tool</response>
-            <link type="designs" ref="story/FindArtifacts#aoptv"/>
-            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/FindArtifacts#aoptv" pin="6abfc0b4"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
         </element>
         <element id="ezq4m" kind="link" label="Trace">
             <shows>for a HEMP item, or an artifact a design names or a board draws</shows>
@@ -41,9 +41,9 @@ along with this software (see the LICENSE.md file). If not, see
                 implementation last, each row opening the Browser on it; a removed item marked, and one reached by a link
                 that is changed since; the links that name nothing (broken, not verifiable) and the files with no tag
                 listed after it</response>
-            <link type="designs" ref="story/Implement#aq7zv"/>
-            <link type="designs" ref="story/Implement#afj9h"/>
-            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
+            <link type="designs" ref="story/Implement#afj9h" pin="7b79431c"/>
+            <link type="designs" ref="story/ReviewImplementation#atmsy" pin="c5da6f18"/>
             <field id="fn3qa" label="Step"><description>the links from the artifact: requirements · 2, the artifact,
                 implementation · 1</description></field>
             <field id="fv8ld" label="How"><description>the type of the link it was reached by, parent for what the artifact
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>kinds chosen, the framework's artifacts, static and observed links shown or hidden</interaction>
             <response>the cards show only those; the kinds include the HEMP kinds once a side by flow or a Designed by
                 group shows</response>
-            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
         </element>
     </section>
     <section id="stq3k" title="Sides">
@@ -62,8 +62,8 @@ along with this software (see the LICENSE.md file). If not, see
                 statements, ideas, experience paragraphs and actors; the items and file it is in</shows>
             <interaction>a row clicked, or expanded</interaction>
             <response>the row becomes the center, or its own side toward requirements shows in the next column</response>
-            <link type="designs" ref="story/Implement#afj9h"/>
-            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/Implement#afj9h" pin="7b79431c"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
         </element>
         <element id="ej6hm" kind="table" label="Toward implementation">
             <shows>for a HEMP item, what it led to by kind: an activity's overlap or gap, outline elements, data statements,
@@ -71,10 +71,10 @@ along with this software (see the LICENSE.md file). If not, see
                 screens, entities and services built; a link to nothing marked broken or not verifiable</shows>
             <interaction>a row clicked, or expanded</interaction>
             <response>the row becomes the center, or its own side toward implementation shows in the next column</response>
-            <link type="designs" ref="story/Implement#aq7zv"/>
-            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
-            <link type="designs" ref="story/Implement#ak9e9"/>
-            <link type="designs" ref="story/Implement#afp4r"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
+            <link type="designs" ref="story/ReviewImplementation#atmsy" pin="c5da6f18"/>
+            <link type="designs" ref="story/Implement#ak9e9" pin="2b85cb83"/>
+            <link type="designs" ref="story/Implement#afp4r" pin="c08596d1"/>
             <field id="fw2ce" label="How"><description>the link's type (designs, analysed, prototype, implements), parent for
                 a design's file</description></field>
         </element>
@@ -83,13 +83,13 @@ along with this software (see the LICENSE.md file). If not, see
                 with how (prototype, implements, maps, tag)</shows>
             <interaction>a row clicked, or expanded</interaction>
             <response>the design item becomes the center, or its side toward requirements shows in the next column</response>
-            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/Implement#aq7zv" pin="2b822597"/>
         </element>
         <element id="ek1rw" kind="table" label="Drawn on">
             <shows>below the center, the boards it is drawn on</shows>
             <interaction>a row clicked</interaction>
             <response>the board becomes the center</response>
-            <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/Implement#afj9h" pin="7b79431c"/>
         </element>
     </section>
 </screen-outline>

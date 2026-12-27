@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Boards › Boards (plans/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
+<!-- Boards › Boards (plans/archive/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
     outlines' layout sketches (outline/Screen.excalidraw), each with the preview of its last Save (the runtime's cache), the artifacts its
     elements link to, Open (the editor, Board.xml) and Text (the file in the Workspace); New board, Draw sketch from an
     outline and Open a story as a board, which open the editor on a board that its first Save makes. An upstream set is
@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs q-gutter-sm">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Boards of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewBoardDialog" button-text="New board" type="primary" width="560"
@@ -122,7 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </container>
-        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted q-mx-sm"
+        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted"
                 condition="!hempHead.error &amp;&amp; !boardRows.length" id="BoardsEmpty"/>
         <!-- hemp: dev-aide:outline/BoardList#eq7lm -->
         <form-list name="BoardRows" list="boardRows" skip-form="true" paginate="false">

@@ -41,7 +41,8 @@ use super::dispatch;
 use super::gate::{self, HeldWrite, RenderOptions, RenderOrigin, TransitionGate, TransitionOutcome};
 use super::url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 use crate::context::{
-    AnonymousAccess, AnonymousLogin, Authz, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit,
+    AnonymousAccess, AnonymousLogin, Authz, Error, ErrorClass, ErrorKind, ErrorMark, ExecutionContext,
+    ExecutionContextFactory, Tarpit,
 };
 use crate::script::{self, ContextFrame};
 use crate::user;
@@ -2187,6 +2188,7 @@ fn run_transition(
         }
     }
 
+    let before = ExecutionContext::with_current(|ec| ec.message().error_mark()).unwrap_or_default();
     let observer = gate::observer().filter(|observer| {
         let user_id = user::current_user_id().ok().flatten();
         observer.wants(user_id.as_deref())
@@ -2202,13 +2204,36 @@ fn run_transition(
             // An approved write runs outside the render's read fence; any other stays inside it.
             let _lifted =
                 (gated && matches!(job.options.gate, TransitionGate::Approved { .. })).then(crate::entity::fence::lift);
-            run_gated_transition(factory, job, &info, &transition)
+            run_gated_transition(factory, job, &info, &transition).map_err(|err| as_its_refusals(err, before))
         }
     };
     if let Some(observer) = observer {
         observer.observed(&transition_outcome(job, &info, &transition, held.is_some(), &result));
     }
     result
+}
+
+/// `err`, which a transition threw, by the refusals it added since `before` when it only says them again
+/// (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)` after a call that was refused): the request was
+/// refused, as when the script leaves the errors for the answer, so it is answered with the same status and the words, in
+/// production too, and not as a fault's 500. A service's throw is told the same way (`service::call`).
+fn as_its_refusals(err: Error, before: ErrorMark) -> Error {
+    if err.kind() != ErrorKind::General {
+        return err;
+    }
+    let class = ExecutionContext::with_current(|ec| {
+        let messages = ec.message();
+        messages
+            .restates_refusals_since(before, err.message())
+            .then(|| messages.class_since(before))
+            .flatten()
+    })
+    .flatten();
+    match class {
+        None | Some(ErrorClass::Fault) => err,
+        Some(ErrorClass::Refusal) => Error::of_kind(ErrorKind::BadRequest, err.message()),
+        Some(class) => Error::of_kind(class.kind(), err.message()),
+    }
 }
 
 /// The write the gate holds, with the approval that did not match it: `None` when the transition may run.
@@ -3142,11 +3167,17 @@ fn save_messages() {
     for error in &mut validation {
         error.message = web::told(std::mem::take(&mut error.message));
     }
-    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
+    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line, nor
+    // a line of an error that a service threw with `errorsString`, which writes it with its field.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
+    let with_field: Vec<String> = validation
+        .iter()
+        .map(crate::context::ValidationError::to_string_pretty)
+        .collect();
     let errors: Vec<String> = errors
         .into_iter()
         .filter(|message| !as_text.contains(message))
+        .filter_map(|message| web::refusal_codes::without_lines(message, &with_field))
         .collect();
     let validation: Vec<_> = validation.iter().map(validation_map).collect();
     if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {

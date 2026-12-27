@@ -131,16 +131,17 @@ wireframes and may give you a head start on development. One downside to this ap
 may have a hard time using the tools. It is common to go through multiple rounds of design and make many changes to
 wireframes during the process, so the UI designer needs to be able to modify them easily.
 
-**In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by
-role playing before it is finished. Create screen on an outline picks the component to make it in (the site component,
-or another you may write), the screen it goes under, its name and an archetype of the style guide (a list, a detail, a
-task screen), and makes the subscreen from the archetype with a box for each section and a form for each form or table
-element. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few
-rows in the screen's actions or a data file of the component, is added in the screen builder. In one change set it writes the outline's link of the type `prototype` to the screen,
-the screen's tag naming the outline before its root, and for each form it made the element's `implements` link and the
-form's tag; then the screen builder ([Implementation](/qapps/dev/Implementation) ›
-[Screen](/qapps/dev/Implementation/Screens)) opens on it. The outline's row shows the state of its screen: no screen yet,
-prototype, finished, or missing when the file it names is gone.
+**In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by role
+playing before it is finished. Create screen on an outline picks the component to make it in (the site component, or
+another you may write), the screen it goes under (one of that component, or of another component),
+its name and, where one fits, an archetype of the style guide (a list, a detail, a task screen), and makes the subscreen
+with a box for each section and a form for each form or table element, below the archetype's example page when one was
+picked. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few
+rows in the screen's actions or a data file of the component, is added in the screen builder. In one change set it
+writes the outline's link of the type `prototype` to the screen, the screen's tag naming the outline before its root,
+and for each form it made the element's `implements` link and the form's tag; then the screen builder
+([Implementation](/qapps/dev/Implementation) › [Screen](/qapps/dev/Implementation/Screens)) opens on it. The outline's
+row shows the state of its screen: no screen yet, prototype, finished, or missing when the file it names is gone.
 
 ```xml
 <!-- hemp: my-site:outline/Pack -->

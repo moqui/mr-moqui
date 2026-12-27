@@ -161,3 +161,27 @@ feature("a direct-only notification goes to its named users alone, never to a su
         seen.directFalse === "EC_API_NAMED,EX_JOHN_DOE";
     }
 });
+
+feature("a notification's email links its page by the server's own address, one slash after the host; a whole address stays", {
+    when() {
+        login("john.doe");
+        const authzOff = ec.artifactExecution.disableAuthz();
+        const mail = (link, webHostName) => ec.screen.makeRender().rootScreen("component://framework/screen/NotificationEmail.xml")
+            .renderMode("text").parameters({ topic: "EcApiMail", title: "Mail", sentDate: 0, link, webHostName }).render()
+            .split("\n").filter(line => line.includes("/apps/"));
+        try {
+            return withConf("webapp-list/webapp[webroot]@http-host", "erp.example.com", () => ({
+                page: mail("/apps/my?a=1&b=2"),
+                named: mail("/apps/my", "mail.example.com"),
+                whole: mail("https://shop.example.com/apps/my", "mail.example.com")
+            }));
+        } finally {
+            if (!authzOff) ec.artifactExecution.enableAuthz();
+        }
+    },
+    then({ page, named, whole }) {
+        page.length === 1 && /^https?:\/\/erp\.example\.com(:\d+)?\/apps\/my\?a=1&b=2$/.test(page[0]);
+        named == ["https://mail.example.com/apps/my"];
+        whole == ["https://shop.example.com/apps/my"];
+    }
+});

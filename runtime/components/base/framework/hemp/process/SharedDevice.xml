@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Register a shared device" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/security/Shared-Devices.md.</description>
-    <link type="designs" ref="story/AccessControl#abxcc"/>
+    <link type="designs" ref="story/AccessControl#abxcc" pin="4de07a97"/>
     <link type="implements" artifact="service:org.moqui.admin.DeviceServices.register#Device"/>
     <link type="implements" artifact="service:org.moqui.admin.DeviceServices.issue#DeviceCode"/>
     <link type="implements" artifact="service:org.moqui.admin.DeviceServices.redeem#Device"/>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Take in rows of a file" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/PrintAndConvert#a3pf0"/>
-    <link type="designs" ref="story/Operate#aausk"/>
+    <link type="designs" ref="story/PrintAndConvert#a3pf0" pin="1e9695e5"/>
+    <link type="designs" ref="story/Operate#aausk" pin="253c2909"/>
     <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.stage#Import"/>
     <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.validate#Import"/>
     <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.apply#Import"/>

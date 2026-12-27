@@ -24,13 +24,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ecz4t" kind="button" label="New actor">
             <interaction>a name, a nature and a description recorded, and Add actor clicked</interaction>
             <response>the actor defined in actors.xml</response>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
         </element>
         <element id="eq8le" kind="link" label="Read as a glossary">
             <interaction>clicked</interaction>
             <response>the glossary of the actors, then each actor's activities, each linking its story</response>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
-            <link type="designs" ref="story/GatherRequirements#aweol"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
+            <link type="designs" ref="story/GatherRequirements#aweol" pin="6eba0ac7"/>
         </element>
     </section>
     <section id="sm6yu" title="Actors">
@@ -42,9 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
                 named</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Actors.xml#ActorRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Actors.xml#updateActor:post"/>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
-            <link type="designs" ref="story/GatherRequirements#a0hor"/>
-            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
+            <link type="designs" ref="story/GatherRequirements#a0hor" pin="af6ce6bd"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp" pin="af86f273"/>
             <field id="fj3ns" label="Nature"><description>a person, an organization or another system; never the system
                 being built</description></field>
             <field id="fv7ia" label="Description"><description>its primary roles and responsibilities</description></field>
@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eg1zb" kind="table" label="Deleted actors">
             <interaction>Restore</interaction>
             <response>the actor defined again</response>
-            <link type="designs" ref="story/GatherRequirements#a0hor"/>
+            <link type="designs" ref="story/GatherRequirements#a0hor" pin="af6ce6bd"/>
         </element>
     </section>
 </screen-outline>

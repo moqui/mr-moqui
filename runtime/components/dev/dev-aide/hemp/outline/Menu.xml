@@ -35,55 +35,55 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>first and the default: the HEMP artifacts of a component by group</shows>
             <interaction>clicked</interaction>
             <response>the Overview opens</response>
-            <link type="designs" ref="story/DevelopSite#ap6cv"/>
+            <link type="designs" ref="story/DevelopSite#ap6cv" pin="d0d4c738"/>
         </element>
         <element id="eqr2v" kind="link" label="Requirements">
             <shows>its Summary, Business Case, Process Story (Find, Edit and View as tabs), Actor Definition, Requirement
                 Statement and Experience Story</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the screen of that artifact</response>
-            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#a55og" pin="06bd7ea0"/>
         </element>
         <element id="e3kxb" kind="link" label="Existing System">
             <shows>its Summary and Overlaps and Gaps</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or a story's activities with their overlaps and gaps</response>
-            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#ash91" pin="3201631b"/>
         </element>
         <element id="eu8hz" kind="link" label="User Interface Design">
             <shows>its Summary, Screen Outline, Screen Flow Diagram and Graphic Design</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the screen of that artifact</response>
-            <link type="designs" ref="story/HempProcess#as0if"/>
-            <link type="designs" ref="story/DesignUserInterface#a8c3m"/>
+            <link type="designs" ref="story/HempProcess#as0if" pin="dc1363a7"/>
+            <link type="designs" ref="story/DesignUserInterface#a8c3m" pin="3ee21236"/>
         </element>
         <element id="e9tfc" kind="link" label="Technical Design">
             <shows>its Summary, Data Statement, Data Model (the entity modeler), Data Mapping, Initial Data (the data
                 files), Process Outline and System Interface</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the screen of that artifact</response>
-            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#aor5q" pin="c9d5b873"/>
         </element>
         <element id="eb6mj" kind="link" label="Implementation">
             <shows>its Summary, Screen (the screen builder), Service &amp; API (the service writer), ECA Rule,
                 Customization, End User Documentation and Deployment and Migration Plan</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the tool for that artifact</response>
-            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#a5pzm" pin="1e3b2be4"/>
         </element>
         <element id="ezc1p" kind="link" label="Review">
             <shows>its Summary, Implementation Review and Test Scenario</shows>
             <interaction>the entry or one of its screens clicked</interaction>
             <response>the phase's page, or the review or the test scenarios</response>
-            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="designs" ref="story/HempProcess#ahcod" pin="6a2b35e7"/>
         </element>
         <element id="eh0ds" kind="link" label="Boards">
             <shows>the component's Boards, which the entry opens, and Summary, what a board is; a board opens from the
                 list</shows>
             <interaction>the entry or Summary clicked</interaction>
             <response>the component's boards, or what a board is and its kinds</response>
-            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
-            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="designs" ref="story/GatherRequirements#a6ntv" pin="419f1bda"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7" pin="17238b09"/>
         </element>
     </section>
     <section id="sp5ga" title="Tools and the book">
@@ -91,14 +91,14 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>after the process: Workspace, Repositories, Artifacts, Tasks and Settings</shows>
             <interaction>clicked</interaction>
             <response>the tool opens</response>
-            <link type="designs" ref="story/Implement#ar4da"/>
-            <link type="designs" ref="story/Implement#afp4r"/>
+            <link type="designs" ref="story/Implement#ar4da" pin="5dff8fa7"/>
+            <link type="designs" ref="story/Implement#afp4r" pin="c08596d1"/>
         </element>
         <element id="eg2yn" kind="link" label="Book">
             <shows>last: the HEMP book</shows>
             <interaction>clicked</interaction>
             <response>the Book opens at its first page</response>
-            <link type="designs" ref="story/DevelopSite#ar8bk"/>
+            <link type="designs" ref="story/DevelopSite#ar8bk" pin="936b93b9"/>
         </element>
     </section>
 </screen-outline>

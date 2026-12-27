@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Have an agent present in a call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AgentWork#apw6m"/>
-    <link type="designs" ref="story/AgentWork#a83ig"/>
+    <link type="designs" ref="story/AgentWork#apw6m" pin="f780b158"/>
+    <link type="designs" ref="story/AgentWork#a83ig" pin="711b88e9"/>
     <link type="implements" artifact="service:org.moqui.agent.PresenterServices.start#PresenterSession"/>
     <link type="implements" artifact="service:org.moqui.agent.PresenterServices.request#Presenter"/>
     <link type="implements" artifact="service:org.moqui.agent.PresenterServices.pause#PresenterSession"/>

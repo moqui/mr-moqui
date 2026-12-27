@@ -4,7 +4,7 @@
 const watch = moqui.watch;
 const floats = moqui.floats;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await sleep(0); } };
+const settle = () => settled();
 const until = async (what, fn) => {
     for (let i = 0; i < 300; i++) { const found = fn(); if (found) return found; await sleep(10); }
     throw new Error("waited for " + what);
@@ -70,8 +70,10 @@ const client = {
 let number = 0;
 const news = (part, extra) => client.hear({ watch: "news", number: ++number, scopes: [Object.assign({ scope: part.id, load: part.load, changed: true, own: false, lapsed: false, documents: [], records: [] }, extra)] });
 
-// no waiting between checks, and none spread
+// no waiting between checks, none spread, and a short one for what comes together; dialogs open at once
 watch.random = () => 0;
+Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
+Quasar.QDialog.props.transitionDuration.default = 0;
 let shift = 0;
 watch.now = () => Date.now() + shift;
 const later = (ms) => { shift += ms; };
@@ -135,6 +137,9 @@ test("a change nobody can see is not told, and the stamp a form sends is the new
     assert.equal(form.fields.stamp, "2");
     assert.equal(form.hasFieldsChanged, false);
     assert.equal(asked[asked.length - 1].tab, watch.tab + ";m2;" + part().id + ";" + part().load, "the check is the part's newest load");
+    // a page that others go on changing is not looked at again before five seconds have passed, and then more
+    news(part());
+    assert.ok(part().due - part().checkedAt >= 5000, "not at once: " + (part().due - part().checkedAt));
 });
 
 test("a button that has the focus has it again on the page drawn anew", async () => {
@@ -485,7 +490,7 @@ test("a page not in use asks who is there when it is used again", async () => {
     const before = count();
     watch.usedAt = watch.now() - 10 * 60000;
     client.hear({ watch: "people", records: [["moqui.Order", "O2"]] });
-    await sleep(400);
+    await sleep(watch.LOOK + 80);
     assert.equal(count(), before);
     watch.used();
     await until("the question", () => count() === before + 1);

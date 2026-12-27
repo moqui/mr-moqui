@@ -25,8 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>people, a circle, groups or a guest link chosen; until when, exact or approximate, and
                 whether the way is kept</interaction>
             <response>those chosen are told, and see the position; the guest link shows once</response>
-            <link type="designs" ref="story/UseMaps#ao2fg"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#an3dj"/>
+            <link type="designs" ref="story/UseMaps#ao2fg" pin="16e77ec3"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#an3dj" pin="16e77ec3"/>
             <field id="f7olc" label="Precision">
                 <description>exact, or about 1 km</description>
                 <link type="maps" artifact="field:moqui.maps.LocationShare.precisionEnumId"/>
@@ -39,9 +39,9 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each share with who sees it, until when and how old the last position is</shows>
             <interaction>An hour more, Stop; on the map also one person or group taken out</interaction>
             <response>Stop ends it at once for everyone</response>
-            <link type="designs" ref="story/UseMaps#aexi0"/>
-            <link type="designs" ref="story/UseMaps#a8zvc"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#azpsa"/>
+            <link type="designs" ref="story/UseMaps#aexi0" pin="66e619e4"/>
+            <link type="designs" ref="story/UseMaps#a8zvc" pin="dc0e21c9"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#azpsa" pin="dc0e21c9"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/MyShares.xml#MyShareList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/LocationSharesTui.xml#MyShareList"/>
         </element>
@@ -50,14 +50,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eay98" kind="table" label="Shared with me">
             <shows>who shares with the user, how old the position is and until when</shows>
             <interaction>Show on map, or Directions</interaction>
-            <link type="designs" ref="story/UseMaps#ae5cg"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#adsvo"/>
+            <link type="designs" ref="story/UseMaps#ae5cg" pin="14e4baa7"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#adsvo" pin="bd164302"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/LocationSharesTui.xml#SharedShareList"/>
         </element>
         <element id="eo3zm" kind="label" label="Shared location">
             <shows>for whoever has the link, without an account: the name given, the position and its age on a map,
                 or that the share has ended</shows>
-            <link type="designs" ref="story/UseMaps#ar1ha"/>
+            <link type="designs" ref="story/UseMaps#ar1ha" pin="8cd54194"/>
         </element>
     </section>
 </screen-outline>

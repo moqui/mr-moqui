@@ -229,3 +229,14 @@ feature("a form refused in a dialog out of a row's menu has that dialog load aga
         assert.deepEqual([page.evaluate(edits), page.evaluate(() => asked)], ["3 Call them", ["rows", "rows"]])
     },
 })
+
+feature("the ? list has the keys that move a row of a tree or a card of the lanes, while the page shows one", {
+    expect() {
+        const keys = () => {
+            moqui.keymap.screenDoc = document
+            return moqui.keymap.describe().filter((entry) => ["tree", "lanes"].includes(entry.scope)).map((entry) => entry.scope + " " + entry.keys.split("  ")[0])
+        }
+        assert.deepEqual(lanesPage({ view: "tree" }).evaluate(keys), ["tree Alt+↑", "tree Tab"])
+        assert.deepEqual(lanesPage({ view: "lanes" }).evaluate(keys), ["lanes M", "lanes Alt+↑ ↓ ← →"])
+    },
+})

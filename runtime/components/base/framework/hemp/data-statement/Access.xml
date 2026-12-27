@@ -16,43 +16,43 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dylz9">
         <text>User is in User Groups, each for a time.</text>
-        <link type="designs" ref="story/AccessControl#ai2cl"/>
+        <link type="designs" ref="story/AccessControl#ai2cl" pin="b8dd8202"/>
         <link type="implements" artifact="entity:moqui.security.UserGroup"/>
         <link type="implements" artifact="entity:moqui.security.UserGroupMember"/>
     </statement>
     <statement id="ds0lu">
         <text>Artifact Group is of screens, services, entities and other artifacts by name or pattern.</text>
-        <link type="designs" ref="story/AccessControl#a3ajb"/>
+        <link type="designs" ref="story/AccessControl#a3ajb" pin="5978f89b"/>
         <link type="implements" artifact="entity:moqui.security.ArtifactGroup"/>
         <link type="implements" artifact="entity:moqui.security.ArtifactGroupMember"/>
     </statement>
     <statement id="ddo0t">
         <text>User Group can be allowed, always allowed or denied an Artifact Group, for some actions or all.</text>
-        <link type="designs" ref="story/AccessControl#a3ajb"/>
-        <link type="designs" ref="story/AccessControl#aeg0e"/>
+        <link type="designs" ref="story/AccessControl#a3ajb" pin="5978f89b"/>
+        <link type="designs" ref="story/AccessControl#aeg0e" pin="080e99d3"/>
         <link type="implements" artifact="entity:moqui.security.ArtifactAuthz"/>
     </statement>
     <statement id="dzaol">
         <text>Grant can be limited to some records by an Entity Filter Set.</text>
-        <link type="designs" ref="story/AccessControl#a8uzh"/>
+        <link type="designs" ref="story/AccessControl#a8uzh" pin="3f8708a4"/>
         <link type="implements" artifact="entity:moqui.security.EntityFilterSet"/>
         <link type="implements" artifact="entity:moqui.security.ArtifactAuthzFilter"/>
     </statement>
     <statement id="dkodr">
         <text>User Group can have Permissions that code asks for, each for a time.</text>
-        <link type="designs" ref="story/AccessControl#a3ajb"/>
+        <link type="designs" ref="story/AccessControl#a3ajb" pin="5978f89b"/>
         <link type="implements" artifact="entity:moqui.security.UserPermission"/>
         <link type="implements" artifact="entity:moqui.security.UserGroupPermission"/>
     </statement>
     <statement id="dihbv">
         <text>Capability Bundle has the grants that belong together for a task.</text>
-        <link type="designs" ref="story/AccessControl#a3ajb"/>
+        <link type="designs" ref="story/AccessControl#a3ajb" pin="5978f89b"/>
         <link type="implements" artifact="entity:moqui.security.CapabilityBundle"/>
     </statement>
     <statement id="dh49z">
         <text>Grant has its earlier states, so access can be reviewed as of a date.</text>
-        <link type="designs" ref="story/AccessControl#aeg0e"/>
-        <link type="designs" ref="story/AccessControl#acd4f"/>
+        <link type="designs" ref="story/AccessControl#aeg0e" pin="080e99d3"/>
+        <link type="designs" ref="story/AccessControl#acd4f" pin="b2f38500"/>
         <link type="implements" artifact="entity:moqui.security.AuthzHistory"/>
     </statement>
     <statement id="dctd6">
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
     </statement>
     <statement id="dg463">
         <text>Shared Device is for the screens of one Route Group.</text>
-        <link type="designs" ref="story/AccessControl#abxcc"/>
+        <link type="designs" ref="story/AccessControl#abxcc" pin="4de07a97"/>
         <link type="implements" artifact="entity:moqui.security.DeviceCredential"/>
         <link type="implements" artifact="entity:moqui.security.DeviceRouteGroup"/>
     </statement>

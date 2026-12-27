@@ -23,26 +23,26 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e65eh" kind="table" label="Now">
             <shows>calls that ring for the user or that they are in</shows>
             <interaction>Answer, Decline or Open</interaction>
-            <link type="designs" ref="story/MeetInCalls#af8o0"/>
-            <link type="designs" ref="story/CallsAndVoicemail#asrpn"/>
-            <link type="designs" ref="framework:story/CallRouting#az3t7"/>
+            <link type="designs" ref="story/MeetInCalls#af8o0" pin="3d0113a5"/>
+            <link type="designs" ref="story/CallsAndVoicemail#asrpn" pin="d3bd769a"/>
+            <link type="designs" ref="framework:story/CallRouting#az3t7" pin="c137f884"/>
             <link type="target" ref="outline/CallView"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#ActiveCalls"/>
         </element>
         <element id="eu4cj" kind="form" label="New call">
             <interaction>people chosen, with or without video, and whether it is encrypted, which leaves out
                 recording, captions, phones and guests</interaction>
-            <link type="designs" ref="story/MeetInCalls#aylnq"/>
-            <link type="designs" ref="story/MeetInCalls#abd2u"/>
-            <link type="designs" ref="framework:story/CallRouting#a7845"/>
+            <link type="designs" ref="story/MeetInCalls#aylnq" pin="5f979e36"/>
+            <link type="designs" ref="story/MeetInCalls#abd2u" pin="d4fe8e48"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845" pin="ee91e7eb"/>
             <link type="target" ref="outline/CallView"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#NewCall"/>
         </element>
         <element id="eq3ev" kind="form" label="Call a number, Text a number">
             <shows>only for a user who has a number to call from</shows>
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
-            <link type="designs" ref="story/CallsAndVoicemail#ak0h7"/>
-            <link type="designs" ref="framework:story/CallRouting#a7845"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ak0h7" pin="66afd827"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845" pin="ee91e7eb"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallNumber"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#TextNumber"/>
         </element>
@@ -52,14 +52,14 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each call with whom, when and how long</shows>
             <interaction>Call back or Transcript</interaction>
             <response>opening Missed marks the missed calls as seen</response>
-            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
-            <link type="designs" ref="framework:story/CallRouting#aeasi"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5" pin="012218d4"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
+            <link type="designs" ref="framework:story/CallRouting#aeasi" pin="eb000842"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallHistory"/>
         </element>
         <element id="e1wq8" kind="table" label="Voicemail">
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
-            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
+            <link type="designs" ref="framework:story/CallRouting#athil" pin="6e7b7e48"/>
             <link type="target" ref="outline/Voicemail"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#VoicemailList"/>
         </element>
@@ -70,16 +70,16 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>for a new one a name, whether guests wait to be let in, whether the call is encrypted, and
                 how long the link works; Open or Revoke on one there is</interaction>
             <response>the link is shown once, to be given to the guests</response>
-            <link type="designs" ref="story/MeetInCalls#a5fvs"/>
-            <link type="designs" ref="story/MeetInCalls#abd2u"/>
-            <link type="designs" ref="framework:story/CallRouting#a50oj"/>
+            <link type="designs" ref="story/MeetInCalls#a5fvs" pin="762bfc85"/>
+            <link type="designs" ref="story/MeetInCalls#abd2u" pin="d4fe8e48"/>
+            <link type="designs" ref="framework:story/CallRouting#a50oj" pin="e4d819cd"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#NewCallLink"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallLinks"/>
         </element>
         <element id="e0c5j" kind="table" label="Meetings">
             <shows>the meetings that have a call</shows>
             <interaction>Join</interaction>
-            <link type="designs" ref="story/MeetInCalls#aylnq"/>
+            <link type="designs" ref="story/MeetInCalls#aylnq" pin="5f979e36"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#MeetingList"/>
         </element>
     </section>
@@ -88,11 +88,11 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the sound and picture as the others will have them</shows>
             <interaction>a device chosen and tried; a ringtone; starting muted or without camera</interaction>
             <response>the choice is kept in this browser</response>
-            <link type="designs" ref="story/MeetInCalls#a9ebh"/>
+            <link type="designs" ref="story/MeetInCalls#a9ebh" pin="ed0d2b50"/>
         </element>
         <element id="ez7kb" kind="field" label="Always relay my calls">
             <response>the other person's device does not learn the user's network address</response>
-            <link type="designs" ref="story/MeetInCalls#a9ebh"/>
+            <link type="designs" ref="story/MeetInCalls#a9ebh" pin="ed0d2b50"/>
         </element>
     </section>
 </screen-outline>

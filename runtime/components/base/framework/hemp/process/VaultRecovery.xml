@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Recover a member's access to a vault" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Secrets#ak5pv"/>
-    <link type="designs" ref="story/Secrets#a9e60"/>
+    <link type="designs" ref="story/Secrets#ak5pv" pin="8748626e"/>
+    <link type="designs" ref="story/Secrets#a9e60" pin="ef62ba7a"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.create#VaultRecoveryKey"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.start#VaultRecovery"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.deliver#VaultRecoveryShare"/>

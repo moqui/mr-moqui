@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Invite into a chat room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Chat#aq6g2"/>
+    <link type="designs" ref="story/Chat#aq6g2" pin="b651f76c"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.create#InviteLink"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.join#ByInvite"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.request#Join"/>

@@ -16,31 +16,31 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dtlyj">
         <text>Wiki Page is in a Wiki Space, can be below another page, and has its text's versions.</text>
-        <link type="designs" ref="story/FilesAndPages#ahdfj"/>
-        <link type="designs" ref="story/FilesAndPages#acv9h"/>
+        <link type="designs" ref="story/FilesAndPages#ahdfj" pin="b4de2305"/>
+        <link type="designs" ref="story/FilesAndPages#acv9h" pin="cc55fd56"/>
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiSpace"/>
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiPage"/>
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageHistory"/>
     </statement>
     <statement id="dolie">
         <text>Wiki Page can have one version that is published.</text>
-        <link type="designs" ref="story/FilesAndPages#adf53"/>
+        <link type="designs" ref="story/FilesAndPages#adf53" pin="2afa524f"/>
         <link type="implements" artifact="field:moqui.resource.wiki.WikiPage.publishedVersionName"/>
     </statement>
     <statement id="doiyv">
         <text>Review is of one version of a page by one reviewer, with a decision and a note.</text>
-        <link type="designs" ref="story/FilesAndPages#a1bq0"/>
+        <link type="designs" ref="story/FilesAndPages#a1bq0" pin="4137154c"/>
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageReview"/>
     </statement>
     <statement id="d02tr">
         <text>Wiki Page has the pages it links to, so a page knows those that link to it.</text>
-        <link type="designs" ref="story/FilesAndPages#a9rc9"/>
+        <link type="designs" ref="story/FilesAndPages#a9rc9" pin="e6f73173"/>
         <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageLink"/>
     </statement>
     <statement id="df4d5">
         <text>Document edited by several has its editors, the agents at work on it, and its state until it is saved as a
             version.</text>
-        <link type="designs" ref="story/FilesAndPages#ahdfj"/>
+        <link type="designs" ref="story/FilesAndPages#ahdfj" pin="b4de2305"/>
         <link type="implements" artifact="entity:moqui.resource.CollabDocument"/>
         <link type="implements" artifact="entity:moqui.resource.CollabDocumentEditor"/>
         <link type="implements" artifact="entity:moqui.resource.CollabDocumentAgent"/>

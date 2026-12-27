@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Data Statements (plans/Dev-HEMP.md §7.3, §3.3, §3.6): a component's data concepts, a file each
+//! Data Statements (plans/archive/Dev-HEMP.md §7.3, §3.3, §3.6): a component's data concepts, a file each
 //! (`data-statement/<Concept>.xml`, its name from its title), and their statements, each a sentence of two data
 //! concepts and a verb ("Party has zero to many Contact Mechanisms.") with an id (`d` and four characters), its
 //! `designs` links to the activities it comes from and its `implements` links to what was made for it in the model (an

@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Review and publish a page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/FilesAndPages#a1bq0"/>
-    <link type="designs" ref="story/FilesAndPages#adf53"/>
-    <link type="designs" ref="story/Notify#a3t7f"/>
+    <link type="designs" ref="story/FilesAndPages#a1bq0" pin="4137154c"/>
+    <link type="designs" ref="story/FilesAndPages#adf53" pin="2afa524f"/>
+    <link type="designs" ref="story/Notify#a3t7f" pin="7406dcf2"/>
     <link type="implements" artifact="service:org.moqui.resource.WikiServices.request#WikiPageReview"/>
     <link type="implements" artifact="service:org.moqui.resource.WikiServices.decide#WikiPageReview"/>
     <link type="implements" artifact="service:org.moqui.resource.WikiServices.approve#WikiPageReview"/>

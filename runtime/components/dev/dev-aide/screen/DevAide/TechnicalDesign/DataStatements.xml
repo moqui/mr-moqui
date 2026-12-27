@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Data Statements (plans/Dev-HEMP.md 7.3): a component's data concepts, hemp/data-statement/(Concept).xml, and their
+<!-- Data Statements (plans/archive/Dev-HEMP.md 7.3): a component's data concepts, hemp/data-statement/(Concept).xml, and their
     statements, each a sentence of two data concepts and a verb (get#HempDataStatements). By story flow: every activity of
     the component's stories in the order they tell it, with the statements written for it, and Add a statement on its row
     (the statement designs that activity); by data concept: a concept's statements edited in their rows, their activities
@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs" id="DataStatementsHead">
+        <container style="row items-center q-gutter-x-sm q-mb-xs" id="DataStatementsHead">
             <label text="Data Statements of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <link url="." text="By story flow" link-type="anchor" icon="sym_o_format_list_numbered" condition="byConcept"
@@ -223,10 +223,10 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </widgets></section>
             <section name="ConceptShown" condition="conceptName &amp;&amp; conceptInfo.name"><widgets>
-                <container style="row items-center q-mx-sm q-mb-xs" id="ConceptHeader">
-                    <container style="col">
+                <container style="row items-center q-gutter-x-sm q-mb-xs" id="ConceptHeader">
+                    <container style="col-xs-12 col-sm">
                         <label text="${conceptInfo.title}" type="h6" style="q-my-none"/>
-                        <label text="${conceptInfo.path}" style="text-caption m-muted m-dev-mono"/>
+                        <label text="${conceptInfo.path}" style="text-caption m-muted m-dev-mono m-wrap-anywhere"/>
                     </container>
                     <container-dialog id="EditConceptDialog" button-text="Title and description" type="default" disable-condition="!mayWrite"
                             disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
@@ -250,7 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <parameter name="concept" from="conceptName"/><parameter name="view" value="concept"/><parameter name="hash" from="conceptHash"/></hidden-parameters>
                     <field name="statementId"><default-field><hidden/></default-field></field>
                     <field name="text">
-                        <conditional-field condition="mayWrite" title="Statement"><text-area rows="2" cols="60"/></conditional-field>
+                        <conditional-field condition="mayWrite" title="Statement"><text-area rows="1" cols="60" autogrow="true"/></conditional-field>
                         <default-field title="Statement"><display/></default-field></field>
                     <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
                     <field name="changedMark" hide="!anyChanged" priority="1">
@@ -274,8 +274,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="text"/><field-ref name="activitiesText"/><field-ref name="changedMark"/></column>
-                        <column><field-ref name="implementsText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="text"/><field-ref name="activitiesText"/><field-ref name="changedMark"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="implementsText"/><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>
                 <container-dialog id="NewStatementDialog" button-text="New statement" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">

@@ -16,11 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Every operation of the Home, Inbox, message and Compose screens goes through one service, so an
         application that keeps messages of its own can answer in its place.</description>
-    <link type="designs" ref="story/Communicate#atw3w"/>
-    <link type="designs" ref="story/ReadInbox#a4b08"/>
-    <link type="designs" ref="story/ReadInbox#ap8c5"/>
-    <link type="designs" ref="story/ReadInbox#a29lz"/>
-    <link type="designs" ref="story/HandleMail#axpst"/>
+    <link type="designs" ref="story/Communicate#atw3w" pin="c8541b44"/>
+    <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+    <link type="designs" ref="story/ReadInbox#ap8c5" pin="9e3502a6"/>
+    <link type="designs" ref="story/ReadInbox#a29lz" pin="54087cc8"/>
+    <link type="designs" ref="story/HandleMail#axpst" pin="f7aaeee1"/>
     <link type="implements" artifact="service:org.moqui.comms.InboxServices.run#Operation"/>
     <trigger>A screen reads mail or changes it.</trigger>
     <step id="t7t3i"><text>Where a change was sent before under the same reference, return what it did then and do

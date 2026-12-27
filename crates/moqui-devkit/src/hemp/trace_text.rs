@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A trace as text, for `moqui refs <name> --hemp` (plans/Dev-HEMP.md §3.5): its artifacts grouped by the step of the
-//! process they are (the requirements; the stories and activities; the designs; the implementation; the tagged files),
-//! then what is wrong with it (removed items, links through an earlier reference, links whose activity changed since,
-//! broken and not verifiable links, and linked files with no tag). Each line is `file:line: id`, as `moqui refs` prints a reference, in file order in its group.
+//! A trace as text, for `moqui refs <name> --hemp` (plans/archive/Dev-HEMP.md §3.5): its artifacts grouped by the step
+//! of the process they are (the requirements; the stories and activities; the designs; the implementation; the tagged
+//! files), then what is wrong with it (removed items, links through an earlier reference, links whose activity changed
+//! since, broken and not verifiable links, and linked files with no tag). Each line is `file:line: id`, as `moqui refs`
+//! prints a reference, in file order in its group.
 
 use std::fmt::Write as _;
 

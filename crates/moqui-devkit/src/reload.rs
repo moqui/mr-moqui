@@ -60,8 +60,8 @@ pub enum ArtifactKind {
     Rust,
     /// webroot JavaScript and CSS: the open pages reload.
     Client,
-    /// An XML file of a component's HEMP set (`hemp/story/FulfilOrder.xml`, plans/Dev-HEMP.md §3): nothing reloads, the
-    /// artifact index reads it again.
+    /// An XML file of a component's HEMP set (`hemp/story/FulfilOrder.xml`, plans/archive/Dev-HEMP.md §3): nothing
+    /// reloads, the artifact index reads it again.
     Hemp,
     /// A board of a component's HEMP set: Excalidraw JSON in `hemp/board/`, or a layout sketch in `hemp/outline/`.
     Board,

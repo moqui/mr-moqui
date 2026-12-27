@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each application the user may open, a suite's together</shows>
             <interaction>application clicked</interaction>
             <response>its first screen opens</response>
-            <link type="designs" ref="story/FindTheWay#azozg"/>
+            <link type="designs" ref="story/FindTheWay#azozg" pin="bdcfdbdf"/>
         </element>
     </section>
 </screen-outline>

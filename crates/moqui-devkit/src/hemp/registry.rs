@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The HEMP registry (plans/Dev-HEMP.md §3.2, §3.3, H28, H29): the file kinds of a `hemp/` set, the kinds of item a
-//! link can name with their id letters, and the link types with what each is from and to, the file it is written in,
-//! its flow, whether a tag mirrors it, what state it counts for and whether it carries a pin. The extractor, the check,
-//! the trace, the pins and the coverage lines are made from these tables, so a link type is added here and nowhere else.
+//! The HEMP registry (plans/archive/Dev-HEMP.md §3.2, §3.3, H28, H29): the file kinds of a `hemp/` set, the kinds of
+//! item a link can name with their id letters, and the link types with what each is from and to, the file it is written
+//! in, its flow, whether a tag mirrors it, what state it counts for and whether it carries a pin. The extractor, the
+//! check, the trace, the pins and the coverage lines are made from these tables, so a link type is added here and
+//! nowhere else.
 
 /// Where the files of a kind are under `hemp/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

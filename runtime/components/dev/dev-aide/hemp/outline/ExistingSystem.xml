@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
                 first unless another is picked</shows>
             <interaction>a component or a story picked and Show</interaction>
             <response>the page shows that story's activities and descriptions</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb" pin="064b804f"/>
         </element>
         <element id="eu2nv" kind="link" label="About Overlap and Gap Descriptions">
             <shows>the help link named for the screen's artifacts</shows>
@@ -43,9 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e8bct" kind="table" label="Activities of the story">
             <shows>each live activity of the story in order, numbered, with its sentence, its state and the descriptions
                 that name it with their upstream screens and services</shows>
-            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#a7phl"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#axnw5"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb" pin="064b804f"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a7phl" pin="5a164c86"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#axnw5" pin="98158a82"/>
             <field id="f2hqm" label="#"><description>the activity's place in the story</description></field>
             <field id="fx5rk" label="Activity"><description>its sentence</description></field>
             <field id="fdw3c" label="State"><description>its derived state: not analysed, overlap, partial overlap, gap or
@@ -59,21 +59,21 @@ along with this software (see the LICENSE.md file). If not, see
                 activities</shows>
             <interaction>activities selected, a kind and a text given and saved</interaction>
             <response>a description for the run of activities, linked to each, and their states shown again</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#ak3he"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#atszm"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#aqq70"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#adf23"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#a0kjb"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#ah2lq"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#axacs"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#ak3he" pin="3b44f829"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#atszm" pin="20536eab"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#aqq70" pin="dcb35bc2"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#adf23" pin="5c50acf2"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n" pin="7ea1fd52"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a0kjb" pin="8bf41a14"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#ah2lq" pin="ea23b4aa"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#axacs" pin="77c9652e"/>
         </element>
     </section>
     <section id="sb9tg" title="Descriptions">
         <element id="ej3rw" kind="table" label="Overlap and Gap Descriptions">
             <shows>each description of the story in file order, a deleted one marked: the numbers of its activities, its
                 kind, its text and its upstream screens and services</shows>
-            <link type="designs" ref="story/AnalyseExistingSystem#ax2sz"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#ax2sz" pin="b4e0fde1"/>
             <field id="fu6np" label="Activities"><description>the numbers of the activities it covers</description></field>
             <field id="f9cka" label="Kind"><description>overlap, partial overlap, gap or no system interaction</description></field>
             <field id="fhz0e" label="Description"><description>an overlap's instructions for an end user, what a gap
@@ -84,20 +84,20 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the description's kind, text and activities</shows>
             <interaction>changed and saved</interaction>
             <response>the description changed; an overlap made a gap drops its upstream screens and services</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m"/>
-            <link type="designs" ref="story/AnalyseExistingSystem#azu6t"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m" pin="0a0fc31d"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#azu6t" pin="0f15259b"/>
         </element>
         <element id="eg2xo" kind="form" label="Upstream">
             <shows>a search of the artifact index for an upstream screen or service, and those named now</shows>
             <interaction>one picked and added, or one named removed</interaction>
             <response>the overlap's existing link added or removed, by the artifact's exact id</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n" pin="7ea1fd52"/>
         </element>
         <element id="ev8ld" kind="button" label="Delete and Restore">
             <shows>Delete for a description, Restore for a deleted one</shows>
             <interaction>clicked, a delete confirmed</interaction>
             <response>the description marked deleted and kept in the file, or the mark taken off</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m" pin="0a0fc31d"/>
         </element>
     </section>
 </screen-outline>

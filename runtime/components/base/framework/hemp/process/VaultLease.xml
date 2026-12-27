@@ -16,9 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/security/Vaults.md. The items are opened by an approver's client; the server never holds a key
         that opens the vault.</description>
-    <link type="designs" ref="story/Secrets#appvg"/>
-    <link type="designs" ref="story/Secrets#avl8o"/>
-    <link type="designs" ref="story/Secrets#akb4b"/>
+    <link type="designs" ref="story/Secrets#appvg" pin="c3b3ed34"/>
+    <link type="designs" ref="story/Secrets#avl8o" pin="978e72f4"/>
+    <link type="designs" ref="story/Secrets#akb4b" pin="09efb66d"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.ask#VaultLease"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.approve#VaultLease"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.revoke#VaultLease"/>

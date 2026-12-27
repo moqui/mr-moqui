@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eeok5" kind="form" label="Tasks from">
             <interaction>this instance or another chosen, another's address and access token given</interaction>
             <response>the tasks of that source show</response>
-            <link type="designs" ref="story/PickUpTask#a2mym"/>
+            <link type="designs" ref="story/PickUpTask#a2mym" pin="49ccc6a6"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskSourceForm"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskSourceAddForm"/>
             <field id="fqhdn" label="Base URL">
@@ -35,23 +35,23 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Set current, Branch, Use in commit, Copy key or Open</interaction>
             <response>the task is current for commit messages, a branch named for it is made, or it opens in its
                 application</response>
-            <link type="designs" ref="story/PickUpTask#adypm"/>
-            <link type="designs" ref="story/PickUpTask#au15s"/>
-            <link type="designs" ref="story/PickUpTask#awe29"/>
-            <link type="designs" ref="story/PickUpTask#aq3m1"/>
+            <link type="designs" ref="story/PickUpTask#adypm" pin="7b3a6d3b"/>
+            <link type="designs" ref="story/PickUpTask#au15s" pin="9011cf36"/>
+            <link type="designs" ref="story/PickUpTask#awe29" pin="8ffe0e80"/>
+            <link type="designs" ref="story/PickUpTask#aq3m1" pin="b9addff8"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskList"/>
         </element>
         <element id="etx5g" kind="form" label="Quick create">
             <shows>only when the tasks come from this instance</shows>
             <interaction>a name given, and a project if it has one</interaction>
             <response>the task is made and listed</response>
-            <link type="designs" ref="story/PickUpTask#ak5y6"/>
+            <link type="designs" ref="story/PickUpTask#ak5y6" pin="443f84f8"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#QuickCreateForm"/>
         </element>
         <element id="ek46y" kind="table" label="Issues">
             <shows>in the Workspace, the hosted repository's open issues, those of its linked projects first</shows>
             <interaction>Use in commit, Branch or New issue</interaction>
-            <link type="designs" ref="story/PickUpTask#akj5u"/>
+            <link type="designs" ref="story/PickUpTask#akj5u" pin="9518cfde"/>
         </element>
     </section>
 </screen-outline>

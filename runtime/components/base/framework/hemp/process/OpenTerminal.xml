@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Open a terminal session" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/ui/Terminal.md.</description>
-    <link type="designs" ref="story/Operate#ahz8f"/>
+    <link type="designs" ref="story/Operate#ahz8f" pin="cd76a414"/>
     <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.open#TerminalSession"/>
     <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.share#TerminalSession"/>
     <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.confirm#TerminalUser"/>

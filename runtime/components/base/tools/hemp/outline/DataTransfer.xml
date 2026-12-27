@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e7376" kind="table" label="Imports">
             <shows>each import with its target, file, state, rows and who made it</shows>
             <interaction>one chosen</interaction>
-            <link type="designs" ref="story/MoveData#a5tsi"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="designs" ref="story/MoveData#a5tsi" pin="9463c3aa"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0" pin="1e9695e5"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportList"/>
         </element>
@@ -33,22 +33,22 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what can be imported, what applying it does, and where it is done</shows>
             <interaction>one chosen</interaction>
             <response>its wizard opens in the application that owns it</response>
-            <link type="designs" ref="story/MoveData#a5tsi"/>
+            <link type="designs" ref="story/MoveData#a5tsi" pin="9463c3aa"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportTargets"/>
         </element>
         <element id="e31mn" kind="table" label="Summary, Results">
             <shows>each row with its values, its result, the reason and what was made</shows>
             <interaction>narrowed to the rows that need attention; All results CSV or Error CSV chosen</interaction>
-            <link type="designs" ref="story/MoveData#a2la6"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="designs" ref="story/MoveData#a2la6" pin="d9617361"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0" pin="1e9695e5"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#ImportSummary"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#ImportResults"/>
         </element>
         <element id="e49hl" kind="form" label="Retry failed rows">
             <interaction>all failed rows or some of them chosen</interaction>
             <response>they are taken in again, each on its own</response>
-            <link type="designs" ref="story/MoveData#a324e"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="designs" ref="story/MoveData#a324e" pin="11668085"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0" pin="1e9695e5"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#RetryImportItems"/>
         </element>
     </section>
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ee3r1" kind="table" label="Exports">
             <shows>each export and each delivery of a report or an alert, its state and who made it; never the
                 file</shows>
-            <link type="designs" ref="story/MoveData#aeyib"/>
+            <link type="designs" ref="story/MoveData#aeyib" pin="7bd09624"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportList"/>
         </element>
@@ -64,8 +64,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the fields the user may read, and before the export how many rows it is</shows>
             <interaction>a target, its limits and its fields chosen; Export confirmed</interaction>
             <response>the file comes to the browser</response>
-            <link type="designs" ref="story/MoveData#ahfsq"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="designs" ref="story/MoveData#ahfsq" pin="7673660c"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportTargets"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportSelection"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportFields"/>
@@ -77,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="efs0g" kind="form" label="Coverage">
             <shows>whether the database is covered, the last run and success, what is not in a backup, and the
                 archives kept; restoring is done on the server</shows>
-            <link type="designs" ref="story/MoveData#anm18"/>
-            <link type="designs" ref="framework:story/Operate#ake75"/>
+            <link type="designs" ref="story/MoveData#anm18" pin="b99ab746"/>
+            <link type="designs" ref="framework:story/Operate#ake75" pin="60d34fdd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupCoverage"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupNotIncluded"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupArchives"/>
@@ -86,8 +86,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epvbv" kind="button" label="Back up now">
             <interaction>confirmed with a reason</interaction>
             <response>the whole instance is backed up, not more often than the limit allows</response>
-            <link type="designs" ref="story/MoveData#a5g1m"/>
-            <link type="designs" ref="framework:story/Operate#ake75"/>
+            <link type="designs" ref="story/MoveData#a5g1m" pin="fd040e08"/>
+            <link type="designs" ref="framework:story/Operate#ake75" pin="60d34fdd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupNow"/>
         </element>
     </section>

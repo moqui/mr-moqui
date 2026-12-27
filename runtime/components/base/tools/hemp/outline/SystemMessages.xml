@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each kind of message with its direction, what handles it, its owner and whether it can be changed
                 here</shows>
             <interaction>one chosen; the instance administrator creates one directly</interaction>
-            <link type="designs" ref="story/ConnectSystems#aubc2"/>
-            <link type="designs" ref="framework:story/SystemMessages#a6oyy"/>
+            <link type="designs" ref="story/ConnectSystems#aubc2" pin="82adf5e1"/>
+            <link type="designs" ref="framework:story/SystemMessages#a6oyy" pin="391be846"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#MessageTypeFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#MessageTypeList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#CreateMessageTypeForm"/>
@@ -34,8 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>how the message travels, what handles each step, the systems it is exchanged with and what may be
                 done when it fails</shows>
             <interaction>what its owner leaves open changed, with a reason</interaction>
-            <link type="designs" ref="story/ConnectSystems#aubc2"/>
-            <link type="designs" ref="framework:story/SystemMessages#a6oyy"/>
+            <link type="designs" ref="story/ConnectSystems#aubc2" pin="82adf5e1"/>
+            <link type="designs" ref="framework:story/SystemMessages#a6oyy" pin="391be846"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContract"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContractRead"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContractUse"/>
@@ -48,16 +48,16 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ey5wt" kind="table" label="System messages">
             <shows>each message with its type and system, state, attempts and last failure</shows>
             <interaction>narrowed by state, type, direction, reference and date; one chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#aiiql"/>
-            <link type="designs" ref="framework:story/SystemMessages#aew1o"/>
+            <link type="designs" ref="story/KeepOperating#aiiql" pin="c0d85277"/>
+            <link type="designs" ref="framework:story/SystemMessages#aew1o" pin="f9b94509"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#MessageFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#MessageList"/>
         </element>
         <element id="e4qp0" kind="form" label="Recover several">
             <interaction>messages and one action chosen, reviewed, and confirmed with a reason</interaction>
             <response>each message is taken on its own; one that is refused is named and the others go on</response>
-            <link type="designs" ref="story/KeepOperating#a8q30"/>
-            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="designs" ref="story/KeepOperating#a8q30" pin="688584b9"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk" pin="76b9473f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecovery"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecoveryReview"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecoveryConfirm"/>
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ety0f" kind="form" label="Send all produced, Consume all received, New incoming message">
             <interaction>for the instance administrator, all that waits sent or handled now, or a message typed as
                 if it had come</interaction>
-            <link type="designs" ref="story/KeepOperating#a8q30"/>
+            <link type="designs" ref="story/KeepOperating#a8q30" pin="688584b9"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#SendForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#ConsumeForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#NewIncomingMessageForm"/>
@@ -77,15 +77,15 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>one chosen, with a reason</interaction>
             <response>the same message is sent or handled again, or cancelled; one that may have gone through is
                 only settled, never sent again</response>
-            <link type="designs" ref="story/KeepOperating#a8q30"/>
-            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="designs" ref="story/KeepOperating#a8q30" pin="688584b9"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk" pin="76b9473f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageRecovery"/>
         </element>
         <element id="eay9r" kind="table" label="Evidence, Attempts, Content">
             <shows>each attempt and its error, who changed the state and why, and the content if its owner lets the
                 user read it</shows>
-            <link type="designs" ref="story/KeepOperating#aiiql"/>
-            <link type="designs" ref="framework:story/SystemMessages#aew1o"/>
+            <link type="designs" ref="story/KeepOperating#aiiql" pin="c0d85277"/>
+            <link type="designs" ref="framework:story/SystemMessages#aew1o" pin="f9b94509"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageEvidence"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageAttempts"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageHistory"/>
@@ -93,8 +93,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ezvix" kind="form" label="Stored message">
             <interaction>for the instance administrator, the text corrected, and the message sent, handled, reset or
                 cancelled directly</interaction>
-            <link type="designs" ref="story/KeepOperating#a8q30"/>
-            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="designs" ref="story/KeepOperating#a8q30" pin="688584b9"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk" pin="76b9473f"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#SystemMessageForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#AckOfForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#ChildrenForm"/>

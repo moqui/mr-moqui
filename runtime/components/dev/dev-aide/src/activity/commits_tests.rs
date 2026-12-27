@@ -138,7 +138,7 @@ impl Drop for Scratch {
 /// Commits made with the trailers [`crate::git::with_trailers`] writes and one written by hand with a `Fixes #12` line
 /// in the trailers' paragraph, read back by the log's arguments and parser: every activity by whole line. Git's own
 /// trailer parsing (`git interpret-trailers --parse`) of the hand-written message is never more than this reads
-/// (plans/Dev-HEMP.md §12 has what it gave).
+/// (plans/archive/Dev-HEMP.md §12 has what it gave).
 #[test]
 fn the_commits_of_a_scratch_repository() {
     let git = Git {

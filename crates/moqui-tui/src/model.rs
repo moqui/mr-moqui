@@ -1153,6 +1153,9 @@ pub enum Widget {
         value: String,
         #[serde(default, skip_serializing_if = "is_zero")]
         rows: u32,
+        /// It grows with its text (`autogrow`): with one row, in a list, a text line that shows all of its words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        autogrow: bool,
         /// `md` is Markdown source; `html`, `rich` and `rich-light` come with `read_only` (D12).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         editor_type: String,

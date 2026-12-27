@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Build and restart the instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/EditFiles#ai2xo"/>
-    <link type="designs" ref="story/SetUpInstance#aszz4"/>
+    <link type="designs" ref="story/EditFiles#ai2xo" pin="1effc1e3"/>
+    <link type="designs" ref="story/SetUpInstance#aszz4" pin="918eb988"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.rebuild#Server"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#Rebuild"/>
     <link type="code" file="src/rebuild.rs"/>

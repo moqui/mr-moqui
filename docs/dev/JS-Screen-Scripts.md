@@ -107,6 +107,9 @@ For a request to a screen path (`render.rs` `render_screens`):
   `NotFound` thrown in a path screen's `actions`) answers with its error page instead. A qvt or tui subscreen's error is
   shown inside the parents the client keeps, with the request's status as it was. The first screen's failure is the
   render's: its error page.
+- The error page renders inside the root screen it is mounted in, with the request's errors set aside, so the services
+  that the screens around it call do run. What failed is in `errorMessage`, `errorCode` and `errorType`; the errors are held
+  again after the render, for the log.
 - `sri.sendRedirectAndStopRender(url)` in `pre-actions` or `always-actions` answers with a redirect and renders
   nothing.
 

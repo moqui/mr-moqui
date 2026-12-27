@@ -16,37 +16,37 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dcawf">
         <text>Chat Bridge is one connection to a network, with its account there.</text>
-        <link type="designs" ref="story/Chat#acgbx"/>
+        <link type="designs" ref="story/Chat#acgbx" pin="5fcf69db"/>
         <link type="implements" artifact="entity:moqui.chat.ChatBridge"/>
     </statement>
     <statement id="duf6y">
         <text>Room can be bridged to rooms of several networks, each both ways or one way.</text>
-        <link type="designs" ref="story/Chat#a4w0d"/>
-        <link type="designs" ref="story/Chat#ax73n"/>
+        <link type="designs" ref="story/Chat#a4w0d" pin="31f7b9c0"/>
+        <link type="designs" ref="story/Chat#ax73n" pin="4928eabd"/>
         <link type="implements" artifact="entity:moqui.chat.ChatRoomBridge"/>
     </statement>
     <statement id="dpf0v">
         <text>Outside person is one actor for each address they write from; addresses can be put together as one
             person.</text>
-        <link type="designs" ref="story/Chat#a4w0d"/>
+        <link type="designs" ref="story/Chat#a4w0d" pin="31f7b9c0"/>
         <link type="implements" artifact="entity:moqui.chat.ChatExternalUser"/>
         <link type="implements" artifact="entity:moqui.chat.ChatPerson"/>
     </statement>
     <statement id="df9hi">
         <text>Message has a delivery for each network it goes to, with its state and tries.</text>
-        <link type="designs" ref="story/Chat#ax73n"/>
+        <link type="designs" ref="story/Chat#ax73n" pin="4928eabd"/>
         <link type="implements" artifact="entity:moqui.chat.ChatBridgeDelivery"/>
     </statement>
     <statement id="d2gyo">
         <text>Pair of numbers can be stopped by the person texted.</text>
-        <link type="designs" ref="story/Chat#akcij"/>
+        <link type="designs" ref="story/Chat#akcij" pin="1f26860b"/>
         <link type="implements" artifact="entity:moqui.call.SmsOptOut"/>
     </statement>
     <statement id="djad2">
         <text>Radio address can be linked to a user, follow rooms and be trusted with commands.</text>
-        <link type="designs" ref="story/Chat#al4um"/>
-        <link type="designs" ref="story/Chat#apg8i"/>
-        <link type="designs" ref="story/Chat#a1ryj"/>
+        <link type="designs" ref="story/Chat#al4um" pin="4854399d"/>
+        <link type="designs" ref="story/Chat#apg8i" pin="cdafa1b4"/>
+        <link type="designs" ref="story/Chat#a1ryj" pin="c6c2de50"/>
         <link type="implements" artifact="entity:moqui.chat.ChatAddress"/>
         <link type="implements" artifact="entity:moqui.chat.MeshFollow"/>
         <link type="implements" artifact="entity:moqui.chat.MeshAdminTrust"/>

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Actor Definitions (plans/Dev-HEMP.md 5; Coarchy's Actor and ViewActors): a component's actors.xml (get#HempActors),
+<!-- Actor Definitions (plans/archive/Dev-HEMP.md 5; Coarchy's Actor and ViewActors): a component's actors.xml (get#HempActors),
     each actor's nature and description edited in its row, with the number of activities that name it; New actor, Rename
     (rename#HempActor rewrites every actors attribute, link and tag naming it, and its experience story), Delete (left as
     its tombstone; refused while an activity names it, with the stories named) and Restore. The read view is the glossary,
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Actor Definitions of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <link url="." text="Read as a glossary" link-type="anchor" icon="sym_o_article" condition="!readView"
@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></conditional-field>
                     <default-field title="Nature"><display/></default-field></field>
                 <field name="description">
-                    <conditional-field condition="mayWrite" title="Description"><text-area rows="2" cols="50"/></conditional-field>
+                    <conditional-field condition="mayWrite" title="Description"><text-area rows="1" cols="50" autogrow="true"/></conditional-field>
                     <default-field title="Description"><display/></default-field></field>
                 <field name="activitiesText"><default-field title="Named by"><display/></default-field></field>
                 <field name="submitButton">
@@ -149,8 +149,8 @@ along with this software (see the LICENSE.md file). If not, see
                     </button-menu>
                 </default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="name"/><field-ref name="description"/></column>
-                    <column><field-ref name="nature"/><field-ref name="activitiesText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    <column><field-ref name="name"/><field-ref name="description"/><field-ref name="submitButton"/></column>
+                    <column><field-ref name="nature"/><field-ref name="activitiesText"/><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
             <section name="RemovedActors" condition="removedActors.length"><widgets>

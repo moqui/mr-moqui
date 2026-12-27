@@ -23,39 +23,39 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="en6go" kind="button" label="Play">
             <shows>who called and when, and the message as text</shows>
             <response>it is marked as heard; the terminal shows the text only</response>
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a3rir"/>
-            <link type="designs" ref="framework:story/CallRouting#athil"/>
-            <link type="designs" ref="framework:story/CallRouting#azzt0"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a3rir" pin="bc0495d7"/>
+            <link type="designs" ref="framework:story/CallRouting#athil" pin="6e7b7e48"/>
+            <link type="designs" ref="framework:story/CallRouting#azzt0" pin="3f1157c9"/>
         </element>
         <element id="em18o" kind="button" label="Call back">
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
         </element>
         <element id="es45j" kind="button" label="Download, Mark unheard, Delete, Put back">
             <response>a deleted message waits in the trash, from where it can be put back or deleted for good</response>
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
-            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
+            <link type="designs" ref="framework:story/CallRouting#athil" pin="6e7b7e48"/>
         </element>
     </section>
     <section id="s5ejz" title="Phone settings">
         <element id="e57jg" kind="label" label="My numbers">
             <shows>the numbers that reach the user</shows>
-            <link type="designs" ref="story/CallsAndVoicemail#asrpn"/>
+            <link type="designs" ref="story/CallsAndVoicemail#asrpn" pin="d3bd769a"/>
         </element>
         <element id="er68y" kind="form" label="Greeting">
             <interaction>a greeting recorded, uploaded, or written to be spoken</interaction>
             <response>callers hear it from then on</response>
-            <link type="designs" ref="story/CallsAndVoicemail#aj1t2"/>
+            <link type="designs" ref="story/CallsAndVoicemail#aj1t2" pin="9495179d"/>
         </element>
         <element id="eusar" kind="form" label="PIN">
             <response>with it the user hears their messages from any phone</response>
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
-            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
+            <link type="designs" ref="framework:story/CallRouting#athil" pin="6e7b7e48"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneTui.xml#PinForm"/>
         </element>
         <element id="eggys" kind="form" label="Notices">
             <interaction>whether mail tells of a new message, and what it carries</interaction>
-            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z" pin="dd4a6111"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneTui.xml#NoticeForm"/>
         </element>
     </section>

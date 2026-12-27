@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Connect a group server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/SetUpInstance#a7nrh"/>
+    <link type="designs" ref="story/SetUpInstance#a7nrh" pin="fa75423e"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.start#Connect"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.finish#Connect"/>
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.apply#ServerSetup"/>

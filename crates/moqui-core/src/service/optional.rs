@@ -330,15 +330,27 @@ pub fn coded_start(text: &str) -> Option<&str> {
 }
 
 /// The code a line starts with and its words: `CODE: words`, also as a script threw it (`Error: CODE: words`) and with the
-/// field it is about (`CODE[field]: words`). None for a line without a code, which is a sentence as it stands.
+/// field it is about (`CODE[field]: words`, [`coded_field`]). None for a line without a code, which is a sentence as it stands.
 pub fn coded_line(line: &str) -> Option<(&str, &str)> {
     let (head, words) = thrown_words(line).split_once(": ")?;
-    let code = match head.strip_suffix(']').and_then(|head| head.split_once('[')) {
-        Some((code, field)) if !field.is_empty() && !field.contains(char::is_whitespace) => code,
-        _ => head,
-    };
+    let (code, _) = code_and_field(head);
     let words = words.trim_start();
     (is_code(code) && !words.is_empty()).then_some((code, words))
+}
+
+/// The field that the code of a [`coded_line`] names: `title` of `VALUE_INVALID[title]: Write a title`.
+pub(crate) fn coded_field(line: &str) -> Option<&str> {
+    let (head, _) = thrown_words(line).split_once(": ")?;
+    let (code, field) = code_and_field(head);
+    field.filter(|_| is_code(code))
+}
+
+/// The code before a line's colon and the field in brackets after it.
+fn code_and_field(head: &str) -> (&str, Option<&str>) {
+    match head.strip_suffix(']').and_then(|head| head.split_once('[')) {
+        Some((code, field)) if !field.is_empty() && !field.contains(char::is_whitespace) => (code, Some(field)),
+        _ => (head, None),
+    }
 }
 
 /// `text` without the name a script error's text starts with, once for each script it was thrown through.

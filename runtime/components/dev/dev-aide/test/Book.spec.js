@@ -1,6 +1,6 @@
-// The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading of one
-// or a figure of the book; every Dev AIDE screen the book links to exists (one not built yet is named without a link);
-// each XML block of the appendix is a part of the example component's hemp/ files; each chapter's Chinese text
+// The HEMP book in Dev AIDE (plans/archive/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading
+// of one or a figure of the book; every Dev AIDE screen the book links to exists (one not built yet is named without a
+// link); each XML block of the appendix is a part of the example component's hemp/ files; each chapter's Chinese text
 // (<chapter>.zh.md, book/TRANSLATION.md) has the English blocks and the same code; the figures transition sends a
 // figure and refuses anything else; and the Book screen shows a chapter with the contents, that chapter's headings and
 // a search's lines, in one render; and the menu's phase pages link chapters of the book and screens that exist.
@@ -94,7 +94,7 @@ feature("every relative link of the book opens a chapter, a heading of one or a 
     }
 })
 
-// The dev agent's skills (skill/, plans/Dev-HEMP.md §10) name the book's sections they work from as
+// The dev agent's skills (skill/, plans/archive/Dev-HEMP.md §10) name the book's sections they work from as
 // `book/<chapter>#<heading>`, which the agent reads with its source tool
 feature("every section of the book a skill of the dev agent names is there", {
     when() {

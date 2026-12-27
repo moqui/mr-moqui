@@ -490,6 +490,71 @@ fn a_browser_error_shows_the_error_screen_the_conf_names() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The screens around the page of a failure may call services, which do not run while an error is held: the request's are
+/// set aside for the render, and are there again after it.
+#[test]
+fn the_error_page_renders_with_the_requests_errors_set_aside() {
+    let dir = std::env::temp_dir().join(format!("moqui-error-aside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("ShellServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services><service verb="get" noun="ShellName" authenticate="false" transaction="ignore">
+        <out-parameters><parameter name="shellName"/></out-parameters>
+        <actions><set field="shellName" value="The Shell"/></actions></service></services>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+            <always-actions><service-call name="get#ShellName" out-map="shell"/></always-actions>
+            <transition name="close" require-session-token="false">
+                <actions><script>ec.message.addError('The order is closed'); throw new Error('The order is closed')</script></actions>
+                <default-response url="."/></transition>
+            <subscreens><subscreens-item name="Oops" location="{}"/></subscreens>
+            <widgets><label text="Shell: ${{shell?.shellName}}"/><subscreens-active/></widgets></screen>"#,
+            dir.join("Oops.xml").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Oops.xml"),
+        r#"<screen require-authentication="false"><widgets><label text="Failed: ${errorMessage}"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let conf: String = ["bad-request", "internal-error"]
+        .map(|kind| format!(r#"<error-screen error="{kind}" screen-path="Oops"/>"#))
+        .concat();
+    let world = World::open(&format!(
+        r#"<moqui-conf><webapp-list><webapp name="webroot">{conf}</webapp></webapp-list></moqui-conf>"#
+    ));
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut post = request("POST", "/close");
+    post.set_header("accept", "text/html");
+    let page = serve_at(&world.factory, post, &dir.join("Root.xml").to_string_lossy());
+    let html = page.body_text();
+    assert_eq!(page.status, 400, "{html}");
+    assert!(html.contains("Shell: The Shell"), "{html}");
+    assert!(
+        html.contains("Failed: ") && html.contains("The order is closed"),
+        "{html}"
+    );
+
+    // the request's own is there after it, for the log, and none of the error page's
+    assert_eq!(context.message().errors(), ["The order is closed"]);
+    let aside = crate::screen::RequestErrorsAside::push();
+    assert!(context.message().errors().is_empty());
+    context.message().add_error("one of the error page's own");
+    drop(aside);
+    assert_eq!(context.message().errors(), ["The order is closed"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A root screen that wraps what is below it in the real header and footer, and mounts the real error screens.
 fn shell_root(name: &str) -> Site {
     let dir = std::env::temp_dir().join(format!("moqui-shell-{name}-{}", std::process::id()));
@@ -504,6 +569,10 @@ fn shell_root(name: &str) -> Site {
         <set field="html_stylesheets" from="new Set()"/>
         <set field="footer_stylesheets" from="new Set()"/>
     </always-actions>
+    <transition name="refuse" require-session-token="false">
+        <actions><script>ec.message.addError('The order is closed'); throw new Error(ec.message.errorsString)</script></actions>
+        <default-response url="."/>
+    </transition>
     <subscreens default-item="Home">
         <subscreens-item name="error" location="WEBROOT/webroot/error.xml"/>
     </subscreens>
@@ -563,6 +632,17 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
     assert!(!html.contains("defer"), "{html}");
     let lower = html.to_ascii_lowercase();
     assert!(!lower.contains("jquery") && !lower.contains("bootstrap"), "{html}");
+
+    // a refused request is not called a fault of the server
+    let mut refused = request("POST", "/refuse");
+    refused.set_header("accept", "text/html");
+    let page = serve_at(&world.factory, refused, &site.root);
+    assert_eq!(page.status, 400);
+    let html = page.body_text();
+    assert!(
+        html.contains("Request Not Accepted (400)</h1>") && html.contains("The order is closed"),
+        "{html}"
+    );
 
     // an API path keeps the JSON error
     let mut rest = request("GET", "/rest/NoSuchService");
@@ -1554,6 +1634,74 @@ fn a_dynamic_drop_down_shows_the_transition_label_of_its_value() {
     assert!(qvt.contains("Kind K7"), "{qvt}");
     let html = serve_at(&world.factory, request("GET", "/"), &root).body_text();
     assert!(html.contains(">Kind K7</option>"), "{html}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The label is that of the option whose value it is, asked for as the browser asks: a transition that finds others too, or
+/// gives the selected one only when it is named, shows the right label, and one that does not know the value shows the value.
+#[test]
+fn a_dynamic_drop_down_never_shows_the_label_of_another_value() {
+    let dir = std::env::temp_dir().join(format!("moqui-forms-other-value-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("Form.xml").to_string_lossy().into_owned();
+    let answers = [
+        ("found", "[{value: 'K71', label: 'Other'}, {value: 'K7', label: 'Kind seven'}]"),
+        (
+            "asked",
+            "{options: [{value: 'K1', label: 'Other'}].concat(selected === 'K7' ? [{value: 'K7', label: 'Kind asked'}] : [])}",
+        ),
+        ("unknown", "[{value: 'K1', label: 'Other'}, 'Other']"),
+        ("named", "[{kindId: 'K1', kindName: 'Other'}, {kindId: 'K7', kindName: 'Kind named'}]"),
+        ("one", "{value: 'K7', label: 'Kind alone'}"),
+        ("oneOther", "{value: 'K1', label: 'Other'}"),
+    ];
+    let transitions: String = answers
+        .iter()
+        .map(|(name, answer)| {
+            format!(
+                r#"<transition name="{name}" read-only="true"><actions><script>ec.web.sendJsonResponse({answer})</script></actions>
+                <default-response type="none"/></transition>"#
+            )
+        })
+        .collect();
+    let fields: String = answers
+        .iter()
+        .map(|(name, _)| {
+            let named = if *name == "named" {
+                r#" value-field="kindId" label-field="kindName""#
+            } else {
+                ""
+            };
+            format!(
+                r#"<field name="{name}Kind" from="'K7'"><default-field><drop-down>
+                <dynamic-options transition="{name}" server-search="true"{named}/></drop-down></default-field></field>"#
+            )
+        })
+        .collect();
+    std::fs::write(
+        &root,
+        format!(
+            r#"<screen require-authentication="false">{transitions}
+    <widgets><form-single name="Pick">{fields}
+        <field name="amount" from="'5'"><default-field><display dynamic-transition="oneOther"/></default-field></field>
+    </form-single></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    let world = World::open("");
+    let html = serve_at(&world.factory, request("GET", "/"), &root).body_text();
+    for label in ["Kind seven", "Kind asked", "Kind named", "Kind alone"] {
+        assert!(html.contains(&format!(">{label}</option>")), "{label}: {html}");
+    }
+    assert_eq!(html.matches(">K7</option>").count(), 2, "{html}");
+    assert!(!html.contains(">Other</option>"), "{html}");
+    let mut get = request("GET", "/");
+    get.query.push(("renderMode".into(), "qvt".into()));
+    let qvt = serve_at(&world.factory, get, &root).body_text();
+    for label in ["Kind seven", "Kind asked", "Kind named", "Kind alone"] {
+        assert!(qvt.contains(label), "{label}: {qvt}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

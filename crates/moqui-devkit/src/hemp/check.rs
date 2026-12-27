@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The HEMP check (plans/Dev-HEMP.md §3.5 "The check", §8): `moqui check --hemp`, the Problems of a save in Dev AIDE,
-//! and the HEMP links a change broke (H32). Three parts:
+//! The HEMP check (plans/archive/Dev-HEMP.md §3.5 "The check", §8): `moqui check --hemp`, the Problems of a save in Dev
+//! AIDE, and the HEMP links a change broke (H32). Three parts:
 //!
 //! - [`file_problems`], what one file's text says alone: a duplicate id, a link of a type not allowed there or with its
 //!   target in the wrong attribute, an idea marked incorporated with no `incorporates` link, and the story sentence

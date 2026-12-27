@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>How a drag in an ordered list or in a story's lanes, and the arrows of a row, change a HEMP file: the
         item goes to its new place as it is written, and nothing else in the file changes.</description>
-    <link type="designs" ref="story/GatherRequirements#aslet"/>
+    <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.place#HempItem"/>
     <link type="code" file="src/hemp/place/mod.rs"/>
     <link type="code" file="src/hemp/place/story.rs"/>

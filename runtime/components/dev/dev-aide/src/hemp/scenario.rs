@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The High Level Test Scenarios (plans/Dev-HEMP.md §7.5, §3.3, §3.4, P5): an end-to-end test of one story, a file named
-//! for it, `scenario/<Story>.xml` (renamed with it), whose steps (`c` and four characters) follow the story's activities
-//! in order, each with a `tests` link to the activity it tests. Create scenario writes a step for each live activity
-//! of the story; a step is then edited, added below the last, moved up or down, deleted (`delete#HempItem`'s tombstone)
-//! and restored, and its activities changed in the Links dialog (`add#HempLink`).
+//! The High Level Test Scenarios (plans/archive/Dev-HEMP.md §7.5, §3.3, §3.4, P5): an end-to-end test of one story, a
+//! file named for it, `scenario/<Story>.xml` (renamed with it), whose steps (`c` and four characters) follow the
+//! story's activities in order, each with a `tests` link to the activity it tests. Create scenario writes a step for
+//! each live activity of the story; a step is then edited, added below the last, moved up or down, deleted
+//! (`delete#HempItem`'s tombstone) and restored, and its activities changed in the Links dialog (`add#HempLink`).
 //!
 //! **Save as spec** makes the scenario a spec skeleton in the scenario's component's acceptance suite,
 //! `test/acceptance/<Story>.spec.js` (a High Level Test Scenario walks a story end to end, a complete scenario, which

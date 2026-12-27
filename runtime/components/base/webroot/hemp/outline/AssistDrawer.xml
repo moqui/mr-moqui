@@ -23,64 +23,64 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e000a" kind="button" label="History">
             <shows>the user's conversations, found by words, by record or by what still runs or waits</shows>
             <interaction>conversation renamed, attached to the record, exported or archived</interaction>
-            <link type="designs" ref="story/WorkWithAssist#avokr"/>
-            <link type="designs" ref="story/WorkWithAssist#ai8d9"/>
+            <link type="designs" ref="story/WorkWithAssist#avokr" pin="e0a3d014"/>
+            <link type="designs" ref="story/WorkWithAssist#ai8d9" pin="2a048a2b"/>
         </element>
         <element id="eu5pz" kind="button" label="Tasks">
             <shows>what waits for the user, in any conversation</shows>
-            <link type="designs" ref="story/WorkWithAssist#afmph"/>
+            <link type="designs" ref="story/WorkWithAssist#afmph" pin="aed5fff0"/>
         </element>
         <element id="eb77i" kind="button" label="Follow on this page">
             <response>the page opens the screens the Agent works in and shows what it fills in</response>
-            <link type="designs" ref="story/WorkWithAssist#a93ok"/>
+            <link type="designs" ref="story/WorkWithAssist#a93ok" pin="5f8083a5"/>
         </element>
         <element id="ed5qr" kind="form" label="Settings">
             <shows>what the Agent remembers, and the choices for it</shows>
-            <link type="designs" ref="story/WorkWithAssist#awion"/>
-            <link type="designs" ref="framework:story/AgentWork#afcwe"/>
+            <link type="designs" ref="story/WorkWithAssist#awion" pin="d9fc641f"/>
+            <link type="designs" ref="framework:story/AgentWork#afcwe" pin="fb8bae72"/>
         </element>
         <element id="eqyoh" kind="table" label="My skills">
             <shows>the skills the user has saved</shows>
             <interaction>one edited, retired or shared for review</interaction>
-            <link type="designs" ref="story/WorkWithAssist#at4zy"/>
+            <link type="designs" ref="story/WorkWithAssist#at4zy" pin="20c52322"/>
         </element>
     </section>
     <section id="sjk6t" title="Conversation">
         <element id="ekumm" kind="label" label="Answer">
             <shows>the text, and a line for each thing the Agent looked at or did</shows>
-            <link type="designs" ref="story/WorkWithAssist#afuj1"/>
-            <link type="designs" ref="story/WorkWithAssist#ai6pk"/>
-            <link type="designs" ref="framework:story/AgentWork#awdi6"/>
+            <link type="designs" ref="story/WorkWithAssist#afuj1" pin="64aa5951"/>
+            <link type="designs" ref="story/WorkWithAssist#ai6pk" pin="04258984"/>
+            <link type="designs" ref="framework:story/AgentWork#awdi6" pin="7b84c74f"/>
         </element>
         <element id="ein10" kind="form" label="Question">
-            <link type="designs" ref="story/WorkWithAssist#a20pi"/>
+            <link type="designs" ref="story/WorkWithAssist#a20pi" pin="032cb030"/>
         </element>
         <element id="eujc1" kind="form" label="Approval">
             <shows>what would be changed, with a preview</shows>
             <interaction>approved, changed first, or refused with a reason</interaction>
             <response>the Agent goes on with the answer; what can be taken back has a button for it</response>
-            <link type="designs" ref="story/WorkWithAssist#acrlf"/>
-            <link type="designs" ref="story/WorkWithAssist#a06yw"/>
-            <link type="designs" ref="story/WorkWithAssist#avmii"/>
-            <link type="designs" ref="framework:story/AgentWork#a642u"/>
+            <link type="designs" ref="story/WorkWithAssist#acrlf" pin="058d2169"/>
+            <link type="designs" ref="story/WorkWithAssist#a06yw" pin="a966220e"/>
+            <link type="designs" ref="story/WorkWithAssist#avmii" pin="24a8cdf2"/>
+            <link type="designs" ref="framework:story/AgentWork#a642u" pin="50d8fae5"/>
         </element>
         <element id="eikwc" kind="button" label="Edit in screen">
             <response>the filled form opens on the user's page for them to save</response>
-            <link type="designs" ref="story/WorkWithAssist#a4i52"/>
+            <link type="designs" ref="story/WorkWithAssist#a4i52" pin="76925f46"/>
         </element>
     </section>
     <section id="ssbzm" title="Message">
         <element id="enmw9" kind="form" label="Ask">
             <shows>/ for commands and @ for records; files, pictures and voice</shows>
-            <link type="designs" ref="story/WorkWithAssist#aakbt"/>
-            <link type="designs" ref="framework:story/AgentWork#a2x1u"/>
+            <link type="designs" ref="story/WorkWithAssist#aakbt" pin="fc3387c1"/>
+            <link type="designs" ref="framework:story/AgentWork#a2x1u" pin="9023f626"/>
         </element>
         <element id="e0ox0" kind="button" label="Mode">
-            <link type="designs" ref="story/WorkWithAssist#ab82z"/>
+            <link type="designs" ref="story/WorkWithAssist#ab82z" pin="80f8562a"/>
         </element>
         <element id="e453d" kind="button" label="Stop">
-            <link type="designs" ref="story/WorkWithAssist#anbuz"/>
-            <link type="designs" ref="framework:story/AgentWork#a289l"/>
+            <link type="designs" ref="story/WorkWithAssist#anbuz" pin="bc603742"/>
+            <link type="designs" ref="framework:story/AgentWork#a289l" pin="663744e4"/>
         </element>
     </section>
     <section id="sgtjg" title="In a text field">
@@ -88,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>rewrite, shorten, translate, fix grammar</shows>
             <response>the new text shown, and it replaces the old one, goes below it or is discarded, as the user
                 chooses</response>
-            <link type="designs" ref="framework:story/AgentWork#auawp"/>
+            <link type="designs" ref="framework:story/AgentWork#auawp" pin="35b93c8d"/>
         </element>
     </section>
 </screen-outline>

@@ -19,19 +19,19 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sjfxl" title="Queues">
         <element id="ea4gl" kind="table" label="My queues">
             <shows>each queue with who waits, the longest wait, and how many agents are free</shows>
-            <link type="designs" ref="story/AnswerQueues#a59dj"/>
-            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="designs" ref="story/AnswerQueues#a59dj" pin="35b76d9d"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0" pin="fe031f76"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/Queues.xml#QueueList"/>
         </element>
         <element id="e7udc" kind="button" label="Log in, Pause, Resume, Log out">
             <response>calls of the queue ring for the user, or no longer do</response>
-            <link type="designs" ref="story/AnswerQueues#adi7v"/>
-            <link type="designs" ref="story/AnswerQueues#ag5sd"/>
-            <link type="designs" ref="story/AnswerQueues#a0euf"/>
+            <link type="designs" ref="story/AnswerQueues#adi7v" pin="0256b6f5"/>
+            <link type="designs" ref="story/AnswerQueues#ag5sd" pin="246537fc"/>
+            <link type="designs" ref="story/AnswerQueues#a0euf" pin="7dfc054e"/>
         </element>
         <element id="ed4gx" kind="button" label="Log in to all, Log out of all">
-            <link type="designs" ref="story/AnswerQueues#adi7v"/>
-            <link type="designs" ref="story/AnswerQueues#a0euf"/>
+            <link type="designs" ref="story/AnswerQueues#adi7v" pin="0256b6f5"/>
+            <link type="designs" ref="story/AnswerQueues#a0euf" pin="7dfc054e"/>
         </element>
     </section>
 </screen-outline>

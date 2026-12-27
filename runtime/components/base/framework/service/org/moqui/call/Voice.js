@@ -1212,7 +1212,7 @@ function jingleSessionBridge(number) {
 function sessionHolder(chatBridgeId) {
   const lock = ec.entity.find('moqui.server.NamedLock').condition('lockScope', 'EdgeSender')
       .condition('lockKey', 'jmp-client:' + chatBridgeId).selectField('leaseOwner,leaseExpireDate').disableAuthz().one()
-  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() <= nowMs()) return null
+  if (!lock || !(ms(lock.leaseExpireDate) > nowMs())) return null
   return String(lock.leaseOwner || '').split('#')[0] || null
 }
 

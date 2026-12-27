@@ -134,6 +134,9 @@ runs under 15 s with the add-ons since 2026-11-26.
 | MySQL | `EntityFacade::create_values`' multi-row inserts against a live MySQL server | moqui-entity `entity/value/create_values.rs` |
 | Co-editing | One file co-edited in two browsers on one shared dev server: carets, a revoked writer, a room seeded again (the page test runs two tabs on a fake room) | `DevAideCoedit.page.js`, [§18](archive/design-dev-aide.md#18-phases) |
 | Smithy | Smithy's side of P11, checked by its REST contract only | mr-mantle `test/smithy/SmithyDevAide.spec.js` |
+| HEMP screens | On a real phone, by touch: a card moved in the lanes, a row moved in a tree, the Documents dialog, a scenario with its results. A screen reader over the lanes and their keys. All of it in Firefox and Safari; Chromium was used (2026-12-26) | [Dev-HEMP §13](archive/Dev-HEMP.md#13-what-was-put-off-as-it-was-built) |
+| HEMP in the packages | A story made into a flow map on a binary built with `--embed production`, on the desktop package and on a sealed instance | [Dev-HEMP §13](archive/Dev-HEMP.md#13-what-was-put-off-as-it-was-built), H40 |
+| Spec results | An agent's run in a container engine, with its results on a scenario (it needs a model's key); the lock of the results' files on Windows | [Dev-HEMP §13](archive/Dev-HEMP.md#13-what-was-put-off-as-it-was-built), H39 |
 
 ### Browsers, terminals and screens
 
@@ -298,6 +301,11 @@ left. Each check, its setup and what to record is in
 | Roles in Marble | Orders, order and shipment detail, picklists, returns and payments, once each as a user of Sell, Buy, Stock and Money: everyday work goes through | [Security-Review2](Security-Review2.md#untested-changes) |
 | Packing | Marble's Pack Shipment with and without a box; a pack of a named asset that is partly on hold | [Security-Review2](Security-Review2.md#untested-changes) |
 | Payments in Marble | Edit Payment: take off an invoice, deliver, apply again | [Security-Review2](Security-Review2.md#untested-changes) |
+| Event refunds | A called-off event's refunds with Authorize.Net and PayTrace, a declined one sent again among them; the test gateway was used (2026-12-26) | mr-mantle `EventRefunds` |
+| Counts in Marble | Enter counts with a real scanner and on a phone; the notice of a count on a device and by mail (2026-12-26) | mr-marble `Asset/PhysicalInventory/CountEntry` |
+| Notices in Marble | As a user of Marble alone, open and act on the notices of a credit hold (as Full: Money may not open the order), a high priority order, an order change, a late receipt, a return exception and its decision, a short pick, a receipt exception, production and a support case (2026-12-26) | mr-marble `data/ZmeMarbleErpShellSeedData.xml` |
+| Approvals taken back, appeals | Un-approve of a purchase order in Marble, and the approvers asked again; an appeal of a PASS post decided in BOSS's Comms › Moderation (2026-12-26) | mr-mantle `PurchaseApprovals`, mr-boss `Comms/Moderation` |
+| HTTPS port | A server started with `--https-port` behind a proxy or a port redirect (2026-12-26) | [Run-Deploy](../docs/Run-Deploy.md) |
 | Second person | In BOSS and Marble, a payment above the amount: ask, approve, deliver, reconcile. A bank file leaves out one that waits. A transfer with a fee. Who may raise the amount | [Security-Review2](Security-Review2.md#untested-changes) |
 | Purchase requests | A team member who is no buyer makes one; a buyer edits the items of one that is approved, and the approvers see it | [Security-Review2](Security-Review2.md#untested-changes) |
 | Orders by API | An order by REST with a person's key, and by a partner's account | [Security-Review2](Security-Review2.md#untested-changes) |

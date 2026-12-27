@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Screen Outlines (plans/Dev-HEMP.md 7.2, H20, H30): the UI Designer's outlines of a component, hemp/outline/(Screen).xml
+<!-- Screen Outlines (plans/archive/Dev-HEMP.md 7.2, H20, H30): the UI Designer's outlines of a component, hemp/outline/(Screen).xml
     (get#HempOutlines), each with the state of its screen: no screen yet, its prototype (the Functional Wireframe),
     finished, or missing (a link to a screen that is not there). An outline picked is edited below the list
     (get#HempOutline): its sections, their elements (kind, label, what it shows, the interaction, the response) and the
@@ -20,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
     activities it is based on (designs), the outline its response goes to (target) and the form or transition made for
     it (Link element, which writes the link and the tag in the screen together); a field's entity fields (maps, the Data
     Mapping), picked from the artifact index by their exact ids. Create screen hands the outline to the screen builder
-    (create#HempOutlineScreen): a subscreen from a gallery archetype with the outline's sections, the prototype link and
-    the screen's tag in one change set, and opens the builder on it; Finish makes the prototype the implementation. The
-    images beside the outline are its attached wireframes, uploaded and removed here and sent with the policy that runs
-    nothing in an SVG. Every write is one operation of HempServices given the hash the outline was read at; an upstream
+    (create#HempOutlineScreen): a subscreen, empty or from a gallery archetype, with the outline's sections, the
+    prototype link and the screen's tag in one change set, and opens the builder on it; Finish makes the prototype the
+    implementation. The images beside the outline are its attached wireframes, uploaded and removed here and sent with
+    the policy that runs nothing in an SVG. Every write is one operation of HempServices given the hash the outline was read at; an upstream
     set is read only, its actions disabled with why. XML form-lists and dialogs, so the terminal has it too (H7). -->
 <!-- hemp: dev-aide:outline/Outlines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the screens of the component a new screen is made in, to make it a subscreen of -->
+    <!-- the screens of the component a new screen is made in, then those of the others, to make it a subscreen of -->
     <transition name="parentChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -313,6 +313,8 @@ along with this software (see the LICENSE.md file). If not, see
                 .map(row => ({id: row.id, text: row.sectionTitle + ' › ' + row.labelText})), fields, 'elementId') : []
             sectionOptions = (found.sections || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.title}))
             elementOptions = (found.elements || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.sectionTitle + ' › ' + row.label}))
+            // Add field begins with the last form or table, which are what has fields
+            fieldElement = ((found.elements || []).filter(row => !row.removed && ['form', 'table'].includes(row.kind)).pop() || elementOptions.map(row => ({id: row.key})).pop() || {}).id
             kindOptions = ['label', 'link', 'button', 'form', 'table', 'field'].map(kind => ({key: kind, text: kind}))
             outlineOptions = (found.outlines || []).filter(row => row.value != 'outline/' + shownName).map(row => ({key: row.value, text: row.label}))
             partOptions = (found.screenParts || []).map(row => ({key: row.value, text: row.label}))
@@ -326,7 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Screen Outlines of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewOutlineDialog" button-text="New outline" type="primary"
@@ -383,7 +385,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="row items-center q-gutter-sm" id="OutlineScreen">
                     <label text="Screen:" style="text-weight-medium"/>
                     <status-chip text="${screenInfo.stateText || ''}" color="${screenColor}"/>
-                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption" condition="screenInfo.artifact"/>
+                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption m-wrap-anywhere" condition="screenInfo.artifact"/>
                     <link url="${screenInfo.builderUrl}" url-type="plain" text="Open in screen builder" link-type="anchor" icon="sym_o_design_services"
                             condition="screenInfo.builderUrl" id="OutlineBuilderLink"/>
                 </container>
@@ -393,7 +395,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="CreateScreenDialog" button-text="Create screen" type="primary" title="Create the screen of ${found.title}"
                             condition="screenInfo.state == 'none' || screenInfo.state == 'missing'"
                             disable-condition="!mayCreateScreen" disable-message="${readOnlyMessage}">
-                        <label type="p" text="A new subscreen from an archetype of the style guide, with a box for each section and a form for each form or table element: the outline's Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
+                        <label type="p" text="A new subscreen with a box for each section of the outline and a form for each form or table element: its Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
+                        <label type="p" text="With an archetype it begins with that kind's example page from the gallery (List: a find and a list; Detail: a record with its parts), example data and all. The outline's boxes come below it: cut the example down to what fits. None gives the boxes alone." style="m-muted"/>
                         <form-single name="CreateScreen" transition="createScreen">
                             <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -401,12 +404,12 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
                             <field name="targetComponent" from="defaultTarget"><default-field title="Component" tooltip="The component the screen is made in: the site component unless another you may write is picked">
                                 <drop-down allow-empty="false"><list-options list="targetComponentOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory">
+                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory. Under a screen of another component it is mounted by a screen-extend in the component picked above">
                                 <drop-down allow-empty="false"><dynamic-options transition="parentChoices" server-search="true" min-length="0"
                                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"><depends-on field="targetComponent"/></dynamic-options></drop-down></default-field></field>
                             <field name="screenName" from="found.name.replace(/[^A-Za-z0-9_]/g, '')"><default-field title="Screen name" tooltip="Letters, digits and _"><text-line size="30"/></default-field></field>
-                            <field name="archetype" from="'List'"><default-field title="Archetype"><drop-down allow-empty="true">
-                                <list-options list="archetypeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                            <field name="archetype" from="'None'"><default-field title="Archetype"><drop-down allow-empty="false">
+                                <option key="None" text="None"/><list-options list="archetypeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                             <field name="menuTitle" from="found.title"><default-field title="Menu title"><text-line size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Create screen"><submit/></default-field></field>
                         </form-single>
@@ -509,6 +512,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field title="Element"><display/></default-field></field>
                     <field name="kind"><default-field title="Kind"><display/></default-field></field>
                     <field name="shows"><default-field title="Shows"><display/></default-field></field>
+                    <field name="interaction"><default-field title="Interaction"><display/></default-field></field>
                     <field name="response"><default-field title="Response"><display/></default-field></field>
                     <field name="designsText"><default-field title="Activities"><display/></default-field></field>
                     <field name="changedMark" hide="!anyElementChanged" priority="1">
@@ -551,7 +555,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="submitButton"><default-field title="Move"><submit/></default-field></field>
                                 </form-single>
                             </container-dialog>
-                            <container-dialog id="ElementActivities_${domId}" button-text="Activities" title="The activities ${label} is based on" condition="!removed">
+                            <container-dialog id="ElementActivities_${domId}" button-text="Activities" title="The activities “${label}” is based on" condition="!removed">
                                 <label type="p" text="${designsText}"/>
                                 <section name="ElementActivitiesWrite" condition="mayWrite"><widgets>
                                     <form-single name="AddDesigns" transition="addLink">
@@ -566,20 +570,23 @@ along with this software (see the LICENSE.md file). If not, see
                                                 parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"/></drop-down></default-field></field>
                                         <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
                                     </form-single>
-                                    <form-single name="RemoveDesigns" transition="removeLink">
-                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
-                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
-                                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
-                                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
-                                        <field name="reference"><default-field><hidden/></default-field></field>
-                                        <field name="linkType" from="'designs'"><default-field><hidden/></default-field></field>
-                                        <field name="linkTarget" from="''"><default-field title="Linked now"><drop-down allow-empty="false">
-                                            <list-options list="designOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                                        <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
-                                    </form-single>
+                                    <section name="RemoveDesignsLinked" condition="designOptions.length"><widgets>
+                                        <form-single name="RemoveDesigns" transition="removeLink">
+                                            <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                            <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                            <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                            <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                            <field name="reference"><default-field><hidden/></default-field></field>
+                                            <field name="linkType" from="'designs'"><default-field><hidden/></default-field></field>
+                                            <field name="linkTarget" from="''"><default-field title="Linked now"><drop-down allow-empty="false">
+                                                <list-options list="designOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                            <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                        </form-single>
+                                    </widgets></section>
                                 </widgets></section>
                             </container-dialog>
-                            <container-dialog id="ElementTarget_${domId}" button-text="Goes to" title="The screen the response of ${label} goes to" condition="!removed &amp;&amp; mayWrite">
+                            <container-dialog id="ElementTarget_${domId}" button-text="Goes to" title="The screen the response of “${label}” goes to" condition="!removed &amp;&amp; mayWrite">
+                                <label type="p" text="No other outline yet: New outline makes the one it goes to." condition="!outlineOptions.length" style="m-muted"/>
                                 <form-single name="AddTarget" transition="addLink">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -591,19 +598,21 @@ along with this software (see the LICENSE.md file). If not, see
                                         <list-options list="outlineOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                                     <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
                                 </form-single>
-                                <form-single name="RemoveTarget" transition="removeLink">
-                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
-                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
-                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
-                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
-                                    <field name="reference"><default-field><hidden/></default-field></field>
-                                    <field name="linkType" from="'target'"><default-field><hidden/></default-field></field>
-                                    <field name="linkTarget" from="''"><default-field title="Goes to now"><drop-down allow-empty="false">
-                                        <list-options list="targetOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                                    <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
-                                </form-single>
+                                <section name="RemoveTargetLinked" condition="targetOptions.length"><widgets>
+                                    <form-single name="RemoveTarget" transition="removeLink">
+                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                        <field name="reference"><default-field><hidden/></default-field></field>
+                                        <field name="linkType" from="'target'"><default-field><hidden/></default-field></field>
+                                        <field name="linkTarget" from="''"><default-field title="Goes to now"><drop-down allow-empty="false">
+                                            <list-options list="targetOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                        <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                    </form-single>
+                                </widgets></section>
                             </container-dialog>
-                            <container-dialog id="ElementPart_${domId}" button-text="Form" title="The form or transition made for ${label}"
+                            <container-dialog id="ElementPart_${domId}" button-text="Form" title="The form or transition made for “${label}”"
                                     condition="!removed &amp;&amp; mayWrite &amp;&amp; partOptions.length">
                                 <form-single name="LinkElement" transition="linkElement">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
@@ -637,7 +646,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
                             <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed &amp;&amp; mayWrite"
                                     parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
-                            <!-- Trace: the Artifact Browser on the element, what it designs and what was built from it (plans/Dev-HEMP.md §6) -->
+                            <!-- Trace: the Artifact Browser on the element, what it designs and what was built from it (plans/archive/Dev-HEMP.md §6) -->
                             <link url="../../Artifacts/Browse" text="Trace" link-type="anchor" condition="reference"
                                     tooltip="The Artifact Browser on the element: what it designs and what was built from it"
                                     parameter-map="{artifactId: 'outline-element:' + reference}"/>
@@ -660,7 +669,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                         <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
                         <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
-                        <field name="elementId" from="(elementOptions[elementOptions.length - 1] || {}).key"><default-field title="Element"><drop-down allow-empty="false">
+                        <field name="elementId" from="fieldElement"><default-field title="Element"><drop-down allow-empty="false">
                             <list-options list="elementOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                         <field name="label" from="''"><default-field title="Label"><text-line size="40"/></default-field></field>
                         <field name="description" from="''"><default-field title="Description" tooltip="Where its value comes from, in words: the Data Mapping's detail"><text-area rows="2" cols="60"/></default-field></field>
@@ -709,7 +718,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="submitButton"><default-field title="Move"><submit/></default-field></field>
                                 </form-single>
                             </container-dialog>
-                            <container-dialog id="FieldMaps_${domId}" button-text="Data mapping" title="The entity fields ${label} maps to" condition="!removed &amp;&amp; mayWrite">
+                            <container-dialog id="FieldMaps_${domId}" button-text="Data mapping" title="The entity fields “${label}” maps to" condition="!removed &amp;&amp; mayWrite">
                                 <form-single name="AddMaps" transition="addLink">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -721,17 +730,19 @@ along with this software (see the LICENSE.md file). If not, see
                                         <dynamic-options transition="fieldChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
                                     <field name="submitButton"><default-field title="Map"><submit/></default-field></field>
                                 </form-single>
-                                <form-single name="RemoveMaps" transition="removeLink">
-                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
-                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
-                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
-                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
-                                    <field name="reference"><default-field><hidden/></default-field></field>
-                                    <field name="linkType" from="'maps'"><default-field><hidden/></default-field></field>
-                                    <field name="linkTarget" from="''"><default-field title="Mapped now"><drop-down allow-empty="false">
-                                        <list-options list="mapsOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                                    <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
-                                </form-single>
+                                <section name="RemoveMapsLinked" condition="mapsOptions.length"><widgets>
+                                    <form-single name="RemoveMaps" transition="removeLink">
+                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                        <field name="reference"><default-field><hidden/></default-field></field>
+                                        <field name="linkType" from="'maps'"><default-field><hidden/></default-field></field>
+                                        <field name="linkTarget" from="''"><default-field title="Mapped now"><drop-down allow-empty="false">
+                                            <list-options list="mapsOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                        <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                    </form-single>
+                                </widgets></section>
                             </container-dialog>
                             <link url="moveItem" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
                                     parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'up'}"/>

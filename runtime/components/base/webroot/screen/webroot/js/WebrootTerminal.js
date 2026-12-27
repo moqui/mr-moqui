@@ -79,6 +79,8 @@
         '"DejaVu Sans Mono", monospace', "Menlo, monospace", "Consolas, monospace"];
     // The page acknowledges what it drew each this many bytes (§5.4).
     const ACK_EVERY = 100000;
+    // A finger held on the screen this long is a long press (tests set it).
+    const PRESS = 550;
     // Live xterm.js instances kept; past it the one shown longest ago is let go (§9.2).
     const MAX_LIVE = 12;
     // A dropped connection is tried again after these waits, then each last one.
@@ -546,7 +548,7 @@
                     const line = session.term.buffer.active.viewportY + Math.max(0, Math.min(session.term.rows - 1, row));
                     session.term.selectLines(line, line);
                     el.dispatchEvent(new root.CustomEvent(LONG_PRESS, { bubbles: true, detail: { clientX: touch.clientX, clientY: touch.clientY } }));
-                }, 550);
+                }, terminal.PRESS);
             }
         }, { passive: true });
         el.addEventListener("touchmove", (event) => {
@@ -670,6 +672,7 @@
         PALETTE_NAMES,
         FONTS,
         ACK_EVERY,
+        PRESS,
         MAX_LIVE,
         request,
 

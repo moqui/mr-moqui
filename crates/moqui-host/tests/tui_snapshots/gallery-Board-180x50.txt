@@ -18,10 +18,10 @@
      Editor              │   Kappa Logistics fleet
      Message             │   410000 · JD · Counter offer due Monday
      Views               │ Won · 2
-     Handheld            │   Zeta Partners add-on
-     Nav cards           │   9800 · AK · Kickoff scheduled
- ◂ Home                  │   Eta Foods seasonal order
-                         │   32000 · JD · Invoice INV-2201 paid
+     Lanes               │   Zeta Partners add-on
+     Handheld            │   9800 · AK · Kickoff scheduled
+     Nav cards           │   Eta Foods seasonal order
+ ◂ Home                  │   32000 · JD · Invoice INV-2201 paid
                          │ Lost · 1
                          │   Theta Systems migration
                          │   150000 · MS · Lost to incumbent

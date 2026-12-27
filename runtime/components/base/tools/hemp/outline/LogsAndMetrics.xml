@@ -24,19 +24,19 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="es9yu" kind="form" label="Logs">
             <shows>the entries that fit, newest first, each with its trace, and the patterns they fall into</shows>
             <interaction>a search and a time range given; a value chosen to filter by; the search saved</interaction>
-            <link type="designs" ref="story/WatchServers#au0yb"/>
-            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+            <link type="designs" ref="story/WatchServers#au0yb" pin="ddd8e001"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e" pin="a4654b88"/>
         </element>
         <element id="esqdu" kind="table" label="Log context">
             <shows>the entries of the same source before and after one entry</shows>
-            <link type="designs" ref="story/WatchServers#au0yb"/>
+            <link type="designs" ref="story/WatchServers#au0yb" pin="ddd8e001"/>
         </element>
     </section>
     <section id="sorfj" title="Metrics">
         <element id="evfct" kind="form" label="Metrics">
             <shows>the figure over the time range</shows>
             <interaction>a metric, a statistic and what to group by chosen</interaction>
-            <link type="designs" ref="story/WatchServers#a92no"/>
+            <link type="designs" ref="story/WatchServers#a92no" pin="d796bb00"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Metrics.xml#MetricPicker"/>
         </element>
     </section>
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="exj6w" kind="form" label="Compare">
             <shows>requests, server errors and times of both, side by side</shows>
             <interaction>two time ranges or two versions chosen</interaction>
-            <link type="designs" ref="story/WatchServers#aae12"/>
+            <link type="designs" ref="story/WatchServers#aae12" pin="4d59b0e8"/>
         </element>
     </section>
 </screen-outline>

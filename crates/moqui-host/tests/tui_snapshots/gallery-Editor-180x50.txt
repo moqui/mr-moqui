@@ -18,10 +18,10 @@
    • Editor              │                                                    │ • Any version can be viewed, compared, restored or published.                                    │
      Message             │                                                    └──────────────────────────────────────────────────────────────────────────────────────────────────┘
      Views               │
+     Lanes               │
      Handheld            │
      Nav cards           │
  ◂ Home                  │
-                         │
                          │
                          │
                          │

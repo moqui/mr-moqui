@@ -15,9 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Deliver changed documents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>How search, notifications and feeds follow the data (docs/data).</description>
-    <link type="designs" ref="story/FilesAndPages#a9rc9"/>
-    <link type="designs" ref="story/FilesAndPages#azwzh"/>
-    <link type="designs" ref="story/WorkByTheClock#afw1q"/>
+    <link type="designs" ref="story/FilesAndPages#a9rc9" pin="e6f73173"/>
+    <link type="designs" ref="story/FilesAndPages#azwzh" pin="21ee392d"/>
+    <link type="designs" ref="story/WorkByTheClock#afw1q" pin="e3250162"/>
     <link type="implements" artifact="service:org.moqui.EntityServices.process#DataFeedPending"/>
     <link type="implements" artifact="service:org.moqui.search.SearchServices.index#DataDocuments"/>
     <link type="implements" artifact="service:org.moqui.search.SearchServices.search#DataDocuments"/>

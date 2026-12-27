@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The process stories of the loaded components' hemp/ sets (plans/Dev-HEMP.md H40; moqui_devkit::hemp::story), read by an
+<!-- The process stories of the loaded components' hemp/ sets (plans/archive/Dev-HEMP.md H40; moqui_devkit::hemp::story), read by an
     application on any instance, with Dev AIDE or without: mr-boss Insights makes a flow map from one. They are the server's own
     files, so a caller names a component and a story, never a path or a location, and each service asks for the permission
     HEMP_STORY_VIEW of the user (docs/security/Attack-Surface-Dev.md). An application grants it to those it shows stories to, and

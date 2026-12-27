@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who owns the target of a HEMP link (plans/Dev-HEMP.md §3.5, "Rules of the walk": a link whose target is not loaded
-//! is "not verifiable", not broken). The check and the trace tell a broken link from one not verifiable by this one
-//! rule, [`target_loaded`].
+//! Who owns the target of a HEMP link (plans/archive/Dev-HEMP.md §3.5, "Rules of the walk": a link whose target is not
+//! loaded is "not verifiable", not broken). The check and the trace tell a broken link from one not verifiable by this
+//! one rule, [`target_loaded`].
 //!
 //! - A HEMP reference and an artifact named by a location (`screen:component://my-site/...`, `file:component://...`)
 //!   name their component: loaded when the index has the component.

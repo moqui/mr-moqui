@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.hemp.StoryServices`: the process stories of the loaded components for an application (plans/Dev-HEMP.md
-//! H40), on any instance: mr-boss Insights makes a flow map from one. Read only, and never remote. A story says who does
-//! what in the business the components were built for, which is not for every signed-in user: both services ask for the
-//! permission [`STORY_VIEW`], which an application grants to those it shows stories to, whatever called them and with
-//! authorization on or off. What they read is [`super::components`]' to say.
+//! `org.moqui.hemp.StoryServices`: the process stories of the loaded components for an application
+//! (plans/archive/Dev-HEMP.md H40), on any instance: mr-boss Insights makes a flow map from one. Read only, and never
+//! remote. A story says who does what in the business the components were built for, which is not for every signed-in
+//! user: both services ask for the permission [`STORY_VIEW`], which an application grants to those it shows stories to,
+//! whatever called them and with authorization on or off. What they read is [`super::components`]' to say.
 
 use std::collections::BTreeMap;
 

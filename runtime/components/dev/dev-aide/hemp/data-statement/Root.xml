@@ -18,31 +18,31 @@ along with this software (see the LICENSE.md file). If not, see
         server.</description>
     <statement id="d2z2m">
         <text>Root is developed here or taken from its maintainers.</text>
-        <link type="designs" ref="story/SetUpInstance#a3tds"/>
+        <link type="designs" ref="story/SetUpInstance#a3tds" pin="8aaaaa7f"/>
         <link type="implements" artifact="entity:moqui.dev.DevAideRoot"/>
     </statement>
     <statement id="dp1xu">
         <text>Root can be read only.</text>
-        <link type="designs" ref="story/SetUpInstance#afu8s"/>
+        <link type="designs" ref="story/SetUpInstance#afu8s" pin="5cbdd36f"/>
     </statement>
     <statement id="db6bc">
         <text>Root's instructions for agents are followed or are information. (instructionsTrusted)</text>
-        <link type="designs" ref="story/SetUpInstance#amm8r"/>
+        <link type="designs" ref="story/SetUpInstance#amm8r" pin="01780eb9"/>
     </statement>
     <statement id="dlpvn">
         <text>Root has a branch that Publish pushes to. (publishBranch)</text>
-        <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+        <link type="designs" ref="story/VersionAndPublish#afvhf" pin="d277666f"/>
     </statement>
     <statement id="dh0wh">
         <text>Root can be hosted by a Group Server. (hostedServerId)</text>
-        <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+        <link type="designs" ref="story/ReviewOnGroupServer#adknr" pin="76d7a598"/>
     </statement>
     <statement id="ddvj3">
         <text>Worktree is of one Root and belongs to one Conversation. (worktreeOf, conversationId)</text>
-        <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
+        <link type="designs" ref="story/DelegateToAgents#a7lfj" pin="a18d586f"/>
     </statement>
     <statement id="dvkth">
         <text>Hosted Root is one branch of a repository this server hosts. (gitRepositoryId, gitBranch)</text>
-        <link type="designs" ref="story/SetUpInstance#a7z0m"/>
+        <link type="designs" ref="story/SetUpInstance#a7z0m" pin="ededc063"/>
     </statement>
 </data-concept>

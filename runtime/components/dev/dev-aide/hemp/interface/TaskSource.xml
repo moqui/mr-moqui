@@ -15,10 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Task source" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Tasks of this instance or another.</description>
-    <link type="designs" ref="story/PickUpTask#a2mym"/>
-    <link type="designs" ref="story/PickUpTask#adypm"/>
-    <link type="designs" ref="story/PickUpTask#ak5y6"/>
-    <link type="designs" ref="story/PickUpTask#au15s"/>
+    <link type="designs" ref="story/PickUpTask#a2mym" pin="49ccc6a6"/>
+    <link type="designs" ref="story/PickUpTask#adypm" pin="7b3a6d3b"/>
+    <link type="designs" ref="story/PickUpTask#ak5y6" pin="443f84f8"/>
+    <link type="designs" ref="story/PickUpTask#au15s" pin="9011cf36"/>
     <link type="implements" artifact="service:org.moqui.devaide.TaskServices.get#Tasks"/>
     <link type="implements" artifact="service:org.moqui.devaide.TaskServices.create#Task"/>
     <link type="code" file="src/tasks.rs"/>

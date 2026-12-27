@@ -1051,7 +1051,7 @@
         });
     };
     // The Quasar Notify action of a message with a link: a button that follows it.
-    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), color: "white", noCaps: true,
+    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), noCaps: true,
         handler: () => moqui.openLink(link) });
 
     // The messages, errors and validation errors of an answer as notifications. A message is a text or a map
@@ -1122,7 +1122,7 @@
     moqui.notifyGrowl = (jsonObj) => {
         if (!jsonObj) return;
         const options = Object.assign({}, moqui.notifyOptsInfo, { type: moqui.getQuasarColor(jsonObj.type) || "info", message: jsonObj.title });
-        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, "View")];
+        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, locText("View"))];
         notify(options);
         addNotify(jsonObj.title, jsonObj.type, jsonObj.link, jsonObj.icon);
     };
@@ -1135,6 +1135,20 @@
     moqui.NotFound = markRaw({ name: "mNotFound", render() {
         const h = root.Vue.h;
         return h("div", { id: "current-page-root" }, [h("h4", "Screen not found at " + root.Vue.toDisplayString(this.$root.currentPath))]);
+    } });
+    // Why the server refused a page, in words: the errors its answer has (write_errors of the server's sections.rs), without the code
+    // of each, else what the status says. "" when it is no refusal.
+    moqui.refusalWords = (err) => {
+        if (!err || (err.status !== 403 && err.status !== 404)) return "";
+        const text = moqui.isString(err.text) && err.text.indexOf("m-screen-errors") >= 0 ? err.text : "";
+        const lines = text ? Array.from(new root.DOMParser().parseFromString(text, "text/html").querySelectorAll(".m-screen-errors > div"), (line) =>
+            line.textContent.trim().replace(/^(?:Error: )?(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?:\[[^\]]*\])?: )?/, "")).filter((line) => line) : [];
+        return lines.join("\n") || locText(err.status === 403 ? "You may not open this page" : "There is no page at this address");
+    };
+    // in the place of a page, dialog or container that the server refused: why
+    moqui.refusedPage = (words) => markRaw({ name: "mRefusedPage", render() {
+        const h = root.Vue.h;
+        return h("div", { id: "current-page-root", class: "q-pa-md", role: "alert" }, words.split("\n").map((line) => h("p", line)));
     } });
     moqui.EmptyComponent = markRaw({ name: "mEmptyComponent", render() {
         const h = root.Vue.h;
@@ -1450,7 +1464,11 @@
                 console.error(err);
                 moqui.notifyMessages(null, err.message);
                 if (rootVm()) rootVm().loading = 0;
-            } else moqui.handleLoadError(err);
+                return;
+            }
+            const words = moqui.refusalWords(err);
+            if (words) callback(moqui.refusedPage(words));
+            else moqui.handleLoadError(err);
         }).finally(() => { controller.over = true; });
         return controller;
     };
@@ -2957,8 +2975,8 @@
     // (m-field-text) the button's name is the label and the text. The widget type is textarea or text-line; select (the options given,
     // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
     // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
-    // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
-    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
+    // editor opens, and what is typed before it comes stays; its answer {value, allowEmpty: true} adds Clear. A save posts what the
+    // editor started from as currentValue, shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
     // the answer's screenUrl is shown, for a save that changes more of the page than the text. The editor
     // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
@@ -3016,14 +3034,18 @@
             this.$refs.button.setAttribute("aria-labelledby", label.id + " " + this.id);
         },
         methods: {
-            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it
+            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it, and what was typed
+            // before the value of now came
             start(value, mayClear) {
+                const typed = String(this.editValue ?? "") !== this.startValue;
                 this.startValue = value === null || value === undefined ? "" : String(value);
-                if (!this.refused) this.editValue = this.startValue;
+                if (!this.refused && !typed) this.editValue = this.startValue;
                 this.mayClear = mayClear === true;
             },
             beforeShow() {
                 this.open = true;
+                // what was typed the last time and not saved is given up
+                if (!this.refused) this.editValue = this.startValue;
                 this.start(this.current);
                 if (!this.loadUrl || !this.loadUrl.length) return;
                 this.loading = true;
@@ -3482,6 +3504,8 @@
         CONTROLS: 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
         // how long a box may be drawn without the control before another takes its place
         LATE: 1000,
+        // how often it is looked for (tests set it)
+        LOOK: 100,
         now: null,
         label(el) { return el.tagName + " " + (el.getAttribute("aria-label") || el.textContent || "").trim(); },
         controls(box, also) {
@@ -3496,14 +3520,29 @@
                 const all = focusBack.controls(box, control);
                 boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
             }
-            return { label, boxes };
+            const form = (control.form && control.form.id) || "";
+            return { label, boxes, form, last: !focusBack.row(form, 1) };
         },
-        find({ label, boxes }, late) {
+        // The form of the row n after the one whose form is form (<list>_<n>), or null.
+        row(form, n) {
+            const at = /^(.+_)(\d+)$/.exec(form);
+            return at && root.document.getElementById(at[1] + (Number(at[2]) + n));
+        },
+        // The first field of a list's add row that is a row like the others, whose button (label) saved a line: the line has the
+        // row's place and its form's id (<list>_<n>), and the add row is the next and the last. The next line is typed at once. A
+        // row that was not the last (last) is a record's: the next one is another record, not typed into unasked.
+        added(form, label, last) {
+            const next = last && !focusBack.row(form, 2) ? focusBack.row(form, 1) : null;
+            return next && next.tagName === "FORM" && focusBack.controls(next).some((el) => focusBack.label(el) === label) ? formFocus.firstControl(next) : null;
+        },
+        find({ label, boxes, form, last }, late) {
             const doc = root.document;
             const there = boxes.find(({ id }) => !id || doc.getElementById(id));
             const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
             const same = all.filter((el) => focusBack.label(el) === label);
             if (same.length) return same[Math.min(there.nth, same.length - 1)];
+            const added = focusBack.added(form, label, last);
+            if (added) return added;
             return late && there && there.id && all.length ? all[Math.min(there.at, all.length - 1)] : null;
         },
         // Before the page is drawn again: from is the element the user was on. An item of a menu, which closes, stands for its button.
@@ -3527,11 +3566,12 @@
                 if (free && !control.isConnected) {
                     gone = gone || Date.now();
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
-                    if (found) { found.focus({ preventScroll: true }); control = found; gone = 0; }
+                    // the page scrolls to an add row only, which is a line further down than it was
+                    if (found) { found.focus({ preventScroll: found !== focusBack.added(place.form, place.label) }); control = found; gone = 0; }
                 }
-                setTimeout(look, 100);
+                setTimeout(look, focusBack.LOOK);
             };
-            setTimeout(look, 100);
+            setTimeout(look, focusBack.LOOK);
         },
         // The page loads again in place, after no save of a form: the control that has the focus, but not one in a dialog.
         reload() {
@@ -3540,6 +3580,17 @@
         }
     };
     moqui.focusBack = focusBack;
+
+    // Enter in a list row's text area of one line that grows with its text (rows="1" autogrow="true"), a text line that shows all of its
+    // words, saves the row as in a text line; Shift+Enter breaks the line.
+    function rowEnter(event) {
+        const area = event.target;
+        if (event.key !== "Enter" || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        if (area.tagName !== "TEXTAREA" || area.rows !== 1 || !area.closest(".q-textarea--autogrow") || !area.closest(".tr, tr") || !area.form) return;
+        event.preventDefault();
+        const button = Array.from(area.form.elements).find((el) => el.type === "submit");
+        if (button && !button.disabled) button.click();
+    }
 
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
@@ -3750,14 +3801,14 @@
                 if (this.mWizard) this.mWizard.stepRefused(this);
                 this.focusRefused();
             },
-            // After a refusal the cursor of a form with a focus-field goes to the field to be corrected, its text selected: the one
-            // with an error, else the focus-field. A submit by Enter leaves the focus on the button (Quasar's own does), where what
+            // After a refusal the cursor goes to the field to be corrected, its text selected: the one with an error, else the
+            // focus-field of a form that has one. A submit by Enter leaves the focus on the button (Quasar's own does), where what
             // is typed or scanned next is lost. A user who has gone elsewhere meanwhile stays there.
             focusRefused() {
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 const at = root.document.activeElement;
-                if (!this.focusField || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const failed = Object.keys(this.fieldErrors);
+                if ((!this.focusField && !failed.length) || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const wanted = failed.length && !failed.includes(this.focusField) ? failed : [this.focusField];
                 const field = wanted.map((name) => formFocus.target(el, name)).find(Boolean) || formFocus.target(el, this.focusField);
                 if (!field || !field.focus) return;
@@ -3814,6 +3865,7 @@
             const el = this.$refs.qForm.$el;
             // from now on it is the user who changes the fields, and not a control as it is drawn (WebrootWatch.js)
             if (moqui.watch) ["pointerdown", "keydown", "input"].forEach((name) => el.addEventListener(name, () => moqui.watch.touch(this), true));
+            el.addEventListener("keydown", rowEnter);
             // the focus-field is the dialog's default focus (m-dialog.focusFirst) and takes the cursor as formFocus says
             const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
             if (target) {
@@ -4762,12 +4814,13 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { options(list) {
-            // A parent form render can recreate its empty initial-options array. The remote search owns
-            // its loaded pages; do not discard them when that unchanged seed is rendered again.
-            if (this.serverSearch && this.optionsUrl) {
-                if (list && list.length) this.setNewOptions(list);
-            } else { this.curOptions = list; this.allOptions = list; }
+        watch: { options(list, before) {
+            // A parent form render can recreate its initial-options array, empty or with the option of the value it starts with.
+            // Options that were fetched (a search's pages, what another field's change brought) are not discarded when that
+            // unchanged seed is rendered again: the value chosen from them would show as its bare key.
+            if (this.optionsUrl && (!(list && list.length) || JSON.stringify(list) === JSON.stringify(before))) return;
+            if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
+            else { this.curOptions = list; this.allOptions = list; }
         } },
         methods: {
             t(text) { return moqui.t(text); },
@@ -4821,6 +4874,7 @@
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.optionsParameters);
                 if (params) { reqData.term = params.term || ""; reqData.pageIndex = (params.page || 1) - 1; }
                 else if (this.serverSearch) { reqData.term = ""; reqData.pageIndex = 0; }
+                if (params && params.selected) reqData.selected = params.selected;
                 if (!hasAllParms && !this.dependsOptional) {
                     this.curOptions = [];
                     this.allOptions = [];
@@ -4903,7 +4957,8 @@
                 }
                 if (this.optionsLoadInit) {
                     if (!this.serverSearch) this.populateFromUrl();
-                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue });
+                    // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
+                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
                 }
             }
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
@@ -5227,7 +5282,8 @@
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
-            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String },
+            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, required: Boolean,
+            requiredMessage: { type: String, default: "Required" } },
         emits: ["update:modelValue"],
         data() {
             return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
@@ -5249,15 +5305,21 @@
             '</div>' +
             '<div v-else-if="editorType === \'md\'" class="m-text-area-editor">' +
                 '<q-input type="textarea" dense outlined stack-label hide-bottom-space :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
-                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow v-bind="errorAttrs">' +
+                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow :rules="requiredRules" v-bind="errorAttrs">' +
                     '<template v-slot:after><q-btn flat round dense size="sm" :icon="preview ? \'edit\' : \'visibility\'" :aria-label="preview ? \'Edit\' : \'Preview\'" :aria-pressed="preview ? \'true\' : \'false\'" @click="togglePreview"><q-tooltip>{{preview ? \'Edit\' : \'Preview\'}}</q-tooltip></q-btn></template>' +
                 '</q-input>' +
                 '<div v-if="preview" class="q-pa-sm markdown-preview" v-html="previewHtml"></div>' +
             '</div>' +
             '<q-input v-else type="textarea" dense outlined stack-label hide-bottom-space no-error-icon :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
-                ' :cols="cols" :readonly="readonly" :autogrow="autogrow" :maxlength="maxlength" :disable="disable" :form="form" :bg-color="bg" v-bind="errorAttrs">' +
+                ' :cols="cols" :readonly="readonly" :autogrow="autogrow" :maxlength="maxlength" :disable="disable" :form="form" :bg-color="bg" :rules="requiredRules" v-bind="errorAttrs">' +
                 '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip>' +
             '</q-input>',
+        computed: {
+            // of the two plain editors; an empty formatted text or code is refused by the server
+            requiredRules() {
+                return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
+            }
+        },
         created() {
             if (this.editorType !== "code" || this.codeReady) return;
             moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
@@ -7229,10 +7291,16 @@
                 // a cached or bundled component is given at once, before there is a request to keep: then none is
                 let given = false;
                 const load = rootVm_.navLoad && rootVm_.navLoad.live ? rootVm_.navLoad : null;
+                // The level may be asked for again before its answer is here (the page's width passes 600 px and back, a change made
+                // elsewhere beside a form's own reload): only the latest is shown. With both, the level below came up twice and
+                // registered one place too deep, where the path has no screen, so the page stayed empty.
+                const asked = this.asked_ = {};
                 const request = moqui.loadComponent(urlInfo, (comp) => {
                     given = true;
+                    if (this.asked_ !== asked) { rootVm_.loading = Math.max(0, rootVm_.loading - 1); return; }
                     rootVm_.currentLoadRequest = null;
                     this.load_ = load;
+                    rootVm_.activeSubscreens.splice(this.pathIndex + 1);
                     if (moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     // none when another load failed meanwhile, which counts from nothing again
@@ -7603,7 +7671,7 @@
                 this.saveTimer = setTimeout(() => {
                     this.saveTimer = null;
                     if (this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.storageKey, String(this.side));
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             // where the split starts in the page and the viewport's height, for the panes' height
             measure() {
@@ -7735,6 +7803,8 @@
     // thirds of the page's space (the root's trayWidthFor), so in a window with no docked drawer it has its default width from
     // 600 px on (below that it is as wide as the window).
     moqui.traySizes = { min: 360, max: 720, width: 400, share: 2 / 3 };
+    // A width that the arrow keys change, or a split's, is saved once it is as it was for this long (tests set it).
+    moqui.sizeSaveWait = 800;
     const drawerMax = (viewport, sizes) => {
         const view = Number(viewport) > 0 ? Number(viewport) : 0;
         return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view * sizes.share))) : sizes.max;
@@ -9955,7 +10025,7 @@
                 dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0, turns: 0, slow: false };
         },
         template:
-            '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
+            '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}" :data-moves="canMove ? (flat ? \'list\' : \'tree\') : null">' +
                 '<div v-if="saving" class="m-lanes-saving" role="status"><div class="row items-center no-wrap"><q-spinner size="14px" class="q-mr-xs"></q-spinner>{{labels.saving}}</div></div>' +
                 '<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat"' +
                         ' :class="{\'q-table--dark\': $q.dark.isActive, \'q-table__card--dark\': $q.dark.isActive, \'q-dark\': $q.dark.isActive}">' +
@@ -10048,7 +10118,7 @@
                     const indent = lt.indent(entry.level, this.phone);
                     const drop = this.dropAt && this.dropAt.key === entry.key ? this.dropAt.zone : "";
                     return Object.assign(entry, { id: "row:" + entry.key, row, index, muted: node.muted, parent, open, selected,
-                        classes: { "m-tree-row--parent": parent, "m-tree-row--muted": node.muted, selected, "m-tree-row--focus": entry.key === this.focusKey,
+                        classes: { "m-tree-row--parent": parent, "m-tree-row--muted": node.muted, "m-tree-row--moves": this.canMove && !node.muted, selected, "m-tree-row--focus": entry.key === this.focusKey,
                             "m-tree-row--dragged": entry.key === this.dragKey, ["m-tree-drop-" + drop]: !!drop },
                         t: { key: entry.key, level: entry.level, parent, open, loading: !!this.loading[entry.key], indent: indent.px, deep: indent.deep,
                             openLabel: this.labels.open, closeLabel: this.labels.close, toggle: () => this.toggle(entry.key) } });
@@ -10954,9 +11024,12 @@
         if (answer.ok) saves++;
         laneQueues.forEach((queue) => queue.formAnswered(answer));
     });
+    // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
+    // again, and before it does for a form that waits for it (tests set them).
+    moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
     const laneQueueOf = (id, where) => {
         if (laneQueues.has(id)) return laneQueues.get(id);
-        const LOOK = 500, SLOW = 1000, PAUSE = 1000, SOON = 200;
+        const { LOOK, SLOW, PAUSE, SOON } = moqui.laneTimes;
         const rules = moqui.laneChanges;
         // a page made anew for something else had another queue
         const kept = keptLanes.get(id);
@@ -11318,7 +11391,7 @@
                 linking: { open: false, key: "", to: "", label: "", names: {}, drawn: false }, dialog: { open: false, change: null, refused: false, title: "", initial: {}, url: "" } };
         },
         template:
-            '<div class="m-list-lanes" :class="{\'m-list-lanes--phone\': phone, \'m-list-lanes--moving\': !!lifted, \'m-list-lanes--linking\': !!line}">' +
+            '<div class="m-list-lanes" :class="{\'m-list-lanes--phone\': phone, \'m-list-lanes--moving\': !!lifted, \'m-list-lanes--linking\': !!line}" :data-moves="canMove ? \'lanes\' : null">' +
                 '<span :id="uid + \'_keys\'" hidden>{{keysText}}</span>' +
                 '<div v-if="saving" class="m-lanes-saving"><div class="row items-center no-wrap"><q-spinner size="14px" class="q-mr-xs"></q-spinner>{{labels.saving}}</div></div>' +
                 '<div v-if="canCreate || (lifted && !lifted.drag)" class="m-lanes-bar row items-center no-wrap">' +
@@ -13438,6 +13511,8 @@
         },
         LIMIT: 5,
         RECENT_LIMIT: 25,
+        // the search goes this long after the last key (tests set it)
+        WAIT: 250,
         // The palette's Recent (round 3): the records the user last opened that they may still see, as the server lists them
         // (/apps/recentRecords: HomeServices.get#ShellRecentRecords, the check of an app home's recent-records), so the palette
         // and the home agree across tabs and sessions. Each row is the record's title under its app's title, to its screen under
@@ -13819,8 +13894,9 @@
             }).map((entry) => ({ scope: entry.scope, keys: keymap.format(entry.keys), label: entry.binding.label }));
             // a list's row keys (moqui.listKeys), while the page shows a list that has them
             const vm = rootVm();
-            if (!listKeys.onPage(keymap.screenDoc)) return described;
-            return described.concat(listKeys.describe(vm && vm.labels).map((entry) => ({ scope: "list", keys: entry.keys, label: entry.label })));
+            const labels = vm && vm.labels;
+            const listed = listKeys.onPage(keymap.screenDoc) ? listKeys.describe(labels).map((entry) => ({ scope: "list", keys: entry.keys, label: entry.label })) : [];
+            return described.concat(listed, moveKeys.describe(keymap.screenDoc, labels));
         },
         // Handle a keydown event: run the binding the key completes, or keep it as the start of a chord. True when the key
         // was used, and then its default is prevented.
@@ -14256,6 +14332,26 @@
     };
     moqui.listKeys = listKeys;
 
+    // The keys that move a row of a tree (m-list-tree) or a card of the lanes (m-list-lanes), for the ? list while the page shows one
+    // whose rows move (data-moves: list for a tree of one level, tree, lanes), under labels (the shell's): [{scope, keys, label}]
+    const moveKeys = {
+        describe(doc, labels) {
+            if (!doc || !doc.querySelectorAll) return [];
+            const l = labels || {};
+            const layers = doc.querySelectorAll(".q-dialog");
+            const top = layers.length ? layers[layers.length - 1] : null;
+            const kinds = Array.from((top || doc).querySelectorAll("[data-moves]")).filter((el) => (el.closest(".q-dialog") || null) === top).map((el) => el.getAttribute("data-moves"));
+            const out = [];
+            if (kinds.includes("tree") || kinds.includes("list")) out.push({ scope: "tree", keys: "Alt+↑  Alt+↓", label: l.treeUpDown || "Move the row up or down" });
+            if (kinds.includes("tree")) out.push({ scope: "tree", keys: "Tab  Shift+Tab", label: l.treeInOut || "Put the row under the one before it, or out of it" });
+            if (kinds.includes("lanes")) {
+                out.push({ scope: "lanes", keys: "M", label: l.lanesMove || "Move the card: the arrow keys choose the place, Enter puts it there" },
+                    { scope: "lanes", keys: "Alt+↑ ↓ ← →", label: l.lanesArrows || "Move the card up, down or to the lane beside it" });
+            }
+            return out;
+        }
+    };
+
     // The palette (design §1.5): a dialog at the top with one input and grouped results. The groups are palette.groups over
     // the root's shell data and the shellSearch answer, which is asked 250 ms after the text stops changing; the arrow keys
     // move, Enter opens the selected row (the first by default) and Ctrl+Enter or Cmd+Enter opens it in a new tab.
@@ -14329,13 +14425,13 @@
                 this.searching = false;
                 this.selected = 0;
             },
-            // the provider groups of the text, 250 ms after it stops changing; an answer to an older text is dropped
+            // the provider groups of the text, palette.WAIT ms after it stops changing; an answer to an older text is dropped
             schedule(query) {
                 this.resetSearch();
                 const wanted = query.text && (query.mode === "all" || query.mode === "sources") && (this.$root.paletteSources || []).length;
                 if (!wanted || !this.$root.paletteOpen) return;
                 this.searching = true;
-                this.timer = setTimeout(() => this.search(query), 250);
+                this.timer = setTimeout(() => this.search(query), palette.WAIT);
             },
             search(query) {
                 this.timer = null;
@@ -14590,7 +14686,8 @@
                     let group = out.find((item) => item.scope === entry.scope);
                     if (!group) {
                         group = { scope: entry.scope, title: entry.scope === "global" ? this.$root.labels.keysEverywhere
-                            : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope === "list" ? this.$root.labels.keysList : entry.scope, entries: [] };
+                            : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope === "list" ? this.$root.labels.keysList
+                            : entry.scope === "tree" ? this.$root.labels.keysTree : entry.scope === "lanes" ? this.$root.labels.keysLanes : entry.scope, entries: [] };
                         out.push(group);
                     }
                     group.entries.push(entry);
@@ -15025,6 +15122,8 @@
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
+        keysTree: "A row that moves", treeUpDown: "Move the row up or down", treeInOut: "Put the row under the one before it, or out of it",
+        keysLanes: "A card of the lanes", lanesMove: "Move the card: the arrow keys choose the place, Enter puts it there", lanesArrows: "Move the card up, down or to the lane beside it",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
         recordPrevious: "Previous record", recordNext: "Next record", recordOf: "{n} of {total}", recordFirst: "This is the list's first record",
         recordLast: "This is the list's last record", recordFirstOfPage: "This is the first record of the list's page; the page before is on the list",
@@ -15176,7 +15275,15 @@
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
                 }, (err) => {
-                    if (menuGeneration === this.menuLoadGeneration) moqui.handleAjaxError(err);
+                    if (menuGeneration !== this.menuLoadGeneration) return;
+                    // a page the user may not open, or none: said where it would be, until the next one
+                    const words = moqui.refusalWords(err);
+                    const top = this.activeSubscreens[0];
+                    if (!words || !top) { moqui.handleAjaxError(err); return; }
+                    this.activeSubscreens.splice(1);
+                    top.pathName = null;
+                    top.activeComponent = moqui.refusedPage(words);
+                    top.useKey++;
                 });
 
                 if (pushState) root.history.pushState(null, this.ScreenTitle, url);
@@ -15915,7 +16022,7 @@
                 this.leftResizeTimer = setTimeout(() => {
                     this.leftResizeFrom = null;
                     this.leftResizeSave(from);
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             // the tray's left border, as the left drawer's right one: dragged, or 16 px a press of the arrow keys on it; the width
             // is within moqui.traySizes and saved once the pointer is let go or the keys stop
@@ -15954,7 +16061,7 @@
                 this.trayResizeTimer = setTimeout(() => {
                     this.trayResizeFrom = 0;
                     this.trayResizeSave(from);
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             getNavHref(navIndex) {
                 if (navIndex === undefined || navIndex === null || navIndex < 0) navIndex = this.navMenuList.length - 1;

@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Overview (plans/Dev-HEMP.md 6, H8, H16) for one component, all of it from Overview.xml's overview transition.
+<!-- The Overview (plans/archive/Dev-HEMP.md 6, H8, H16) for one component, all of it from Overview.xml's overview transition.
     The header has the component picker, Publish and the restart a change waits for. Under it the url's view: Phases
     (the default), a panel per phase of Hemp.js's catalog with its artifacts' counts and one measure, one panel open at
     a time on a phone; Relationships, the artifact in focus between its inputs and outputs (pure.hempConnections over
@@ -423,7 +423,7 @@ module.exports = {
             return json;
         },
         // the activities offered from what changed, all checked: the ones left checked go in the commit as Activity:
-        // trailers (plans/Dev-HEMP.md H21)
+        // trailers (plans/archive/Dev-HEMP.md H21)
         pickActivities(root, choices) {
             const message = this.t('Commit and push the') + ' ' + root.siteChanges + ' ' + this.t('changed files of') + ' ' + root.label +
                 this.t('\'s site component?') + ' ' + choices.message;
@@ -480,7 +480,7 @@ module.exports = {
 .m-dev-hemp-role{display:inline-block;min-width:2.1em;text-align:center;font-size:11px;font-weight:700;line-height:16px;padding:0 4px;border:1px solid;border-radius:8px}
 .m-dev-hemp-about{position:absolute;top:6px;right:6px;color:inherit;opacity:.7;line-height:16px}.m-dev-hemp-about:hover{opacity:1}
 .m-dev-overview-legend{box-sizing:border-box;border:1px solid currentColor;border-radius:4px;padding:10px 14px;font-size:14px}
-.m-dev-overview .m-dev-ov-title{margin:0 auto 0 0}
+.m-dev-overview .m-dev-ov-title{margin:0 auto 0 8px}
 .m-dev-overview .m-dev-ov-nav{border-color:var(--m-border);border-style:solid;border-width:0}
 .m-dev-overview .m-dev-ov-nav{border-bottom-width:1px}
 .m-dev-overview .m-dev-ov-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}

@@ -22,25 +22,25 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a name given, the microphone and camera tried</interaction>
             <response>the call opens, or the guest waits until someone in the call lets them in; a link that is over
                 says so</response>
-            <link type="designs" ref="story/MeetInCalls#a5fvs"/>
-            <link type="designs" ref="framework:story/CallRouting#a50oj"/>
+            <link type="designs" ref="story/MeetInCalls#a5fvs" pin="762bfc85"/>
+            <link type="designs" ref="framework:story/CallRouting#a50oj" pin="e4d819cd"/>
         </element>
     </section>
     <section id="skfh1" title="In the call">
         <element id="ent1z" kind="label" label="Call">
             <shows>the people, and what is shared</shows>
             <response>guests draw on a board unless a host decides otherwise</response>
-            <link type="designs" ref="story/MeetInCalls#aubxh"/>
-            <link type="designs" ref="story/DrawOnBoards#a1w09"/>
+            <link type="designs" ref="story/MeetInCalls#aubxh" pin="d0dfe3b9"/>
+            <link type="designs" ref="story/DrawOnBoards#a1w09" pin="6b7d864b"/>
         </element>
         <element id="egcwf" kind="button" label="Acknowledge, Withdraw consent">
             <shows>that the call is recorded or written down, and by whom</shows>
-            <link type="designs" ref="story/MeetInCalls#azgfg"/>
-            <link type="designs" ref="framework:story/CallRouting#aujrw"/>
+            <link type="designs" ref="story/MeetInCalls#azgfg" pin="0b467fb4"/>
+            <link type="designs" ref="framework:story/CallRouting#aujrw" pin="a8fb7def"/>
         </element>
         <element id="el9lk" kind="button" label="Leave">
-            <link type="designs" ref="story/MeetInCalls#ap3pt"/>
-            <link type="designs" ref="framework:story/CallRouting#avs34"/>
+            <link type="designs" ref="story/MeetInCalls#ap3pt" pin="eeaf5847"/>
+            <link type="designs" ref="framework:story/CallRouting#avs34" pin="f0499e29"/>
         </element>
     </section>
 </screen-outline>

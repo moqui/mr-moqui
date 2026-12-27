@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The process stories of the components this server has loaded, as a server without Dev AIDE reads them (plans/Dev-HEMP.md
-//! H40). A component and a story are named, never placed: the component is looked up among the loaded ones and the story
-//! among the files of its `hemp/story/`, and the file read is the one listed there, so no part of a name becomes a
-//! path. A file has to be where it is listed (a link to another place is refused), a regular file of at most
-//! [`MAX_FILE_BYTES`], and UTF-8 text. The files are read each time they are asked for: a dev instance's change, and a
-//! component's update brings others.
+//! The process stories of the components this server has loaded, as a server without Dev AIDE reads them
+//! (plans/archive/Dev-HEMP.md H40). A component and a story are named, never placed: the component is looked up among
+//! the loaded ones and the story among the files of its `hemp/story/`, and the file read is the one listed there, so no
+//! part of a name becomes a path. A file has to be where it is listed (a link to another place is refused), a regular
+//! file of at most [`MAX_FILE_BYTES`], and UTF-8 text. The files are read each time they are asked for: a dev
+//! instance's change, and a component's update brings others.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A built-for link and its tag, written together in one change set (plans/Dev-HEMP.md §3.3, §3.4, H30): the
+//! A built-for link and its tag, written together in one change set (plans/archive/Dev-HEMP.md §3.3, §3.4, H30): the
 //! `<link type="implements|prototype|spec|code|documents" ...>` under a design item in its HEMP file, and the tag naming
 //! the item in what was built from it: `<!-- hemp: <component>:<ref> -->` directly before the target element of an XML
 //! file (the file's root element for a screen, a data file or a whole screen extension), or a line of its own in a code
@@ -209,9 +209,9 @@ pub(crate) fn check_built(link_type: &str, from: &str, built: &Built) -> Result<
     Ok(link)
 }
 
-/// Refuse an artifact that is a row, not a file's definition (plans/Dev-HEMP.md §3.1: a job, a document, an email or a
-/// DB form is in the database index only, so the server would resolve the link and `moqui check` call it broken): a
-/// process a job runs names the job's service, and a data file names its file.
+/// Refuse an artifact that is a row, not a file's definition (plans/archive/Dev-HEMP.md §3.1: a job, a document, an
+/// email or a DB form is in the database index only, so the server would resolve the link and `moqui check` call it
+/// broken): a process a job runs names the job's service, and a data file names its file.
 ///
 /// # Errors
 ///
@@ -231,9 +231,9 @@ pub(crate) fn refuse_row(id: &str) -> Result<(), LibError> {
     Ok(())
 }
 
-/// Refuse an ECA rule (`seca:`, `eeca:`) named by an unnamed rule's key (plans/Dev-HEMP.md §3.1): its key is its target
-/// and event with an ordinal (`seca:component://c/service/A.secas.xml#a.B.run:post-service`), so removing the rule
-/// before it moves the link to its neighbour. Only a rule with an `id` may be linked.
+/// Refuse an ECA rule (`seca:`, `eeca:`) named by an unnamed rule's key (plans/archive/Dev-HEMP.md §3.1): its key is
+/// its target and event with an ordinal (`seca:component://c/service/A.secas.xml#a.B.run:post-service`), so removing
+/// the rule before it moves the link to its neighbour. Only a rule with an `id` may be linked.
 ///
 /// # Errors
 ///

@@ -24,15 +24,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e66nu" kind="form" label="Get Server Printers">
             <interaction>the address of a print server recorded</interaction>
             <response>its printers are on record, each out of use until a test of it passes</response>
-            <link type="designs" ref="story/KeepOperating#aw5pj"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="designs" ref="story/KeepOperating#aw5pj" pin="b9037421"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr" pin="000667d1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#GetForm"/>
         </element>
         <element id="e6axt" kind="table" label="Printers, Create Printer">
             <shows>each printer with its server, description and place</shows>
             <interaction>one created, changed or deleted, or its jobs opened</interaction>
-            <link type="designs" ref="story/KeepOperating#aw5pj"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="designs" ref="story/KeepOperating#aw5pj" pin="b9037421"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr" pin="000667d1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#PrintJobList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#CreateForm"/>
         </element>
@@ -41,15 +41,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e8w1c" kind="table" label="Print Jobs">
             <shows>each job with its state, printer and user</shows>
             <interaction>one chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#a6sq7"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="designs" ref="story/KeepOperating#a6sq7" pin="f80100dd"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr" pin="000667d1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobList.xml#PrintJobList"/>
         </element>
         <element id="ehsyc" kind="form" label="Print job">
             <shows>the job here, and its state as the print server gives it now</shows>
             <interaction>Send Now, Hold, Release, Cancel or Download Document chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#a6sq7"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="designs" ref="story/KeepOperating#a6sq7" pin="f80100dd"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr" pin="000667d1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobDetail.xml#PrintJobForm"/>
             <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobDetail.xml#ServerDetailsForm"/>
         </element>

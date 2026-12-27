@@ -17,8 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     <description>For a general administrator, and for a manager of an app's screens, who defines the fields that are on those
         screens alone. A field may be limited to groups; a manager limits one to those the app offers. General administrators
         always see it.</description>
-    <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
-    <link type="designs" ref="story/ConfigureInstance#ah8cy"/>
+    <link type="designs" ref="story/ConfigureInstance#ak3vx" pin="fd062083"/>
+    <link type="designs" ref="story/ConfigureInstance#ah8cy" pin="94f84234"/>
     <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.find#CustomField"/>
     <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.store#CustomField"/>
     <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.end#CustomField"/>

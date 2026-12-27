@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Recover failed work" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>One way for the operator to settle failed jobs, messages and mail.</description>
-    <link type="designs" ref="story/JobsAndServices#aan56"/>
-    <link type="designs" ref="story/SystemMessages#a72bk"/>
+    <link type="designs" ref="story/JobsAndServices#aan56" pin="fbeb0753"/>
+    <link type="designs" ref="story/SystemMessages#a72bk" pin="76b9473f"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.find#RecoveryTargets"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.preview#Recovery"/>
     <link type="implements" artifact="service:org.moqui.admin.OperationServices.execute#Recovery"/>

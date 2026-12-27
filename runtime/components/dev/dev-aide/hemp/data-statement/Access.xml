@@ -19,13 +19,13 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dtv8j">
         <text>User Group can have one of three permissions: to view, to extend the site component, or to develop
             everything.</text>
-        <link type="designs" ref="story/SetUpInstance#ayz3m"/>
+        <link type="designs" ref="story/SetUpInstance#ayz3m" pin="7c3272fc"/>
         <link type="implements" artifact="data:component://dev-aide/data/DevAideSecurityData.xml"/>
     </statement>
     <statement id="d0qer">
         <text>Agent has the permission of the User it works for, and is offered only the tools that permission can
             use.</text>
-        <link type="designs" ref="story/SetUpInstance#ayz3m"/>
-        <link type="designs" ref="story/DelegateToAgents#ajb8g"/>
+        <link type="designs" ref="story/SetUpInstance#ayz3m" pin="7c3272fc"/>
+        <link type="designs" ref="story/DelegateToAgents#ajb8g" pin="d24a80d5"/>
     </statement>
 </data-concept>

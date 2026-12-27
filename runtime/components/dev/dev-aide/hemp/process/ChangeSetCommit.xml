@@ -19,11 +19,11 @@ along with this software (see the LICENSE.md file). If not, see
         to and the split of a run of activities into a detailed story rewrite the links and tags that name what moved,
         in the HEMP files of every set in scope and in the implementation files' tags, in the same change
         set. A link to an activity is written with its pin, what the activity says then.</description>
-    <link type="designs" ref="story/GatherRequirements#a08v4"/>
-    <link type="designs" ref="story/GatherRequirements#a0hor"/>
-    <link type="designs" ref="story/GatherRequirements#alsgp"/>
-    <link type="designs" ref="story/GatherRequirements#av2ln"/>
-    <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+    <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+    <link type="designs" ref="story/GatherRequirements#a0hor" pin="af6ce6bd"/>
+    <link type="designs" ref="story/GatherRequirements#alsgp" pin="af86f273"/>
+    <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
+    <link type="designs" ref="story/GatherRequirements#ajdfr" pin="835c77e4"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.move#HempFile"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.rename#HempActor"/>
     <link type="implements" artifact="service:org.moqui.devaide.HempServices.moveTo#HempActivities"/>

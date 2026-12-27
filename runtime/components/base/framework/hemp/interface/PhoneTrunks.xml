@@ -15,9 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="Phone trunks and desk phones" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/SIP.md.</description>
-    <link type="designs" ref="story/CallRouting#a2eee"/>
-    <link type="designs" ref="story/CallRouting#a7845"/>
-    <link type="designs" ref="story/CallRouting#amkuz"/>
+    <link type="designs" ref="story/CallRouting#a2eee" pin="2ee7b00d"/>
+    <link type="designs" ref="story/CallRouting#a7845" pin="ee91e7eb"/>
+    <link type="designs" ref="story/CallRouting#amkuz" pin="10ce8d98"/>
     <link type="implements" artifact="service:org.moqui.call.VoiceServices.get#EngineConfig"/>
     <link type="implements" artifact="service:org.moqui.call.VoiceServices.receive#PhoneCall"/>
     <link type="implements" artifact="service:org.moqui.call.SipDeviceServices.get#SipDeviceAuth"/>

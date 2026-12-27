@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the case as prose: its narratives, then each objective with its priority and the activities that
                 serve it</response>
-            <link type="designs" ref="story/GatherRequirements#arqol"/>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#arqol" pin="4e5c3e3d"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
         </element>
     </section>
     <section id="s5ymb" title="Narratives">
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>business-case.xml saved, made when it is not there</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#NarrativeRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#setNarrative:post"/>
-            <link type="designs" ref="story/GatherRequirements#a42d9"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9" pin="50081740"/>
         </element>
     </section>
     <section id="sr8jn" title="Objectives">
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
                 is refused while detailed objectives are under it</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#ObjectiveRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#updateObjective:post"/>
-            <link type="designs" ref="story/GatherRequirements#a42d9"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9" pin="50081740"/>
             <field id="fx4tm" label="Priority"><description>high, medium, low or a number: a value of its own, not the
                 order</description></field>
         </element>
@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
             <response>the link written in business-case.xml, or taken out; the story editor's Objectives dialog shows it
                 from the activity</response>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
             <link type="target" ref="outline/StoryEditor"/>
         </element>
     </section>

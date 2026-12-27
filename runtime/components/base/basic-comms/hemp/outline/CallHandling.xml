@@ -23,24 +23,24 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s02kp" title="Handling">
         <element id="eyhcu" kind="form" label="Settings">
             <interaction>do not disturb, call waiting, the number hidden, the user's mobile rung too</interaction>
-            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a2vbt"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
-            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t" pin="08f92c17"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a2vbt" pin="b186896a"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx" pin="8e9d078d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#HandlingSettings"/>
         </element>
         <element id="exaoe" kind="table" label="Rules">
             <shows>the rules in order; the first that applies decides</shows>
             <interaction>a rule added: which callers, at which hours, and where their calls go</interaction>
-            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
-            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t" pin="08f92c17"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx" pin="8e9d078d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Rules"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#NewRule"/>
         </element>
         <element id="ebw3t" kind="table" label="Caller lists">
             <shows>the lists of numbers the rules use</shows>
-            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
-            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t" pin="08f92c17"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx" pin="8e9d078d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Lists"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#NewList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Entries"/>
@@ -49,14 +49,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epkab" kind="table" label="Blocked numbers">
             <interaction>a number, or all that begin alike, blocked or unblocked</interaction>
             <response>their calls are refused and their texts kept apart</response>
-            <link type="designs" ref="story/CallsAndVoicemail#ayew3"/>
-            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ayew3" pin="3cb51f5d"/>
+            <link type="designs" ref="framework:story/Chat#ady7s" pin="9ca9e498"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Blocked"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#BlockNumber"/>
         </element>
         <element id="eay8g" kind="form" label="Filter spam texts">
-            <link type="designs" ref="story/CallsAndVoicemail#ayew3"/>
-            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ayew3" pin="3cb51f5d"/>
+            <link type="designs" ref="framework:story/Chat#ady7s" pin="9ca9e498"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#SpamFilter"/>
         </element>
     </section>
@@ -64,15 +64,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e7ebv" kind="form" label="Add a phone">
             <interaction>the phone named</interaction>
             <response>what is to be typed into the phone is shown once</response>
-            <link type="designs" ref="story/CallsAndVoicemail#al0a8"/>
-            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="designs" ref="story/CallsAndVoicemail#al0a8" pin="125a96e8"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz" pin="10ce8d98"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneDevicesTui.xml#AddDevice"/>
         </element>
         <element id="evrka" kind="table" label="Phones">
             <shows>each phone, and whether it is connected</shows>
             <interaction>New password or Remove</interaction>
             <response>the phone no longer rings until it has the new one</response>
-            <link type="designs" ref="story/CallsAndVoicemail#al0a8"/>
+            <link type="designs" ref="story/CallsAndVoicemail#al0a8" pin="125a96e8"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneDevicesTui.xml#DeviceList"/>
         </element>
     </section>

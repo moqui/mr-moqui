@@ -23,20 +23,20 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>light or dark, colors, fonts, sizes, density and motion, as far as the theme leaves them to the
                 user, and whether to be told when others change what is open</shows>
             <response>the page changes at once</response>
-            <link type="designs" ref="story/FindTheWay#atoam"/>
+            <link type="designs" ref="story/FindTheWay#atoam" pin="b4c87f3b"/>
         </element>
         <element id="efyoo" kind="button" label="Theme">
-            <link type="designs" ref="story/FindTheWay#a91cf"/>
+            <link type="designs" ref="story/FindTheWay#a91cf" pin="17ba0d2a"/>
         </element>
     </section>
     <section id="sknnu" title="Windows">
         <element id="ea2n3" kind="button" label="Undock">
             <shows>Assist, a tray tab or a terminal in a window over the page</shows>
-            <link type="designs" ref="story/FindTheWay#a9snq"/>
+            <link type="designs" ref="story/FindTheWay#a9snq" pin="85d34b81"/>
         </element>
         <element id="eg2lo" kind="form" label="Layouts">
             <shows>arrangements of windows kept by name</shows>
-            <link type="designs" ref="story/FindTheWay#a9snq"/>
+            <link type="designs" ref="story/FindTheWay#a9snq" pin="85d34b81"/>
         </element>
     </section>
 </screen-outline>

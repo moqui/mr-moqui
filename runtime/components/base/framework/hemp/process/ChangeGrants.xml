@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Change grants" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/AccessControl#a3ajb"/>
-    <link type="designs" ref="story/AccessControl#ai2cl"/>
-    <link type="designs" ref="story/AccessControl#a8uzh"/>
-    <link type="designs" ref="story/AccessControl#aeg0e"/>
+    <link type="designs" ref="story/AccessControl#a3ajb" pin="5978f89b"/>
+    <link type="designs" ref="story/AccessControl#ai2cl" pin="b8dd8202"/>
+    <link type="designs" ref="story/AccessControl#a8uzh" pin="3f8708a4"/>
+    <link type="designs" ref="story/AccessControl#aeg0e" pin="080e99d3"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.preview#Grants"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#Grants"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#MatrixChanges"/>

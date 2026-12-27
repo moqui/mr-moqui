@@ -28,8 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>every setting in effect, with the file and line it came from and whether a change of it needs a
                 restart</shows>
             <interaction>a setting searched for; its environment name copied</interaction>
-            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
-            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="designs" ref="story/ConfigureInstance#aypsx" pin="49c837f1"/>
+            <link type="designs" ref="framework:story/Operate#an2e2" pin="9c08da56"/>
         </element>
     </section>
     <section id="squ9g" title="Edit">
@@ -38,8 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a file chosen and its text changed</interaction>
             <response>Review and save shows what would change, then writes the file and puts in force what can be;
                 in the terminal it is saved and loaded at once</response>
-            <link type="designs" ref="story/ConfigureInstance#a9v82"/>
-            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="designs" ref="story/ConfigureInstance#a9v82" pin="24dcda2e"/>
+            <link type="designs" ref="framework:story/Operate#an2e2" pin="9c08da56"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfFiles"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfSource"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfSourceReadOnly"/>
@@ -50,13 +50,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="egqpn" kind="table" label="Changes">
             <shows>how the files differ from what runs, and whether each change can be live or needs a restart</shows>
             <interaction>Apply Changes chosen</interaction>
-            <link type="designs" ref="story/ConfigureInstance#ax8ga"/>
+            <link type="designs" ref="story/ConfigureInstance#ax8ga" pin="9456f0e2"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/Changes.xml#ChangeList"/>
         </element>
         <element id="e8s9d" kind="table" label="Waiting for a Restart">
             <shows>the changes that a restart brings</shows>
             <interaction>Restart Now confirmed</interaction>
-            <link type="designs" ref="story/ConfigureInstance#atbgv"/>
+            <link type="designs" ref="story/ConfigureInstance#atbgv" pin="892dfbe6"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/Changes.xml#PendingList"/>
         </element>
     </section>
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the levels of logging and what is measured, on disk and now</shows>
             <interaction>one changed for a time, with a reason, or reverted</interaction>
             <response>the change holds on every running server until it expires or the server restarts</response>
-            <link type="designs" ref="story/ConfigureInstance#a6cdc"/>
+            <link type="designs" ref="story/ConfigureInstance#a6cdc" pin="2ac2a3a4"/>
         </element>
     </section>
     <section id="sqmq6" title="Services and ports">
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each listener, its address, since when and why it is in its state, and its connections</shows>
             <interaction>turned on or off or its address changed, for all members of a cluster if chosen</interaction>
             <response>a change that would lock everyone out or open plain HTTP to all asks to be confirmed</response>
-            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="designs" ref="story/ConfigureInstance#at5iy" pin="10e7f8e8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesListenerList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOnListener"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOffListener"/>
@@ -83,15 +83,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eqspm" kind="table" label="Services carried on a listener">
             <interaction>a service turned on, or off with a reason</interaction>
             <response>the others on the same listener go on</response>
-            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="designs" ref="story/ConfigureInstance#at5iy" pin="10e7f8e8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesSubList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOnService"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOffService"/>
         </element>
         <element id="eq7u6" kind="table" label="Settings and where each comes from, Recent changes">
             <shows>the settings behind the listeners, and who changed one since the server started</shows>
-            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
-            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="designs" ref="story/ConfigureInstance#aypsx" pin="49c837f1"/>
+            <link type="designs" ref="story/ConfigureInstance#at5iy" pin="10e7f8e8"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesSettingList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesChangeList"/>
         </element>

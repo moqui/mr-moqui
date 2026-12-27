@@ -25,11 +25,11 @@ What is here:
   `hemp/pins.rs`, the links that are changed since, `hemp/changed.rs`, and the last results of a test scenario's
   steps, `hemp/results.rs`; and over `HempArtifactServices.xml` the graphic
   designs, the deployment and migration plans and the pages of the end user documentation, `hemp/graphic.rs`,
-  `hemp/deployment.rs`, `hemp/documentation.rs`; plans/Dev-HEMP.md §3.3, §3.4, §3.6, §5,
+  `hemp/deployment.rs`, `hemp/documentation.rs`; plans/archive/Dev-HEMP.md §3.3, §3.4, §3.6, §5,
   §7.1, §7.3, §7.4).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
-  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
+  ([plans/archive/Dev-HEMP.md §4](../../../../plans/archive/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
   (Business Case, Process Story, Actor Definition, Requirement Statement, Experience Story: `screen/DevAide/Requirements/`
   over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
   `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Statement, Data Model, Data Mapping, Initial Data, Process Outline, System Interface:
@@ -43,7 +43,7 @@ What is here:
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
-- `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): a
+- `hemp/`: Dev AIDE's own HEMP set ([plans/archive/Dev-HEMP.md H22](../../../../plans/archive/Dev-HEMP.md#0-decisions)): a
   summary story of developing a site (`story/DevelopSite.xml`) with a detailed story for each activity, among them the
   HEMP process (`story/HempProcess.xml`, the book's chapter 2), the roles, business case and requirements, an outline of
   each task area's screens, process outlines of the services more than one screen uses (`process/`), the group server
@@ -51,7 +51,7 @@ What is here:
   tags. Check it with
   `moqui check --hemp runtime/components/dev/dev-aide`.
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes,
-  and its HEMP role skills `hemp-*.md`, [plans/Dev-HEMP.md §10](../../../../plans/Dev-HEMP.md#10-agents)),
+  and its HEMP role skills `hemp-*.md`, [plans/archive/Dev-HEMP.md §10](../../../../plans/archive/Dev-HEMP.md#10-agents)),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
 - **Libraries** in Screen and Service & API lists the active edit component's exports. Use on this screen stages the qvt
   declaration in the same buffer as other edits; for a server library, copy the module call into an action. A

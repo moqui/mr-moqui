@@ -26,10 +26,10 @@ along with this software (see the LICENSE.md file). If not, see
                 file</interaction>
             <response>the import runs in the background and tells the user when it ends; a file with far fewer rows
                 than before is refused unless told to go on</response>
-            <link type="designs" ref="story/SetUpMaps#a353c"/>
-            <link type="designs" ref="story/SetUpMaps#aoj3e"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#ax12u"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="designs" ref="story/SetUpMaps#a353c" pin="eae5d285"/>
+            <link type="designs" ref="story/SetUpMaps#aoj3e" pin="9d6b1c3f"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#ax12u" pin="9d3a7bbf"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn" pin="cafa57a0"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#DataSetList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#AcknowledgeLicense"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData/ImportDialog.xml#ImportGeoData"/>
@@ -40,9 +40,9 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Refresh, Refresh all, Schedule, Cancel or Remove</interaction>
             <response>a cancelled import keeps what it loaded and retires nothing; Remove ends the rows other
                 records name and deletes the rest</response>
-            <link type="designs" ref="story/SetUpMaps#akx6b"/>
-            <link type="designs" ref="story/SetUpMaps#aqma4"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="designs" ref="story/SetUpMaps#akx6b" pin="52c0fcea"/>
+            <link type="designs" ref="story/SetUpMaps#aqma4" pin="cd71a635"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn" pin="cafa57a0"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#ScopeList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#QueueList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#ScheduleRefresh"/>
@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e72fx" kind="table" label="Runs">
             <shows>each import with its rows, times and why it failed</shows>
             <interaction>Error file, with the rows left out</interaction>
-            <link type="designs" ref="story/SetUpMaps#aryyz"/>
+            <link type="designs" ref="story/SetUpMaps#aryyz" pin="2adf6f89"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#RunList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#OvertureRunList"/>
         </element>
@@ -58,8 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="szgqk" title="Overture">
         <element id="etrcs" kind="table" label="Themes and licenses">
             <shows>the licenses of each theme's sources, and what they ask for</shows>
-            <link type="designs" ref="story/SetUpMaps#a353c"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#ax12u"/>
+            <link type="designs" ref="story/SetUpMaps#a353c" pin="eae5d285"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#ax12u" pin="9d3a7bbf"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#ThemeList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#AcknowledgeOverture"/>
         </element>
@@ -69,11 +69,11 @@ along with this software (see the LICENSE.md file). If not, see
                 Remove</interaction>
             <response>a release is put to use only when it was read whole and checked; one with sources under other
                 licenses waits for the administrator</response>
-            <link type="designs" ref="story/SetUpMaps#ay0x2"/>
-            <link type="designs" ref="story/SetUpMaps#azurs"/>
-            <link type="designs" ref="story/SetUpMaps#ahpxj"/>
-            <link type="designs" ref="story/SetUpMaps#aqma4"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="designs" ref="story/SetUpMaps#ay0x2" pin="a8418334"/>
+            <link type="designs" ref="story/SetUpMaps#azurs" pin="477dcc8e"/>
+            <link type="designs" ref="story/SetUpMaps#ahpxj" pin="066d6a1b"/>
+            <link type="designs" ref="story/SetUpMaps#aqma4" pin="cd71a635"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn" pin="cafa57a0"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#RegionThemeList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#AddOvertureRegion"/>
         </element>

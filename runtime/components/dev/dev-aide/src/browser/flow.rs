@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Artifact Browser by the process's flow (plans/Dev-HEMP.md H9, §3.3, §3.5, §6). A HEMP item or file in the
-//! center has its neighbours grouped by the links' flow, not by the direction a link is written in: what it came from
-//! toward requirements on one side, what it led to toward implementation on the other, and the boards it is drawn on as
-//! a group of their own. The sides are the trace's ([`moqui_devkit::hemp::trace`]) one step each way, so its flow
+//! The Artifact Browser by the process's flow (plans/archive/Dev-HEMP.md H9, §3.3, §3.5, §6). A HEMP item or file in
+//! the center has its neighbours grouped by the links' flow, not by the direction a link is written in: what it came
+//! from toward requirements on one side, what it led to toward implementation on the other, and the boards it is drawn
+//! on as a group of their own. The sides are the trace's ([`moqui_devkit::hemp::trace`]) one step each way, so its flow
 //! rules decide them:
 //!
 //! - toward requirements, the artifacts one link away (an activity's story, objectives, requirement statements, ideas
@@ -682,9 +682,10 @@ pub(crate) fn trace_links(up: Option<&Trace>, down: Option<&Trace>, locate: &dyn
     out
 }
 
-/// `get#ArtifactTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`artifactId`: an id, or a name that
-/// spells one exactly, such as a HEMP reference with its component) both ways, at most `limit` nodes each: `center` (the
-/// artifact as the browser shows it), `rows` by step ([`trace_rows`]), `links` to nothing ([`trace_links`]) and
+/// `get#ArtifactTrace`: the trace of plans/archive/Dev-HEMP.md §3.5 from an artifact (`artifactId`: an id, or a name
+/// that spells one exactly, such as a HEMP reference with its component) both ways, at most `limit` nodes each:
+/// `center` (the artifact as the browser shows it), `rows` by step ([`trace_rows`]), `links` to nothing
+/// ([`trace_links`]) and
 /// `truncated`. A name that is no artifact's id is looked up once for `candidates` to offer, never traced as its nearest
 /// match: the center is null and a message says so.
 fn get_artifact_trace(

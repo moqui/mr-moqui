@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="HempTrace" type="rust" location="moqui_devkit::service::get_hemp_trace"
             allow-remote="false" read-only="true">
-        <description>The HEMP trace (plans/Dev-HEMP.md 3.5): from code to the designs, activities, stories and
+        <description>The HEMP trace (plans/archive/Dev-HEMP.md 3.5): from code to the designs, activities, stories and
             requirements it was built for, or from a requirement, story, activity or design to what is built for it,
             over the HEMP links and tags of the artifact index. The name is looked up exactly, never by its nearest
             match.</description>

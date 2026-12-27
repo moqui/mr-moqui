@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eewtm" kind="table" label="Readiness, Outside requests">
             <shows>each check with its result, and whether maps may make requests outside, which is set in the
                 configuration</shows>
-            <link type="designs" ref="story/SetUpMaps#a3ymr"/>
+            <link type="designs" ref="story/SetUpMaps#a3ymr" pin="6b517e95"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ReadinessList"/>
         </element>
     </section>
@@ -33,16 +33,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each provider with its address, last test and state; its key is never shown</shows>
             <interaction>New provider; on its page the address and key given, then a test</interaction>
             <response>a test that passes enables it</response>
-            <link type="designs" ref="story/SetUpMaps#aoqlj"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="designs" ref="story/SetUpMaps#aoqlj" pin="36ebf0a7"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProviderList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#NewMapProvider"/>
         </element>
         <element id="eidvn" kind="table" label="Layers">
             <shows>each layer with its format and provider, and why one is not drawn</shows>
             <interaction>Add OGC layer, from what the provider's last test found</interaction>
-            <link type="designs" ref="story/SetUpMaps#angxx"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="designs" ref="story/SetUpMaps#angxx" pin="e7fe8774"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#LayerList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#AddOgcLayer"/>
         </element>
@@ -51,8 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
                 layer</interaction>
             <response>its header is checked and its revision recorded; after the file is replaced it is registered
                 again</response>
-            <link type="designs" ref="story/SetUpMaps#a8ja3"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="designs" ref="story/SetUpMaps#a8ja3" pin="446ced9e"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#ArchiveList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#RegisterArchive"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#ArchiveProfileList"/>
@@ -62,15 +62,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epn9p" kind="table" label="Map profiles">
             <shows>each profile with its basemap and whether it can be drawn now</shows>
             <interaction>Enable, Disable, Make default, or another projection</interaction>
-            <link type="designs" ref="story/SetUpMaps#au70s"/>
-            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="designs" ref="story/SetUpMaps#au70s" pin="6bcc3ff8"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv" pin="ec761ffe"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProfileList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProfileProjection"/>
         </element>
         <element id="e8xvy" kind="table" label="Projections">
             <shows>each projection, and whether the server can convert overlays from it too</shows>
             <interaction>one added or changed, enabled or disabled</interaction>
-            <link type="designs" ref="story/SetUpMaps#a5mrf"/>
+            <link type="designs" ref="story/SetUpMaps#a5mrf" pin="20c347cb"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Projections.xml#ProjectionList"/>
             <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Projections.xml#StoreProjection"/>
         </element>

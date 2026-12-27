@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 use moqui_lib::object::Value;
 
-use crate::service::optional::{coded_line, thrown_words};
+use crate::service::optional::{coded_field, coded_line, thrown_words};
 
 /// The field of a JSON answer with the codes of its refusals, each once.
 const REASON_CODES: &str = "reasonCodes";
@@ -50,38 +50,89 @@ pub(crate) fn is_refusal_type(kind: &str) -> bool {
     kind.eq_ignore_ascii_case("danger") || kind.eq_ignore_ascii_case("error")
 }
 
+/// The error `text` without its lines that are one of `told`; `None` when nothing else is in it. For the text that a service
+/// throws with `errorsString`: it has the lines of the validation errors too, which are told beside it.
+pub(crate) fn without_lines(text: String, told: &[String]) -> Option<String> {
+    let is_told = |line: &str| told.iter().any(|known| known == line);
+    if !text.lines().any(is_told) {
+        return Some(text);
+    }
+    let rest: Vec<&str> = text.lines().filter(|line| !is_told(line)).collect();
+    rest.iter().any(|line| !line.trim().is_empty()).then(|| rest.join("\n"))
+}
+
 /// The lines an answer's errors have so far. A service that stops on an error of a service it called throws the text of
-/// all the errors held, and that text is recorded beside them: here it is told from the rows of a list that are alike.
+/// all the errors held, and that text is recorded beside them: here it is told from the rows of a list that are alike,
+/// and from a refusal of another field in the same words.
 #[derive(Default)]
 struct Lines {
-    kept: Vec<String>,
-    /// Where each of them was first, and whether a script threw one of that text.
-    known: HashMap<String, (usize, bool)>,
+    kept: Vec<Line>,
+    /// Where these words are in `kept`: the first line of each field, thrown and not.
+    known: HashMap<String, Vec<usize>>,
     /// The kept line that the line before this one said again.
     said_again: Option<usize>,
 }
 
+/// A line of an error, as it is told.
+#[derive(Clone, Copy)]
+struct Told<'a> {
+    words: &'a str,
+    /// The field its code names (`VALUE_INVALID[title]: ...`).
+    field: Option<&'a str>,
+    /// Whether a script threw it.
+    thrown: bool,
+}
+
+struct Line {
+    words: String,
+    field: Option<String>,
+    thrown: bool,
+}
+
+impl Line {
+    /// Whether `told` may be this line again: the same words, and not of another field. A service may leave the code out,
+    /// and the field with it, when it throws a refusal on.
+    fn is(&self, words: &str, told: &Told<'_>) -> bool {
+        let other_field = matches!((&self.field, told.field), (Some(one), Some(other)) if one != other);
+        self.words == words && !other_field
+    }
+}
+
 impl Lines {
-    /// Whether `words` say again what a line before them says. One of the two was thrown, or the line goes on with a
-    /// thrown text of several lines, of which only the first had `Error: ` in front. A blank line never does.
-    fn say_again(&mut self, words: &str, thrown: bool) -> bool {
-        let words = words.trim();
+    /// Whether `told` says again what a line before it says. One of the two was thrown, or the line goes on with a thrown
+    /// text of several lines, of which only the first had `Error: ` in front. A blank line never does.
+    fn say_again(&mut self, told: &Told<'_>) -> bool {
+        let words = told.words.trim();
         if words.is_empty() {
             return false;
         }
         let goes_on = self
             .said_again
             .map(|last| last + 1)
-            .filter(|next| self.kept.get(*next).is_some_and(|line| line == words));
-        let same = self
-            .known
-            .get(words)
-            .and_then(|(first, before)| (thrown || *before).then_some(*first));
-        self.said_again = goes_on.or(same);
+            .filter(|next| self.kept.get(*next).is_some_and(|line| line.is(words, told)));
+        let same = || {
+            let places = self.known.get(words)?;
+            places.iter().copied().find(|place| {
+                let line = &self.kept[*place];
+                line.is(words, told) && (told.thrown || line.thrown)
+            })
+        };
+        self.said_again = goes_on.or_else(same);
         if self.said_again.is_none() {
-            let place = self.known.entry(words.to_string()).or_insert((self.kept.len(), thrown));
-            place.1 |= thrown;
-            self.kept.push(words.to_string());
+            let places = self.known.entry(words.to_string()).or_default();
+            // the rows of a list that are alike have one place
+            let alike = |place: &usize| {
+                let line = &self.kept[*place];
+                line.thrown == told.thrown && line.field.as_deref() == told.field
+            };
+            if !places.iter().any(alike) {
+                places.push(self.kept.len());
+            }
+            self.kept.push(Line {
+                words: words.to_string(),
+                field: told.field.map(str::to_string),
+                thrown: told.thrown,
+            });
         }
         self.said_again.is_some()
     }
@@ -103,40 +154,46 @@ impl Codes {
         let mut told = Vec::new();
         let mut repeats = false;
         for line in text.split('\n') {
-            let (words, thrown) = self.off_line(line);
-            if lines.say_again(words, thrown) {
+            let line = self.off_line(line);
+            if lines.say_again(&line) {
                 repeats = true;
             } else {
-                told.push(words);
+                told.push(line.words);
             }
         }
         let nothing_new = repeats && told.iter().all(|line| line.trim().is_empty());
         (!nothing_new).then(|| told.join("\n"))
     }
 
-    /// The words of a line, and whether a script threw it.
-    fn off_line<'a>(&mut self, line: &'a str) -> (&'a str, bool) {
-        let mut rest = line;
-        let mut thrown = false;
+    /// A line in words, with the field its code named and whether a script threw it.
+    fn off_line<'a>(&mut self, line: &'a str) -> Told<'a> {
+        let mut told = Told {
+            words: line,
+            field: None,
+            thrown: false,
+        };
         loop {
-            let words = thrown_words(rest);
+            let words = thrown_words(told.words);
             // a line with nothing after its `Error: ` stays, and one without it keeps its indent
-            let was_thrown = words.len() < rest.trim_start().len() && !words.is_empty();
+            let was_thrown = words.len() < told.words.trim_start().len() && !words.is_empty();
             if was_thrown {
-                thrown = true;
-                rest = words;
+                told.thrown = true;
+                told.words = words;
             }
-            let Some((code, words)) = coded_line(rest) else { break };
+            let Some((code, words)) = coded_line(told.words) else {
+                break;
+            };
             if !self.0.iter().any(|known| known == code) {
                 self.0.push(code.to_string());
             }
-            rest = words;
+            told.field = coded_field(told.words).or(told.field);
+            told.words = words;
             // only a refusal thrown again inside another has a second code; else the words may start with a record's id
-            if !rest.starts_with("Error: ") {
+            if !told.words.starts_with("Error: ") {
                 break;
             }
         }
-        (rest, thrown)
+        told
     }
 
     /// Put what the JSON answer `value` says of refusals in words (`errors`, `validationErrors` and the `danger` ones of

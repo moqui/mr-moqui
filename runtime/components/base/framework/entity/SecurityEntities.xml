@@ -1251,6 +1251,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="actorUserId" related="userId"/></relationship>
         <relationship type="many" related="moqui.security.user.NotificationMessageUser" short-alias="users">
             <key-map field-name="notificationMessageId"/></relationship>
+        <!-- the notices of a record, which its decision marks as read -->
+        <index name="NOTIF_MSG_RECORD"><index-field name="recordId"/><index-field name="recordEntityName"/></index>
         <seed-data>
             <moqui.basic.EnumerationType enumTypeId="NotificationReason" description="Notification Reason"/>
             <moqui.basic.Enumeration enumTypeId="NotificationReason" enumId="NrMention" enumCode="mention" sequenceNum="1" description="Mention"/>

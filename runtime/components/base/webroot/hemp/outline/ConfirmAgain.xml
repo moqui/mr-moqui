@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ecxt4" kind="form" label="Re-Login">
             <shows>password and code; a code to their address for an account without a password</shows>
             <response>what the user was doing goes on</response>
-            <link type="designs" ref="story/EnterApplications#abo71"/>
-            <link type="designs" ref="framework:story/SignIn#aqbd3"/>
+            <link type="designs" ref="story/EnterApplications#abo71" pin="31ee0c30"/>
+            <link type="designs" ref="framework:story/SignIn#aqbd3" pin="2be5c5df"/>
         </element>
     </section>
     <section id="sxwsh" title="Another program">
@@ -33,15 +33,15 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>which program asks, for what and as whom</shows>
             <interaction>Allow or Deny clicked</interaction>
             <response>the program works with what was allowed until that is ended</response>
-            <link type="designs" ref="story/EnterApplications#as9lv"/>
-            <link type="designs" ref="framework:story/AgentWork#a1qvr"/>
+            <link type="designs" ref="story/EnterApplications#as9lv" pin="b83cd966"/>
+            <link type="designs" ref="framework:story/AgentWork#a1qvr" pin="24211eb0"/>
         </element>
         <element id="eby7g" kind="form" label="Sign in to the app">
             <shows>which installed app asks, and as whom</shows>
             <interaction>Sign in or Cancel clicked</interaction>
             <response>the app gets a key of its own, which the user can end</response>
-            <link type="designs" ref="story/EnterApplications#as9lv"/>
-            <link type="designs" ref="framework:story/ClientsAndEdge#aw2ga"/>
+            <link type="designs" ref="story/EnterApplications#as9lv" pin="b83cd966"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#aw2ga" pin="6665b13e"/>
             <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCode:get"/>
             <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCodeConfirm:post"/>
         </element>
@@ -49,14 +49,14 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s8ig8" title="Mail provider">
         <element id="er4l0" kind="label" label="Connected">
             <shows>whether the mail account was connected at its provider</shows>
-            <link type="designs" ref="framework:story/Mail#art3m"/>
+            <link type="designs" ref="framework:story/Mail#art3m" pin="b5ff0cf0"/>
         </element>
     </section>
     <section id="sstr4" title="Shared device">
         <element id="eohf1" kind="form" label="Register this device">
             <shows>the registration code, good once and for a few minutes</shows>
             <response>this browser opens the display it was registered for</response>
-            <link type="designs" ref="story/EnterApplications#a0xhw"/>
+            <link type="designs" ref="story/EnterApplications#a0xhw" pin="c8c6473f"/>
             <link type="implements" artifact="form:component://webroot/screen/webroot/Device.xml#RedeemDevice"/>
         </element>
     </section>

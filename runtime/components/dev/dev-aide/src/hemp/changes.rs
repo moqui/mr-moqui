@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A HEMP operation's change set (plans/Dev-HEMP.md §3.2: "rewrites every link and tag the index knows, in one change
-//! set"): the files it writes, creates and removes, all or none. Every file is checked before any is written (the root,
-//! the confinement, the upstream lock, the text it was read at, a new file not there yet); each is then saved through
-//! the save pipeline ([`crate::workspace::save_text`]) and a removed file goes last. When one fails midway (a save
-//! refused, a file changed in between), the files written before it are put back as they were and nothing of the
-//! operation stays. The HEMP checks run once every file is written, so a link is checked with the tag or actor the
-//! set's next file adds ([`crate::workspace::change_set_problems`]).
+//! A HEMP operation's change set (plans/archive/Dev-HEMP.md §3.2: "rewrites every link and tag the index knows, in one
+//! change set"): the files it writes, creates and removes, all or none. Every file is checked before any is written
+//! (the root, the confinement, the upstream lock, the text it was read at, a new file not there yet); each is then
+//! saved through the save pipeline ([`crate::workspace::save_text`]) and a removed file goes last. When one fails
+//! midway (a save refused, a file changed in between), the files written before it are put back as they were and
+//! nothing of the operation stays. The HEMP checks run once every file is written, so a link is checked with the tag or
+//! actor the set's next file adds ([`crate::workspace::change_set_problems`]).
 
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;

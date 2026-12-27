@@ -83,14 +83,15 @@ use std::time::Instant;
 
 use moqui_lib::object::Value;
 
-use crate::context::{Error, ExecutionContextFactory};
+use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
+use crate::service;
 use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
 
 pub use agent_tools::{AgentSkill, AgentTool};
 pub use cache::{canonical_render_mode, ConfScreen, ScreenConf, ScreenFacade, TextOutput};
 pub use definition::{
-    client_context_names, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
+    client_context_names, extended_screens, screen_extend_path, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
     ResponseKind, ScreenDef, SectionDef, SectionKind, Subscreens, SubscreensItem, TransitionDef, TreeDef, WebSettings,
     XmlFragment,
 };
@@ -766,8 +767,11 @@ fn serve_servlet(
                         web::stream::abort(&web::error_text(status, &err));
                         return Ok(WebResponse::new(status, Vec::new()));
                     }
+                    let asked = service::asked_for_sign_in();
                     web::clear_output();
-                    Ok(web::json_error(status, &web::error_text(status, &err)))
+                    let mut answer = web::json_error(status, &web::error_text(status, &err));
+                    service::keep_asking(&mut answer.headers, asked);
+                    Ok(answer)
                 }
             }
         }
@@ -930,11 +934,16 @@ fn dispatch_request(
             web::stream::abort(&message);
             return Ok(WebResponse::new(status, Vec::new()));
         }
-        if let Some(mut page) = error_page(factory, request, root, parameters, status, &err, &message) {
-            web::add_retry_after(&mut page.headers, &err);
-            return Ok(page);
-        }
-        return Ok(web::json_error_of(&err));
+        let asked = service::asked_for_sign_in();
+        let mut answer = match error_page(factory, request, root, parameters, status, &err, &message) {
+            Some(mut page) => {
+                web::add_retry_after(&mut page.headers, &err);
+                page
+            }
+            None => web::json_error_of(&err),
+        };
+        service::keep_asking(&mut answer.headers, asked);
+        return Ok(answer);
     }
     // The render's transaction is done; the worker waits on the PDF engine before the session work ends.
     let pdf = if fop_path.is_some() {
@@ -1082,10 +1091,32 @@ fn refused_file(
     Some(response)
 }
 
+/// The failed request's errors while the page of its failure renders: set aside, as a service called while one is held
+/// does not run, and that page's screens may call some. They are back when this drops, for the log and the answer, without
+/// any that page left.
+struct RequestErrorsAside;
+
+impl RequestErrorsAside {
+    fn push() -> Self {
+        ExecutionContext::with_current(|ec| ec.message().push_errors());
+        Self
+    }
+}
+
+impl Drop for RequestErrorsAside {
+    fn drop(&mut self) {
+        ExecutionContext::with_current(|ec| {
+            let mut messages = ec.message();
+            messages.clear_errors();
+            messages.pop_errors();
+        });
+    }
+}
+
 /// The html page for a failure, when the client takes html and the path is not an API path: the `error/*`
 /// screen with `errorCode`, `errorType`, `errorMessage`, `errorThrowable` and `showErrorDetail` in its context.
 /// None when the page cannot be made, and the caller sends the JSON error. `message` is the client's text of the error,
-/// from [`web::error_text`].
+/// from [`web::error_text`]. The page renders with none of the request's errors held ([`RequestErrorsAside`]).
 fn error_page(
     factory: &Arc<ExecutionContextFactory>,
     request: &WebRequest,
@@ -1166,7 +1197,11 @@ fn error_page(
         options: &BROWSER,
         screens_only: false,
     };
-    if let Err(failure) = render::run_job(factory, &job) {
+    let rendered = {
+        let _aside = RequestErrorsAside::push();
+        render::run_job(factory, &job)
+    };
+    if let Err(failure) = rendered {
         tracing::warn!("could not render the error page {page}: {failure}");
         let _ = web::take_output();
         return None;

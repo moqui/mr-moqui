@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The trace (plans/Dev-HEMP.md §3.5, H31): from code to the requirements it was built for, or from a requirement or
-//! design to its code, over the HEMP links of the artifact index. It is written once against [`DocIndex`], so the
-//! memory index of `moqui refs`, the rows of a server and another project's index answer it alike.
+//! The trace (plans/archive/Dev-HEMP.md §3.5, H31): from code to the requirements it was built for, or from a
+//! requirement or design to its code, over the HEMP links of the artifact index. It is written once against
+//! [`DocIndex`], so the memory index of `moqui refs`, the rows of a server and another project's index answer it alike.
 //!
 //! A link points one of two ways when followed from the item it is written under ([`points_up`]): back toward
 //! requirements (a design to its activity, a tag to its design) or on toward implementation (a design to its screen, an

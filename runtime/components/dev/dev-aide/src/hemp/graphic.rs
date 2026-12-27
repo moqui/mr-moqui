@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Graphic Design (plans/Dev-HEMP.md H38): `graphic-design/<Name>.xml`, what a graphic design covers, its style rules
-//! (what each is of, the rule and why; ids `g` and four characters), its mockups (images beside the file, kept as an
-//! outline's attached wireframes are: [`images`]) and its links: the outlines it is for (`styles`), and with their tags
-//! the data file of a theme made from it (`implements`) and the style sheets and code files that keep it (`code`, of
-//! the file or of a rule).
+//! Graphic Design (plans/archive/Dev-HEMP.md H38): `graphic-design/<Name>.xml`, what a graphic design covers, its style
+//! rules (what each is of, the rule and why; ids `g` and four characters), its mockups (images beside the file, kept as
+//! an outline's attached wireframes are: [`images`]) and its links: the outlines it is for (`styles`), and with their
+//! tags the data file of a theme made from it (`implements`) and the style sheets and code files that keep it (`code`,
+//! of the file or of a rule).
 //!
 //! Its file is one of [`super::sections`]. A delete is `delete#HempItem`'s tombstone, a `styles` link `add#HempLink`, a
 //! built-for link `link#HempBuilt`, and Rename `move#HempFile`, which takes the mockups with it.

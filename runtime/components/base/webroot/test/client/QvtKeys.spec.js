@@ -1,28 +1,52 @@
 // Keys of the qvt widgets, with Vue and Quasar in the page and real key events. Was js/qvt-keys-browser.test.js.
-spec({ server: false, timeout: 60 })
+// The features have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
+spec({ server: false, timeout: 60, setupSpec() { openPage() } })
 
 const states = "[{value:'AL',label:'Alabama'},{value:'AK',label:'Alaska'},{value:'AZ',label:'Arizona'}]"
 
-function mount(template, data, setup = "") {
-    const page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
+let page = null
+
+function openPage() {
+    page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
     page.setContent(`<!doctype html><html><head>
         <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
-        </head><body><div id="app"></div>
+        </head><body>
         <script src="/libs/vue/vue.global.prod.js"></script>
         <script src="/libs/quasar/quasar.umd.prod.js"></script>
         <script src="/js/MoquiLib.js"></script>
         <script src="/js/MoquiL10n.js"></script>
         <script src="/js/WebrootVue.qvt.js"></script>
         <script>
-        ${setup}
-        const app = Vue.createApp({ data() { return ${JSON.stringify(data)}; }, template: ${JSON.stringify(template)} });
-        app.use(Quasar);
-        Object.keys(moqui.qvt.components).forEach((name) => app.component(name, moqui.qvt.components[name]));
-        window.vm = app.mount("#app");
-        window.lastKey = null;
+        // menus and dialogs open at once, and a server search goes 20 ms after a key
+        [Quasar.QSelect, Quasar.QMenu, Quasar.QDialog].forEach((one) => { one.props.transitionDuration.default = 0; });
+        moqui.qvt.components["m-drop-down"].props.serverDelay.default = 20;
+        // a quick ENTER waits until no key came for 200 ms, twice as long as the search of the options in the page
+        const waits = moqui.qvt.quickKeyWaits;
+        moqui.qvt.quickKeyWaits = (loading, last, now) => waits(loading, last, now, 200);
+        const own = { fetch: window.fetch, request: moqui.request, notifyMessages: moqui.notifyMessages, formAnswered: moqui.formAnswered, v2: moqui.qvt.formDefaultsV2 };
+        let app = null;
+        window.mountApp = (template, data, setup) => {
+            if (app) { app.unmount(); document.getElementById("app").remove(); }
+            const { fetch, v2, ...rest } = own;
+            window.fetch = fetch;
+            moqui.qvt.formDefaultsV2 = v2;
+            Object.assign(moqui, rest);
+            document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
+            new Function(setup)();
+            app = Vue.createApp({ data() { return data; }, template });
+            app.use(Quasar);
+            Object.keys(moqui.qvt.components).forEach((name) => app.component(name, moqui.qvt.components[name]));
+            window.vm = app.mount("#app");
+            window.lastKey = null;
+        };
         document.addEventListener("keydown", (event) => { window.lastKey = { key: event.key, prevented: event.defaultPrevented }; });
         </script></body></html>`)
-    page.waitFor(() => document.querySelector("#app input"))
+    page.waitFor(() => !!window.mountApp)
+}
+
+function mount(template, data, setup = "") {
+    page.evaluate((given) => { mountApp(given.template, given.data, given.setup); return true }, { template, data, setup })
+    page.waitFor(() => !!document.querySelector("#app input"))
     return page
 }
 
@@ -119,14 +143,19 @@ feature("remote choices retain a selection through form renders and search pages
     expect() {
         const page = mount(`<div><m-drop-down id="remote" name="remote" v-model="fields.one" allow-empty server-search :server-min-length="0"
             options-url="/choices" :options="[]" :fields="fields" :depends-on="{organization:'organization'}"></m-drop-down>
+            <m-drop-down id="dependent" name="dependent" v-model="fields.dependent" options-url="/choices" options-load-init
+                :options="[]" :fields="fields" :depends-on="{organization:'organization'}"></m-drop-down>
+            <m-drop-down id="known" name="known" v-model="fields.known" options-url="/choices" server-search options-load-init
+                :options="[{value:'Q',label:'Q'}]" :fields="fields"></m-drop-down>
             <input id="reason" v-model="fields.reason"><input id="organization" v-model="fields.organization">
             <m-form ref="refusedForm" action="/ui099-refused" :fields-initial="{recipients:[]}" v-slot="form">
                 <m-drop-down id="multiple-remote" name="recipients" label="Recipients" v-model="form.fields.recipients" multiple server-search
                     :server-min-length="0" options-url="/choices" :options="[]"></m-drop-down>
                 <q-btn id="submit-recipients" type="submit" label="Submit recipients"></q-btn>
             </m-form></div>`,
-            { fields: { one: null, reason: "", organization: "first" }, loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
-            `moqui.request = (url, init) => Promise.resolve({json: String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}] : [{value:'A',label:'Alpha'}]});
+            { fields: { one: null, dependent: null, known: "Q", reason: "", organization: "first" }, loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
+            `moqui.request = (url, init) => Promise.resolve({json: String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}]
+                : [{value:'A',label:'Alpha'}].concat(init.params.selected === 'Q' ? [{value:'Q',label:'Quince'}] : [])});
             window.recipientPosts=[];window.recipientAnswer=null;
             const originalFetch=window.fetch;
             window.fetch=(url,init)=>{
@@ -137,9 +166,15 @@ feature("remote choices retain a selection through form renders and search pages
             moqui.notifyMessages=()=>true;
             moqui.formAnswered=(_form,answer)=>{window.recipientAnswer=answer;};`)
         page.evaluate(()=>{window.vm.getCsrfToken=()=>{};return true})
+        // the label of the value a list starts with comes from the choices that are told which value is selected
+        const knownLabel = () => page.evaluate(()=>document.querySelector("#known").closest(".q-field__native").textContent.trim())
+        page.waitFor(()=>document.querySelector("#known").closest(".q-field__native").textContent.trim() === "Quince")
+        assert.equal(page.evaluate(()=>window.vm.fields.known), "Q")
         page.locator("#remote").fill("Zebra")
         page.getByRole("option", {name:"Zebra",exact:true}).click()
         page.locator("#reason").fill("Reviewed selection")
+        page.evaluate(()=>window.vm.$nextTick().then(()=>true))
+        assert.equal(knownLabel(), "Quince", "the form rendered again with the same first option keeps the label")
         page.waitFor(()=>window.vm.fields.one === "Z")
         page.locator("#remote").fill("Alpha")
         page.getByRole("option", {name:"Alpha",exact:true}).waitFor()
@@ -147,6 +182,9 @@ feature("remote choices retain a selection through form renders and search pages
         page.locator("#organization").fill("second")
         page.waitFor(()=>window.vm.fields.one === null)
         page.keyboard.press("Escape")
+        // one with no empty choice takes the first of the options fetched for the change, and shows its label, not its key
+        page.waitFor(()=>window.vm.fields.dependent === "A")
+        assert.equal(page.evaluate(()=>document.querySelector("#dependent").closest(".q-field__native").textContent.trim()), "Alpha")
 
         // A multiple selection must be visible before submit, after a parent render, and after a refused save.
         const chipLabel = () => page.evaluate(()=>{

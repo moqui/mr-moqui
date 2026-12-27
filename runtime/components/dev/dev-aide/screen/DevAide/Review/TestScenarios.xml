@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Test Scenarios (plans/Dev-HEMP.md 7.5): a component's High Level Test Scenarios, hemp/scenario/(Story).xml
+<!-- The Test Scenarios (plans/archive/Dev-HEMP.md 7.5): a component's High Level Test Scenarios, hemp/scenario/(Story).xml
     (get#HempScenarios), with Create scenario from a story (a step for each of its activities); a scenario's steps, each
     edited in its row, added below the last, moved up or down, deleted (a tombstone) and restored, with the activities it
     tests in the Activities dialog (TestScenarios/Links.xml), and what the last run of its feature came to, with the link
@@ -158,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="ScenarioList" condition="!hasScenario &amp;&amp; !specsFirst"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenariosHead">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="TestScenariosHead">
                 <label text="High Level Test Scenarios of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewScenarioDialog" button-text="Create scenario" type="primary" disable-condition="!mayWrite || !storyOptions.length"
@@ -197,8 +197,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <section name="ScenarioShown" condition="hasScenario"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenarioHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="TestScenarioHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${shown.title}" type="h5" style="q-my-none"/>
                     <label text="High Level Test Scenario · ${shown.reference}" style="text-caption m-muted"/>
                 </container>
@@ -235,7 +235,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Spec: ${shown.specText || 'not saved as a spec yet'}" style="text-caption" id="TestScenarioSpec"/>
             <label type="p" text="Last runs: ${shown.resultsText}" condition="found.resultsShown &amp;&amp; specCommands.length" id="TestScenarioResults"/>
             <label type="p" text="${resultsNote}" condition="resultsNote" style="text-caption m-muted" id="TestScenarioNoResults"/>
-            <label type="p" text="Run them: ${specCommands.join(' ; ')}" condition="specCommands.length" style="text-caption m-muted" id="TestScenarioCommands"/>
+            <label type="p" text="Run them: ${specCommands.join(' ; ')}" condition="specCommands.length &amp;&amp; !resultsNote" style="text-caption m-muted" id="TestScenarioCommands"/>
             <!-- hemp: dev-aide:outline/TestScenarios#e6hz4, dev-aide:outline/TestScenarios#e9rsl -->
             <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
@@ -245,7 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="text" priority="1">
-                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="60"/></conditional-field>
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="1" cols="60" autogrow="true"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>

@@ -24,17 +24,17 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an entity chosen, or a file uploaded or named by its location, with its sheet and header
                 row</interaction>
             <response>its rows show</response>
-            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+            <link type="designs" ref="story/WorkWithRecords#a66d6" pin="8cbb2503"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>
         </element>
         <element id="e1za9" kind="button" label="Load into…">
             <shows>for a file, its columns beside the fields of the entity chosen, and its first rows as they would
                 be converted, with what is wrong</shows>
             <interaction>columns matched to fields; Convert sample, Check, Load or Save mapping</interaction>
             <response>the rows are loaded as a run, or the mapping is kept for later &gt; outline/EtlMappings</response>
-            <link type="designs" ref="story/WorkWithRecords#at82f"/>
-            <link type="designs" ref="story/TransferBetweenSources#a5qtx"/>
-            <link type="designs" ref="framework:story/Operate#aausk"/>
+            <link type="designs" ref="story/WorkWithRecords#at82f" pin="a669d4ef"/>
+            <link type="designs" ref="story/TransferBetweenSources#a5qtx" pin="c5c85bff"/>
+            <link type="designs" ref="framework:story/Operate#aausk" pin="253c2909"/>
         </element>
     </section>
     <section id="s5qkq" title="Records">
@@ -42,28 +42,28 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the records page by page, with the columns and in the order chosen; the changed cells are
                 marked</shows>
             <interaction>rows filtered; cells changed, rows added or marked for deletion, Undo and Redo</interaction>
-            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
-            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
-            <link type="designs" ref="story/WorkWithRecords#aia6k"/>
+            <link type="designs" ref="story/WorkWithRecords#a66d6" pin="8cbb2503"/>
+            <link type="designs" ref="story/WorkWithRecords#ahjun" pin="4cb43c97"/>
+            <link type="designs" ref="story/WorkWithRecords#aia6k" pin="301599ed"/>
         </element>
         <element id="e33yc" kind="button" label="Save, Discard">
             <response>all changes are saved together or none is; a refused row says why and keeps what was typed;
                 one that someone else changed can be loaded again</response>
-            <link type="designs" ref="story/WorkWithRecords#aia6k"/>
-            <link type="designs" ref="story/WorkWithRecords#a71cm"/>
+            <link type="designs" ref="story/WorkWithRecords#aia6k" pin="301599ed"/>
+            <link type="designs" ref="story/WorkWithRecords#a71cm" pin="b2a7d866"/>
         </element>
         <element id="ebmjj" kind="button" label="Views">
             <interaction>Save this view, with a description and whether others may use it; one opened or
                 deleted</interaction>
             <response>the entity, filters, columns and order are kept</response>
-            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="designs" ref="story/WorkWithRecords#ayfya" pin="338c0cb2"/>
             <field id="flx7t" label="Share with the other users of the grid"/>
         </element>
         <element id="e22r2" kind="button" label="Export">
             <interaction>CSV, XLSX or a location on the server</interaction>
             <response>the rows the filter finds are downloaded or written there</response>
-            <link type="designs" ref="story/WorkWithRecords#ary74"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74" pin="cfaf3af3"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
         </element>
     </section>
     <section id="s6jqj" title="Calc">
@@ -72,8 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>formulas typed; Refresh, Save document, XLSX, Open as a workbook</interaction>
             <response>the document is kept without the records, which are read again each time it opens &gt;
                 outline/CalcDocuments</response>
-            <link type="designs" ref="story/WorkWithRecords#atr30"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+            <link type="designs" ref="story/WorkWithRecords#atr30" pin="24231f23"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>
         </element>
     </section>
     <section id="s18lg" title="Record">
@@ -81,15 +81,15 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>every field of one record; what is protected can only be read</shows>
             <interaction>values changed, and Update</interaction>
             <response>the record is saved through its entity, with its rules</response>
-            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="designs" ref="story/WorkWithRecords#ahjun" pin="4cb43c97"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#UpdateEntityValue"/>
         </element>
         <element id="eywdg" kind="table" label="Related entities, JSON with Dependents">
             <shows>each entity related to the record; the record and those that depend on it as JSON</shows>
             <interaction>Find or Edit, or how many levels of dependents to follow</interaction>
             <response>the records that belong to this one show</response>
-            <link type="designs" ref="story/WorkWithRecords#ahmzh"/>
-            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="designs" ref="story/WorkWithRecords#ahmzh" pin="05c68e1f"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74" pin="cfaf3af3"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#RelatedEntities"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#LevelsForm"/>
         </element>

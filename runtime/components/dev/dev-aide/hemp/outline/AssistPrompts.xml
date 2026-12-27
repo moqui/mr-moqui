@@ -22,21 +22,21 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>on Process Story</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>a change set of the sentences that do not follow the book's rules, for review</response>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
         </element>
         <element id="ejygk" kind="button" label="What comes next in this story?">
             <shows>on Process Story</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>questions on what happens next and what is missing, and a change set of the activities told</response>
-            <link type="designs" ref="story/GatherRequirements#agy91"/>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#atelo"/>
+            <link type="designs" ref="story/GatherRequirements#agy91" pin="fa52cd37"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#atelo" pin="78e8fe0b"/>
         </element>
         <element id="evk4o" kind="button" label="Incorporate the open ideas">
             <shows>on Requirement Statement</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>a change set of the activities changed and added for the open ideas</response>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
         </element>
     </section>
     <section id="sfc1g" title="Analysis and design">
@@ -44,22 +44,22 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>on Existing System</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>an overlap or a gap proposed for each activity not analysed yet</response>
-            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb" pin="064b804f"/>
         </element>
         <element id="e4urg" kind="button" label="Outline the gaps of this story">
             <shows>on Screen Outline</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>outlines proposed for the gap activities no outline designs</response>
-            <link type="designs" ref="story/DesignUserInterface#akvup"/>
-            <link type="designs" ref="story/DesignUserInterface#agkdu"/>
+            <link type="designs" ref="story/DesignUserInterface#akvup" pin="7d126eed"/>
+            <link type="designs" ref="story/DesignUserInterface#agkdu" pin="086b9160"/>
         </element>
         <element id="eebac" kind="button" label="Write data statements">
             <shows>on Data Statement</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>data statements proposed for the activities none covers, with their mapping to the data
                 model</response>
-            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
-            <link type="designs" ref="story/TechnicalDesign#asgsv"/>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9" pin="edfec203"/>
+            <link type="designs" ref="story/TechnicalDesign#asgsv" pin="035a58c6"/>
         </element>
     </section>
     <section id="sa6hh" title="Review">
@@ -67,21 +67,21 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>on Screen Outline</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>the differences between the screen and its outline, with nothing changed</response>
-            <link type="designs" ref="story/ReviewImplementation#axizl"/>
+            <link type="designs" ref="story/ReviewImplementation#axizl" pin="fd5f4318"/>
         </element>
         <element id="e1oym" kind="button" label="Review this process outline's service, Review this interface's service">
             <shows>on Process Outline and System Interface</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>the differences between the service and its design, with nothing changed</response>
-            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <link type="designs" ref="story/ReviewImplementation#atmsy" pin="c5da6f18"/>
         </element>
         <element id="e09ce" kind="button" label="Review what was built for this story">
             <shows>on Review</shows>
             <interaction>the prompt picked and sent</interaction>
             <response>the differences between what was built and its designs, activity by activity, and the
                 scenario's steps with no written feature</response>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
-            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u" pin="bd0b1b34"/>
         </element>
     </section>
 </screen-outline>

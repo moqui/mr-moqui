@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Implementation Review (plans/Dev-HEMP.md §7.5, H10, P5): the record of the book's sixth activity, one file per
-//! story, `review/<Story>.xml`, named for it and renamed with it. Starting a round writes the file (made with its
+//! The Implementation Review (plans/archive/Dev-HEMP.md §7.5, H10, P5): the record of the book's sixth activity, one
+//! file per story, `review/<Story>.xml`, named for it and renamed with it. Starting a round writes the file (made with
+//! its
 //! `story` on first use) with a new `<round>`: when it started, who started it and the commit it reviews (the HEAD of
 //! the story's root), and an item (`v` and four characters) for each activity of the story and of its detailed stories,
 //! each with a `reviews` link to its activity (another component's written with its component). The Business Analyst

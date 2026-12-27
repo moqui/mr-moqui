@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
                 when last</shows>
             <interaction>one chosen</interaction>
             <response>its page opens</response>
-            <link type="designs" ref="story/WatchServers#anvo0"/>
+            <link type="designs" ref="story/WatchServers#anvo0" pin="c23fa838"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Errors.xml#SearchOptions"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Errors.xml#Errors"/>
         </element>
@@ -33,16 +33,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>when it happened, the stack trace, and samples of the requests it was in</shows>
             <interaction>a sample chosen, or its logs</interaction>
             <response>the trace or the logs with this error open</response>
-            <link type="designs" ref="story/WatchServers#anvo0"/>
-            <link type="designs" ref="story/WatchServers#avn68"/>
+            <link type="designs" ref="story/WatchServers#anvo0" pin="c23fa838"/>
+            <link type="designs" ref="story/WatchServers#avn68" pin="ef72b4c1"/>
         </element>
     </section>
     <section id="stp2q" title="Traces">
         <element id="en5n9" kind="table" label="Traces">
             <shows>each request with its time and status</shows>
             <interaction>requests searched by service, name, status, how long they took and user</interaction>
-            <link type="designs" ref="story/WatchServers#avn68"/>
-            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+            <link type="designs" ref="story/WatchServers#avn68" pin="ef72b4c1"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e" pin="a4654b88"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Traces.xml#SearchOptions"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Traces.xml#TraceList"/>
         </element>
@@ -51,8 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
                 not recorded</shows>
             <interaction>a step chosen, or the logs of the trace</interaction>
             <response>the step's details show, or the logs open</response>
-            <link type="designs" ref="story/WatchServers#avn68"/>
-            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+            <link type="designs" ref="story/WatchServers#avn68" pin="ef72b4c1"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e" pin="a4654b88"/>
         </element>
     </section>
 </screen-outline>

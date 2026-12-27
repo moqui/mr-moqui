@@ -1,15 +1,15 @@
-// The HEMP services' operations (plans/Dev-HEMP.md P2, §3.2, §5) on a throw-away root (test/GuidedFixture.js) holding
-// two unloaded components' hemp/ sets, hops-site and hops-base, and an implementation file with tags: an activity
-// inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed rewrites the
-// links and tags that name it in both components, renames its analysis with it and leaves an alias; an activity moved
-// to another component's story keeps its id and links and records where it was; a pasted copy has a new id and no
-// links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
-// read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and filters by it;
-// an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited, refused at a
-// stale hash and deleted to its tombstone; a Screen Outline (User Interface Design, §7.2) is built and handed to the
-// screen builder: Create screen writes the screen with its tag and the outline's prototype link together, Finish makes
-// it the implementation, an element is linked to a form with the form's tag, an image is attached, and the Screen Flow
-// has the outline's transition. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
+// The HEMP services' operations (plans/archive/Dev-HEMP.md P2, §3.2, §5) on a throw-away root (test/GuidedFixture.js)
+// holding two unloaded components' hemp/ sets, hops-site and hops-base, and an implementation file with tags: an
+// activity inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed
+// rewrites the links and tags that name it in both components, renames its analysis with it and leaves an alias; an
+// activity moved to another component's story keeps its id and links and records where it was; a pasted copy has a new
+// id and no links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the
+// story was read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and
+// filters by it; an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited,
+// refused at a stale hash and deleted to its tombstone; a Screen Outline (User Interface Design, §7.2) is built and
+// handed to the screen builder: Create screen writes the screen with its tag and the outline's prototype link together,
+// Finish makes it the implementation, an element is linked to a form with the form's tag, an image is attached, and the
+// Screen Flow has the outline's transition. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
 // data model (a new entity's field, an upstream entity's extension, an upstream field refused), each writing the link and
 // its tag together; a process outline's steps and its built-for link with its tag (an unnamed ECA rule refused), taken
 // out with its tag; an interface field's mapping in Data Mapping. And the gaps the P2 screens found: get#HempActivities,
@@ -60,6 +60,9 @@ const FILES = {
 `,
     "hops-site/screen/Pack.xml": `${XML}<!-- ${TAG} hops-site:story/Fulfilment -->
 <screen>
+    <subscreens>
+        <subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>
+    </subscreens>
     <!-- ${TAG} hops-base:story/Returns#a2pck -->
     <form-single name="PackForm"/>
 </screen>
@@ -69,6 +72,13 @@ const FILES = {
         <actions/>
     </service>
 </services>
+`,
+    // its extension of the gallery, at the short path
+    "hops-site/screen-extend/Gallery.xml": `${XML}<screen-extend>
+    <subscreens>
+        <subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>
+    </subscreens>
+</screen-extend>
 `,
     [BASE + "actors.xml"]: `${XML}<actors>
     <actor name="Clerk"/>
@@ -106,6 +116,8 @@ const MADE = [
     SITE + "outline/Pack.png",
     "hops-site/screen/Pack/PackScreen.xml",
     "hops-site/screen/Pack",
+    "hops-site/screen/Gallery/ShipScreen.xml",
+    "hops-site/screen/Gallery",
     SITE + "story/Delivery.xml",
     SITE + "review/Delivery.xml",
     SITE + "scenario/Delivery.xml",
@@ -114,7 +126,8 @@ const MADE = [
 ]
 
 const read = path => fixture().read(ROOT, path)
-// a link to an activity in text, with the pin of what the activity said when it was made (plans/Dev-HEMP.md 3.3): the pin
+// a link to an activity in text, with the pin of what the activity said when it was made (plans/archive/Dev-HEMP.md
+// 3.3): the pin
 const pinOf = (text, type, ref) =>
     (new RegExp(`<link type="${type}" ref="${ref}" pin="([0-9a-f]{8})"/>`).exec(text) || [])[1] || ""
 const site = (noun, parameters) => call(S + noun, Object.assign({component: "hops-site", rootId: ROOT}, parameters))
@@ -269,9 +282,9 @@ feature("a delete leaves a tombstone with its content, and Restore drops the mar
     }
 })
 
-// The derived state (plans/Dev-HEMP.md 3.6) on the files as the features above left them: hops-site's activities are
-// gaps while no analysis names one of them; a3col details hops-base's Returns, whose least is a7k2x, not analysed since
-// hops-base has an analysis (the gap of a2pck, which Refund's outline designs).
+// The derived state (plans/archive/Dev-HEMP.md 3.6) on the files as the features above left them: hops-site's
+// activities are gaps while no analysis names one of them; a3col details hops-base's Returns, whose least is a7k2x, not
+// analysed since hops-base has an analysis (the gap of a2pck, which Refund's outline designs).
 const stateOf = (rows, id) => (rows.find(row => row.id == id) || {}).state
 feature("a story's rows carry each activity's derived state, and filter by it", {
     expect() {
@@ -484,6 +497,20 @@ feature("data statements are written by story flow, and Add to data model writes
             entity: "moqui.basic.Enumeration",
             field: "description"
         }).includes("is a field of the upstream entity moqui.basic.Enumeration")
+        // the page says how a new entity gets its key: the field made with it is checked as the key, or one is added
+        const said = parameters => {
+            ec.screen
+                .makeTest()
+                .rootScreen("component://dev-aide/screen/DevAide.xml")
+                .render("TechnicalDesign/DataStatements/Built/addDataModel", Object.assign({component: "hops-site", rootId: ROOT,
+                    builtHash: site("get#HempDataStatements", {concept: "Shipment"}).conceptInfo.hash, concept: "Shipment",
+                    statementId: other.id}, parameters), "post")
+            const messages = String(ec.message.getMessagesString() || "")
+            ec.message.clearAll()
+            return messages
+        }
+        said({newEntity: "hops.site.Box", field: "boxId", fieldType: "id"}).includes("Check PK on boxId")
+        said({newEntity: "hops.site.Crate", field: "madeDate", fieldType: "date"}).includes("Add field here: crateId")
     }
 })
 
@@ -661,12 +688,12 @@ feature("get#HempActivities matches a story title, the component asked for first
     }
 })
 
-// A Screen Outline (User Interface Design, plans/Dev-HEMP.md 7.2, H20) built with one operation a submit and handed to
-// the screen builder: Create screen makes a subscreen of the fixture's Pack screen with the outline's tag and a form for
-// its form element tagged with the element, and the outline's prototype link, in one change set; a second Create screen
-// is refused while that screen is there; Finish makes the prototype the implementation; an element linked to the form
-// adds itself to the form's tag; an attached image is named for the outline; the Screen Flow has the button's target.
-// The Screen Outline and Screen Flow Diagram screens are rendered once each, in the terminal's mode.
+// A Screen Outline (User Interface Design, plans/archive/Dev-HEMP.md 7.2, H20) built with one operation a submit and
+// handed to the screen builder: Create screen makes a subscreen of the fixture's Pack screen with the outline's tag and
+// a form for its form element tagged with the element, and the outline's prototype link, in one change set; a second
+// Create screen is refused while that screen is there; Finish makes the prototype the implementation; an element linked
+// to the form adds itself to the form's tag; an attached image is named for the outline; the Screen Flow has the
+// button's target. The Screen Outline and Screen Flow Diagram screens are rendered once each, in the terminal's mode.
 const outlineOf = name => site("get#HempOutline", {outline: name})
 feature("an outline is built, its screen created, finished and linked, and the screens show it", {
     expect() {
@@ -814,6 +841,32 @@ feature("an outline is built, its screen created, finished and linked, and the s
     }
 })
 
+// Create screen under a screen of another component: the new one is mounted by the component's screen-extend of the
+// parent, the file the framework reads (here the short path, the only one there), and a name that the parent, or that
+// file, mounts another screen by is refused with what is there and nothing written, also under the component's own.
+feature("a screen made under another component's is mounted by the extension that is read, and a name that is taken is refused", {
+    expect() {
+        const make = {outline: "Ship", hash: outlineOf("Ship").hash, parentPath: "component://example/screen/Gallery.xml", archetype: ""}
+        const extension = "hops-site/screen-extend/Gallery.xml"
+        const before = read(extension)
+        const refused = name => refusal("create#HempOutlineScreen", Object.assign({component: "hops-site", rootId: ROOT, name}, make))
+        refused("ExampleDetail").includes("component://example/screen/Gallery/ExampleDetail.xml")
+        refused("Weigh").includes("component://hops-site/screen/Weigh.xml")
+        // so is one that a screen of the component's own mounts from another place: the new file would not be shown
+        make.parentPath = "screen/Pack.xml"
+        refused("Weigh").includes("component://hops-site/screen/Pack.xml has a subscreen Weigh already, component://hops-site/screen/Weigh.xml")
+        read("hops-site/screen/Pack/Weigh.xml") == null
+        make.parentPath = "component://example/screen/Gallery.xml"
+        read("hops-site/screen/Gallery/ExampleDetail.xml") == null && read(extension) == before
+        const made = site("create#HempOutlineScreen", Object.assign({name: "ShipScreen"}, make))
+        made.path == "hops-site/screen/Gallery/ShipScreen.xml" && made.saved.length == 3
+        const after = read(extension)
+        after.includes('<subscreens-item name="ShipScreen" location="component://hops-site/screen/Gallery/ShipScreen.xml"')
+        after.includes('<subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>')
+        read("hops-site/screen-extend/example/screen/Gallery.xml") == null
+    }
+})
+
 // Review (P5, §7.5) on a story of its own, Delivery: a round of the Implementation Review has an item for each activity,
 // the Business Analyst's marks and the Expert User's acceptance record who and when and change the activities' derived
 // state on the story rows (a stale hash refused, an unmarked item not accepted), and a later round's items are the ones
@@ -914,7 +967,8 @@ feature("a review round's marks change the activities' state, and a scenario sav
     }
 })
 
-// A link is changed since when its activity says something else than when it was made or last confirmed (plans/Dev-HEMP.md
+// A link is changed since when its activity says something else than when it was made or last confirmed
+// (plans/archive/Dev-HEMP.md
 // 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link; a rename of the
 // actor renews the pins, so it marks nothing. The two Review screens and the Data Statements are rendered here, marked, and the dialog once.
 feature("a link whose activity is reworded is marked until Still fits, and a renamed actor marks nothing", {

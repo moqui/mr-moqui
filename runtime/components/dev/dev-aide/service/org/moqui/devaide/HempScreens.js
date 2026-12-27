@@ -1,11 +1,11 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// What the Requirements screens (plans/Dev-HEMP.md §4, §5: screen/DevAide/Requirements/**) make of the HEMP services'
-// answers (HempServices.xml, src/hemp/): the component picker and the head every screen shows (the file it edits with its
-// Text link, read only and why, the help link), the story editor's rows, a story as prose and as a numbered outline with
-// its detailed stories, the read views of the actors, the business case and an experience story, and the choices of the
-// pickers. A write goes through write(), which shows a save's problems as a warning; the services check the tier and
-// refuse what they refuse. It holds no state.
+// What the Requirements screens (plans/archive/Dev-HEMP.md §4, §5: screen/DevAide/Requirements/**) make of the HEMP
+// services' answers (HempServices.xml, src/hemp/): the component picker and the head every screen shows (the file it
+// edits with its Text link, read only and why, the help link), the story editor's rows, a story as prose and as a
+// numbered outline with its detailed stories, the read views of the actors, the business case and an experience story,
+// and the choices of the pickers. A write goes through write(), which shows a save's problems as a warning; the
+// services check the tier and refuse what they refuse. It holds no state.
 
 const S = "org.moqui.devaide.HempServices."
 const DEV = "/qapps/dev/"
@@ -50,7 +50,9 @@ function commitsOf(story) {
 
 // A problem of a save as a line: its file and line, and its message.
 function problemText(problem) {
-    const where = problem.file ? problem.file.replace(/^.*\/hemp\//, "") + (problem.line ? ":" + problem.line : "") : ""
+    // the file its line is in: for a link that a change broke, that is another file than the one changed (problem.file)
+    const file = String(problem.path || problem.file || "").replace(/^.*\/components\/[^/]+\//, "")
+    const where = file ? file + (problem.line ? ":" + problem.line : "") : ""
     return (where ? where + ": " : "") + (problem.message || problem.rule || "")
 }
 
@@ -137,6 +139,11 @@ const OUTCOMES = {
     ignored: {color: "grey-7", icon: "sym_o_block"},
     notRun: {color: "grey-7", icon: "sym_o_schedule"}
 }
+// A date and time of a HEMP file (UTC) as the user reads it, in their time zone; a text that is no date stays as it is.
+function dateText(date) {
+    const at = date ? new Date(date) : null
+    return at && !isNaN(at.getTime()) ? ec.l10n.format(at, "yyyy-MM-dd HH:mm") : date || ""
+}
 function stepResult(result, rootId, specPath) {
     const found = result || {}
     const shown = OUTCOMES[found.outcome] || {}
@@ -146,7 +153,7 @@ function stepResult(result, rootId, specPath) {
         resultColor: shown.color || "grey-7",
         resultIcon: shown.icon || "",
         // what tells an agent's run from its copy first: the terminal cuts the line to its column
-        resultWhen: [found.note || "", found.date ? ec.l10n.format(new Date(found.date), "yyyy-MM-dd HH:mm") : ""].filter(Boolean).join(", "),
+        resultWhen: [found.note || "", dateText(found.date)].filter(Boolean).join(", "),
         resultLine: found.line || "",
         resultBy: found.moqui ? "Ran by moqui " + found.moqui : "",
         featureName: found.feature || "",
@@ -334,15 +341,31 @@ function pageLinks(pages, component, rootId) {
     })
 }
 
-// The story editor's rows (§5, H34) from get#HempStory: each row as the service gives it with its number in the primary
-// flow, the alternate flow it is in, its detailed story's link, its derived state when the answer has one (state,
-// stateText), and whether it is edited in the row; then, unless read only or filtered, the new row in which an
-// activity is added at the end (of the last period of a time flow).
-function editorRows(answer, editable, filtered, commits) {
-    const rows = []
+// The numbers of a story's activities by row key (or id): 1, 2 in the primary flow, 1a, 1b in the alternate flow after 1.
+function rowNumbers(rows) {
+    const numbers = new Map()
     let number = 0
-    let lastPeriod = ""
     let alternate = 0
+    for (const row of rows || []) {
+        if (row.kind && row.kind !== "activity") continue
+        if (row.depth) alternate++
+        else {
+            number++
+            alternate = 0
+        }
+        numbers.set(row.key || row.id, row.depth ? number + String.fromCharCode(96 + Math.min(alternate, 26)) : String(number))
+    }
+    return numbers
+}
+
+// The story editor's rows (§5, H34) from get#HempStory: each row as the service gives it with its number in the primary
+// flow (of the whole story, which is whole when answer is filtered), the alternate flow it is in, its detailed story's
+// link, its derived state when the answer has one (state, stateText), and whether it is edited in the row; then, unless
+// read only or filtered, the new row in which an activity is added at the end (of the last period of a time flow).
+function editorRows(answer, editable, filtered, commits, whole) {
+    const rows = []
+    const numbers = rowNumbers((whole || answer).rows)
+    let lastPeriod = ""
     let periodKey = ""
     const names = new Map((answer.actors || []).map(actor => [actor.id, actor.name]))
     const primary = new Set((answer.rows || []).filter(row => row.kind === "activity" && !row.depth).map(row => row.id))
@@ -355,13 +378,7 @@ function editorRows(answer, editable, filtered, commits) {
         }
         // the row it is under as a tree: a period, or the activity its alternate flow follows
         out.parentKey = row.kind === "period" ? "" : row.depth && primary.has(row.after) ? row.after : periodKey
-        if (row.kind === "activity" && !row.depth) {
-            number++
-            alternate = 0
-        }
-        if (row.kind === "activity" && row.depth) alternate++
-        out.number =
-            row.kind !== "activity" ? "" : row.depth ? number + String.fromCharCode(96 + Math.min(alternate, 26)) : String(number)
+        out.number = numbers.get(row.key) || ""
         out.flowText = row.depth ? "alternate flow" : ""
         out.editable = !!editable && row.kind === "activity" && !row.removed
         out.primary = row.kind === "activity" && !row.depth && !row.removed
@@ -372,7 +389,7 @@ function editorRows(answer, editable, filtered, commits) {
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
-        // Trace: the Artifact Browser on the activity, its sides by flow (plans/Dev-HEMP.md §6)
+        // Trace: the Artifact Browser on the activity, its sides by flow (plans/archive/Dev-HEMP.md §6)
         out.traceUrl = out.activityReference
             ? DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("activity:" + out.activityReference)
             : ""
@@ -925,6 +942,7 @@ function after(value) {
     activityIds,
     actorsText,
     workspaceUrl,
+    dateText,
     stepResult,
     specCommands,
     storyOf,
@@ -932,6 +950,7 @@ function after(value) {
     storyUrl,
     treeRows,
     editorRows,
+    rowNumbers,
     activityRows,
     commitsOf,
     stateOptions,

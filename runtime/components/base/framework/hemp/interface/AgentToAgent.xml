@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="A2A" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/ai/A2A.md.</description>
-    <link type="designs" ref="story/AgentWork#a6muq"/>
+    <link type="designs" ref="story/AgentWork#a6muq" pin="9fd68820"/>
     <link type="implements" artifact="service:org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
     <link type="implements" artifact="service:org.moqui.agent.RemoteAgentServices.test#AgentRemoteA2a"/>
     <link type="implements" artifact="service:org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"/>

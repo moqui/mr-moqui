@@ -12,13 +12,13 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The page of a HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level
+<!-- The page of a HEMP phase of Dev AIDE's menu (plans/archive/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level
     activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen, with its
     count and coverage line for the component picked (the Overview's, OverviewServices.get#HempOverview) and About for its section of the book, and About, the phase's
     chapter. A screen includes the HempPhase section after setting phaseKey to the phase's key in
     service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too.
 
-    HempHead is the head of each Requirements screen (plans/Dev-HEMP.md 4, D18): the component picker (the site
+    HempHead is the head of each Requirements screen (plans/archive/Dev-HEMP.md 4, D18): the component picker (the site
     component by default), the help link named for the screen's artifact, which opens its section of the book in a
     dialog with Open in Book, the file the screen edits with Text, a link to it in the Workspace, and, for an upstream
     set this user may not write, that it is read only and why. A screen sets hempHead (HempScreens.js head()) in its
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="${hempHead.error}" style="text-negative" condition="hempHead.error" id="HempError"/>
         </widgets></section>
 
-        <!-- Designed by (plans/Dev-HEMP.md 3.5, 6), on the entity, service and screen editors' terminal forms: the design
+        <!-- Designed by (plans/archive/Dev-HEMP.md 3.5, 6), on the entity, service and screen editors' terminal forms: the design
             items that name the artifact designedArtifact (an index id the screen sets) or one of its descendants, their links
             to it and the tags in it (get#HempDesignedBy, bounded queries of the index), each with how it names it
             and Trace, the Artifact Browser on it. Nothing while no design names it. -->
@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <!-- the Changed since dialog of an activity, or of an item or file made from activities (each opener's Changed.xml):
-            the links whose activity says something else than when the link was made or last confirmed (its pin, plans/Dev-HEMP.md
+            the links whose activity says something else than when the link was made or last confirmed (its pin, plans/archive/Dev-HEMP.md
             3.3; get#HempChangedLinks, which reads the story's history, so only here and never for a list): for each activity
             the sentence as it was beside the sentence as it is, then what was made from it, each with Still fits, which
             confirms the link (template/HempTransitions.xml stillFits). linkCarry holds the parameters of the screen the

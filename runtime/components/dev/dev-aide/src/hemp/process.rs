@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Process Outlines and System Interfaces (plans/Dev-HEMP.md §7.4, §3.3): an automated process's trigger (a time, a
-//! user's action, a data change) and its steps in pseudo code (`process/<Name>.xml`, steps `t` and four characters),
-//! and the format, transport and fields of one system-to-system interaction (`interface/<Name>.xml`, fields `f` and
-//! four characters, each field's `maps` link to the entity field it carries: the Data Mapping). Each file names the
-//! activities it designs (`designs`, under its root) and what it became once built (`implements`, with its tag:
-//! [`super::built`]): a process outline a service or an ECA rule with an `id` (a process a job runs names the job's
-//! service, since a job is a row and no file defines it), an interface a service or a REST path.
+//! Process Outlines and System Interfaces (plans/archive/Dev-HEMP.md §7.4, §3.3): an automated process's trigger (a
+//! time, a user's action, a data change) and its steps in pseudo code (`process/<Name>.xml`, steps `t` and four
+//! characters), and the format, transport and fields of one system-to-system interaction (`interface/<Name>.xml`,
+//! fields `f` and four characters, each field's `maps` link to the entity field it carries: the Data Mapping). Each
+//! file names the activities it designs (`designs`, under its root) and what it became once built (`implements`, with
+//! its tag: [`super::built`]): a process outline a service or an ECA rule with an `id` (a process a job runs names the
+//! job's service, since a job is a row and no file defines it), an interface a service or a REST path.
 //!
 //! The two kinds are one set of operations over a [`Kind`]: the file made with its title, its head fields set in the
 //! schema's order, an item added below another or at the end, edited, and moved up or down. A delete is

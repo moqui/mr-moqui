@@ -4,7 +4,7 @@
 
 ## 1. Purpose, scope and sources
 
-Follow one activity from the expert user's account of the work to the design, the running screen, and the user's acceptance. A second reviewer should be able to start at that screen, find the activity it serves, and explain its current state. The book, story prose, board, diagram and terminal lists are ways people read and discuss the same work. [Dev-HEMP plan and phase record](Dev-HEMP.md#11-phases) · [Dev AIDE guide](../docs/tools/Dev-AIDE.md#the-menu) · [HEMP book](../runtime/components/dev/dev-aide/book/README.md)
+Follow one activity from the expert user's account of the work to the design, the running screen, and the user's acceptance. A second reviewer should be able to start at that screen, find the activity it serves, and explain its current state. The book, story prose, board, diagram and terminal lists are ways people read and discuss the same work. [Dev-HEMP plan and phase record](archive/Dev-HEMP.md#11-phases) · [Dev AIDE guide](../docs/tools/Dev-AIDE.md#the-menu) · [HEMP book](../runtime/components/dev/dev-aide/book/README.md)
 
 This review owns the HEMP menu and content, its edit and read flows, the diagram/list twins, and the HEMP actions in existing tools. Follow a handoff far enough to identify the artifact that arrived and its effect. The Workspace review covers repository setup, editor recovery, restart/rebuild and the Publish transport. The Authoring review covers the modeler, screen builder, service writer and general Artifact Browser controls. Earlier results for Home and the editors apply to the branches recorded there. [Workspace review](ui-review-dev-aide-workspace.md) · [Authoring review](ui-review-dev-aide-authoring.md)
 
@@ -141,13 +141,13 @@ With a configured dev agent, ask for an outline for a specific gap. Follow the p
 
 Start from Edit in a disposable site story. Save an activity without an actor and use a system-specific verb such as “submits”. Read the saved-with-problems message, open Text in Workspace and locate each problem's file and line. Look for the book rule from the verb warning and record whether the reviewer can reach it directly. Correct the actor and action, save, and reopen both the story row and Reloads.
 
-Try an idea marked Incorporated with no activity, then link the activity and verify the warning clears. In a separate copy, compare a duplicate ID error with a prose warning and inspect which revision reached disk. In the terminal, use Workspace's Check action and follow a Problems row to the line before correcting it. [Story checks](Dev-HEMP.md#8-story-checks)
+Try an idea marked Incorporated with no activity, then link the activity and verify the warning clears. In a separate copy, compare a duplicate ID error with a prose warning and inspect which revision reached disk. In the terminal, use Workspace's Check action and follow a Problems row to the line before correcting it. [Story checks](archive/Dev-HEMP.md#8-story-checks)
 
 ### HEMP-16 — Keep a design trace usable after a source change or pull
 
 Use a site service linked from a Process Outline and a board shape. In an editor connected to `moqui lsp`, rename the service and inspect the proposed edits before applying them. Reopen Built as and the board link in Dev AIDE. Both should resolve to the renamed service, whose tag still names the same design.
 
-On a separate fixture, remove a referenced target using Workspace Save and locate the affected link in Problems. Repeat from the original revision with an incoming fast-forward on a local remote. In browser Workspace use Pull → **HEMP links broken** → Show, open the listed source at its line, and repair the link. Compare the terminal Pull message on a fresh copy and the count from Repositories → Pull all in a runtime containing only fixture remotes. Reopen Trace to verify the repaired target. Workspace owns Git synchronization in DEVW-07. [How changes report broken links](Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)
+On a separate fixture, remove a referenced target using Workspace Save and locate the affected link in Problems. Repeat from the original revision with an incoming fast-forward on a local remote. In browser Workspace use Pull → **HEMP links broken** → Show, open the listed source at its line, and repair the link. Compare the terminal Pull message on a fresh copy and the count from Repositories → Pull all in a runtime containing only fixture remotes. Reopen Trace to verify the repaired target. Workspace owns Git synchronization in DEVW-07. [How changes report broken links](archive/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)
 
 ### HEMP-17 — Find the first story and select the right working copy
 

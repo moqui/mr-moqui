@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Data Mapping (plans/Dev-HEMP.md 7.3): a read view by entity of every screen outline field and system interface field
+<!-- Data Mapping (plans/archive/Dev-HEMP.md 7.3): a read view by entity of every screen outline field and system interface field
     that maps to one of its fields (get#HempDataMapping, bounded), with the entities and their counts, an entity to
     narrow it to, each mapping's outline or interface opened where it is written (an interface on System Interfaces, an
     outline's file in the Workspace), and a field the model no longer has marked. A mapping is written on the outline's or
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs" id="DataMappingHead">
+        <container style="row items-center q-gutter-x-sm q-mb-xs" id="DataMappingHead">
             <label text="Data Mapping of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <link url="." text="All entities" link-type="anchor" condition="entityName"

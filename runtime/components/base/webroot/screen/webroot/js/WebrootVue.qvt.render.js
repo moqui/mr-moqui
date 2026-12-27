@@ -11471,7 +11471,7 @@
               ], 8, ["href", "target", "aria-disabled", "tabindex", "onClick"]))
             }
         } },
-        "m-list-lanes": { hash: "7e3dcd79", make: function (Vue) {
+        "m-list-lanes": { hash: "224c09b7", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, withCtx: _withCtx, normalizeStyle: _normalizeStyle, renderSlot: _renderSlot, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
@@ -11492,7 +11492,8 @@
               const _component_m_form = _resolveComponent("m-form")
 
               return (_openBlock(), _createElementBlock("div", {
-                class: _normalizeClass(["m-list-lanes", {'m-list-lanes--phone': _ctx.phone, 'm-list-lanes--moving': !!_ctx.lifted, 'm-list-lanes--linking': !!_ctx.line}])
+                class: _normalizeClass(["m-list-lanes", {'m-list-lanes--phone': _ctx.phone, 'm-list-lanes--moving': !!_ctx.lifted, 'm-list-lanes--linking': !!_ctx.line}]),
+                "data-moves": _ctx.canMove ? 'lanes' : null
               }, [
                 _createElementVNode("span", {
                   id: _ctx.uid + '_keys',
@@ -12284,10 +12285,10 @@
                   ]),
                   _: 1
                 }, 8, ["modelValue", "onUpdate:modelValue", "title"])
-              ], 2))
+              ], 10, ["data-moves"]))
             }
         } },
-        "m-list-tree": { hash: "6cf804e1", make: function (Vue) {
+        "m-list-tree": { hash: "62654199", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createBlock: _createBlock, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -12297,7 +12298,8 @@
               const _component_q_btn = _resolveComponent("q-btn")
 
               return (_openBlock(), _createElementBlock("div", {
-                class: _normalizeClass(["m-list-tree", {'m-list-tree--dragging': !!_ctx.dragKey}])
+                class: _normalizeClass(["m-list-tree", {'m-list-tree--dragging': !!_ctx.dragKey}]),
+                "data-moves": _ctx.canMove ? (_ctx.flat ? 'list' : 'tree') : null
               }, [
                 (_ctx.saving)
                   ? (_openBlock(), _createElementBlock("div", {
@@ -12499,7 +12501,7 @@
                     ], 40, ["onKeydown"])
                   ], 8, ["aria-label"])
                 ], 2)
-              ], 2))
+              ], 10, ["data-moves"]))
             }
         } },
         "m-list-views": { hash: "5fbafcaa", make: function (Vue) {
@@ -18452,7 +18454,7 @@
               ], 40, ["onFocusin"]))
             }
         } },
-        "m-text-area": { hash: "e1e07009", make: function (Vue) {
+        "m-text-area": { hash: "25a95597", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementBlock: _createElementBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
@@ -18553,7 +18555,8 @@
                             disable: _ctx.disable,
                             form: _ctx.form,
                             "bg-color": _ctx.bg,
-                            autogrow: ""
+                            autogrow: "",
+                            rules: _ctx.requiredRules
                           }, _ctx.errorAttrs), {
                             after: _withCtx(() => [
                               _createVNode(_component_q_btn, {
@@ -18578,7 +18581,7 @@
                               }, 8, ["icon", "aria-label", "aria-pressed", "onClick"])
                             ]),
                             _: 1
-                          }, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "readonly", "disable", "form", "bg-color"]),
+                          }, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "readonly", "disable", "form", "bg-color", "rules"]),
                           (_ctx.preview)
                             ? (_openBlock(), _createElementBlock("div", {
                                 key: 0,
@@ -18607,7 +18610,8 @@
                           maxlength: _ctx.maxlength,
                           disable: _ctx.disable,
                           form: _ctx.form,
-                          "bg-color": _ctx.bg
+                          "bg-color": _ctx.bg,
+                          rules: _ctx.requiredRules
                         }, _ctx.errorAttrs), {
                           default: _withCtx(() => [
                             (_ctx.tooltip)
@@ -18620,7 +18624,7 @@
                               : _createCommentVNode("", true)
                           ]),
                           _: 1
-                        }, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "cols", "readonly", "autogrow", "maxlength", "disable", "form", "bg-color"]))
+                        }, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "cols", "readonly", "autogrow", "maxlength", "disable", "form", "bg-color", "rules"]))
             }
         } },
         "m-text-find": { hash: "852d4cb7", make: function (Vue) {

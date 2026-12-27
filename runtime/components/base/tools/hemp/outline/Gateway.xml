@@ -24,16 +24,16 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each program with its user, what it may reach, its limits and its last use</shows>
             <interaction>New Client, or a client chosen</interaction>
             <response>the client's page opens</response>
-            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="designs" ref="story/ServeModels#ary1j" pin="a37006d7"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientList.xml#ClientList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientList.xml#CreateClient"/>
         </element>
         <element id="eljfu" kind="form" label="Client">
             <shows>what the program may reach and its limits, on top of those of its user</shows>
             <interaction>values changed, or the client disabled</interaction>
-            <link type="designs" ref="story/ServeModels#ary1j"/>
-            <link type="designs" ref="framework:story/AgentWork#a4uyg"/>
-            <link type="designs" ref="framework:story/AgentWork#a39fu"/>
+            <link type="designs" ref="story/ServeModels#ary1j" pin="a37006d7"/>
+            <link type="designs" ref="framework:story/AgentWork#a4uyg" pin="e17e1bc2"/>
+            <link type="designs" ref="framework:story/AgentWork#a39fu" pin="1cb1f691"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#EditClient"/>
             <field id="fj3hl" label="Allowed Aliases">
                 <link type="maps" artifact="field:moqui.llm.LlmApiClient.allowedAliases"/>
@@ -51,12 +51,12 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eyym7" kind="button" label="Make a key">
             <response>after a recent sign-in the key is shown once; it opens the gateway alone, and the key made
                 before stops</response>
-            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="designs" ref="story/ServeModels#ary1j" pin="a37006d7"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#SetLoginKey"/>
         </element>
         <element id="elw4r" kind="table" label="Recent Calls">
             <shows>the program's last calls with their tokens and cost</shows>
-            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="designs" ref="story/ServeModels#ary1j" pin="a37006d7"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#CallList"/>
         </element>
     </section>
@@ -64,8 +64,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e00rz" kind="table" label="Aliases">
             <shows>each name programs ask for, with the model or the kind of work it stands for</shows>
             <interaction>a name added, changed, disabled or removed</interaction>
-            <link type="designs" ref="story/ServeModels#au7ch"/>
-            <link type="designs" ref="framework:story/AgentWork#a39fu"/>
+            <link type="designs" ref="story/ServeModels#au7ch" pin="626b9d01"/>
+            <link type="designs" ref="framework:story/AgentWork#a39fu" pin="1cb1f691"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/AliasList.xml#AliasList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/AliasList.xml#CreateAlias"/>
         </element>

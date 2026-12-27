@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the artifact index reads of HEMP (plans/Dev-HEMP.md §3.5, "What the index learns"): the files of a component's
+//! What the artifact index reads of HEMP (plans/archive/Dev-HEMP.md §3.5, "What the index learns"): the files of a
+//! component's
 //! `hemp/` set and their items, their links as references, a board's links, and the tags in code that name a HEMP item
 //! (§3.4). Every kind, element, id letter and link type comes from [`crate::hemp::registry`].
 //!
@@ -91,8 +92,9 @@ const COMPONENT_SCHEME: &str = "component://";
 /// The directory of a component's documentation.
 pub const DOCS_DIR: &str = "docs";
 
-/// Whether the file at `relative` in a component is a documentation page (plans/Dev-HEMP.md §3.3, H38): a Markdown file
-/// of its `docs/`, at any depth, but one of plans (`plan/`, `plans/`) or of a directory the index does not walk.
+/// Whether the file at `relative` in a component is a documentation page (plans/archive/Dev-HEMP.md §3.3, H38): a
+/// Markdown file of its `docs/`, at any depth, but one of plans (`plan/`, `plans/`) or of a directory the index does
+/// not walk.
 #[must_use]
 pub fn is_doc_page(relative: &str) -> bool {
     let Some(inside) = relative.strip_prefix(DOCS_DIR).and_then(|rest| rest.strip_prefix('/')) else {
@@ -332,8 +334,8 @@ pub struct DroppedLink {
     pub message: String,
 }
 
-/// [`xml_file`] for the check (plans/Dev-HEMP.md §3.5, "The check"): the same walk, keeping the links it leaves out
-/// and, rather than refusing the file, its duplicate ids. `None` for a file of no HEMP kind.
+/// [`xml_file`] for the check (plans/archive/Dev-HEMP.md §3.5, "The check"): the same walk, keeping the links it leaves
+/// out and, rather than refusing the file, its duplicate ids. `None` for a file of no HEMP kind.
 ///
 /// # Errors
 ///
@@ -1009,8 +1011,8 @@ pub fn link_name(artifact: &ArtifactRow) -> String {
     }
 }
 
-/// A HEMP link or tag that a change broke (plans/Dev-HEMP.md §3.5, H32): the artifact it resolved to was removed or
-/// renamed by the change, and nothing answers it now.
+/// A HEMP link or tag that a change broke (plans/archive/Dev-HEMP.md §3.5, H32): the artifact it resolved to was
+/// removed or renamed by the change, and nothing answers it now.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrokenLink {
@@ -1209,9 +1211,9 @@ impl BrokenLinks {
     }
 }
 
-/// The HEMP links and tags that updates of `paths` broke (plans/Dev-HEMP.md §3.5, H32): those whose target a save or
-/// pull of one of them removed, renamed or made a tombstone, each taken once. Empty when the index is not kept here or
-/// was not built yet.
+/// The HEMP links and tags that updates of `paths` broke (plans/archive/Dev-HEMP.md §3.5, H32): those whose target a
+/// save or pull of one of them removed, renamed or made a tombstone, each taken once. Empty when the index is not kept
+/// here or was not built yet.
 #[must_use]
 pub fn take_broken_links(
     factory: &moqui_core::context::ExecutionContextFactory,

@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <system-interface title="Edge node link" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/ClientsAndEdge#a9jqc"/>
-    <link type="designs" ref="story/ClientsAndEdge#ac36x"/>
-    <link type="designs" ref="story/ClientsAndEdge#ador3"/>
+    <link type="designs" ref="story/ClientsAndEdge#a9jqc" pin="30eb8e21"/>
+    <link type="designs" ref="story/ClientsAndEdge#ac36x" pin="f59aaf84"/>
+    <link type="designs" ref="story/ClientsAndEdge#ador3" pin="d2982840"/>
     <link type="implements" artifact="service:org.moqui.edge.EdgeServices.pair#EdgeNode"/>
     <link type="implements" artifact="service:org.moqui.edge.EdgeServices.get#LinkStatus"/>
     <link type="implements" artifact="service:org.moqui.edge.EdgeServices.receive#EdgeEcho"/>

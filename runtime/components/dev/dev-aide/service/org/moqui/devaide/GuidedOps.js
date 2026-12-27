@@ -84,18 +84,18 @@ function entityElements(outline) {
         package: attrOf(node, "package") || ""
     }))
 }
-// The element of `fullName` in an entities file: its definition, or an extend-entity of it.
-function findEntityElement(outline, fullName, kinds) {
+// The elements of `fullName` in an entities file: its definition and the extend-entity elements of it.
+function elementsOf(outline, fullName) {
     const short = shortName(fullName)
     const pkg = String(fullName || "").indexOf(".") > 0 ? String(fullName).slice(0, String(fullName).lastIndexOf(".")) : ""
-    return (
-        entityElements(outline).find(
-            entry =>
-                (!kinds || kinds.indexOf(entry.kind) >= 0) &&
-                (entry.entityName === fullName ||
-                    (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)))
-        ) || null
+    return entityElements(outline).filter(
+        entry =>
+            entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg))
     )
+}
+// The first of them, or the first of one of `kinds`.
+function findEntityElement(outline, fullName, kinds) {
+    return elementsOf(outline, fullName).find(entry => !kinds || kinds.indexOf(entry.kind) >= 0) || null
 }
 function childNamed(node, name, key, value) {
     return children(node, [name]).find(child => attrOf(child, key || "name") === value) || null
@@ -150,6 +150,16 @@ function insertAmong(element, names, xml, afterName) {
     const first = children(element)[0]
     if (first) return [{op: "insert", at: first.path, position: "before", xml}]
     return [{op: "insert", at: element.path, position: "last", xml}]
+}
+// Whether `entity` (the server's, with its merged fields) has a field `name`, which Add field does not write twice:
+// in `file` ({rootId, path, outline}, where the edits go, as it is now) or in another, its own or an extension's
+// (`origins`: each field with the file it is written in). One taken out of `file` and not saved yet may be made again.
+function hasField(name, entity, origins, file) {
+    if (file && elementsOf(file.outline, entity.fullEntityName).some(entry => childNamed(entry.node, "field", "name", name)))
+        return true
+    if (!(entity.fields || []).some(field => field.name === name)) return false
+    const origin = (origins || []).find(field => field.name === name)
+    return !(file && origin && origin.rootId === file.rootId && origin.path === file.path)
 }
 function addField(element, field, afterName) {
     return insertAmong(element, ["field"], fieldXml(field), afterName)
@@ -1220,6 +1230,7 @@ function outlineRows(outline, openUrl) {
         childNamed,
         ensureExtend,
         fieldXml,
+        hasField,
         addField,
         setFieldAttribute,
         setFieldDescription,

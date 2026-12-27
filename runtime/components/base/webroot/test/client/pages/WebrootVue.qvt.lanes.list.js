@@ -6,12 +6,16 @@
 // from the page's address and then the page loads, which has a container with a form of the same name; and as the server does it gives what
 // a refused form posted to the next request, so the form of a page that is that request has the old version again. With vm.only the lanes
 // are the one view of that list, which loads with the page alone. begin("levels") is a page of two levels, a frame and a record in it, and
-// begin("dialog") a dialog with the form and the list in it; both load at once. vm.drawn has the steps in the order the page was drawn
+// begin("dialog") a dialog with the form and the list in it; both load at once. begin("beside") has the form on the page and the list in a
+// container of it. vm.drawn has the steps in the order the page was drawn
 // with, a dialog of its own for each, named by the row's number. begin("alone") is a dialog with the lanes as its only view.
 // written(more) is a page as the server writes it: made anew at each load with the rows of that moment, each with a form and a dialog named by
 // its number, and a menu with a dialog that loads a screen. It has a tree (up is a row's parent) for each of vm.lists, or lanes with view: "lanes"; with deep the children of a row are
 // asked for as it opens, under(id).
 // The specs of the lanes and of the tree (WebrootVue.qvt.lanes, WebrootVue.qvt.tree) load this into their page after the client.
+// Dialogs open at once, and the queue says that it saves at its first look, and waits 250 ms for the user to do nothing, not a second.
+Quasar.QDialog.props.transitionDuration.default=0;
+Object.assign(moqui.laneTimes,{SLOW:400,PAUSE:250,SOON:50});
 const text='<m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>';
 const form=(name,values)=>'<m-form name="'+name+'" action="/apps/x/'+name.toLowerCase()+'" :fields-initial="'+values+'" v-slot="form">'+text;
 const note=form('Note','{version:String($root.given||$root.version),note:&quot;&quot;}');
@@ -21,8 +25,9 @@ const templates={
     written:'<component :is="made" :key="page"></component>',alone:'<m-dynamic-dialog id="Dialog" url="/x/Alone" open-dialog></m-dynamic-dialog>','':'<div :key="page">'+note+'<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
         '<p class="drawn"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
         list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
-    levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>'};
-const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Edit':form('Edit','{version:String($root.version),note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),'/x/Alone':list(':views="[&quot;lanes&quot;]"'),
+    levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>',
+    beside:'<div :key="page">'+note+'<m-dynamic-container id="Side" url="/x/Side"></m-dynamic-container></div>'};
+const parts={'/x/Box':form('Note','{note:&quot;&quot;}'),'/x/Edit':form('Edit','{version:String($root.version),note:&quot;&quot;}'),'/x/Dialog':note+list(views+'rows-url="/x/Dialog"'),'/x/Side':list(views+'rows-url="/x/Side"'),'/x/Alone':list(':views="[&quot;lanes&quot;]"'),
     '/x/Frame':form('Above','{note:&quot;&quot;}')+'<m-dynamic-container id="Box" url="/x/Box?id=1&_dynamic_container_id=Box"></m-dynamic-container><m-subscreens-active></m-subscreens-active>',
     '/x/Frame/Items':note+form('Other','{note:&quot;&quot;}')+list(views+'rows-url="/x/Frame/Items"')};
 const lit=(value)=>JSON.stringify(value).replace(/"/g,'&quot;');
@@ -61,7 +66,7 @@ window.drag=(from,to,kind)=>{const at=(el)=>{const box=el.getBoundingClientRect(
 let app=null,apps=0,refused='';
 window.begin=(kind)=>{
     if(app)app.unmount();
-    Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();
+    Object.assign(window,{sent:[],held:[],loads:[],asked:[]});refused='';sessionStorage.clear();moqui.formsSending.clear();
     document.querySelectorAll('.q-notification').forEach((note)=>note.remove());
     // another address for each, so that none has the changes of the one before
     const at='/x/Items'+(++apps);

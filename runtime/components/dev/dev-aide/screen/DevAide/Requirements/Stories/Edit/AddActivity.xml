@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The story editor's Add below and Alternate flow dialog (plans/Dev-HEMP.md 5): an activity with a new id below the
+<!-- The story editor's Add below and Alternate flow dialog (plans/archive/Dev-HEMP.md 5): an activity with a new id below the
     row after (add#HempActivity, after the row's alternate flows), or in the alternate flow after a primary activity
     (add#HempAlternate, the flow made when there is none), given the story's hash as the editor read it. Also the
     lanes' Add an activity: in the lane laneActor, below the row previousSiblingId as the lanes show it. -->

@@ -22,19 +22,19 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ey1ip" kind="label" label="Encrypted">
             <shows>that only the members' devices can read it, and which messages this device has no key for</shows>
             <response>encryption is chosen when the room is made and stays for good</response>
-            <link type="designs" ref="story/EncryptedChat#ago0z"/>
-            <link type="designs" ref="story/EncryptedChat#arh28"/>
-            <link type="designs" ref="framework:story/Chat#a37tp"/>
+            <link type="designs" ref="story/EncryptedChat#ago0z" pin="52739fb7"/>
+            <link type="designs" ref="story/EncryptedChat#arh28" pin="afd6f656"/>
+            <link type="designs" ref="framework:story/Chat#a37tp" pin="1d0883c8"/>
         </element>
         <element id="ew5ct" kind="button" label="Verify">
             <interaction>both people compare the same signs on their devices</interaction>
             <response>the device shows as verified</response>
-            <link type="designs" ref="story/EncryptedChat#ae749"/>
-            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+            <link type="designs" ref="story/EncryptedChat#ae749" pin="345d7bf1"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc" pin="41d0a249"/>
         </element>
         <element id="eq9or" kind="button" label="View once">
             <response>the picture can be opened one time</response>
-            <link type="designs" ref="story/EncryptedChat#aip1t"/>
+            <link type="designs" ref="story/EncryptedChat#aip1t" pin="30a30811"/>
         </element>
     </section>
     <section id="s4x8a" title="My devices">
@@ -42,23 +42,23 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each browser and app with keys, when it was last seen, and whether it is verified</shows>
             <interaction>Verify, Rename or Remove</interaction>
             <response>a removed device gets no new messages or keys; it asks for a recent sign-in first</response>
-            <link type="designs" ref="story/EncryptedChat#ae749"/>
-            <link type="designs" ref="story/EncryptedChat#a0apm"/>
-            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+            <link type="designs" ref="story/EncryptedChat#ae749" pin="345d7bf1"/>
+            <link type="designs" ref="story/EncryptedChat#a0apm" pin="e89dcda7"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc" pin="41d0a249"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#DeviceList"/>
         </element>
         <element id="eo2aw" kind="form" label="Rename">
-            <link type="designs" ref="story/EncryptedChat#ae749"/>
+            <link type="designs" ref="story/EncryptedChat#ae749" pin="345d7bf1"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#RenameDevice"/>
         </element>
         <element id="ek457" kind="form" label="Confirm it is you">
             <interaction>the user signs in again</interaction>
-            <link type="designs" ref="story/EncryptedChat#a0apm"/>
+            <link type="designs" ref="story/EncryptedChat#a0apm" pin="e89dcda7"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#ConfirmItIsYou"/>
         </element>
         <element id="e8yl1" kind="field" label="Send my room keys only to verified devices">
-            <link type="designs" ref="story/EncryptedChat#amuqb"/>
-            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+            <link type="designs" ref="story/EncryptedChat#amuqb" pin="57cefe22"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc" pin="41d0a249"/>
         </element>
     </section>
     <section id="snztp" title="Key backup">
@@ -66,14 +66,14 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>whether a backup is kept, and how many keys are in it</shows>
             <interaction>Set up, Restore with the recovery key, or New recovery key</interaction>
             <response>the recovery key is shown once; with it another device reads the earlier messages</response>
-            <link type="designs" ref="story/EncryptedChat#as59t"/>
-            <link type="designs" ref="story/EncryptedChat#a68ja"/>
-            <link type="designs" ref="framework:story/Chat#afj4z"/>
+            <link type="designs" ref="story/EncryptedChat#as59t" pin="97aefe9f"/>
+            <link type="designs" ref="story/EncryptedChat#a68ja" pin="a7eacdcf"/>
+            <link type="designs" ref="framework:story/Chat#afj4z" pin="c16fb65b"/>
         </element>
         <element id="egwho" kind="button" label="Start over">
             <shows>shown when this browser can no longer open its keys</shows>
             <response>it gets a new device, and reads the earlier messages again from the backup</response>
-            <link type="designs" ref="story/EncryptedChat#a68ja"/>
+            <link type="designs" ref="story/EncryptedChat#a68ja" pin="a7eacdcf"/>
         </element>
     </section>
 </screen-outline>

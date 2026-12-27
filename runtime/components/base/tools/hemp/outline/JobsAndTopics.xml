@@ -25,16 +25,16 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ep3tt" kind="table" label="Jobs">
             <shows>each job with its schedule, state, next run and last run</shows>
             <interaction>narrowed to those failing, late, paused or running; one chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#ajy1y"/>
-            <link type="designs" ref="framework:story/JobsAndServices#a60ga"/>
+            <link type="designs" ref="story/KeepOperating#ajy1y" pin="874c7c67"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a60ga" pin="428afe54"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/Jobs.xml#JobFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/Jobs.xml#JobList"/>
         </element>
         <element id="e14wl" kind="button" label="Run">
             <shows>what the run does, or why it can not be run now</shows>
             <interaction>confirmed with a reason</interaction>
-            <link type="designs" ref="story/KeepOperating#alela"/>
-            <link type="designs" ref="framework:story/JobsAndServices#auu33"/>
+            <link type="designs" ref="story/KeepOperating#alela" pin="23e33327"/>
+            <link type="designs" ref="framework:story/JobsAndServices#auu33" pin="23e33327"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobExecution"/>
         </element>
         <element id="e3mpn" kind="form" label="Configuration, Parameters">
@@ -43,8 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
                 instance administrator changes the records directly</interaction>
             <response>a change of what a job runs, its service, its values or its user, and any change of a job that imports a
                 data snapshot, asks who has not signed in a moment ago to confirm it is them</response>
-            <link type="designs" ref="story/KeepOperating#ag5sw"/>
-            <link type="designs" ref="framework:story/JobsAndServices#a9us9"/>
+            <link type="designs" ref="story/KeepOperating#ag5sw" pin="5e972923"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a9us9" pin="5e972923"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobFacts"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobConfiguration"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobParameters"/>
@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a user added, muted or removed</interaction>
             <response>one added is told once the topic of failed jobs notifies them, by their own setting or its
                 default</response>
-            <link type="designs" ref="story/KeepOperating#a7yty"/>
+            <link type="designs" ref="story/KeepOperating#a7yty" pin="b9b64e7c"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobNotifications"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#AddRecipient"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#UpdateJobUser"/>
@@ -69,16 +69,16 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ekvpc" kind="table" label="Job runs">
             <shows>each run with its time, state, failure and counts</shows>
             <interaction>narrowed by job, state and date; one chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#ajy1y"/>
-            <link type="designs" ref="framework:story/JobsAndServices#a60ga"/>
+            <link type="designs" ref="story/KeepOperating#ajy1y" pin="874c7c67"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a60ga" pin="428afe54"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRuns.xml#RunFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRuns.xml#RunList"/>
         </element>
         <element id="ei6t7" kind="table" label="Run">
             <shows>who or what started it, its errors with addresses and tokens struck out, and the items it failed
                 on with the next step</shows>
-            <link type="designs" ref="story/KeepOperating#ajy1y"/>
-            <link type="designs" ref="framework:story/JobsAndServices#alppi"/>
+            <link type="designs" ref="story/KeepOperating#ajy1y" pin="874c7c67"/>
+            <link type="designs" ref="framework:story/JobsAndServices#alppi" pin="609e72a1"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunEvidence"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunErrorLines"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunParameterList"/>
@@ -90,8 +90,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e4rq6" kind="table" label="Notification topics">
             <shows>what people are told about, and how when they chose nothing</shows>
             <interaction>one chosen</interaction>
-            <link type="designs" ref="story/KeepOperating#a7yty"/>
-            <link type="designs" ref="framework:story/Notify#ae6m3"/>
+            <link type="designs" ref="story/KeepOperating#a7yty" pin="b9b64e7c"/>
+            <link type="designs" ref="framework:story/Notify#ae6m3" pin="00b40b90"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/Topics.xml#TopicFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/Topics.xml#TopicList"/>
         </element>
@@ -100,8 +100,8 @@ along with this software (see the LICENSE.md file). If not, see
                 set</interaction>
             <response>only an account that may hear of the topic can have one; people's own choices stay
                 theirs</response>
-            <link type="designs" ref="story/KeepOperating#a7yty"/>
-            <link type="designs" ref="framework:story/Notify#ae6m3"/>
+            <link type="designs" ref="story/KeepOperating#a7yty" pin="b9b64e7c"/>
+            <link type="designs" ref="framework:story/Notify#ae6m3" pin="00b40b90"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicFacts"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSettings"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSettingsOwned"/>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Handle mail for an application" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Mail#adv50"/>
-    <link type="designs" ref="story/Mail#abdb5"/>
+    <link type="designs" ref="story/Mail#adv50" pin="1b4ef4fb"/>
+    <link type="designs" ref="story/Mail#abdb5" pin="e596daa1"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.save#EcaEmailMessage"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.deliver#EdgeMail"/>

@@ -16,8 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Commits to a repository the community shows are refused by the git rule DemoPublicRepository
         (service/Demo.gitecas.xml).</description>
-    <link type="designs" ref="story/TryDemo#avxfm"/>
-    <link type="designs" ref="story/TryDemo#awc2s"/>
+    <link type="designs" ref="story/TryDemo#avxfm" pin="be22ff29"/>
+    <link type="designs" ref="story/TryDemo#awc2s" pin="efd715de"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedForumText"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedIssueText"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedReviewComment"/>

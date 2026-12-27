@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each view with its package</shows>
             <interaction>one created with a name and package, edited or viewed</interaction>
             <response>Edit opens its fields; View opens its rows in the data grid &gt; outline/DataGrid</response>
-            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="designs" ref="story/WorkWithRecords#ayfya" pin="338c0cb2"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/FindDbView.xml#ListDbViewEntities"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/FindDbView.xml#CreateDbViewEntity"/>
         </element>
@@ -33,14 +33,14 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sqqhe" title="Edit view">
         <element id="eqm6w" kind="form" label="Set Master">
             <interaction>the entity the view begins from chosen, and whether the view is kept in the cache</interaction>
-            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="designs" ref="story/WorkWithRecords#ayfya" pin="338c0cb2"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#SetMasterEntity"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#UpdateDbViewEntity"/>
         </element>
         <element id="ermzr" kind="form" label="Select Fields">
             <shows>the entity's fields and those of its related entities</shows>
             <interaction>fields chosen, each with a function such as sum or count where one is wanted</interaction>
-            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="designs" ref="story/WorkWithRecords#ayfya" pin="338c0cb2"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#SetMasterFields"/>
         </element>
     </section>
@@ -48,8 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ei7nm" kind="table" label="Data View Results">
             <shows>the view's rows</shows>
             <interaction>filtered by a field, or taken out with Get as CSV</interaction>
-            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
-            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="designs" ref="story/WorkWithRecords#a66d6" pin="8cbb2503"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74" pin="cfaf3af3"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/ViewDbView.xml#FilterDbView"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/ViewDbView.xml#ViewList"/>
         </element>

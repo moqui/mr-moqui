@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Implementation Review on texts (plans/Dev-HEMP.md §7.5): the activities a round reviews, rounds, marks and
-//! acceptance.
+//! The Implementation Review on texts (plans/archive/Dev-HEMP.md §7.5): the activities a round reviews, rounds, marks
+//! and acceptance.
 
 use std::collections::HashMap;
 

@@ -172,9 +172,9 @@ After them:
     The adapter goes into the Enterprise build once the live check with a Mac passes (Maximal only until then).
 
 **Whiteboards and screen share** (from [Comms-Whiteboard](archive/Comms-Whiteboard.md), archived 2026-11-25; its §9):
-- **Process editing on a board** (its §7): a bound board over a structured model (a HEMP story, a BOSS flow map, a
-  routing, a status flow), starting with the comparison of a bound Excalidraw board against Vue Flow, maxGraph and
-  diagram-js on two models; it needs a plan of its own (a proposal first). Dev-HEMP's stories on a board wait for it.
+- **Process editing on a board** (its §7) is built another way: the lanes view of a form-list (`view-lanes`), which stories, flow maps,
+  routings and status flows use ([Dev-HEMP §13](archive/Dev-HEMP.md#13-what-was-put-off-as-it-was-built)). Left: `view-board` and
+  `view-calendar` send a quick second change with the old version, where the lanes keep a queue; they could use it.
 - End-to-end encrypted boards: Yjs updates sealed with a room key, the server keeping only ciphertext and no preview.
 - Board templates (a retrospective, a flow, a week's plan) in a templates space; a presenter's timer and voting; export to
   PDF with the page's print layout; share and annotation on iOS. Assist drawing on a board, Mermaid included, is in
@@ -549,6 +549,18 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
   key (`appKey`) for a Smithy server: the user's decision, under PASS's device-key rule (mr-pass `plan/design-smithy.md`
   §5.5; question 18).
 
+From [Dev-HEMP](archive/Dev-HEMP.md), archived 2026-12-27:
+- **An alternate flow that ends**: each joins the main flow again now. An `ends` attribute on its last activity would say that it does
+  not, a change of the format.
+- **Two actors made one**: Rename refuses a name that another actor has, and the book says how to do it by hand.
+- **Pages of the framework's guide** as End User Documentation: a component names only pages of its own `docs/`, so the stories of Dev
+  AIDE, Tools and the others here have none. A `docs://` address, as `crate://` is for Rust files, would do it.
+- **A supporting document in the lanes** is known by its place, so one that moves while somebody edits is refused.
+- **Still fits in a list's dialog** closes the dialog, so somebody who confirms several changed activities opens it again for each. A dialog of a
+  row would have to tell its own screen its id, or a link's form take part in `keep-open`: a change of the browser's client and the terminal.
+- Find (`/`) in the terminal's lanes; the title of a detailed story in the story list, which shows its file's name; a pin's dialog and
+  the rest of Dev AIDE's texts in other languages (about 800 texts have none).
+
 ## Git hosting and CI
 
 From [Dogfood](Dogfood.md), whose other later items are its [§15](Dogfood.md#15-later). After the first release:
@@ -771,6 +783,14 @@ From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/imp
   renamed anchor drops the box silently; mr-boss `MarbleRecordPanels` checks the eleven). A panel element that takes the
   screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
   would make it one declaration.
+
+**A calendar that changes hands**: its new owner sees the coming events, but the person who left stays their organizer. At the hand-over
+the new owner could become the organizer, with a new invitation to those invited.
+
+**Not supported by the applications yet** (from the HEMP sets of Mantle, Marble, BOSS and PASS, 2026-12-22): payroll rules of any
+country (only a group calculated by an outside provider can be live), tax filing, the accrual of goods received and not invoiced,
+revaluation of foreign currency, consolidation, a cash forecast, conversion of transfer suggestions, SSCC labels, EDI 860, 865, 824,
+999 and TA1 and EDIFACT, and a notice to a refused applicant.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).

@@ -4376,8 +4376,9 @@ along with this software (see the LICENSE.md file). If not, see
             unreadThreadCount = 0
             accountCountMap = {}
             const accounts = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').parameter('userId', userId)
-            // Only an internal count can resolve the shell recipient's accounts instead of the caller's.
-            if (userId && userId !== ec.user.userId && ec.artifactExecution.authzDisabled()) accounts.disableAuthz()
+            // As the caller has it: the shell counts for each user, whatever they are given, and an internal count alone resolves
+            // another user's accounts (get#EmailAccountAccess asks for it).
+            if (ec.artifactExecution.authzDisabled()) accounts.disableAuthz()
             const access = accounts.call()
             if (ec.message.hasError()) return
             const accountIds = access.accountList.filter((account) => !account.isInternal).map((account) => account.emailAccountId)

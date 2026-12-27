@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Publish the site's changes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/VersionAndPublish#afvhf"/>
-    <link type="designs" ref="story/VersionAndPublish#a9eh6"/>
-    <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+    <link type="designs" ref="story/VersionAndPublish#afvhf" pin="d277666f"/>
+    <link type="designs" ref="story/VersionAndPublish#a9eh6" pin="61b45cc6"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#adknr" pin="76d7a598"/>
     <link type="implements" artifact="service:org.moqui.devaide.VcsServices.publish#Site"/>
     <link type="implements" artifact="service:org.moqui.devaide.VcsServices.get#PublishActivities"/>
     <link type="code" file="src/activity/offer.rs"/>

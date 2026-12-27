@@ -16,7 +16,9 @@ const mount = (name, props) => {
     app.mount(host);
     return host;
 };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+// dialogs open and close at once
+Quasar.QDialog.props.transitionDuration.default = 0;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 test("a picture's address names its conversation, and a tool's result keeps its pictures on its step", () => {
     assert.equal(url({ attachmentId: "12" }, "C 1", "thumb"), "/assist/attachment?attachmentId=12&conversationId=C%201&image=thumb");

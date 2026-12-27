@@ -22,12 +22,12 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="savhv" title="My boards">
         <element id="eo8z7" kind="table" label="My boards">
             <interaction>a board opened</interaction>
-            <link type="designs" ref="story/DrawOnBoards#ae808"/>
+            <link type="designs" ref="story/DrawOnBoards#ae808" pin="fcf0fa03"/>
         </element>
         <element id="ep60f" kind="form" label="Create board">
             <interaction>a name given</interaction>
             <response>the empty board opens</response>
-            <link type="designs" ref="story/DrawOnBoards#a6jmy"/>
+            <link type="designs" ref="story/DrawOnBoards#a6jmy" pin="d6bbcdef"/>
         </element>
     </section>
     <section id="s9abb" title="Board">
@@ -35,24 +35,24 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the drawing, and where the others point</shows>
             <interaction>shapes, text and pictures drawn; a flowchart made from its text</interaction>
             <response>everyone who has it open sees each change at once</response>
-            <link type="designs" ref="story/DrawOnBoards#ae808"/>
+            <link type="designs" ref="story/DrawOnBoards#ae808" pin="fcf0fa03"/>
         </element>
         <element id="evfli" kind="button" label="Ask Assist">
             <interaction>what is to be drawn or changed said in words</interaction>
             <response>Assist draws on the open board; Take back undoes a step</response>
-            <link type="designs" ref="story/DrawOnBoards#ae330"/>
+            <link type="designs" ref="story/DrawOnBoards#ae330" pin="7520ee2a"/>
         </element>
         <element id="e1o0w" kind="form" label="Save version">
             <interaction>a note written</interaction>
-            <link type="designs" ref="story/DrawOnBoards#ajx16"/>
+            <link type="designs" ref="story/DrawOnBoards#ajx16" pin="bcd891f3"/>
         </element>
         <element id="e5noe" kind="table" label="History">
             <shows>the versions with their notes</shows>
             <interaction>one opened to look at, and Return to current board</interaction>
-            <link type="designs" ref="story/DrawOnBoards#ajx16"/>
+            <link type="designs" ref="story/DrawOnBoards#ajx16" pin="bcd891f3"/>
         </element>
         <element id="e5c56" kind="button" label="Download">
-            <link type="designs" ref="story/DrawOnBoards#ap1h9"/>
+            <link type="designs" ref="story/DrawOnBoards#ap1h9" pin="76a31617"/>
         </element>
     </section>
 </screen-outline>

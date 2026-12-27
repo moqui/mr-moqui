@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The HEMP work of plans/Dev-HEMP.md (P2 to P5) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
+<!-- The HEMP work of plans/archive/Dev-HEMP.md (P2 to P5) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
     the view tier; writing needs the extend tier for a site component, and the full tier with upstream editing on for any
     other (D17). Every write is one operation per submit, through the save pipeline (the audit, the lock, the problems,
     the reload log); one over several files (a move, a split, a rename) is one change set, all or none.
@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: dev-aide:process/DerivedState -->
     <service verb="get" noun="HempStory" type="rust" location="dev_aide::hemp::read::get_story" allow-remote="false" read-only="true">
-        <description>A story's rows in file order, each activity with its derived state (plans/Dev-HEMP.md 3.6) and
+        <description>A story's rows in file order, each activity with its derived state (plans/archive/Dev-HEMP.md 3.6) and
             how many links to it are changed since, with the filters on actor, text, state and changedOnly; its tombstones
             in removedRows (and in rows too with showRemoved).</description>
         <in-parameters>
@@ -576,7 +576,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="create" noun="HempActor" type="rust" location="dev_aide::hemp::items::create_actor" allow-remote="false">
         <description>An Actor Definition in the component's actors.xml, made when it is not there. Its id is its name
-            without spaces.</description>
+            without spaces. Refused for a name that differs from another actor's by capitals and spaces only, and for
+            System.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
@@ -601,7 +602,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="rename" noun="HempActor" type="rust" location="dev_aide::hemp::rename::rename_actor" allow-remote="false">
         <description>An actor's name; when its id changes, every actors attribute and every link and tag naming it is
-            rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it.</description>
+            rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it. A name
+            is refused as by create#HempActor.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/>
@@ -766,7 +768,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
 
-    <!-- ===== Existing System (plans/Dev-HEMP.md 7.1): Overlap and Gap Descriptions in analysis/(Story).xml. A delete is
+    <!-- ===== Existing System (plans/archive/Dev-HEMP.md 7.1): Overlap and Gap Descriptions in analysis/(Story).xml. A delete is
         delete#HempItem's tombstone (reference analysis/Story#n...), its undoing restore#HempItem; one upstream screen or
         service more or less is add#HempLink and remove#HempLink of the type existing. ===== -->
 
@@ -879,7 +881,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
 
-    <!-- ===== Technical Design (plans/Dev-HEMP.md 7.3, 7.4): Data Statements in data-statement/(Concept).xml, Process
+    <!-- ===== Technical Design (plans/archive/Dev-HEMP.md 7.3, 7.4): Data Statements in data-statement/(Concept).xml, Process
         Outlines in process/(Name).xml, System Interfaces in interface/(Name).xml. A delete is delete#HempItem's tombstone
         (reference data-statement/Party#d..., process/Reserve#t..., interface/Notice#f...); a designs link (a statement,
         an outline or an interface to an activity) and a maps link (an interface field to an entity field) are
@@ -1147,7 +1149,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
 
-    <!-- ===== Built-for links (plans/Dev-HEMP.md 3.4, H30): a design's link to what was built from it, and its tag
+    <!-- ===== Built-for links (plans/archive/Dev-HEMP.md 3.4, H30): a design's link to what was built from it, and its tag
         there, in one change set (src/hemp/built.rs) ===== -->
 
     <!-- hemp: dev-aide:process/BuiltForLink -->
@@ -1210,7 +1212,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- ===== User Interface Design: Screen Outlines (plans/Dev-HEMP.md 7.2, H20) ===== -->
+    <!-- ===== User Interface Design: Screen Outlines (plans/archive/Dev-HEMP.md 7.2, H20) ===== -->
 
     <service verb="get" noun="HempOutlines" type="rust" location="dev_aide::hemp::outline::get_outlines" allow-remote="false" read-only="true">
         <description>The Screen Outlines of a component (hemp/outline/), each with its title, its live counts, the
@@ -1289,7 +1291,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::screen::get_screen_parents" allow-remote="false" read-only="true">
         <description>The screens Create screen may make a subscreen of: the screen files of targetComponent (the
-            outline's component when none), whose path has term; 50 at most.</description>
+            outline's component when none) whose path has term, and after them those of the other components whose
+            location has it. 50 at most in all.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="targetComponent"><description>A component, or component@rootId.</description></parameter>
@@ -1298,7 +1301,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/>
             <parameter name="options" type="List"><description>Maps: value (screen/MySite.xml, the path in the
-                component), label.</description></parameter>
+                component, or component://mr-boss/screen/Sales.xml for another one's), label.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::images::get_outline_image" allow-remote="false" read-only="true">
@@ -1442,10 +1445,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="targetComponent"><description>The component it is made in, or component@rootId; the
                 outline's own by default.</description></parameter>
             <parameter name="parentPath" required="true"><description>A screen file of that component, its path in it
-                (screen/MySite.xml); the new screen is screen/MySite/(name).xml.</description></parameter>
-            <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default.</description></parameter>
+                (screen/MySite.xml); the new screen is screen/MySite/(name).xml. For one of another component its location
+                (component://mr-boss/screen/Sales.xml): the new screen is at the same path in that component, whose
+                screen-extend of the parent, written too, mounts it.</description></parameter>
+            <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default; none
+                that the parent has a subscreen of from another place.</description></parameter>
             <parameter name="archetype"><description>Landing, List, Detail, Record360, Task, Board, Calendar, Split,
-                Settings, Wizard, Dialog, Report, Editor or Panel; empty for an empty screen.</description></parameter>
+                Settings, Wizard, Dialog, Report, Editor or Panel; None or nothing for an empty screen.</description></parameter>
             <parameter name="menuTitle"><description>The outline's title by default.</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -1513,7 +1519,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="name"/></out-parameters>
     </service>
 
-    <!-- ===== Review (plans/Dev-HEMP.md 7.5, P5): the Implementation Review in review/(Story).xml, in rounds, and the High
+    <!-- ===== Review (plans/archive/Dev-HEMP.md 7.5, P5): the Implementation Review in review/(Story).xml, in rounds, and the High
         Level Test Scenarios in scenario/(Story).xml with Save as spec. A review item or a step is deleted to its tombstone
         by delete#HempItem (its marks kept) and restored by restore#HempItem; a step's activities change by add#HempLink and
         remove#HempLink (type tests). ===== -->
@@ -1692,7 +1698,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- ===== Designed by (plans/Dev-HEMP.md 3.5, 6) ===== -->
+    <!-- ===== Designed by (plans/archive/Dev-HEMP.md 3.5, 6) ===== -->
 
     <service verb="get" noun="HempDesignedBy" type="rust" location="dev_aide::hemp::designed::get_designed_by" allow-remote="false" read-only="true">
         <description>The design items that name an implementation artifact or one of its descendants (a screen's forms and their fields), from the artifact index

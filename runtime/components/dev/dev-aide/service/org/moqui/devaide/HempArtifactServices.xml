@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The last artifacts of the book's diagram (plans/Dev-HEMP.md H38) over a component's hemp/ set, in Rust (src/hemp/):
+<!-- The last artifacts of the book's diagram (plans/archive/Dev-HEMP.md H38) over a component's hemp/ set, in Rust (src/hemp/):
     the Graphic Design (graphic-design/), the Deployment and Migration Plan (deployment/) and the End User Documentation
     (the Markdown pages of the component's docs/). A set is named, a write is made and answered, and `hash` is checked as
     HempServices.xml says. What these share with every other HEMP file is there too: delete#HempItem and

@@ -22,13 +22,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e7wnj" kind="form" label="Notifications and composing">
             <interaction>what new rooms tell of, sounds, what others see of the user's reading and typing</interaction>
             <response>Apply to my rooms now sets the rooms there are</response>
-            <link type="designs" ref="story/TalkInRooms#a9htr"/>
-            <link type="designs" ref="framework:story/Notify#a92f3"/>
+            <link type="designs" ref="story/TalkInRooms#a9htr" pin="50dc0b5d"/>
+            <link type="designs" ref="framework:story/Notify#a92f3" pin="c573dd66"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#ChatPreferences"/>
         </element>
         <element id="e7ged" kind="form" label="Do not disturb hours, Calls that ring through">
             <interaction>the hours chosen, and the people whose calls ring all the same</interaction>
-            <link type="designs" ref="story/TalkInRooms#a9htr"/>
+            <link type="designs" ref="story/TalkInRooms#a9htr" pin="50dc0b5d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#DndHours"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AllowedList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AddAllowed"/>
@@ -37,27 +37,27 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a user blocked or unblocked</interaction>
             <response>their messages are hidden, their calls do not ring, and they cannot write to the user
                 directly; they are not told</response>
-            <link type="designs" ref="story/TalkInRooms#ar9be"/>
-            <link type="designs" ref="framework:story/Chat#avwwg"/>
+            <link type="designs" ref="story/TalkInRooms#ar9be" pin="644c53dd"/>
+            <link type="designs" ref="framework:story/Chat#avwwg" pin="7712f1db"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#BlockedList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AddBlocked"/>
         </element>
         <element id="eva3a" kind="form" label="Privacy">
             <interaction>whether the Android app blocks pictures of the screen, and whether one-time codes in texts
                 are deleted after a day</interaction>
-            <link type="designs" ref="story/EncryptedChat#ar2kq"/>
-            <link type="designs" ref="story/EncryptedChat#aip1t"/>
+            <link type="designs" ref="story/EncryptedChat#ar2kq" pin="8623f876"/>
+            <link type="designs" ref="story/EncryptedChat#aip1t" pin="30a30811"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#ChatPrivacy"/>
         </element>
         <element id="ek50m" kind="table" label="Status presets">
-            <link type="designs" ref="story/TalkInRooms#a9htr"/>
+            <link type="designs" ref="story/TalkInRooms#a9htr" pin="50dc0b5d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#StatusPresets"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AddPreset"/>
         </element>
         <element id="ek3h6" kind="table" label="Stickers">
             <shows>the user's own packs</shows>
             <interaction>a pack or a picture added or taken out</interaction>
-            <link type="designs" ref="story/TalkInRooms#aaa2c"/>
+            <link type="designs" ref="story/TalkInRooms#aaa2c" pin="10a7e35c"/>
         </element>
     </section>
     <section id="sckad" title="My other networks">
@@ -65,8 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>whether each is connected and works</shows>
             <interaction>the account's token, server or number given; Disconnect</interaction>
             <response>its conversations come into Chat</response>
-            <link type="designs" ref="story/ConnectNetworks#a2v59"/>
-            <link type="designs" ref="framework:story/Chat#apg8i"/>
+            <link type="designs" ref="story/ConnectNetworks#a2v59" pin="ae257aed"/>
+            <link type="designs" ref="framework:story/Chat#apg8i" pin="cdafa1b4"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#GroupMeToken"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#IMessageServer"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#JmpNumberList"/>
@@ -76,9 +76,9 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the user's radios, the rooms each follows, and what it takes from them</shows>
             <interaction>Get a code, which is sent from the radio; Unlink or Stop</interaction>
             <response>the radio is known as the user's</response>
-            <link type="designs" ref="story/ConnectNetworks#a2v59"/>
-            <link type="designs" ref="framework:story/Chat#apg8i"/>
-            <link type="designs" ref="framework:story/Chat#al4um"/>
+            <link type="designs" ref="story/ConnectNetworks#a2v59" pin="ae257aed"/>
+            <link type="designs" ref="framework:story/Chat#apg8i" pin="cdafa1b4"/>
+            <link type="designs" ref="framework:story/Chat#al4um" pin="4854399d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#MeshAddressList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#MeshFollowList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#MeshFollowPolicyList"/>
@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>which of the user's radios may give commands, and until when</shows>
             <interaction>turned on for a radio; Lock all</interaction>
             <response>the radio can give commands after it was unlocked</response>
-            <link type="designs" ref="framework:story/Chat#a1ryj"/>
+            <link type="designs" ref="framework:story/Chat#a1ryj" pin="c6c2de50"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#MeshAdminList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#EnableMeshAdmin"/>
         </element>

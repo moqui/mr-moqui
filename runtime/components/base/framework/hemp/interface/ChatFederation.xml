@@ -15,10 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
 <system-interface title="XMPP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/XMPP.md.</description>
-    <link type="designs" ref="story/Chat#a4w0d"/>
-    <link type="designs" ref="story/Chat#ax73n"/>
-    <link type="designs" ref="story/Chat#apg8i"/>
-    <link type="designs" ref="story/Chat#agztq"/>
+    <link type="designs" ref="story/Chat#a4w0d" pin="31f7b9c0"/>
+    <link type="designs" ref="story/Chat#ax73n" pin="4928eabd"/>
+    <link type="designs" ref="story/Chat#apg8i" pin="cdafa1b4"/>
+    <link type="designs" ref="story/Chat#agztq" pin="f34615f0"/>
     <link type="implements" artifact="service:org.moqui.chat.XmppServices.receive#RemoteStanza"/>
     <link type="implements" artifact="service:org.moqui.chat.XmppServices.check#Credential"/>
     <link type="implements" artifact="service:org.moqui.chat.XmppServices.receive#QueuedStanza"/>

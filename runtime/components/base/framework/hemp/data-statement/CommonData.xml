@@ -17,14 +17,14 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Kinds, statuses, units and places that every application's data uses.</description>
     <statement id="d3l52">
         <text>Enumeration is a value of one type, and can have a parent.</text>
-        <link type="designs" ref="story/SystemMessages#a6oyy"/>
+        <link type="designs" ref="story/SystemMessages#a6oyy" pin="391be846"/>
         <link type="implements" artifact="entity:moqui.basic.Enumeration"/>
         <link type="implements" artifact="entity:moqui.basic.EnumerationType"/>
     </statement>
     <statement id="d6y7q">
         <text>Status is of one type; a Status Flow says which can follow which, and is kept by a component or is the
             instance's own.</text>
-        <link type="designs" ref="story/SystemMessages#a5p9h"/>
+        <link type="designs" ref="story/SystemMessages#a5p9h" pin="2f274759"/>
         <link type="implements" artifact="entity:moqui.basic.StatusItem"/>
         <link type="implements" artifact="entity:moqui.basic.StatusFlow"/>
         <link type="implements" artifact="entity:moqui.basic.StatusFlowTransition"/>
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
     </statement>
     <statement id="dgh1a">
         <text>Label, message or field can have its text in each language.</text>
-        <link type="designs" ref="story/Operate#ajfop"/>
+        <link type="designs" ref="story/Operate#ajfop" pin="4275a186"/>
         <link type="implements" artifact="entity:moqui.basic.LocalizedMessage"/>
         <link type="implements" artifact="entity:moqui.basic.LocalizedEntityField"/>
     </statement>

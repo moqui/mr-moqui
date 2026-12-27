@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Run a pipeline job on the developer's machine" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/ReviewOnGroupServer#awigi"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#awigi" pin="ecb2735f"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#LocalJobs"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.start#LocalRun"/>
     <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#LocalRun"/>

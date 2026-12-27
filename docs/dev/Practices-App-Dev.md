@@ -46,7 +46,7 @@ Each component is its own git repository. Commit in each repository that a chang
 | `test/*.spec.js` | Server specs, run by `moqui test` inside the server's script engine. |
 | `test/client/*.spec.js`, `test/client/suite.js` | Client specs (HTTP, WebSocket, headless Chromium), run by `moqui test-client`; `suite.js` orders them and names the server specs that load their fixtures. |
 | `plan/`, `docs/` | In mr-boss: research, design and implementation plans per app, the style guide; reference notes for built apps. |
-| `hemp/` | The component's HEMP set (plans/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, graphic designs, data statements, deployment plans and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript, `/* hemp: ... */` in a style sheet, below the title of a page of the component's `docs/`), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
+| `hemp/` | The component's HEMP set (plans/archive/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, graphic designs, data statements, deployment plans and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript, `/* hemp: ... */` in a style sheet, below the title of a page of the component's `docs/`), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
 
 ### Entity lifecycle
 
@@ -596,6 +596,13 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   without choices, and no error says so: a screen that takes in a section of another file (`section-include`, a form's
   `extends`) needs the section's transitions too. mr-boss's and mr-marble's `LinkTargets` spec finds one, with the
   framework's reader (`component://framework/test/LinkReader.js`).
+- A form-single posts its own fields only. On a page with a `required` parameter (its screen's or that of a screen over it, as a tab has)
+  each form whose answer shows the page again has the parameter as a `hidden` field; without it the transition runs without the record and
+  the page is not found. It is not needed where an `always-actions` sets the parameter, nor in a form-list, whose forms post the parameters
+  of the page's URL too. In a row of a list whose rows have a value of the same name, the field and a posting link take the page's by
+  another name (`pageWorkEffortId`). mr-boss's and mr-marble's `LinkTargets` spec finds a form that does not send it.
+- An `always-actions` runs before each transition too, so a value it sets takes the place of one posted by that name: a form's choice that
+  has the name of the page's own parameter is posted by another name (Marble's EditAgreement: `signerPartyId`).
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
   (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
   names the tab (`Customer360/ServiceOverview`) or carries the parameter.
@@ -769,8 +776,11 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   filtered in the client. Opening a picker chooses nothing. A hand-written `m-drop-down` in a `.qvue` searches from
   `:server-min-length` (0 unset). No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
   named sources, like an operations table: each finds its authorized rows, searches its fields in the query (§4), and
-  reads a selected value outside the page on its own; an unknown choice throws. A spec calls every choice once with a
-  selected value that is not in the page.
+  reads a selected value outside the page on its own; an unknown choice throws. For the label of a field's current value the
+  page (qvt, html and tui, and their clients) asks with that value as `term` and as `selected`, takes the option whose value
+  it is, and shows the bare value when none is: a source finds a row by its value or adds the selected one. Give the field's
+  value as `selected` in the `parameter-map` too, for the searches after that. A spec calls every choice once with a selected
+  value that is not in the page.
 - **Closed lists** (languages, currencies, units, types) are drop-downs from the server's options.
 - **Wording:** dialog titles and buttons in the user's words, saying what they do ("Edit category membership",
   "Review price changes"), not form names. Hints go in `tooltip`, not in the field title ("Through", not "Through

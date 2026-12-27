@@ -14,14 +14,14 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Send a chat message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/WorkByTheClock#aaday"/>
-    <link type="designs" ref="story/Chat#a5yvq"/>
-    <link type="designs" ref="story/Chat#azs1q"/>
-    <link type="designs" ref="story/Chat#agztq"/>
-    <link type="designs" ref="story/Chat#aqzq1"/>
-    <link type="designs" ref="story/Chat#a1863"/>
-    <link type="designs" ref="story/Chat#aja9j"/>
-    <link type="designs" ref="story/Chat#avwwg"/>
+    <link type="designs" ref="story/WorkByTheClock#aaday" pin="44c246c4"/>
+    <link type="designs" ref="story/Chat#a5yvq" pin="97889456"/>
+    <link type="designs" ref="story/Chat#azs1q" pin="c1d2b375"/>
+    <link type="designs" ref="story/Chat#agztq" pin="f34615f0"/>
+    <link type="designs" ref="story/Chat#aqzq1" pin="0d313020"/>
+    <link type="designs" ref="story/Chat#a1863" pin="041320c7"/>
+    <link type="designs" ref="story/Chat#aja9j" pin="1c4b12d3"/>
+    <link type="designs" ref="story/Chat#avwwg" pin="7712f1db"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.send#Message"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.append#Event"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.create#Room"/>

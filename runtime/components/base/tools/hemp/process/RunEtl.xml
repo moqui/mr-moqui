@@ -14,11 +14,11 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Load rows by a mapping" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/TransferBetweenSources#aox19"/>
-    <link type="designs" ref="story/TransferBetweenSources#ajix7"/>
-    <link type="designs" ref="story/TransferBetweenSources#ah7it"/>
-    <link type="designs" ref="story/TransferBetweenSources#anm47"/>
-    <link type="designs" ref="story/TransferBetweenSources#ajok9"/>
+    <link type="designs" ref="story/TransferBetweenSources#aox19" pin="83da6c84"/>
+    <link type="designs" ref="story/TransferBetweenSources#ajix7" pin="621b6ea9"/>
+    <link type="designs" ref="story/TransferBetweenSources#ah7it" pin="7de06c62"/>
+    <link type="designs" ref="story/TransferBetweenSources#anm47" pin="355735c8"/>
+    <link type="designs" ref="story/TransferBetweenSources#ajok9" pin="ec1a0f0a"/>
     <link type="implements" artifact="service:org.moqui.dev.EtlServices.run#EtlMapping"/>
     <trigger>Someone runs or checks a mapping, or its time comes.</trigger>
     <step id="t0nst"><text>Read the source's rows and convert each through the mapping's fields.</text></step>

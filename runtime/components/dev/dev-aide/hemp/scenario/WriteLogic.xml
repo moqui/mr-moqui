@@ -17,28 +17,28 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="spec" artifact="script:component://dev-aide/test/ServiceWriter.spec.js"/>
     <step id="cr7vv">
         <text>Open a service: its parameters, its file and how it is implemented show.</text>
-        <link type="tests" ref="story/WriteLogic#aturr"/>
+        <link type="tests" ref="story/WriteLogic#aturr" pin="958b4bab"/>
     </step>
     <step id="cwqib">
         <text>Try it: the rows it would write come back and none is kept.</text>
-        <link type="tests" ref="story/WriteLogic#ag4go"/>
+        <link type="tests" ref="story/WriteLogic#ag4go" pin="2c733160"/>
     </step>
     <step id="cszfp">
         <text>Try unsaved text: the service runs as that text defines it and nobody else sees it.</text>
-        <link type="tests" ref="story/WriteLogic#ag4go"/>
-        <link type="tests" ref="story/WriteLogic#a3ysa"/>
+        <link type="tests" ref="story/WriteLogic#ag4go" pin="2c733160"/>
+        <link type="tests" ref="story/WriteLogic#a3ysa" pin="cf9cac5d"/>
     </step>
     <step id="c3bk9">
         <text>Run unsaved text for real: it is refused.</text>
-        <link type="tests" ref="story/WriteLogic#apmk4"/>
+        <link type="tests" ref="story/WriteLogic#apmk4" pin="83ebd23e"/>
     </step>
     <step id="c8mgi">
         <text>Run a snippet: its result comes back.</text>
-        <link type="tests" ref="story/WriteLogic#a26kq"/>
+        <link type="tests" ref="story/WriteLogic#a26kq" pin="2e2d64ac"/>
     </step>
     <step id="coun8">
         <text>List the rules in force, each with its file, and try one's condition against given values.</text>
-        <link type="tests" ref="story/WriteLogic#ar4ef"/>
-        <link type="tests" ref="story/WriteLogic#a6e3f"/>
+        <link type="tests" ref="story/WriteLogic#ar4ef" pin="d2071073"/>
+        <link type="tests" ref="story/WriteLogic#a6e3f" pin="99e981eb"/>
     </step>
 </test-scenario>

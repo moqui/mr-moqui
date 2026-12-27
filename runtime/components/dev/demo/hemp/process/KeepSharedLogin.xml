@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Keep the shared login for the next visitor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/TryDemo#aqzle"/>
+    <link type="designs" ref="story/TryDemo#aqzle" pin="9e82eae6"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedPassword"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedResetPassword"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedAccount"/>

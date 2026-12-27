@@ -16,9 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Chat-Keys.md. The server stores public keys and encrypted messages; it cannot read
         them.</description>
-    <link type="designs" ref="story/Chat#a37tp"/>
-    <link type="designs" ref="story/Chat#a1vvc"/>
-    <link type="designs" ref="story/Chat#afj4z"/>
+    <link type="designs" ref="story/Chat#a37tp" pin="1d0883c8"/>
+    <link type="designs" ref="story/Chat#a1vvc" pin="41d0a249"/>
+    <link type="designs" ref="story/Chat#afj4z" pin="c16fb65b"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.create#ChatDevice"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.upload#Keys"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.query#Keys"/>

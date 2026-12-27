@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a design opened; New graphic design</interaction>
             <response>the design; graphic-design/(Name).xml made</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#FileRows"/>
-            <link type="designs" ref="story/DesignUserInterface#amh5x"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
         </element>
     </section>
     <section id="sgxz7" title="A graphic design">
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the design's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#RuleRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#updateRule:post"/>
-            <link type="designs" ref="story/DesignUserInterface#amh5x"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
         </element>
         <element id="eaaar" kind="form" label="Mockups">
             <shows>each mockup as an image, with its file's name</shows>
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the image kept beside the design and named for it, checked by its first bytes; the image alone
                 in a new tab</response>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#mockup:get"/>
-            <link type="designs" ref="story/DesignUserInterface#amh5x"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
         </element>
         <element id="ektsc" kind="form" label="Outlines">
             <shows>the screen outlines the design is for</shows>
@@ -56,14 +56,14 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Outlines.xml#AddOutline"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Outlines.xml#addOutline:post"/>
             <link type="target" ref="outline/Outlines"/>
-            <link type="designs" ref="story/DesignUserInterface#a3eqg"/>
+            <link type="designs" ref="story/DesignUserInterface#a3eqg" pin="59d9a316"/>
         </element>
         <element id="e5vqj" kind="form" label="Built as">
             <shows>the data file of the theme made from the design, and the style sheets and code files that keep it
                 or one of its rules</shows>
             <interaction>what was built picked from the artifact index, or a file named; Remove</interaction>
             <response>the link and its tag written together, or taken out together</response>
-            <link type="designs" ref="story/DesignUserInterface#a3eqg"/>
+            <link type="designs" ref="story/DesignUserInterface#a3eqg" pin="59d9a316"/>
         </element>
     </section>
 </screen-outline>

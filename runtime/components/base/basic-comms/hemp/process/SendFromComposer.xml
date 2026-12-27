@@ -15,10 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Send what was written" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>How the message then leaves is in framework:process/SendMail.</description>
-    <link type="designs" ref="story/HandleMail#a5qki"/>
-    <link type="designs" ref="story/HandleMail#azm1q"/>
-    <link type="designs" ref="story/HandleMail#a2p64"/>
-    <link type="designs" ref="story/HandleMail#apbs7"/>
+    <link type="designs" ref="story/HandleMail#a5qki" pin="3f6adf90"/>
+    <link type="designs" ref="story/HandleMail#azm1q" pin="06cf9955"/>
+    <link type="designs" ref="story/HandleMail#a2p64" pin="14898081"/>
+    <link type="designs" ref="story/HandleMail#apbs7" pin="29d4a9cb"/>
     <link type="implements" artifact="service:org.moqui.comms.ComposeServices.save#ComposeDraft"/>
     <link type="implements" artifact="service:org.moqui.comms.ComposeServices.send#Compose"/>
     <link type="implements" artifact="service:org.moqui.comms.ComposeServices.cancel#ComposeSend"/>

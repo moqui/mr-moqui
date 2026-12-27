@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Keep a conversation's work in a worktree" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
-    <link type="designs" ref="story/DelegateToAgents#aau9x"/>
+    <link type="designs" ref="story/DelegateToAgents#a7lfj" pin="a18d586f"/>
+    <link type="designs" ref="story/DelegateToAgents#aau9x" pin="6602fca7"/>
     <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.create#Worktree"/>
     <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.end#ConversationWorktrees"/>
     <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.sweep#ConversationWorktrees"/>

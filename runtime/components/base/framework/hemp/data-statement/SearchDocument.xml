@@ -16,14 +16,14 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dp2uj">
         <text>Data Document is made from a record and those related to it, with chosen fields.</text>
-        <link type="designs" ref="story/FilesAndPages#a9rc9"/>
+        <link type="designs" ref="story/FilesAndPages#a9rc9" pin="e6f73173"/>
         <link type="implements" artifact="entity:moqui.entity.document.DataDocument"/>
         <link type="implements" artifact="entity:moqui.entity.document.DataDocumentField"/>
     </statement>
     <statement id="dnvi0">
         <text>Data Feed gives changed Data Documents to a service.</text>
-        <link type="designs" ref="story/FilesAndPages#a9rc9"/>
-        <link type="designs" ref="story/WorkByTheClock#afw1q"/>
+        <link type="designs" ref="story/FilesAndPages#a9rc9" pin="e6f73173"/>
+        <link type="designs" ref="story/WorkByTheClock#afw1q" pin="e3250162"/>
         <link type="implements" artifact="entity:moqui.entity.feed.DataFeed"/>
         <link type="implements" artifact="entity:moqui.entity.feed.DataFeedPending"/>
     </statement>

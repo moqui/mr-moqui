@@ -22,8 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="en7b1" kind="table" label="Alert rules">
             <shows>each rule with its state and the state of each series it watches</shows>
             <interaction>Pause, Activate, Evaluate now or Delete</interaction>
-            <link type="designs" ref="story/WatchAlerts#aaqjo"/>
-            <link type="designs" ref="story/WatchAlerts#a5rqt"/>
+            <link type="designs" ref="story/WatchAlerts#aaqjo" pin="b721567b"/>
+            <link type="designs" ref="story/WatchAlerts#a5rqt" pin="7cd1e12e"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#AlertRules"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#AlertFind"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#PauseSelected"/>
@@ -33,13 +33,13 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Copy</interaction>
             <response>the copy is the user's own; one over business data stays off until its limit and its
                 recipients are set</response>
-            <link type="designs" ref="story/WatchAlerts#a5bad"/>
+            <link type="designs" ref="story/WatchAlerts#a5bad" pin="b8ca731f"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#TemplateList"/>
         </element>
         <element id="elhhf" kind="table" label="Received">
             <shows>the alerts the user was told of, with their state</shows>
-            <link type="designs" ref="story/WatchAlerts#anabl"/>
-            <link type="designs" ref="framework:story/Reporting#at7fb"/>
+            <link type="designs" ref="story/WatchAlerts#anabl" pin="9e25e7da"/>
+            <link type="designs" ref="framework:story/Reporting#at7fb" pin="0305fedd"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#ReceivedList"/>
         </element>
     </section>
@@ -48,10 +48,10 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a query, a condition with its limit, how often it is asked and how long it must be crossed;
                 Test, then Activate</interaction>
             <response>Test says what the rule finds now; missing data never counts as good</response>
-            <link type="designs" ref="story/WatchAlerts#aafza"/>
-            <link type="designs" ref="story/WatchAlerts#aw45v"/>
-            <link type="designs" ref="story/WatchAlerts#aw1f1"/>
-            <link type="designs" ref="framework:story/Reporting#af5ih"/>
+            <link type="designs" ref="story/WatchAlerts#aafza" pin="08b709fa"/>
+            <link type="designs" ref="story/WatchAlerts#aw45v" pin="2e1a60ef"/>
+            <link type="designs" ref="story/WatchAlerts#aw1f1" pin="71a219a2"/>
+            <link type="designs" ref="framework:story/Reporting#af5ih" pin="a757e0cc"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertBasis"/>
         </element>
         <element id="egq7l" kind="form" label="Audience, Contact points">
@@ -59,8 +59,8 @@ along with this software (see the LICENSE.md file). If not, see
                 one over telemetry, contact points</shows>
             <interaction>people or contact points added: a notification, a mail or a call to another
                 system</interaction>
-            <link type="designs" ref="story/WatchAlerts#aekgb"/>
-            <link type="designs" ref="framework:story/Reporting#af5ih"/>
+            <link type="designs" ref="story/WatchAlerts#aekgb" pin="044ee38c"/>
+            <link type="designs" ref="framework:story/Reporting#af5ih" pin="a757e0cc"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertAudience"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AudienceResults"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#Contacts"/>
@@ -70,8 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ez02o" kind="form" label="One-off silences, Recurring mute timings">
             <interaction>a time from now on, or hours that come again, in which nobody is told</interaction>
-            <link type="designs" ref="story/WatchAlerts#a8msm"/>
-            <link type="designs" ref="story/WatchAlerts#az7w8"/>
+            <link type="designs" ref="story/WatchAlerts#a8msm" pin="82f56068"/>
+            <link type="designs" ref="story/WatchAlerts#az7w8" pin="27f3caed"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#Silences"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AddSilence"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#MuteTimings"/>
@@ -79,8 +79,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="eq657" kind="table" label="State, Deliveries">
             <shows>each series with its value and since when it is so, and what became of each message</shows>
-            <link type="designs" ref="story/WatchAlerts#aaqjo"/>
-            <link type="designs" ref="story/WatchAlerts#anabl"/>
+            <link type="designs" ref="story/WatchAlerts#aaqjo" pin="b721567b"/>
+            <link type="designs" ref="story/WatchAlerts#anabl" pin="9e25e7da"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#OwnAlertState"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertDeliveryStatus"/>
         </element>
@@ -91,7 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>one made, changed, copied or deleted</interaction>
             <response>every rule that names it follows, and a silence with labels also holds for the rules that
                 match them; one that a rule still names is not deleted</response>
-            <link type="designs" ref="story/WatchAlerts#ayiyb"/>
+            <link type="designs" ref="story/WatchAlerts#ayiyb" pin="7c3be6b3"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedContactPoints"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedSilences"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedMuteTimings"/>

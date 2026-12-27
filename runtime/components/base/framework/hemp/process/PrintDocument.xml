@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Print and convert" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/PrintAndConvert#a83io"/>
-    <link type="designs" ref="story/PrintAndConvert#amejr"/>
-    <link type="designs" ref="story/PrintAndConvert#al4ug"/>
-    <link type="designs" ref="story/PrintAndConvert#ayy8k"/>
+    <link type="designs" ref="story/PrintAndConvert#a83io" pin="25c68b50"/>
+    <link type="designs" ref="story/PrintAndConvert#amejr" pin="000667d1"/>
+    <link type="designs" ref="story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
+    <link type="designs" ref="story/PrintAndConvert#ayy8k" pin="f5b4b0d7"/>
     <link type="implements" artifact="service:org.moqui.impl.PrintServices.print#Document"/>
     <link type="implements" artifact="service:org.moqui.impl.PrintServices.print#ScreenDocument"/>
     <link type="implements" artifact="service:org.moqui.impl.PrintServices.send#PrintJob"/>

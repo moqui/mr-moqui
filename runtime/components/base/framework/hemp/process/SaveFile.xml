@@ -15,14 +15,14 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Save a file or page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/data/Revision-Management.md.</description>
-    <link type="designs" ref="story/FilesAndPages#a0ym3"/>
-    <link type="designs" ref="story/FilesAndPages#ahdfj"/>
-    <link type="designs" ref="story/FilesAndPages#acv9h"/>
-    <link type="designs" ref="story/FilesAndPages#aqdjx"/>
-    <link type="designs" ref="story/FilesAndPages#aalrb"/>
-    <link type="designs" ref="story/FilesAndPages#ac9og"/>
-    <link type="designs" ref="story/FilesAndPages#a03ph"/>
-    <link type="designs" ref="story/FilesAndPages#al3cz"/>
+    <link type="designs" ref="story/FilesAndPages#a0ym3" pin="920fe6de"/>
+    <link type="designs" ref="story/FilesAndPages#ahdfj" pin="b4de2305"/>
+    <link type="designs" ref="story/FilesAndPages#acv9h" pin="cc55fd56"/>
+    <link type="designs" ref="story/FilesAndPages#aqdjx" pin="b34d7f20"/>
+    <link type="designs" ref="story/FilesAndPages#aalrb" pin="153d13f6"/>
+    <link type="designs" ref="story/FilesAndPages#ac9og" pin="cc281fae"/>
+    <link type="designs" ref="story/FilesAndPages#a03ph" pin="30da4e4e"/>
+    <link type="designs" ref="story/FilesAndPages#al3cz" pin="8535f9ed"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.upload#Resource"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.save#Text"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.create#Drive"/>

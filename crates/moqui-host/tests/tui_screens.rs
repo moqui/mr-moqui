@@ -62,6 +62,7 @@ const GALLERY: &[&str] = &[
     "RecordFiles",
     "Search",
     "Handheld",
+    "Lanes",
     "NavCards",
 ];
 
@@ -373,13 +374,14 @@ fn drive_tools(link: &HostLink) {
                 .unwrap_or_default()
         })
         .collect();
-    // The list shows a group's name, the drop-down "name [ID]". One the user has already is refused, its grant
-    // overlapping the open one.
+    // The list shows "name - " before a group's link, the drop-down "name [ID]". One the user has already is refused, its
+    // grant overlapping the open one.
     let at = choices
         .iter()
         .position(|choice| {
-            let shows = |name: &String| choice.label == format!("{name} [{}]", choice.value);
-            !choice.value.is_empty() && !taken.iter().any(shows)
+            let id = format!(" [{}]", choice.value);
+            let name = choice.label.strip_suffix(&id).unwrap_or(&choice.label);
+            !choice.value.is_empty() && !taken.iter().any(|shown| shown.starts_with(name))
         })
         .expect("a group the user is not in");
     for _ in 0..at {

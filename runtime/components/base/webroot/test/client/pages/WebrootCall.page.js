@@ -290,7 +290,7 @@ test("a ring that expired rings no more, and one ringing stops when its time run
         assert.deepEqual(state.ringing, [], "expired before it was seen");
         call.remember(view("R2", { status: "active", myLegStatus: "offered", ringExpireDate: Date.now() + 100 }));
         assert.deepEqual(state.ringing, ["R2"]);
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        for (let i = 0; i < 200 && state.ringing.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
         assert.deepEqual(state.ringing, [], "its ring's time ran out");
         // a ring with no expiry rings until the call says otherwise
         call.remember(view("R3", { status: "ringing", myLegStatus: "offered" }));

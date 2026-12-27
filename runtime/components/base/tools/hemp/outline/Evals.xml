@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ealyv" kind="table" label="Datasets">
             <shows>each set of cases with its size and version</shows>
             <interaction>one added or chosen</interaction>
-            <link type="designs" ref="story/FollowAgents#a5341"/>
+            <link type="designs" ref="story/FollowAgents#a5341" pin="138dd2cd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Datasets.xml#Datasets"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Datasets.xml#CreateDataset"/>
         </element>
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a case or a scorer added or removed</interaction>
             <response>a changed case makes a new version of the set, and an experiment keeps the one it ran with; a
                 scorer judges the experiments from then on</response>
-            <link type="designs" ref="story/FollowAgents#a5341"/>
+            <link type="designs" ref="story/FollowAgents#a5341" pin="138dd2cd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/DatasetDetail.xml#Items"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/DatasetDetail.xml#AddItem"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/DatasetDetail.xml#Attached"/>
@@ -48,14 +48,14 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="so2cx" title="Scorers">
         <element id="erdmu" kind="table" label="Scorers">
             <shows>each scorer, and whether a service, a model or a person judges</shows>
-            <link type="designs" ref="story/FollowAgents#a1uyy"/>
+            <link type="designs" ref="story/FollowAgents#a1uyy" pin="a379366a"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Scorers.xml#Scorers"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Scorers.xml#CreateScorer"/>
         </element>
         <element id="eb61o" kind="table" label="Live scoring">
             <shows>for which agents new runs are scored</shows>
             <interaction>a scorer given to an agent, with the share of its finished runs to score</interaction>
-            <link type="designs" ref="story/FollowAgents#a1uyy"/>
+            <link type="designs" ref="story/FollowAgents#a1uyy" pin="a379366a"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Scorers.xml#LiveScoring"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Scorers.xml#AttachAgent"/>
         </element>
@@ -64,15 +64,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ev7au" kind="table" label="Experiments">
             <shows>each experiment with its set, what was tried and its state</shows>
             <interaction>one started with a set, an agent or a service, and how often each case is tried</interaction>
-            <link type="designs" ref="story/FollowAgents#ai5sr"/>
+            <link type="designs" ref="story/FollowAgents#ai5sr" pin="03158edd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Experiments.xml#Experiments"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Experiments.xml#StartExperiment"/>
         </element>
         <element id="e45pn" kind="table" label="Results">
             <shows>the scores as a whole and for each case</shows>
             <interaction>a case reviewed by a person; the experiment cancelled</interaction>
-            <link type="designs" ref="story/FollowAgents#ai5sr"/>
-            <link type="designs" ref="story/FollowAgents#a1uyy"/>
+            <link type="designs" ref="story/FollowAgents#ai5sr" pin="03158edd"/>
+            <link type="designs" ref="story/FollowAgents#a1uyy" pin="a379366a"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/ExperimentDetail.xml#ScorerSummary"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/ExperimentDetail.xml#Results"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/ExperimentDetail.xml#ReviewResult"/>
@@ -80,8 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="esqws" kind="form" label="Compare">
             <shows>for each case whether the later one is better, worse or the same</shows>
             <interaction>two experiments chosen</interaction>
-            <link type="designs" ref="story/FollowAgents#ai5sr"/>
-            <link type="designs" ref="framework:story/AgentWork#ar1qy"/>
+            <link type="designs" ref="story/FollowAgents#ai5sr" pin="03158edd"/>
+            <link type="designs" ref="framework:story/AgentWork#ar1qy" pin="a2e14149"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Compare.xml#Pick"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Compare.xml#Compare"/>
         </element>
@@ -90,8 +90,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="erhzt" kind="table" label="Runs">
             <shows>finished runs with their scores</shows>
             <interaction>a run scored, or kept as a case of a set</interaction>
-            <link type="designs" ref="story/FollowAgents#a1uyy"/>
-            <link type="designs" ref="story/FollowAgents#a5341"/>
+            <link type="designs" ref="story/FollowAgents#a1uyy" pin="a379366a"/>
+            <link type="designs" ref="story/FollowAgents#a5341" pin="138dd2cd"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Runs.xml#RunFilter"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Runs.xml#Runs"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/Runs.xml#ScoreRun"/>

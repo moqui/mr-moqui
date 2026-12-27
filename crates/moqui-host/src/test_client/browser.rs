@@ -47,6 +47,21 @@ const VIEWPORT: (u32, u32) = (1440, 1000);
 /// The settle's quiet time: the page is idle this long.
 const IDLE: Duration = Duration::from_millis(100);
 
+/// The idle time, the time between two looks at an element that must not move, and the time after a feature, of a page
+/// that waits for the effect of its own input (`settleAfterAction: false`): a frame, and some.
+const EXPLICIT: Duration = Duration::from_millis(25);
+
+/// How long to wait before a condition of the page that was asked for `waited` so far is asked again. Most come true
+/// within a frame or two of the input before them, so the first questions follow one another closely; one that takes
+/// seconds is not asked hundreds of times.
+fn ask_again(waited: Duration) -> Duration {
+    Duration::from_millis(match waited.as_millis() {
+        0..=499 => 10,
+        500..=1999 => 25,
+        _ => 100,
+    })
+}
+
 /// The text after which a page is not settled.
 const RENDER_ERROR: &str = r"Error rendering[^\n]*|Exception in render[^\n]*";
 
@@ -251,6 +266,11 @@ impl At<'_> {
     /// to `timeout`; then take the client's error notifications and any render-error text as problems. Whether it
     /// settled.
     fn settle(&mut self, timeout: Duration) -> Result<bool, String> {
+        self.settle_for(IDLE, timeout)
+    }
+
+    /// [`At::settle`] with the time the client is to be idle.
+    fn settle_for(&mut self, idle: Duration, timeout: Duration) -> Result<bool, String> {
         let deadline = Instant::now() + timeout;
         let mut idle_since: Option<Instant> = None;
         let mut injected = false;
@@ -261,7 +281,7 @@ impl At<'_> {
             let now = Instant::now();
             match state.as_ref().ok().and_then(Value::as_str) {
                 Some("") => {
-                    if now.duration_since(*idle_since.get_or_insert(now)) >= IDLE {
+                    if now.duration_since(*idle_since.get_or_insert(now)) >= idle {
                         break true;
                     }
                 }
@@ -346,7 +366,8 @@ impl At<'_> {
         let timeout = self.page.timeout.max(Duration::from_secs(30));
         let loader = self.driver.navigate_within(url, timeout)?;
         let status = self.driver.document_status(&loader);
-        self.settle(self.page.timeout)?;
+        let idle = if self.page.settle_after_action { IDLE } else { EXPLICIT };
+        self.settle_for(idle, self.page.timeout)?;
         let now = self.eval("location.href").unwrap_or(Value::Null);
         let (status, headers) = status.map_or((None, json!({})), |(status, _, headers)| (Some(status), headers));
         Ok(json!({ "status": status, "url": now, "headers": headers }))
@@ -503,6 +524,11 @@ impl At<'_> {
         let action = text_field(args, "action");
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
         let deadline = Instant::now() + timeout;
+        let between = if self.page.settle_after_action {
+            Duration::from_millis(50)
+        } else {
+            EXPLICIT
+        };
         let mut last_box: Option<Value> = None;
         let state = loop {
             let state = self.eval(&format!("window.__moquiTest.actionable({chain}, true)"));
@@ -539,7 +565,7 @@ impl At<'_> {
             if Instant::now() >= deadline {
                 return Err(self.timed_out(&format!("{action} {what}"), &why, timeout));
             }
-            self.driver.pump(Duration::from_millis(50))?;
+            self.driver.pump(between)?;
         };
         // the point locate.js chose (a client rectangle of a wrapped inline element), else the middle of the box
         let rect = &state["box"];
@@ -580,7 +606,8 @@ impl At<'_> {
         let chain = js(field(args, "chain"));
         let state = field(args, "state").as_str().unwrap_or("visible").to_string();
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         let expression = match state.as_str() {
             "visible" => format!("window.__moquiTest.read({chain}, 'visible')"),
             "hidden" => format!("!window.__moquiTest.read({chain}, 'visible')"),
@@ -602,7 +629,7 @@ impl At<'_> {
                 let what = format!("waitFor {} {}", text_field(args, "desc"), state);
                 return Err(self.timed_out(&what, &format!("not {state}"), timeout));
             }
-            self.driver.pump(Duration::from_millis(50))?;
+            self.driver.pump(ask_again(started.elapsed()))?;
         }
     }
 
@@ -650,7 +677,8 @@ impl At<'_> {
             field(args, "arg"),
         );
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         loop {
             let last = match self.eval(&expression) {
                 Ok(value) if truthy(&value) => return Ok(value),
@@ -661,7 +689,7 @@ impl At<'_> {
                 let why = format!("not true (the last value was {last})");
                 return Err(self.timed_out("waitFor", &why, timeout));
             }
-            self.driver.pump(Duration::from_millis(100))?;
+            self.driver.pump(ask_again(started.elapsed()))?;
         }
     }
 
@@ -1450,13 +1478,15 @@ impl SpecBrowser {
         feature: &str,
         out_dir: &Path,
     ) -> (Vec<String>, Vec<String>) {
-        let _ = self.driver.pump(Duration::from_millis(100));
+        let explicit = self.pages.values().all(|page| !page.settle_after_action);
+        let _ = self.driver.pump(if explicit { EXPLICIT } else { IDLE });
         let ids: Vec<u64> = self.pages.keys().copied().collect();
         let several = ids.len() > 1;
         let mut taken: Vec<(u64, Vec<String>)> = Vec::new();
         for id in &ids {
             if let Ok(mut at) = self.at(&json!({ "page": id })) {
-                // A notification or render error can arrive after the last input's own check.
+                // A notification or render error can arrive after the last input's own check: a frame later, or one that
+                // the feature waited for.
                 if !at.page.settle_after_action {
                     let _ = at.check_page();
                 }

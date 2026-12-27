@@ -56,6 +56,11 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
             {artifact: EXAMPLE, fieldKind: "Status", fieldWords: "Review", fieldValues: "Open\nDone"},
             "post"
         )
+        // a field the entity has already, and one staged just now, are not added again
+        const again = ["exampleName", "priorityEnumId"].map(fieldName =>
+            String(twin.render("TechnicalDesign/DataModel/EditTui/addField", {artifact: EXAMPLE, fieldKind: "Text", fieldName}, "post").errorMessages[0])
+        )
+        ec.message.clearAll()
         const described = twin.render(
             "TechnicalDesign/DataModel/EditTui/updateField",
             {artifact: EXAMPLE, fieldName: "exampleName", fieldType: "text-medium", description: "What the example is called"},
@@ -90,6 +95,7 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
         return {
             before,
             picklist,
+            again,
             status,
             seedComponent: view.seedFile.component,
             described,
@@ -102,9 +108,10 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
             now: ec.resource.getLocationText(entitiesFile, false)
         }
     },
-    then({before, picklist, status, seedComponent, described, files, r, out, removed, afterRemove, pending, now}) {
+    then({before, picklist, again, status, seedComponent, described, files, r, out, removed, afterRemove, pending, now}) {
         picklist.status == 302
         described.status == 302
+        again == ["The entity has a field exampleName already: change it in its row", "The entity has a field priorityEnumId already: change it in its row"]
         // the field and its relationship in the entity's file, the type and values in the seed file, as the browser makes them
         files[0].staged
         files[0].text.includes('<field name="priorityEnumId" type="id"/>')

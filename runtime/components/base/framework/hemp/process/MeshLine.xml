@@ -15,9 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Take a line from a radio" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Chat-Mesh.md.</description>
-    <link type="designs" ref="story/Chat#al4um"/>
-    <link type="designs" ref="story/Chat#apg8i"/>
-    <link type="designs" ref="story/Chat#a1ryj"/>
+    <link type="designs" ref="story/Chat#al4um" pin="4854399d"/>
+    <link type="designs" ref="story/Chat#apg8i" pin="cdafa1b4"/>
+    <link type="designs" ref="story/Chat#a1ryj" pin="c6c2de50"/>
     <link type="implements" artifact="service:org.moqui.chat.MeshServices.create#LinkCode"/>
     <link type="implements" artifact="service:org.moqui.chat.MeshServices.link#Address"/>
     <link type="implements" artifact="service:org.moqui.chat.MeshServices.post#Line"/>

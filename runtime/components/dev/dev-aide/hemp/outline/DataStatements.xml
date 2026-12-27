@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>the concept's title, its file name and description recorded, and Create clicked</interaction>
             <response>data-statement/(Concept).xml made, and the concept shown</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#NewConcept"/>
-            <link type="designs" ref="story/TechnicalDesign#apiie"/>
+            <link type="designs" ref="story/TechnicalDesign#apiie" pin="db7cc680"/>
         </element>
     </section>
     <section id="se4k4" title="By story flow">
@@ -38,9 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Add a statement on an activity's row: its data concept picked and its text written</interaction>
             <response>the statement added to the concept, with a designs link to the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#FlowRows"/>
-            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
-            <link type="designs" ref="story/TechnicalDesign#at4is"/>
-            <link type="designs" ref="story/TechnicalDesign#agw6l"/>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9" pin="edfec203"/>
+            <link type="designs" ref="story/TechnicalDesign#at4is" pin="541fb5f0"/>
+            <link type="designs" ref="story/TechnicalDesign#agw6l" pin="ce6a3165"/>
         </element>
     </section>
     <section id="sic9o" title="By data concept">
@@ -52,16 +52,16 @@ along with this software (see the LICENSE.md file). If not, see
                 tombstone</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#StatementRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#updateStatement:post"/>
-            <link type="designs" ref="story/TechnicalDesign#apiie"/>
-            <link type="designs" ref="story/TechnicalDesign#a5p2b"/>
-            <link type="designs" ref="story/Implement#anbte"/>
-            <link type="designs" ref="story/Implement#ak9e9"/>
+            <link type="designs" ref="story/TechnicalDesign#apiie" pin="db7cc680"/>
+            <link type="designs" ref="story/TechnicalDesign#a5p2b" pin="30ae0956"/>
+            <link type="designs" ref="story/Implement#anbte" pin="79289b69"/>
+            <link type="designs" ref="story/Implement#ak9e9" pin="2b85cb83"/>
         </element>
         <element id="ewl4b" kind="form" label="Activities of a statement">
             <shows>the activities the statement comes from (designs)</shows>
             <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
             <response>the designs link written in the concept's file, or taken out</response>
-            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9" pin="edfec203"/>
         </element>
         <element id="eujqd" kind="form" label="Data model of a statement">
             <shows>what was made for the statement (its implements links), each opened in the entity modeler</shows>
@@ -69,11 +69,11 @@ along with this software (see the LICENSE.md file). If not, see
                 index linked, or a link removed</interaction>
             <response>the entity, field or extend-entity made in the component's entities file (an upstream entity
                 extended), the implements link and its tag written together, and the entity modeler opened on the
-                entity</response>
+                entity, with what to do next for a new one, which has no primary key yet</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#AddDataModel"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#addDataModel:post"/>
-            <link type="designs" ref="story/TechnicalDesign#asgsv"/>
-            <link type="designs" ref="story/TechnicalDesign#ao55s"/>
+            <link type="designs" ref="story/TechnicalDesign#asgsv" pin="035a58c6"/>
+            <link type="designs" ref="story/TechnicalDesign#ao55s" pin="6414440e"/>
         </element>
     </section>
 </screen-outline>

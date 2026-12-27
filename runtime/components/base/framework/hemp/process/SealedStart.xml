@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Open a sealed server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <link type="designs" ref="story/Secrets#a48zz"/>
+    <link type="designs" ref="story/Secrets#a48zz" pin="73fee4b4"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.approve#InstanceUnseal"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.store#InstanceSealBundle"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.send#InstanceSealedShare"/>

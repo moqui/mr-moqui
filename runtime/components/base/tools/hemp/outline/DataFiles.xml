@@ -23,9 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>data types and components, a location or a text given; Check Data, Create Only, or Create
                 or Update after a confirmation</interaction>
             <response>messages say how many records were read and loaded, or how they differ</response>
-            <link type="designs" ref="story/WorkWithRecords#a8u5n"/>
-            <link type="designs" ref="story/WorkWithRecords#at82f"/>
-            <link type="designs" ref="framework:story/Operate#aausk"/>
+            <link type="designs" ref="story/WorkWithRecords#a8u5n" pin="48137353"/>
+            <link type="designs" ref="story/WorkWithRecords#at82f" pin="a669d4ef"/>
+            <link type="designs" ref="framework:story/Operate#aausk" pin="253c2909"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#ImportData"/>
         </element>
         <element id="e9cxy" kind="table" label="Differences">
@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
                 are not there</shows>
             <interaction>rows chosen to take the file's values</interaction>
             <response>only those are changed or created</response>
-            <link type="designs" ref="story/WorkWithRecords#a8u5n"/>
+            <link type="designs" ref="story/WorkWithRecords#a8u5n" pin="48137353"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#CheckDiffInfoList"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#CheckDiffStoreSelected"/>
         </element>
@@ -43,9 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>entities with their dependents, or data documents, by the time they changed; XML, JSON or
                 CSV; one file, a directory or the browser</interaction>
             <response>the file is written on the server or downloaded</response>
-            <link type="designs" ref="story/WorkWithRecords#ary74"/>
-            <link type="designs" ref="framework:story/Operate#aausk"/>
-            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74" pin="cfaf3af3"/>
+            <link type="designs" ref="framework:story/Operate#aausk" pin="253c2909"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug" pin="dd2f8e21"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Export.xml#ExportData"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Export.xml#ExportDocuments"/>
         </element>
@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>entities to include or leave out, and dates</interaction>
             <response>a job writes the snapshot in the background, every record and field for one who may take a whole
                 backup and for anyone else a partial one, named so</response>
-            <link type="designs" ref="story/WorkWithRecords#adjg8"/>
+            <link type="designs" ref="story/WorkWithRecords#adjg8" pin="eb5840cf"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ExportData"/>
         </element>
         <element id="eycwu" kind="table" label="Current Snapshot Files">
@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
                 take part; only a partial one downloaded or deleted by who may not take a whole backup</interaction>
             <response>an upload, a download and an import ask who has not signed in a moment ago to confirm it is them; the
                 import runs in the background, goes on past a record it cannot load, and says what it left out</response>
-            <link type="designs" ref="story/WorkWithRecords#adjg8"/>
+            <link type="designs" ref="story/WorkWithRecords#adjg8" pin="eb5840cf"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ImportForm"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#UploadSnapshot"/>
         </element>

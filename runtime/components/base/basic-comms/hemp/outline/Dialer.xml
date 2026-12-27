@@ -24,21 +24,21 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a number typed or a person chosen; Call</interaction>
             <response>the call opens; a call that is not allowed says why, and an emergency call says what is
                 missing for it</response>
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
-            <link type="designs" ref="framework:story/CallRouting#a7845"/>
-            <link type="designs" ref="framework:story/CallRouting#au6gx"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845" pin="ee91e7eb"/>
+            <link type="designs" ref="framework:story/CallRouting#au6gx" pin="d2c3c1f0"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#DialSearch"/>
             <field id="fb0x6" label="Call from"/>
         </element>
         <element id="eh603" kind="table" label="Results">
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#Results"/>
         </element>
         <element id="e1pox" kind="table" label="Recents">
             <shows>the last calls, the missed ones marked</shows>
             <interaction>one chosen to call again</interaction>
-            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
-            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5" pin="012218d4"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn" pin="19d2df3d"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#Recent"/>
         </element>
     </section>
