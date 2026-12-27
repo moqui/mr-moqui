@@ -42,7 +42,9 @@ Apply shows the page as it is now and keeps what was typed:
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
-([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing.
+([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
+files of a record, the Calendar, the Team planner, the Timeline and the Backlog ask: their lists are offered a refresh, which
+leaves alone what is ticked, typed or open in an editor.
 
 ### Who else is here
 
@@ -118,6 +120,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
   - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
     common, and are not when each user changed most of theirs alone and then kept their own or saved it.
+  - Words are there once that two users each meant for themselves. What two type at one place at the same moment is taken for one
+    text when a third or more of it is the same: "Call Ada" and "Call Bob" become "Call Ada Bob".
   - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
     its way.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
@@ -306,7 +310,18 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
 the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
 or that wrote it before anyone had a page open, only that is known: every page with a record of that entity is told, and one
-that has only the record they belong to is not. A new row that a list's find would now match is not told.
+that has only the record they belong to is not. A new row that a list's find would now match is not told, but for these:
+
+- **A file or folder that comes into a folder of the resource database**, for those who list that folder: made, copied or moved
+  there. A folder of a git drive is told of every commit, push and fetch of its repository, and shows a change only where its
+  own list is another.
+- **A file that comes to a record** (Mantle's `RecordContent` and `OrderContent`; the content of the other records belongs to
+  them by its key or relationship), or is back from the trash.
+- **A work item that comes into a project**, made there or moved, for the Backlog, the Timeline and any page that read the
+  project.
+
+A page is told nothing of the files of a drive that is a folder on the server's disk, whoever writes them: they are no records, and
+no repository has them. Nor is it told of the first file of a drive nobody has put anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
 

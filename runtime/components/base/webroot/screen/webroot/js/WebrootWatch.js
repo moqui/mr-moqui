@@ -47,6 +47,8 @@
     const same = (a, b) => !moqui.fieldChanged({ v: a }, { v: b }, "v");
     const copy = (value) => (Array.isArray(value) ? value.slice() : value);
     const isFile = (value) => !!root.File && value instanceof root.File;
+    // no answer came (no network, a busy server), unlike a refusal and a request that was given up
+    const unanswered = (err) => !err.aborted && err.name !== "AbortError" && (!err.status || err.status === 429 || err.status >= 500);
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
@@ -253,7 +255,8 @@
             const had = vm.watchPart_;
             if (had && watch.parts.get(had.id) === had) return had;
             const part = raw({ id: "p" + (++watch.partNo), vm, owner: owner || vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
-                due: 0, checkedAt: 0, step: 0, at: 0,
+                // what a follower is loading after an Apply, until the load is answered: {pending, text, textAt} as they were, and the last load before it
+                taking: null, due: 0, checkedAt: 0, step: 0, at: 0,
                 // it may show what the record had before the user's own save; "asked": and is to be looked at for that
                 passed: false });
             vm.watchPart_ = part;
@@ -274,29 +277,68 @@
         clear(vm) { watch.drop(vm && vm.watchPart_); },
 
         // A .qvue that is told of changes: what it loads by GET from its own path (moqui.request) is watched, and changed(info)
-        // is called to take the changes in. info: {paths} of the requests whose answer is another now.
-        //     created() { if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, () => this.load()); }
-        follow(vm, path, changed) {
+        // is called to take the changes in. info: {paths} of the requests whose answer is another now. names: only these GETs below
+        // the path are; a check asks them again, so one that writes something is not to be among them.
+        //     created() { if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, () => this.load(), ["rows"]); }
+        follow(vm, path, changed, names) {
             if (!watch.on || !vm || !path) return;
-            const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, parts: new Map() };
+            const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, names: names ? new Set(names) : null, parts: new Map() };
             watch.follows.push(follow);
-            if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => {
-                watch.follows.splice(watch.follows.indexOf(follow), 1);
-                follow.parts.forEach(watch.drop);
-            }, vm.$);
+            if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => watch.unfollow(follow), vm.$);
+        },
+        // The follower goes. The part of a path is of all who follow it, with the request of the last load: one that stays keeps it
+        // when all of them asked for the same, and else loads again, as what it shows may not be what is watched.
+        unfollow(follow) {
+            const shared = Array.from(watch.parts.values()).filter((part) => part.follow).map((part) => ({ part, by: watch.followersOf(part.path) }))
+                .filter(({ part, by }) => part.follow === follow || by.includes(follow));
+            watch.follows.splice(watch.follows.indexOf(follow), 1);
+            const again = new Map();
+            shared.forEach(({ part, by }) => {
+                const left = by.filter((one) => one !== follow).pop();
+                if (left && !part.varied) { part.follow = left; left.parts.set(part.path, part); return; }
+                if (left) again.set(left, (again.get(left) || []).concat(part.path));
+                watch.drop(part);
+            });
+            watch.showNotice();
+            if (!again.size) return;
+            // not when it goes with the same page, nor what it asked for meanwhile
+            Promise.resolve().then(() => again.forEach((paths, one) => {
+                const unasked = paths.filter((path) => !watch.followersOf(path).some((other) => watch.partAt(other, path)));
+                if (watch.on && watch.follows.includes(one) && unasked.length) watch.take(one, unasked);
+            }));
+        },
+        // The follower reads these again.
+        take(follow, paths) {
+            try { follow.changed({ paths }); } catch (err) { console.error("Entity Watch: a screen did not take the changes", err); }
+        },
+        // Those who follow the GET, of the nearest path: a screen shown twice, as in the page and in a dialog, follows it twice.
+        followersOf(path) {
+            let near = "";
+            watch.follows.forEach((follow) => { if (path.startsWith(follow.path) && follow.path.length > near.length) near = follow.path; });
+            const name = path.slice(near.length);
+            return watch.follows.filter((follow) => follow.path === near && (!follow.names || follow.names.has(name)));
         },
         followed(path) {
-            let found = null;
-            watch.follows.forEach((follow) => { if (path.startsWith(follow.path) && (!found || follow.path.length > found.path.length)) found = follow; });
+            const followers = watch.followersOf(path);
+            // the part is one, kept with who asked first
+            const found = followers.find((follow) => watch.partAt(follow, path)) || followers[0];
             if (!found) return null;
-            let part = found.parts.get(path);
-            if (!part || watch.parts.get(part.id) !== part) {
+            let part = watch.partAt(found, path);
+            if (!part) {
                 part = watch.part({ watchPart_: null }, "data");
                 part.follow = found;
                 part.path = path;
                 found.parts.set(path, part);
             }
             return part;
+        },
+        partAt(follow, path) {
+            const part = follow.parts.get(path);
+            return part && watch.parts.get(part.id) === part ? part : null;
+        },
+        // The .qvue vm shows something else now than the GETs of these names answered: they are watched no more.
+        unshown(vm, names) {
+            watch.follows.filter((follow) => follow.vm === vm).forEach((follow) => names.forEach((name) => watch.drop(watch.partAt(follow, follow.path + name))));
         },
 
         // moqui.request is about to ask: the headers are added, and what is answered to (answered, failed). opts.watch: the part
@@ -308,6 +350,9 @@
             if (url.origin !== root.location.origin) return null;
             const part = opts.watch || (method === "GET" ? watch.followed(url.pathname) : null);
             if (!part) { headers[TAB] = watch.header(); return null; }
+            // more than one thing was asked for at the path
+            part.varied = part.varied || (!!part.asked && part.asked !== target);
+            part.asked = target;
             const load = ++watch.loadNo;
             watch.flying.add(load);
             headers[TAB] = watch.header(part, load);
@@ -317,7 +362,9 @@
         answered(asked, result) {
             const { part, load } = asked;
             watch.flying.delete(load);
-            if (watch.parts.get(part.id) !== part || load < part.load) return;
+            if (watch.parts.get(part.id) !== part) return;
+            if (part.taking && load > part.taking.after) part.taking = null;
+            if (load < part.load) return;
             const mark = result.headers.get(WATCHED);
             Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, at: watch.now(), passed: !!part.passed });
             part.text = part.live && !part.once ? result.text : null;
@@ -325,7 +372,16 @@
             watch.showNotice();
             watch.say();
         },
-        failed(asked) { watch.flying.delete(asked.load); },
+        // err: the refusal, or the error of a request with no answer
+        failed(asked, err) {
+            const { part, load } = asked;
+            watch.flying.delete(load);
+            const { taking } = part;
+            if (!taking || load <= taking.after || watch.parts.get(part.id) !== part || !unanswered(err)) return;
+            // the changes that were applied did not come, so the page shows what it did: they are offered again, or those since
+            Object.assign(part, { taking: null, text: taking.text, textAt: taking.textAt, pending: part.pending || taking.pending });
+            watch.showNotice();
+        },
 
         // ---- the socket ----
 
@@ -561,7 +617,7 @@
             }
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
-            if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
+            if (failed && unanswered(failed)) {
                 watch.still(part, told, Math.max(WAITS[part.step], 15 * SECOND));
                 watch.say();
                 return;
@@ -640,8 +696,9 @@
         },
 
         // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
-        // made anew for a save. In a page's text and in the data of a server-static screen.
-        CLOCKS: /("|&quot;)(?:from|thru)\1:\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2:\2[^"&]*\2|\basOfDate=\d{12,14}/g,
+        // made anew for a save. In a page's text and in the data of a server-static screen. When a job last looked at a mirror or a
+        // subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
+        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2\s*:\s*\2[^"&]*\2|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
         // The text without these, and without the words for how long ago something was, in the viewer's language too.
         timeless(text) {
             if (!watch.ago) {
@@ -772,6 +829,7 @@
             return null;
         },
         ownerOf: (part) => (part.follow ? part.follow.vm : part.owner),
+        ownersOf: (part) => (part.follow ? watch.followersOf(part.path).map((follow) => follow.vm) : [part.owner]),
         // The open dialogs of a kind (the root knows them by their ids): mDynamicDialog loads a screen of its own, the content of
         // an mContainerDialog is the page's.
         openDialogs(name) {
@@ -783,7 +841,7 @@
         // The parts an Apply takes now: those behind an open dialog wait until it is closed.
         applicable() {
             const over = watch.openDialogs("mDynamicDialog");
-            return watch.pendingParts().filter((part) => over.every((dialog) => watch.within(watch.ownerOf(part), dialog)));
+            return watch.pendingParts().filter((part) => over.every((dialog) => watch.ownersOf(part).some((vm) => watch.within(vm, dialog))));
         },
         // Inside a screen that is made anew, so it loads by itself
         inside: (part, screens) => screens.some((outer) => outer !== part && watch.within(watch.ownerOf(part), outer.vm)),
@@ -1031,20 +1089,21 @@
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
             parts.forEach((part) => {
-                const { text, textAt, result, reload } = part.pending;
+                const { pending } = part;
+                const { text, textAt, result, reload } = pending;
                 part.pending = null;
                 if (part.follow) {
+                    const { text: shown, textAt: shownAt } = part.taking || part;
+                    part.taking = { pending, text: shown, textAt: shownAt, after: watch.loadNo };
                     Object.assign(part, { text, textAt });
-                    followed.set(part.follow, (followed.get(part.follow) || []).concat(part.path));
+                    watch.followersOf(part.path).forEach((follow) => followed.set(follow, (followed.get(follow) || []).concat(part.path)));
                 } else if (reload) part.vm.watchReload();
                 else {
                     Object.assign(part, { text, textAt });
                     part.vm.watchTake(part.kind === "screen" ? { text, headers: result.headers } : result.json);
                 }
             });
-            followed.forEach((paths, follow) => {
-                try { follow.changed({ paths }); } catch (err) { console.error("Entity Watch: a screen did not take the changes", err); }
-            });
+            followed.forEach((paths, follow) => watch.take(follow, paths));
             watch.showNotice();
             watch.putBack(place);
             clearTimeout(watch.lostTimer);
