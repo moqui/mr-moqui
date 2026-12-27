@@ -29,36 +29,15 @@ task_test_client() {
     exec_moqui "$bin" test-client "${server[@]}" "${OPT_REST[@]}"
 }
 
-# The app gate (docs/tools/Gate.md): scripts/gate/gate.py with the moqui binary. Paths are the caller's.
+# The app gate (docs/tools/Gate.md): scripts/gate/gate.mjs with the moqui binary, in the caller's directory, whose paths
+# its options are.
 task_gate() {
     parse_run_opts test "$@"
-    command -v python3 >/dev/null || die 'the gate needs python3'
-    local -a args
-    local arg bin
-    args=()
-    while [ ${#OPT_REST[@]} -gt 0 ]; do
-        arg=${OPT_REST[0]}
-        OPT_REST=("${OPT_REST[@]:1}")
-        case $arg in
-            --data | --out | --runtime | --chromium | --components)
-                args+=("$arg")
-                if [ ${#OPT_REST[@]} -gt 0 ]; then
-                    args+=("$(abs_path "${OPT_REST[0]}")")
-                    OPT_REST=("${OPT_REST[@]:1}")
-                fi
-                ;;
-            -*) args+=("$arg") ;;
-            *)
-                if [ -e "$MOQ_CWD/$arg" ] || is_abs_path "$arg"; then
-                    args+=("$(abs_path "$arg")")
-                else
-                    args+=("$arg")
-                fi
-                ;;
-        esac
-    done
+    js_node
+    local bin
     bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
-    exec_cmd python3 "$ROOT/scripts/gate/gate.py" --binary "$bin" "${args[@]}"
+    cd "$MOQ_CWD" || exit 1
+    exec_cmd node "$ROOT/scripts/gate/gate.mjs" --binary "$bin" "${OPT_REST[@]}"
 }
 
 # As test-client: the client reads no conf, so -p N is the server at https://localhost:N.
@@ -1217,9 +1196,11 @@ the app's values are its test/perf/. The guide is docs/tools/Gate.md.
   ./moq gate mr-example --commit origin/master --base v1.4 --only data,jobs
   ./moq gate mr-example --write-ratchet        after a run you accept: its values become the ratchet
 
-Options: --lite, --debug, --release, --enterprise, --nobuild, and the options of scripts/gate/gate.py:
+Options: --lite, --debug, --release, --enterprise, --nobuild, and the options of scripts/gate/gate.mjs:
   --commit sha  --base sha  --data dir  --runs N  --profiles mobile,desktop  --only data,jobs,walk,load,asks
   --load-seconds N  --allow-outbound  --write-ratchet  --out dir  --keep  --chromium path
+  --runtime dir  --components dir
+Needs Node 22.13 or later.
 EOF
 }
 

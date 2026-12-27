@@ -2,11 +2,12 @@
 
 `./moq gate <component>` checks an application at a commit against a fixed standard before it ships. It runs on a
 copy of production-scale data, on a server of its own, and writes one result row per check with its value, its limit
-and PASS or FAIL. It exits 1 when a row fails.
+and PASS or FAIL. It exits 1 when a row fails, and 2 when the gate itself could not run.
 
 - The rules: [scripts/gate/standard.json](../../scripts/gate/standard.json). They are the same for every app.
-- The runner: [scripts/gate/gate.py](../../scripts/gate/gate.py) (Python 3 standard library). Its unit tests are
-  `scripts/gate/test_gate.py`; `./moq test-framework` runs them.
+- The runner: [scripts/gate/gate.mjs](../../scripts/gate/gate.mjs), a script for Node 22.13 or later with no packages,
+  and its rules in [rules.mjs](../../scripts/gate/rules.mjs). The rules' tests are `scripts/gate/gate.test.mjs`;
+  `./moq verify-js` runs them.
 - The specs it runs: the `app-gate` component in [scripts/gate/component](../../scripts/gate/component/app-gate).
 - The app's values: the component's `test/perf/` directory (below).
 
@@ -21,9 +22,9 @@ and PASS or FAIL. It exits 1 when a row fails.
 
 | Option | Use |
 |---|---|
-| `--commit sha` | The commit to gate. The runner takes the component's files at that commit with `git archive`. |
+| `--commit sha` | The commit to gate. The runner writes the component's files at that commit into the gate runtime; the repository's own files and index stay as they are. |
 | `--base sha` | The base commit. A server error fingerprint that the base also logs is not new. Without a base, every fingerprint counts as new. |
-| `--data dir` | The gate data: a stopped embedded PostgreSQL cluster (`data/` and `pgpass`). Or set `MOQUI_GATE_DATA`. |
+| `--data dir` | The gate data: a stopped embedded PostgreSQL cluster ([The gate data](#the-gate-data)). Or set `MOQUI_GATE_DATA`. |
 | `--runs N` | Walk runs per profile (3). The row value is the median. |
 | `--profiles` | `mobile,desktop` by default. |
 | `--load-seconds N` | The load length (300 in standard.json). |
@@ -31,6 +32,19 @@ and PASS or FAIL. It exits 1 when a row fails.
 | `--out dir` | The result directory. The default is `runtime/tmp/gate/<component>-<time>`. |
 | `--keep` | Keep the gate runtimes and all files. By default only the results stay. |
 | `--chromium path` | The Chromium for the walk and the load. |
+| `--runtime dir` | The runtime whose conf, `base`, `install` and components the gate takes (`MOQUI_RUNTIME`, else `runtime/`). |
+| `--components dir` | Another directory to find the `depends-on` components in. May be given more than once. |
+
+## The gate data
+
+`--data` names the `db/embedded` directory of a stopped runtime. The `seal.json` beside it holds the cluster's password
+and the keys of its encrypted fields, so keep the two together: the gate copies both. The gate has no operator, so the
+seal has to open by itself, as that of a test or development runtime does. A cluster with a `postmaster.pid` is refused,
+as a copy of a running one is not whole.
+
+To make one from production, restore a backup into a runtime of its own, as a restore drill does
+([Run-Deploy](../Run-Deploy.md#a-restore-drill)): `moqui load-save <runtime>/db/embedded <dump>` makes the cluster with
+a password in that runtime's seal. Encrypted fields read only with the keys of the server they came from.
 
 ## What a run does
 
@@ -39,7 +53,7 @@ and PASS or FAIL. It exits 1 when a row fails.
    The scheduler is off, mail is captured, telemetry is off, and outbound HTTP goes to a closed proxy.
 2. `GatePrepare`: set a random password on the gate user, remove its second factor, mark the components kept in the
    database as not to be written out (the gate runs the component at the commit only), remove the `session` keyring
-   rows (they are sealed under the source server's seal; the gate server makes a new key), count the rows of the
+   rows (in a restored backup they are sealed under another server's seal; the gate server makes a new key), count the rows of the
    production-volume entities and look up the ids the screen paths need.
 3. Each ServiceJob of the component's `data/*.xml`, once: its service, called synchronously with the job's
    parameters, in a `moqui test` process of its own with `MOQUI_SCRIPT_STATS_FILE`. The rows are the outcome, the
@@ -50,7 +64,8 @@ and PASS or FAIL. It exits 1 when a row fails.
    horizontal overflow, image sizes, JavaScript errors and failed responses. Then each action: the time from the
    click to the `until` condition, and INP.
 6. Load: the 20 most used app requests of the walk at 2.5 × the production peak (`load.peakRequestsPerSecond`).
-7. Server log: lines with "out of memory", and the ERROR fingerprints that the base does not log.
+7. Server log, as each process prints it: lines with "out of memory", and the ERROR fingerprints that the base does not
+   log.
 8. Asks: each walked screen has a ledger in `test/perf/asks/<screen>.md` and each row has a quote and a source.
 9. Write `gate-result.json` and `evidence.json`, print the rows, and delete the gate runtimes unless `--keep`.
 
@@ -83,6 +98,8 @@ A minimal `gate.json`:
 - A value over its limit fails. A missing value (a screen that did not load, a job that did not run) fails.
 - A ratchet row also fails over ratchet + noise, where noise = max(2 × spread, 5 % of the ratchet value). The heap
   noise is 10 %.
+- A job's limit is the shortest time between two fires of its cron expression. A day field with `L`, `W` or `#` counts
+  as every day.
 - An excluded job fails as "not run". The exclusion and its reason stay visible in the result.
 - Image ratio: decoded pixels ÷ (displayed CSS pixels × DPR²). The evidence also gives the literal reading,
   area × DPR.
@@ -90,4 +107,5 @@ A minimal `gate.json`:
 ## Storage
 
 The gate keeps results only: `gate-result.json`, `evidence.json`, the error fingerprints, the walk and load JSON, and
-the screenshots of failed rows. It stores no raw traces.
+the screenshots of failed rows. It stores no raw traces. A gate that could not run (exit 2) leaves its files, the copy
+of the data among them, and prints where: read the console files there, then remove the directory.
