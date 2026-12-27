@@ -1195,8 +1195,8 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-card-head { gap:6px; align-items:flex-start; }
 .m-card-title { font-weight:500; min-width:0; flex:1 1 auto; word-break:break-word; line-height:1.3; }
 .m-card-title .q-link, .m-card-title .m-link-text { color:inherit; }
-.m-card-badge { flex:none; font-size:calc(11px * var(--m-fs-small-scale)); line-height:18px; padding:0 6px; border-radius:9px; color:var(--q-primary);
-    background:color-mix(in srgb, var(--q-primary) 12%, transparent); white-space:nowrap; }
+.m-card-badge { flex:none; font-size:calc(11px * var(--m-fs-small-scale)); line-height:18px; padding:0 6px; border-radius:9px; color:var(--m-link);
+    background:color-mix(in srgb, currentColor 12%, transparent); white-space:nowrap; }
 .m-card-badge:empty { display:none; }
 .m-card-field { font-size:calc(12px * var(--m-fs-small-scale)); line-height:1.45; display:flex; gap:6px; min-width:0; margin-top:2px; }
 .m-card-label { flex:none; }
