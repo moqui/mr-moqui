@@ -485,6 +485,20 @@ feature("data statements are written by story flow, and Add to data model writes
             entity: "moqui.basic.Enumeration",
             field: "description"
         }).includes("is a field of the upstream entity moqui.basic.Enumeration")
+        // the page says how a new entity gets its key: the field made with it is checked as the key, or one is added
+        const said = parameters => {
+            ec.screen
+                .makeTest()
+                .rootScreen("component://dev-aide/screen/DevAide.xml")
+                .render("TechnicalDesign/DataStatements/Built/addDataModel", Object.assign({component: "hops-site", rootId: ROOT,
+                    builtHash: site("get#HempDataStatements", {concept: "Shipment"}).conceptInfo.hash, concept: "Shipment",
+                    statementId: other.id}, parameters), "post")
+            const messages = String(ec.message.getMessagesString() || "")
+            ec.message.clearAll()
+            return messages
+        }
+        said({newEntity: "hops.site.Box", field: "boxId", fieldType: "id"}).includes("Check PK on boxId")
+        said({newEntity: "hops.site.Crate", field: "madeDate", fieldType: "date"}).includes("Add field here: crateId")
     }
 })
 

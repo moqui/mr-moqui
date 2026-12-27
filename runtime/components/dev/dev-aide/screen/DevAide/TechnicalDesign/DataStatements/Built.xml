@@ -56,8 +56,12 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addMessage((out.made ? 'Made ' + out.made + ', and linked' : 'Linked') + ' with its tag in ' + (out.targetPath || 'the entities file'), 'success')
                     if (String(out.made || '').startsWith('the entity ')) {
                         const short = entity.split('.').pop()
-                        ec.message.addMessage('The entity has no primary key yet. Add field here: ' + short.charAt(0).toLowerCase() + short.slice(1) +
-                            'Id, for example, with the type id and Primary key checked', 'warning')
+                        const keyField = short.charAt(0).toLowerCase() + short.slice(1) + 'Id'
+                        const made = String(field || '').trim()
+                        // the field made with it is its key more often than not: it is there, and only not marked as the key
+                        ec.message.addMessage(made && (made === keyField || fieldType === 'id')
+                            ? ec.resource.expand('The entity has no primary key yet. Check PK on ${field}, or add its key field', '', {field: made})
+                            : ec.resource.expand('The entity has no primary key yet. Add field here: ${field}, for example, with the type id and Primary key checked', '', {field: keyField}), 'warning')
                     }
                     modelerArtifact = String(out.url || '').replace(/^.*[?&]artifact=/, '')
                     modelerArtifact = modelerArtifact ? decodeURIComponent(modelerArtifact) : ''
