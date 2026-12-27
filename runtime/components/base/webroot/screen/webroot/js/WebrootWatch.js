@@ -281,10 +281,32 @@
             if (!watch.on || !vm || !path) return;
             const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, names: names ? new Set(names) : null, parts: new Map() };
             watch.follows.push(follow);
-            if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => {
-                watch.follows.splice(watch.follows.indexOf(follow), 1);
-                follow.parts.forEach(watch.drop);
-            }, vm.$);
+            if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => watch.unfollow(follow), vm.$);
+        },
+        // The follower goes. The part of a path is of all who follow it, with the request of the last load: one that stays keeps it
+        // when all of them asked for the same, and else loads again, as what it shows may not be what is watched.
+        unfollow(follow) {
+            const shared = Array.from(watch.parts.values()).filter((part) => part.follow).map((part) => ({ part, by: watch.followersOf(part.path) }))
+                .filter(({ part, by }) => part.follow === follow || by.includes(follow));
+            watch.follows.splice(watch.follows.indexOf(follow), 1);
+            const again = new Map();
+            shared.forEach(({ part, by }) => {
+                const left = by.filter((one) => one !== follow).pop();
+                if (left && !part.varied) { part.follow = left; left.parts.set(part.path, part); return; }
+                if (left) again.set(left, (again.get(left) || []).concat(part.path));
+                watch.drop(part);
+            });
+            watch.showNotice();
+            if (!again.size) return;
+            // not when it goes with the same page, nor what it asked for meanwhile
+            Promise.resolve().then(() => again.forEach((paths, one) => {
+                const unasked = paths.filter((path) => !watch.followersOf(path).some((other) => watch.partAt(other, path)));
+                if (watch.on && watch.follows.includes(one) && unasked.length) watch.take(one, unasked);
+            }));
+        },
+        // The follower reads these again.
+        take(follow, paths) {
+            try { follow.changed({ paths }); } catch (err) { console.error("Entity Watch: a screen did not take the changes", err); }
         },
         // Those who follow the GET, of the nearest path: a screen shown twice, as in the page and in a dialog, follows it twice.
         followersOf(path) {
@@ -325,6 +347,9 @@
             if (url.origin !== root.location.origin) return null;
             const part = opts.watch || (method === "GET" ? watch.followed(url.pathname) : null);
             if (!part) { headers[TAB] = watch.header(); return null; }
+            // more than one thing was asked for at the path
+            part.varied = part.varied || (!!part.asked && part.asked !== target);
+            part.asked = target;
             const load = ++watch.loadNo;
             watch.flying.add(load);
             headers[TAB] = watch.header(part, load);
@@ -1061,9 +1086,7 @@
                     part.vm.watchTake(part.kind === "screen" ? { text, headers: result.headers } : result.json);
                 }
             });
-            followed.forEach((paths, follow) => {
-                try { follow.changed({ paths }); } catch (err) { console.error("Entity Watch: a screen did not take the changes", err); }
-            });
+            followed.forEach((paths, follow) => watch.take(follow, paths));
             watch.showNotice();
             watch.putBack(place);
             clearTimeout(watch.lostTimer);

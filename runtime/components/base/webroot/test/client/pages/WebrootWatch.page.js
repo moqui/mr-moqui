@@ -85,11 +85,12 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 const qvt = moqui.qvt;
 const app = Vue.createApp({
-    data: () => ({ screenContexts: [{ key: "c1", value: { recordEntity: "moqui.Order", recordId: "O1", title: "Chairs for Ada" } }], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, order: true, data: false, once: false, currentPath: "/apps", currentParameters: {} }),
+    data: () => ({ screenContexts: [{ key: "c1", value: { recordEntity: "moqui.Order", recordId: "O1", title: "Chairs for Ada" } }], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, order: true, data: false, once: false, twins: [], currentPath: "/apps", currentParameters: {} }),
     methods: { getCsrfToken() {}, addNotify() {}, addContainer(id, vm) { this.activeContainers[id] = vm; }, removeContainer(id) { delete this.activeContainers[id]; },
         hideContainer() {}, reloadContainer() {}, setUrl() {} },
     template: `<m-dynamic-container v-if="order" id="page" url="/apps/Order"></m-dynamic-container><m-dynamic-container v-if="once" id="oncePage" url="/apps/Once"></m-dynamic-container>
         <m-dynamic-dialog id="dialog" url="/apps/Dialog" button-text="Open" title="Dialog"></m-dynamic-dialog><m-test-data v-if="data"></m-test-data>
+        <m-test-twin v-for="twin in twins" :key="twin.key" :of="twin.of"></m-test-twin>
         <m-float-layer></m-float-layer><m-watch-layer></m-watch-layer>`
 });
 app.use(Quasar, { plugins: qvt.quasarPlugins(Quasar) });
@@ -102,6 +103,13 @@ app.component("m-test-data", {
     created() { screen = this; watch.follow(this, "/apps/Data", (info) => { taken.push(info.paths); this.load(); }); this.load(); },
     methods: { load() { return moqui.request("/apps/Data/rows").then((result) => { watch.taking(this, () => true); this.rows = result.json.rows; }); } },
     template: `<div><p id="data">{{rows.length}}</p><m-form name="Memo" action="/memo" :fields-initial="{memo:'',lines:String(rows.length)}" v-slot="formProps">` + line("memo", "Memo") + "</m-form></div>"
+});
+const twinsTook = [];
+app.component("m-test-twin", {
+    props: { of: String },
+    created() { watch.follow(this, "/apps/Twins", ({ paths }) => { twinsTook.push([this.of, paths]); this.load(); }, ["rows"]); this.load(); },
+    methods: { load() { moqui.request("/apps/Twins/rows", { params: { of: this.of } }); } },
+    template: "<i></i>"
 });
 watch.begin({ userId: "u", notificationEndpoint: "/notws" });
 const vm = moqui.webrootVue = app.mount(host);
@@ -476,6 +484,36 @@ test("a screen shown twice takes the changes in both places, also in the dialog 
     watch.drop(part);
     vm.activeContainers.dialog.isShown = false;
     await settle();
+});
+
+test("of two that show the same path, the one that stays is watched with what it shows, whichever asked last", async () => {
+    pages["/apps/Twins/rows"] = pages["/apps/Data/rows"];
+    const parts = () => Array.from(watch.parts.values()).filter((one) => one.path === "/apps/Twins/rows");
+    const loads = () => asked.filter((one) => one.path === "/apps/Twins/rows" && !one.check).length;
+    const show = async (twins, count) => { vm.twins = twins; await until("the loads", () => loads() === count && !watch.flying.size); await settle(); };
+    const [page, same, other] = [{ key: 1, of: "A" }, { key: 2, of: "A" }, { key: 3, of: "B" }];
+    // both of one record: the first goes with a change that waits, and the other has both the part and the change
+    await show([page], 1);
+    await show([page, same], 2);
+    const [part] = parts();
+    order.lines.push(["L13", "13"]);
+    await checked(() => news(part));
+    await show([same], 2);
+    assert.deepEqual([parts(), watch.ownerOf(part).of, watch.state.lists, twinsTook], [[part], "A", 1, []]);
+    await press("lists");
+    await until("the load", () => loads() === 3 && !watch.flying.size);
+    assert.deepEqual(twinsTook.splice(0), [["A", ["/apps/Twins/rows"]]]);
+    // one of another record goes, with the query of the last load: the page's own is asked for again
+    await show([same, other], 4);
+    assert.match(parts()[0].ask.url, /of=B/);
+    await show([same], 5);
+    assert.deepEqual([parts().length, twinsTook.splice(0)], [1, [["A", ["/apps/Twins/rows"]]]]);
+    assert.match(parts()[0].ask.url, /of=A/);
+    // both go with their page
+    await show([same, other], 6);
+    await show([], 6);
+    await sleep(20);
+    assert.deepEqual([parts(), loads(), twinsTook], [[], 6, []]);
 });
 
 test("a part the server holds nothing for is read again, and one shown long before it runs out", async () => {

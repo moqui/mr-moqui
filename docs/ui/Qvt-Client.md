@@ -1820,7 +1820,11 @@ nothing is left alone, as one with live updates of its own (Chat) should be.
 - A list that takes the place of another ends the watch of that one with `moqui.watch.unshown(this, ["orders"])`. A GET of
   something else than the page shows, as the folders of a Move dialog, is made with `moqui.request(url, { watch: false })`.
 - A GET is known by its path without its query: of two panels that load the same path, the last load alone is watched. A
-  screen that follows a path twice, in the page and in a dialog over it, is called in both places.
+  screen that follows a path twice, in the page and in a dialog over it, is called in both places. When one of the two
+  goes and they had asked for different things, the other's callback runs without a change, so that what it shows is watched
+  again.
+- The callback runs beside what the user is doing, so a load that fails leaves the screen as it is: say so with
+  `moqui.handleAjaxError`, and take nothing away.
 
 A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
 `co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when
