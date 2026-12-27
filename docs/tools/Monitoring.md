@@ -629,7 +629,8 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   would only be refused. Their presentation is `tools/template/ReportDelivery.js`, which reads no entity: every read and
   write is a `ReportServices` operation called as the viewer.
 - **The alert screens** (Alerts, with the hidden `AlertRule` and `AlertShared`). Alerts is one list: All (every rule
-  the viewer reads), Mine, Received (the rules that told them, with their own delivery) and Templates (the shipped
+  the viewer reads), Mine, Firing (those firing now, by `find#FiringAlerts`), Received (the rules that told them, with
+  their own delivery) and Templates (the shipped
   rules, each copied to the viewer over a dataset they read), each rule with its kind (an operational rule tells
   contact points, a [business rule](#business-alerts) an audience), its condition, whom it tells and the most severe
   state of its series; pause, activate (which runs the rule's reading as its owner first) and delete, one rule or
@@ -1184,7 +1185,8 @@ evaluated and delivered to its contact points as before.
   the owner's now; anyone else gets `available` false with a reason code. Any other rule's state is answered to a reader of
   the rule who also reads its sources. It also answers what a screen needs to show any rule it reads: whether it is a
   business rule (`business`), a shipped template (`template`), paused, and its owner by name (`ownerName`; none for a
-  shipped rule), so the [alert screens](#the-dashboards-app) read no alert instance and no account. `find#AlertDeliveries` lists the last outcome of each recipient of the rules the viewer
+  shipped rule), so the [alert screens](#the-dashboards-app) read no alert instance and no account. `find#FiringAlerts` answers the rules
+  that fire now whose state is the viewer's to know by the same rule: never a paused one or a template. `find#AlertDeliveries` lists the last outcome of each recipient of the rules the viewer
   owns, with `received` the deliveries to the viewer, and with `administrative`, for a holder of `ADMIN_TRANSFER_VIEW`, every
   owner's business rules as counters (sent, skipped, failed, paused, last evaluated) with no title, series, recipient or
   value.

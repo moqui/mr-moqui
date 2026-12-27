@@ -115,6 +115,37 @@ fn factory_now() -> Result<Arc<ExecutionContextFactory>, LibError> {
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory())).ok_or_else(|| LibError::new("no execution context"))
 }
 
+/// Refuses a call of a guarded hook that would let a reading act or an act pass for a reading
+/// ([`crate::screen::shell::GUARDED_HOOKS`]): a `world-source` is never called as a `mutation`, and a `world-act` only as
+/// one, by its name, so nobody runs every act of an app by asking for the hook.
+fn check_call(hook: &str, mutation: bool, source_id: Option<&str>) -> Result<(), LibError> {
+    use crate::screen::shell::{ACT_HOOK, READING_HOOK};
+    match hook {
+        READING_HOOK if mutation => Err(LibError::new(format!(
+            "a {READING_HOOK} only reads: call it without mutation, or declare a {ACT_HOOK}"
+        ))),
+        ACT_HOOK if !mutation || source_id.is_none() => Err(LibError::new(format!(
+            "a {ACT_HOOK} is called with mutation and the sourceId of one act"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses an act whose service would run for a user who may only view the app: one authorized as a view, or one that asks
+/// for no authorization. A service that does not exist is left to the call, which says so.
+fn check_act(name: &str, service: &str) -> Result<(), Error> {
+    let changes = super::call::service_authz_action(service) != "view";
+    let asks =
+        super::call::service_authenticate(service).is_none_or(|kind| kind == super::define::Authenticate::Required);
+    if changes && asks {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "the act {name} is refused: its service {service} is not authorized as a change"
+        )))
+    }
+}
+
 /// `get#Providers`: the providers of `hook` that the apps the current user may open declare, in order, then those the
 /// conf registers: `sourceId` (the provider's name), `app` (null for a conf's) and `service`. A screen shows a feature that needs a provider only when there is one.
 fn get_providers(
@@ -160,7 +191,9 @@ fn get_providers(
 ///
 /// - A provider of a guarded hook ([`crate::screen::shell::GUARDED_HOOKS`]) names the screen that guards it. One whose
 ///   screen the user may not view is left out, as if it were not declared, and the others run in that screen's frame, so
-///   what the screen's record grants (view only, say) and filters is what the provider gets.
+///   what the screen's record grants (view only, say) and filters is what the provider gets. A reading (`world-source`)
+///   is refused as a `mutation`, and an act (`world-act`) without it or without its `sourceId` ([`check_call`]); an act
+///   whose service is not authorized as a change is refused too ([`check_act`]).
 ///
 /// - Each provider's authorization toggles end with its call: what its scripts, or the services it calls, do with
 ///   `disableAuthz()` and `enableAuthz()` reaches neither the caller nor the next provider, on any exit
@@ -180,6 +213,7 @@ fn call_providers(
         .get("mutation")
         .is_some_and(|value| to_plain_string(value) == "true");
     let only = text(parameters, "sourceId");
+    check_call(&hook, mutation, only.as_deref())?;
     let input: BTreeMap<String, Value> = match parameters.get("parameters") {
         Some(Value::Map(map)) => map.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
         _ => BTreeMap::new(),
@@ -211,6 +245,9 @@ fn call_providers(
         let name = &provider.name;
         let answer = match declared {
             Some(declared) => crate::screen::shell::run_in_provider(declared, || {
+                if hook == crate::screen::shell::ACT_HOOK {
+                    check_act(name, &provider.service)?;
+                }
                 call_tolerant_with(&provider.service, &input, &options)
             }),
             None => {

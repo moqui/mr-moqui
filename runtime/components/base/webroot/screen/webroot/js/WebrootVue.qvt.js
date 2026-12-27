@@ -13917,11 +13917,13 @@
             return String(keys || "").trim().split(/\s+/).map((part) => part.replace(/\bMod\b/g, keymap.isMac ? "⌘" : "Ctrl")
                 .replace(/\bEsc(ape)?\b/gi, "Esc")).join(" ");
         },
-        // What the ? overlay lists: each active binding with a label, the keys formatted, once per scope and keys; then the screen's
-        // keys that no active binding takes or starts a chord with.
+        // What the ? overlay lists: each active binding with a label, the keys formatted, once per scope and keys, but for a chord
+        // whose first key another binding takes alone, which never starts; then the screen's keys that no active binding
+        // takes or starts a chord with.
         describe() {
             const seen = {};
-            const active = keymap.active();
+            const active = keymap.active().filter((entry, index, all) => entry.steps.length < 2 ||
+                !all.some((other) => other.steps.length === 1 && keymap.sameStep(other.steps[0], entry.steps[0])));
             const firsts = active.map((entry) => entry.steps[0]).filter(Boolean);
             const screen = keymap.screenBindings(false).map((binding) => ({ scope: "screen", binding, keys: binding.keys, steps: keymap.parse(binding.keys) }))
                 .filter((entry) => !firsts.some((step) => keymap.sameStep(step, entry.steps[0])));

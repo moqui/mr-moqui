@@ -169,7 +169,7 @@ pub struct PageAction {
 /// The provider hooks an app root's `shell-providers` may declare (plans/archive/Comms-Framework.md §3.3): services the framework
 /// calls through [`crate::service`]'s `call#Providers` and combines, so several apps answer one hook. Each is declared
 /// with a provider-qualified `name`, a `service` and a `sequence`, and merged by `name` in a screen-extend.
-pub const PROVIDER_HOOKS: [&str; 20] = [
+pub const PROVIDER_HOOKS: [&str; 21] = [
     "inbox-source",
     "recipient-source",
     "record-lookup",
@@ -199,15 +199,24 @@ pub const PROVIDER_HOOKS: [&str; 20] = [
     "custom-field-screens",
     // which users are of the current user's organization, so their full names are shown (WatchServices get#People)
     "same-organization",
-    // a reading of the app's data, or an act on it, for a place outside the app's own screens (mr-three's village)
+    // a reading of the app's data for a place outside the app's own screens (mr-three's village)
     "world-source",
+    // an act on the app's data from such a place, one at a time and always as a change
+    "world-act",
 ];
 
 /// The hooks whose providers name the screen that guards them (`screen`, a path under the apps root, in the app that
 /// declares the provider): one that names none is refused, one whose screen the user may not view is left out, and the
 /// others run in that screen's frame ([`run_in_provider`]). They are asked for from outside the app, by a caller whose own
 /// grant says nothing of it.
-pub const GUARDED_HOOKS: [&str; 1] = ["world-source"];
+///
+/// Reading and acting are two of them, so that neither passes for the other: `call#Providers` never calls a `world-source`
+/// as a `mutation`, and an [`ACT_HOOK`] only as one, by its name.
+pub const GUARDED_HOOKS: [&str; 2] = [READING_HOOK, ACT_HOOK];
+/// The guarded hook whose providers only read.
+pub const READING_HOOK: &str = "world-source";
+/// The guarded hook whose providers change something.
+pub const ACT_HOOK: &str = "world-act";
 
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root
 /// (`screen-facade/shell-providers`, [`conf_providers`]): checks the framework makes for whoever acts, the system with
