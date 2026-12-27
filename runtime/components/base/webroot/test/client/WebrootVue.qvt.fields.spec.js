@@ -26,12 +26,13 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
             <m-editable id="title" label-type="h5" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            window.requests=[];
+            [Quasar.QDialog,Quasar.QMenu].forEach(one=>{one.props.transitionDuration.default=0;});
+            window.requests=[];window.abouts=[];
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
                 const answer=(json)=>new Response(JSON.stringify(json),{status:200,headers:{'Content-Type':'application/json'}});
                 const sent=init?Object.fromEntries(new URLSearchParams(init.body)):{};
                 if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
-                if(String(url)==='/about')return new Response({SUPP:'Which page?',IRON:'What for?'}[sent.project]||'',{status:200,headers:{'Content-Type':'text/plain'}});
+                if(String(url)==='/about'&&abouts.push(sent.project))return new Response({SUPP:'Which page?',IRON:'What for?'}[sent.project]||'',{status:200,headers:{'Content-Type':'text/plain'}});
                 if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
                 if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)',screenUrl:'/again'});}
                 if(String(url)==='/loadTitle')return answer({value:window.savedTitle||'Old title'});
@@ -67,7 +68,9 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.waitFor(() => document.querySelector('#staff-about').value === 'What for?')
         page.locator('#staff-about').fill('What for? For the demo')
         choose('Support')
-        page.settle()
+        page.waitFor(() => abouts.length >= 3 && abouts[abouts.length - 1] === 'SUPP')
+        // its answer is there at once, and the field a tick later
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 25)))
         assert.equal(about(), 'What for? For the demo', 'typed text stays')
 
         // [the button, the row of the priority, the other row] as they are shown
@@ -96,7 +99,8 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         const save = () => page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
         page.evaluate(() => { document.getElementById('title').focus(); return true })
         page.keyboard.press('Space')
-        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Old title')
+        // Save can be pressed once the value of now is there
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Old title' && !document.querySelector('.q-popup-edit .q-btn[disabled]'))
         page.evaluate(() => { window.savedTitle = 'Bob title'; window.held = true; return true })
         page.locator(field).fill('My title')
         save()
@@ -123,7 +127,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
 // input keeps its box and its row. Comfortable draws the read-only box again, at once.
 feature("compact density draws a field that only shows a value as label and value text, in columns", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1440, height: 900 } })
+        const page = browser.newPage({ viewport: { width: 1440, height: 900 }, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
             <body><div id="app" style="width:1100px">
             <m-form id="OrderHeader" action="/update" :fields-initial="{orderId:'SO100',orderId_display:'SO100',grandTotal:'56.5',placedBy:'Joe',note:''}" v-slot="formProps">
