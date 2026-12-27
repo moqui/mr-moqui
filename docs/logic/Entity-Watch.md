@@ -101,9 +101,18 @@ Which forms:
 - One whose map a script makes names its entity, `co-edit="mantle.request.Request"`: its key fields are taken from the map or
   the context, and all its fields are shared. While a key field has no value (a form that adds a record) it is its user's
   alone.
+- The entity must be watched, with those who have it open shown ([What is watched](#what-is-watched)). A form of a cached entity that
+  does not say `watch="true"`, such as Mantle's `ProductStore`, is its user's alone, also when it names the entity.
+- Its page must say [what it is about](#what-a-screen-is-about), with a `<context>` that names a record: the window that offers
+  **Edit together** is of the people at that record. It may be another record than the form's: an order's page has the form of one of its parts.
 - `co-edit="false"` on a form turns it off, and on a field leaves the field out: what is about this user alone, such as a
-  private note or their hours.
+  private note or their hours, and a field whose choices or value depend on who looks, such as a list of the user's own calendars or
+  projects, or a payment method that some users are not shown.
 - Not in a server-static screen, for a user from outside, nor where the record hides who has it open.
+
+An application's spec can check the forms that name an entity without a render: `checkAll("mr-boss")` of
+`component://mr-mantle/test/CoEditForms.js` finds an entity that is missing or not watched, a key field that is neither in the form nor a
+parameter of its screen, and a page that names no record (`CoEditForms.spec.js` in mr-boss and mr-marble).
 
 **What the server lets through.** It keeps for each tab which fields the user's own page let them edit, as it was drawn with
 their authorization, takes a value from a tab for no other field, and passes it on only to those whose page lets them edit
