@@ -345,7 +345,6 @@ left:
 | PASS | Subscribe loses the name and email that were typed when it is refused. (2026-12-26) | mr-pass `screen/Marketing` |
 | PASS | The staff's settings pages of the forum (Categories, Members, Policies, Mail, Operations, Import, Sites) ask for a revision, which its other pages now send by themselves (2026-12-26) | mr-pass `screen/Forum/Settings` |
 | Purchasing, Accounting | Who asked for the approval of a purchase order, a purchase request, a bill or a payment is not told that it was refused, nor why: only a sales quote, a return, leave, training, a milestone and an inspection tell them (2026-12-26) | mr-mantle `approval/Approvals.js`; `SalesApprovals.js` `notifyDecision` |
-| Accounting | Depreciation, as in Java: by the sum of the years' digits an asset with a rest more than a year after its end of life gets a negative month; `isLastYearPeriod` is never true for a life that ends in January or on the first or last day of a month, so double declining keeps its first year's rate. In currencies of two decimals a few cents may be left after the last month. Each change moves posted amounts: decide first (2026-12-27) | mr-mantle `AssetAutoPostServices.xml`, `calculate#FixedAssetDepreciation` |
 | Marble | A purchase order's new line takes an entered price without a reason, and its edit asks for one: decide which (2026-12-26) | mr-marble `OrderScreens.js`, `addLine` |
 
 ### IronStone framework asks
