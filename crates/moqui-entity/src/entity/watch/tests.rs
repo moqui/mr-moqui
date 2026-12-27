@@ -1265,6 +1265,36 @@ fn a_form_is_shared_while_its_page_shows_it() {
     };
     assert_eq!((about(7), about(8)), (Some(7), Some(7)));
 
+    // and a change of the form's record is named as one of that; of any other the page shows, it is not known whose it is
+    let of_part = Form {
+        record: 8,
+        ..form(&[("name", "text")])
+    };
+    let seen = watches.seen_now(vec![(8, 1), (9, 1)], Vec::new());
+    assert!(watches.register(part(&ada, "s2", 2), seen.with_forms(vec![Arc::new(of_part)])));
+    watches.show(ada.clone(), session("S"), 1, live(&[("s1", 1), ("s2", 2)], 2));
+    let _ = watches.take_news();
+    let named = |record: u64| {
+        let origin = super::Origin {
+            user: Some(Arc::from("cy")),
+            ..Default::default()
+        };
+        let change = super::Change {
+            origin,
+            ..Default::default()
+        };
+        watches.publish(&[(super::Record::Key(record), Arc::new(change))]);
+        let told = watches.take_news().into_iter().flat_map(|news| news.scopes);
+        told.flat_map(|scope| scope.focus)
+            .map(|focus| focus.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((named(8), named(9)), (vec!["T1".to_string()], Vec::new()));
+    assert_eq!(
+        watches.last_change(7).map(|(user, _)| user.to_string()).as_deref(),
+        Some("cy")
+    );
+
     show(&ada, 2, 1, false, vec![form(&[("name", "text")])]);
     assert!(at(&ada, 1).is_none(), "nobody is shown there");
     show(&bob, 2, 2, true, Vec::new());

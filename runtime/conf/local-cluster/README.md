@@ -28,7 +28,7 @@ which pools the members of a pairing and balances over them. Requirements, what 
 - **Every member, the same**: the transactional datasource's `host`, `port`, `database`, `user`
   and `password` (`moqui_conf__entity_facade__datasource__TRANSACTIONAL__host` and the rest). Behind your own load balancer: `webapp-list/webapp[webroot]@trusted-proxies`,
   `webapp-list/webapp[webroot]@client-ip-header`. With an edge node: what pairing writes on the first member, `edge/node@url`,
-  `edge/node@key`, `edge/node@pin`, `edge/node@id` and `edge/node@pairing`.
+  `edge/node@pin`, `edge/node@id` and `edge/node@pairing` (its key, `edge/node@key`, is a secret in the shared database).
 - **Each member, its own**: `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444`. Leave it empty with
   `cluster-member@transport="notify"`: the others use the address when one is set, and not Postgres NOTIFY. Never copy
   `runtime/db`: each member keeps its own instance id and edge member key there.
@@ -48,12 +48,13 @@ SSH is on every address, for a load balancer that forwards 2222; firewall it oth
 ./moq archive --enterprise --no-data --conf conf/local-cluster/MoquiLocalConf.xml    # or MoquiPooledConf.xml
 ```
 
-1. Start the first member, so it makes its secrets, and once it serves write its recovery bundle:
-   `moqui operator export-seal FILE`.
+1. Start the first member. It waits sealed for `moqui operator init --method ...`, which makes its secrets and prints the
+   recovery shares once: keep them for step 3 ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Once it
+   serves, write its recovery bundle: `moqui operator export-seal FILE`.
 2. With an edge node: on the edge node, System › Edge Clients › Clients, make a pairing code; on the first member,
    System › Edge Node, pair and run the wizard.
 3. On each other member: copy that `.env` and add its own `cluster-member@base-url`; restore the bundle with
-   `moqui operator init --from FILE`; start it and `moqui operator unseal --recovery` with the recovery shares, then
+   `moqui operator init --from FILE`; start it and `moqui operator unseal --recovery` with the first one's recovery shares, then
    `moqui operator rekey --method ...` for a way of its own to unseal. With an edge node each member links once its cluster
    lists it as live.
 4. Open 8444 between the members only. Behind your own load balancer, open 8080 to it only: `MoquiLocalConf.xml` turns

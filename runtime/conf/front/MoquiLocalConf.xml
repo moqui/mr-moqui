@@ -15,13 +15,15 @@
         settings in .env, the same on every member. Back it up with its own tools: the backup job covers an embedded
         database only. -->
 
-    <!-- The same .env on every member: the secrets the first member's first start generates (webapp-list/webapp[webroot]/session-config@cookie-key,
-        cluster-member@tls-cert, cluster-member@tls-key, moqui_conf__entity_facade__crypt_pass) and what pairing with the front writes on that member:
-        edge/front-node@url, edge/front-node@key (the pairing's key), edge/front-node@pin and edge/front-node@id. A front pairing has no
+    <!-- The same secrets on every member, which the first one makes and which are not in .env (webapp-list/webapp[webroot]/session-config@cookie-key,
+        cluster-member@tls-cert, cluster-member@tls-key, moqui_conf__entity_facade__crypt_pass): start each other member from its recovery
+        bundle (README.md). The same .env on every member, with what pairing with the front writes on the first one:
+        edge/front-node@url, edge/front-node@pin and edge/front-node@id; the pairing's key, edge/front-node@key, is a secret
+        in the shared database. A front pairing has no
         pairing id: the front knows the cluster by its key and its members' ids, and there is no queue. Copy that whole
         .env to every other member, then add the member's own cluster-member@base-url, https://(this member's private
         address):8444; each links at its next start. Each member's own: its instance id (runtime/db/instance_id), its
-        member key (runtime/db/edge_member_key) and the front's member list (runtime/db/front_members). Never copy
+        member key (in its own seal) and the front's member list (runtime/db/front_members). Never copy
         runtime/db between members. Open 8444 between the members only.
         Admission is as with an edge node: while a member is linked, a new one is admitted only when a linked member's
         cluster lists it as live, so a copy on another database with the key is refused "join the cluster first". -->

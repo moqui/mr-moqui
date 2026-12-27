@@ -20,7 +20,10 @@ of each tab. With no tab open a write costs one atomic load.
 ### What the user sees
 
 In the `/qapps` client a change that alters what a page shows opens a small window that can be moved and never takes the
-keys: who changed it (another person, by the name this user may see, the user in another tab, or nobody when it was a job), with **Apply** and **Later**. A change that only
+keys, with **Apply** and **Later**. It says who changed it: another person, by the name this user may see, or the user in another
+tab. It says only that the page has changed when a job did it, and when what was changed is neither the record the page
+[is about](#what-a-screen-is-about) nor that of a form open in it that people may [edit together](#editing-a-form-together): a
+line of an order, or a part of it while the user does not have that part's form open. A change that only
 alters rows of a list, and one left for later, is a chip at the bottom. A change that alters nothing the user can see says
 nothing; the stamps the forms send are renewed without a word.
 

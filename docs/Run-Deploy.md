@@ -963,7 +963,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `instance@node-role` | empty | `front_edge` makes this an edge node, which takes links from paired local nodes on its HTTPS listener and has both option sets, the front (web access, ports, balancing) and the edge (delegate, queue, replicate, mail, chat, calls, SIP, PASS) ([Edge node](#a-local-server-with-an-edge-node)); `front` has the front set alone and `edge` the edge set alone, for a front node and the edge nodes behind it ([A front node](#a-front-node), [Full stack](#full-stack)); `all-in-one` makes a full server that also takes local nodes' links, routing each item by its owner ([All-in-one node](#an-all-in-one-node)). Another value is logged and means a normal node |
 | `instance@host-app` | empty | The app that hosts this node and shows it in its own window: `desktop`, which the desktop app sets. The window is a way in, so turning listeners off or moving them to loopback asks for no confirmation of a lockout, and the System home suggests an edge node while the node has none |
 | `edge@link-key` | generated | The key an edge node's links use, and the key every node presents to the apps on its LAN path (`client-lan`); generated on every node. Local nodes and the apps pin it, so a new one means each local node must pair again and each app learns the new pin over the public name, where the list it gets no longer has the old one. To end a key that got out, set a new one and restart the node; an app that stays off the public name stops taking the old key 30 days after its last client config |
-| `edge/node@url`, `edge/node@key`, `edge/node@pin` | empty | On a local node, its edge node: the address, this node's private key (a secret) and the pin of the edge node's link key. Pairing writes them to `runtime/.env` and unpairing removes them; they are not generated |
+| `edge/node@url`, `edge/node@key`, `edge/node@pin` | empty | On a local node, its edge node: the address, this node's private key (a secret) and the pin of the edge node's link key. Pairing writes the address and the pin to `runtime/.env` and keeps the key [with the other secrets](#where-secrets-live), in the database, and unpairing removes them; they are not generated |
 | `edge/node@calls-enabled` | empty (on) | On a paired local node, whether new calls have their media on the edge node's media node; `false` keeps its media row as draining, so new calls use this node's own media nodes and calls already on the edge node go on. The wizard's Apply writes it and unpairing removes it ([Edge node](#a-local-server-with-an-edge-node)) |
 | `edge/node@sip-enabled` | empty (on) | On a paired local node, whether its trunks and phones go through the edge node's SIP engine; `false` sends the replicated sets `voiceTrunks` and `voiceFallbacks` empty, so the edge node registers no trunk and answers no number from a fallback, and keeps its `SipNode` row but gives it no new call. The wizard's Apply writes it and unpairing removes it ([SIP](interfaces/SIP.md#behind-an-edge-node)) |
 | `edge@ssh-tunnel-port`, `edge@ssh-tunnel-host` | empty | On an edge node, a port whose connections go to the SSH server of the one paired local node (refused with several, and while it is away), and the address it listens on (empty for every one); applies while the server runs. With several local nodes each gets a port of its own: a `moqui.edge.EdgePort` row (System › Edge Clients › Ports), on `edge@ssh-tunnel-host` |
@@ -3065,7 +3065,8 @@ dropped link resumes each terminal by the count of what it drew ([Terminal](ui/T
    them, and shows the edge node's link key fingerprint; Domains has their host names and what each claims, and Ports
    their tunnel ports.
 2. On the local node, in System › Edge Node, choose **Pair with an edge node**. Pairing writes `edge/node@url`,
-   `edge/node@key`, `edge/node@pin` and `edge/node@id` to `runtime/.env` and brings the link up; unpairing removes them.
+   `edge/node@pin` and `edge/node@id` to `runtime/.env`, keeps `edge/node@key` as a secret in the database, and brings the
+   link up; unpairing removes them.
    The wizard's steps:
    1. **Edge node.** Its address and the pairing code.
    2. **Connect.** Check its name and link key fingerprint against Edge Clients. Next pairs and waits for the link.
@@ -3304,10 +3305,14 @@ itself: a person does, or automation the operator adds, such as a monitor of the
 The conf, the `.env` names and the commands are in
 [runtime/conf/local-failover](../runtime/conf/local-failover/README.md).
 
-- **The standby** has the same runtime and `.env` (the pairing's key, the edge node's address and pin, the crypt pass)
-  and an instance id and member key of its own (never copy `runtime/db`). Its data is one of: the same external
-  database; a replica that is promoted before it starts; or the last backup restored (`moqui load-save`), mirrored off
-  the first machine ([Backups](#backups)).
+- **The standby** has the same runtime and `.env` (the settings, with the edge node's address and pin) and an instance id
+  and member key of its own (never copy `runtime/db`). The secrets are not in `.env`: the crypt pass, and the keys that open
+  those in the database, the pairing's key among them, come with the first machine's recovery bundle (`moqui operator init
+  --from FILE`). A standby restored from it waits [sealed](#sealed-start) for the first machine's recovery shares (`moqui
+  operator unseal --recovery`), unless `moqui operator rekey --method ... --recovery` gave it a method of its own before,
+  which needs the shares and no server. Automation that starts it needs an automatic method (`tpm`, `kms`, `transit`).
+  Its data is one of: the same external database; a replica that is promoted before it starts; or the last backup
+  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)).
 - **Taking over.** With none of the pairing's members linked, the edge node admits the standby: it gets every name of
   the pairing, replication starts with full sends, and the queue delivers. The takeover is noted on the pairing
   (System › Edge Clients › Clients, Takeovers) and sent as a notification to the edge node's administrators. To have
@@ -3343,8 +3348,8 @@ The conf, the `.env` names, the DNS records and the commands are in
 [runtime/conf/edge-cluster](../runtime/conf/edge-cluster/README.md). The members are a cluster as in
 [Cluster](#cluster): one external database, the same `.env` and secrets, a distinct instance id each.
 
-1. Start the first member, so it makes its secrets, among them `edge@link-key`, the one link key every member presents and
-   every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
+1. Start the first member and make its seal, as in [Cluster](#cluster) (Steps, 1): that makes its secrets, among them
+   `edge@link-key`, the one link key every member presents and every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
 2. Copy its `.env`, for the settings, to each other member and start that from the first one's recovery bundle, as in
    [Cluster](#cluster) (Steps, 2). Give each member its own `cluster-member@base-url` and
    `edge@link-url` (its own public `https` address, where local nodes dial it), and its own mail, media and SIP
@@ -3403,8 +3408,8 @@ The confs, the `.env` names, the DNS and the commands are in [runtime/conf/front
 3. Copy that member's `.env` to each other member, with its own `cluster-member@base-url`, and start it from the first one's
    recovery bundle, as in [Cluster](#cluster) (Steps, 2).
 
-- **The front pairing.** Pairing with a node whose role is `front` writes `edge/front-node@url`, `edge/front-node@key`,
-  `edge/front-node@pin` and `edge/front-node@id`, a pairing of its own beside any edge pairing (`edge_node_*`). It carries web
+- **The front pairing.** Pairing with a node whose role is `front` writes `edge/front-node@url`, `edge/front-node@pin`
+  and `edge/front-node@id`, and keeps `edge/front-node@key` as a secret in the database: a pairing of its own beside any edge pairing (`edge_node_*`). It carries web
   access and ports only: no queue, delegated calls, replication, call or SIP rows. System › Edge Node shows it, and
   Unpair (or Unpair front, beside an edge pairing) ends it.
 - **The pool, balancing, admission, draining and shared bans** are as with an edge node
@@ -3533,11 +3538,13 @@ node](#a-local-cluster-with-an-edge-node).
 
 ### Steps
 
-1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`, so it
-   makes its secrets, and once it serves write its recovery bundle: `moqui operator export-seal FILE`.
+1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`. It waits
+   [sealed](#sealed-start) for `moqui operator init --method ...`, which makes its secrets and prints the recovery shares
+   once: keep them, each other member needs them. Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
 2. On each other member, before its first start: copy the first one's `.env`, which has the settings and none of those
    secrets, and restore the bundle with `moqui operator init --from FILE`. Start it, `moqui operator unseal --recovery` with the
-   recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
+   first member's recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
    member keeps its own instance id there.
 3. Set `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444` on each member. Empty is
    `https://127.0.0.1:8444`, which logs an error once other members are live.

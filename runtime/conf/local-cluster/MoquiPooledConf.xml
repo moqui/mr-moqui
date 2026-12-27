@@ -19,14 +19,15 @@
         cluster-member@tls-key and moqui_conf__entity_facade__crypt_pass, which the first member's first start makes. They
         are not in its .env: start each other member from its recovery bundle (README.md).
         The pairing is the cluster's, made once on one member (System › Edge Node, Pair with an edge node), which writes
-        edge/node@url, edge/node@key (the pairing's key), edge/node@pin, edge/node@id and edge/node@pairing (the id the
-        edge node knows the cluster by, which keys the outbox and its receipts) to that member's .env. Copy that whole
+        edge/node@url, edge/node@pin, edge/node@id and edge/node@pairing (the id the edge node knows the cluster by, which
+        keys the outbox and its receipts) to that member's .env, and the pairing's key, edge/node@key, to the shared
+        database as a secret. Copy that whole
         .env to every other member (the pairing's lines and the settings that must match), then add the member's own cluster-member@base-url; each links at
         its next start. ssh-server@host-key and git-server@lfs-token-key must be the same on every member: the edge node sends an
         SSH connection or an LFS request to any member, and after a failover to another one, so with its own host key a
         member is a changed host to git clients, and with its own LFS key it refuses the others' LFS tokens. A member
         whose SSH host key differs from a live member's warns at startup.
-        Each member's own: its instance id (runtime/db/instance_id) and its member key (runtime/db/edge_member_key, made
+        Each member's own: its instance id (runtime/db/instance_id) and its member key (in its own seal, made
         at its first link), which the edge node pins for its id. Never copy runtime/db between members. A member made
         again with a new key is refused as another node until its key is forgotten on the edge node (System › Edge
         Clients › Clients, Forget key).

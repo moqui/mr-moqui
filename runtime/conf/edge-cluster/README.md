@@ -38,8 +38,8 @@ queue, the pairings and the host names are rows the members share. A clustered a
 - **Each edge member, its own**: `moqui_conf__cluster_member__base_url=https://<private address>:8444`, `moqui_conf__edge__link_url=https://<its own
   public name>`, `smtp-server@hostname` (its MX name), `media-server@public-address`, `media-server/turn-server@public-host`, `sip-server@public-address`. Never
   copy `runtime/db`: each member keeps its own instance id there.
-- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@key`, `edge/node@pin`,
-  `edge/node@id` and `edge/node@pairing`; the list of edge members is kept in `runtime/db/edge_members`.
+- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@pin`, `edge/node@id` and
+  `edge/node@pairing`, and keeps `edge/node@key` as a secret in the database; the list of edge members is kept in `runtime/db/edge_members`.
 
 ## DNS
 
@@ -55,8 +55,10 @@ SIP (`_sip._udp`, `_sip._tcp`, `_sips._tcp`) and XMPP (`_xmpp-client._tcp`, `_xm
 ./moq archive --release --no-data --conf conf/edge-cluster/MoquiEdgeConf.xml   # Maximal; or --enterprise
 ```
 
-1. Start the first member with the shared database settings in `.env`, so it makes its secrets, and write its recovery
-   bundle: `moqui operator export-seal FILE`.
+1. Start the first member with the shared database settings in `.env`. It waits sealed for `moqui operator init --method ...`,
+   which makes its secrets and prints the recovery shares once: keep them, each other member needs them
+   ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
 2. Copy that `.env` to each other member, add its own lines, set `edge@link-url` on the first one too, and start
    them from the bundle, as in [Run-Deploy, Cluster](../../../docs/Run-Deploy.md#cluster), Steps. Open 8444 between the members only.
 3. Check System › Edge Clients › Edge cluster on any member: every member live, each with its link address.
