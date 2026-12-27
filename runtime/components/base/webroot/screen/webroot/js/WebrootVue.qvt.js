@@ -3498,14 +3498,24 @@
                 const all = focusBack.controls(box, control);
                 boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
             }
-            return { label, boxes };
+            return { label, boxes, form: (control.form && control.form.id) || "" };
         },
-        find({ label, boxes }, late) {
+        // The first field of a list's add row that is a row like the others, whose button (label) saved a line: the line has the
+        // row's place and its form's id (<list>_<n>), and the add row is the next and the last. The next line is typed at once.
+        added(form, label) {
+            const at = /^(.+_)(\d+)$/.exec(form);
+            const row = (n) => root.document.getElementById(at[1] + (Number(at[2]) + n));
+            const next = at && !row(2) ? row(1) : null;
+            return next && next.tagName === "FORM" && focusBack.controls(next).some((el) => focusBack.label(el) === label) ? formFocus.firstControl(next) : null;
+        },
+        find({ label, boxes, form }, late) {
             const doc = root.document;
             const there = boxes.find(({ id }) => !id || doc.getElementById(id));
             const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
             const same = all.filter((el) => focusBack.label(el) === label);
             if (same.length) return same[Math.min(there.nth, same.length - 1)];
+            const added = focusBack.added(form, label);
+            if (added) return added;
             return late && there && there.id && all.length ? all[Math.min(there.at, all.length - 1)] : null;
         },
         // Before the page is drawn again: from is the element the user was on. An item of a menu, which closes, stands for its button.
@@ -3529,7 +3539,8 @@
                 if (free && !control.isConnected) {
                     gone = gone || Date.now();
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
-                    if (found) { found.focus({ preventScroll: true }); control = found; gone = 0; }
+                    // the page scrolls to an add row only, which is a line further down than it was
+                    if (found) { found.focus({ preventScroll: found !== focusBack.added(place.form, place.label) }); control = found; gone = 0; }
                 }
                 setTimeout(look, focusBack.LOOK);
             };

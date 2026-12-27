@@ -286,6 +286,8 @@ shown (a dialog that is a screen of its own answers `url=".."`; the address may 
 container (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened
 the form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
 id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
+An add row that is the last of a list's rows (not a `last-row-field` row) has the cursor in its first field after its own save,
+so the next line is typed at once: the line it added has its place and its form's id, `<list>_<n>`, and it is `<list>_<n + 1>`.
 A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
 as it closes. The page does not scroll to it.
