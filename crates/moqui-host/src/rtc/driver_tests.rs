@@ -254,6 +254,69 @@ fn a_leg_that_joins_later_is_told_who_is_connected() {
     assert_eq!(to(&take_sent(), 3, "participant").len(), 3, "A, B and C");
 }
 
+/// The legs heard of over a node's link are no longer connected as that link goes: those in the call are told, and a leg
+/// that joins later is not told of them. This node's own leg and one of another node stay.
+#[test]
+fn a_leg_leaves_the_connected_when_its_nodes_link_goes_down() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    add_leg(&mut d, "A", 1, true, false);
+    d.event(moqui_rtc::SfuEvent::Connected {
+        key: LegKey::new(ROOM, "A"),
+        generation: 1,
+    });
+    for (node, leg) in [("node-2", "B"), ("node-3", "C")] {
+        d.command(Command::RoomFrame {
+            room: ROOM.to_string(),
+            from: node.to_string(),
+            except: None,
+            frame: json!({"rtc":"participant","callLegId":leg,"connected":true}),
+            notice: None,
+        });
+    }
+    let join = json!({"rtc":"join","direct":true,"boundMemberScreen":true,"boundGuest":false});
+    let mut joiner = 1;
+    let mut told_to_joiner = |d: &mut Driver<'_>| {
+        joiner += 1;
+        take_sent();
+        d.frame(route(joiner), ROOM, &format!("J{joiner}"), 1, "", &join);
+        let mut legs: Vec<String> = to(&take_sent(), joiner, "participant")
+            .iter()
+            .map(|f| f["callLegId"].as_str().unwrap_or_default().to_string())
+            .collect();
+        legs.sort();
+        legs
+    };
+    assert_eq!(told_to_joiner(&mut d), ["A", "B", "C"]);
+
+    let down = |room: &str, node: &str, reason: &str| moqui_rtc::SfuEvent::RelayDown {
+        room: room.into(),
+        node: node.into(),
+        reason: reason.to_string(),
+    };
+    d.event(down(ROOM, "node-2", "lost"));
+    let told: Vec<Json> = to(&take_sent(), 1, "participant");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(
+        (&told[0]["callLegId"], &told[0]["connected"]),
+        (&json!("B"), &json!(false))
+    );
+    assert_eq!(told_to_joiner(&mut d), ["A", "C"]);
+
+    // on a leg node, the legs its call's media node told of go with the link to that node
+    d.origins.insert(ROOM.to_string(), "node-3".to_string());
+    d.command(Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: "node-3".to_string(),
+        except: None,
+        frame: json!({"rtc":"participantState","leg":"A","connected":["A","C","E"]}),
+        notice: None,
+    });
+    assert_eq!(told_to_joiner(&mut d), ["A", "C", "E"]);
+    d.event(down(ROOM, "node-3", "lost"));
+    assert_eq!(told_to_joiner(&mut d), ["A"], "its own leg stays");
+}
+
 fn screen_stage(revision: u64, leg: &str, ink_mode: &str) -> Json {
     json!({"rtc":"stage","revision":revision,"stage":{"kind":"screen","callLegId":leg,"inkMode":ink_mode,
         "inkEmbedded":true,"inkEpoch":4,"requests":[]}})

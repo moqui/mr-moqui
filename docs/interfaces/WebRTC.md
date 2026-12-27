@@ -436,15 +436,18 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   captions' lines go to the room's other nodes too (kind `roomFrame`); the origin passes a leg node's on to the others.
   Each node keeps which legs are connected and tells a leg that joins later of each (`participant`, `connected: true`);
   a leg node also asks the origin (`participantQuery`, answered by `participantState`), since a leg that connected
-  there before the room was linked was told only to the nodes the room had then. Each node works out the active speaker
-  itself, since it hears every leg.
+  there before the room was linked was told only to the nodes the room had then. A node keeps with each leg the node
+  that told of it, and a leg node tells the origin of its own connected legs as their link comes up. Each node works out
+  the active speaker itself, since it hears every leg.
 - **Limits.** At most 8 links a room and 64 a node (`SfuConfig`). Past them the origin refuses the link explicitly
   (`tooManyRelays`): the leg node's legs get `mediaLost` and, as they reconnect, bind to the call's node
   (`CallLeg.mediaNodePinned`).
 - **Losses.** The origin lost ends the call ("media server lost"), as before. A leg node lost ends only its legs, with
   the same reason (`expire#Calls`). A link lost (its ICE or DTLS failed) is fenced at both ends: the leg node's legs get
   `mediaLost`, reconnect, and the leg node links again with a new link; a room with phone legs on the leg node links
-  again at once. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the
+  again at once. Whatever ended a link, each end takes the legs it heard of over it off the connected ones and tells its
+  legs and other nodes (`participant`, `connected: false`), so a leg that joins then is not told of them; each is told of
+  again as its media reconnects. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the
   nodes do not reach each other's media ports) is handled as a refused one: the leg node's browsers go back to the
   call's node. Phone legs on such a leg node cannot move and are logged as cut off.
 - **Late messages.** A room that ended on a node takes no new link there: a leg node's late offer gets a `Close`
