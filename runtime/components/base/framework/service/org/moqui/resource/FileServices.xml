@@ -839,6 +839,8 @@ along with this software (see the LICENSE.md file). If not, see
             // the hidden trash folder by its path is the owner's only: a member or a share sees what is there through list#Trash
             if (String(path.split('/')[0]).toLowerCase() === '.trash' && !access.isOwner) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             drive = access.drive
+            // every commit, push and fetch of a git drive writes its repository's state, whose files are no records of their own
+            if (drive.repositoryId) ec.entity.watchRecord('moqui.resource.GitRepositoryState', drive.repositoryId)
             const root = drive.rootLocation.replace(/\/+$/, '')
             const location = path ? `${root}/${path}` : root
             const userId = ec.user.userId

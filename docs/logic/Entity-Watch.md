@@ -298,7 +298,18 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
 the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
 or that wrote it before anyone had a page open, only that is known: every page with a record of that entity is told, and one
-that has only the record they belong to is not. A new row that a list's find would now match is not told.
+that has only the record they belong to is not. A new row that a list's find would now match is not told, but for these:
+
+- **A file or folder that comes into a folder of the resource database**, for those who list that folder: made, copied or moved
+  there. A folder of a git drive is told of every commit, push and fetch of its repository, and shows a change only where its
+  own list is another.
+- **A file that comes to a record** (Mantle's `RecordContent` and `OrderContent`; the content of the other records belongs to
+  them by its key or relationship), or is back from the trash.
+- **A work item that comes into a project**, made there or moved, for the Backlog, the Timeline and any page that read the
+  project.
+
+A page is not told of what a program outside Moqui changes in a folder on the disk, nor of the first file of a drive nobody has put
+anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
 
