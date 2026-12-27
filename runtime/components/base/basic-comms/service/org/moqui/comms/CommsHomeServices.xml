@@ -52,7 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const part = (name, service, read) => {
                     ec.message.pushErrors()
                     try {
-                        const out = ec.service.sync().name(service).parameters({userId}).requireNewTransaction(true).call()
+                        // the user's own counts, or an internal caller's (the guard above): a nested call asks the user's grants
+                        // again, and the shell counts for everybody, whatever apps they have
+                        const out = ec.service.sync().name(service).parameters({userId}).requireNewTransaction(true).disableAuthz().call()
                         if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
                         if (out == null) throw new Error(`${service} answered nothing`)
                         counts[name] = read(out) ?? 0
