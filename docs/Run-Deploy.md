@@ -2595,7 +2595,8 @@ its directory, so a location begins with `components/`.
    that step 5 of the steps names before this.
 3. Mantle's files in `runtime/components/addon/mr-mantle/data/15-seed-initial/`, each with `moqui load location=...`:
    `AreaFilters.xml`, `OrganizationFilters.xml`, `ServicesAndJobs.xml` (the job that gives the weeks of before their
-   organization) and `Accounting.xml` (the notices of a customer's invoice and of a payment that wait for a second person).
+   organization), `Accounting.xml` (the notices of a customer's invoice and of a payment that wait for a second person) and
+   `Notifications.xml` (the notice of what was decided on a quote).
 4. With MR BOSS, in `runtime/components/addon/mr-boss/data/`: `BossSetupData02Projects.xml`,
    `BossSetupData06CommerceAndAdmin.xml`, `BossSetupData08CapabilityRegistry.xml`,
    `BossSetupData12DeliveryAlertsAndFlows.xml`, `BossSetupData14PeopleAccess.xml`, `BossSetupPeopleReportData.xml`,
