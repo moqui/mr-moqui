@@ -101,6 +101,9 @@ a JSON answer has the codes in a field of its own, `reasonCodes`: a list with ea
 - **A thrown error is told once.** A service that stops on an error of a service it called throws the same text again, and
   both are recorded. Of `errors` (its items too, when it is a list) and of the saved errors, a line goes when it says the
   same as one before it and one of the two was thrown. Equal lines that nobody threw stay: they may be two rows of a list.
+  So do two refusals in the same words whose codes name different fields (`VALUE_INVALID[fromDate]`,
+  `VALUE_INVALID[thruDate]`). A validation error that a thrown `errorsString` has written out is told once too, and with its
+  field in `validationErrors`.
 - **What keeps the text as it is:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
   tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
 - **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or

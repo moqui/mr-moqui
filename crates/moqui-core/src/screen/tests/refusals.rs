@@ -260,6 +260,31 @@ fn a_rest_answer_and_an_agents_render_keep_the_code_in_the_text() {
     }
 }
 
+/// The refusal of a service that the one calling it threw on is told once, at its field too, by the client and on the page
+/// that a form without one goes to.
+#[test]
+fn a_refusal_passed_up_through_two_services_is_told_once() {
+    let site = Site::new("passed");
+    let world = World::open("");
+    with_services(&site, &world);
+    let answer = posted(&world, &site.page, "/passed", "application/json");
+    let refused = json_of(&answer);
+    assert_eq!(
+        refused["errors"],
+        "The order is over the budget\nWrite a lower amount(for field Amount on form Edit of service Check Budget"
+    );
+    assert_eq!(refused["validationErrors"][0]["message"], "Write a lower amount");
+
+    let mut jar = Vec::new();
+    let answer = posted(&world, &site.page, "/passed", "text/html");
+    assert_eq!(answer.status, 302, "{}", answer.body_text());
+    cookies(&answer, &mut jar);
+    let page = serve_at(&world.factory, with_cookies(request("GET", "/"), &jar), &site.page).body_text();
+    for text in ["The order is over the budget", "Write a lower amount"] {
+        assert_eq!(page.matches(text).count(), 1, "{text}: {page}");
+    }
+}
+
 /// A transition's script that throws a refusal on answers as one that leaves it: the request was refused. A fault stays one.
 #[test]
 fn a_refusal_that_a_transition_throws_on_has_a_refusals_status() {

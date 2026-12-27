@@ -3166,11 +3166,17 @@ fn save_messages() {
     for error in &mut validation {
         error.message = web::told(std::mem::take(&mut error.message));
     }
-    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
+    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line, nor
+    // a line of an error that a service threw with `errorsString`, which writes it with its field.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
+    let with_field: Vec<String> = validation
+        .iter()
+        .map(crate::context::ValidationError::to_string_pretty)
+        .collect();
     let errors: Vec<String> = errors
         .into_iter()
         .filter(|message| !as_text.contains(message))
+        .filter_map(|message| web::refusal_codes::without_lines(message, &with_field))
         .collect();
     let validation: Vec<_> = validation.iter().map(validation_map).collect();
     if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {
