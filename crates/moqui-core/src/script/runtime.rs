@@ -55,7 +55,7 @@ pub use facades::{forget_scripts, run_script_location};
 pub(crate) use facades::{module_cache_on, read_module};
 pub(crate) use helpers::{java_type_of, now_timestamp, timestamp_of, HELPERS_JS};
 pub use localize::{expand_localized, expand_localized_url};
-pub(crate) use localize::{localized, shown_template_source};
+pub(crate) use localize::{localized, shown_template_source, LOCALIZE_LIMIT};
 pub use values::script_list_values;
 pub(crate) use values::{
     context_combined, host_parts, pop_context_frame, put_context_all, value_entity_name, value_field, HostParts,

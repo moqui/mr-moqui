@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{in_expression, in_template};
+use super::{applies, in_expression, in_template};
 
 /// `expression` with `~'words'~` where a call of localize is expected.
 fn marked(expression: &str) -> String {
@@ -75,6 +75,16 @@ fn a_template_keeps_its_text_and_its_escapes() {
     ] {
         assert_eq!(in_template(text), text);
     }
+}
+
+/// A sentence too long for a row stays in its language, with the words of its expressions; a long text that is only
+/// expressions has none of its own.
+#[test]
+fn a_sentence_too_long_for_a_row_keeps_its_words() {
+    let expression = format!("${{{} ? 'One' : 'Two'}}", "a.b || ".repeat(40) + "c");
+    assert!(applies("Seat ${free ? 'free' : 'taken'}"));
+    assert!(applies(&expression) && applies(&format!("{expression} · {expression}")));
+    assert!(!applies(&format!("Seat {expression}")) && !applies(&format!("{expression} left")));
 }
 
 /// An expression too long for the caller's stack is read on a stack of its own, one past the cap not at all.

@@ -65,6 +65,25 @@ pub(crate) fn in_template(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Whether the words of a text's expressions are localized: not in a sentence too long for a row of its own
+/// (`runtime::LOCALIZE_LIMIT`), which stays in its own language, so its words do too.
+pub(crate) fn applies(text: &str) -> bool {
+    if text.chars().count() < crate::script::runtime::LOCALIZE_LIMIT {
+        return true;
+    }
+    let mut from = 0;
+    while let Some(at) = text[from..].find("${").map(|at| at + from) {
+        if has_word(&text[from..at]) {
+            return false;
+        }
+        let Some(end) = crate::script::template::scan_expression(text, at + 2, b'}') else {
+            return false;
+        };
+        from = end + 1;
+    }
+    !has_word(&text[from..])
+}
+
 /// One expression with the words it shows localized; as it is when it shows none or is not JavaScript.
 pub(crate) fn in_expression(expression: &str) -> Cow<'_, str> {
     if !expression.contains(['\'', '"', '`']) || expression.len() > crate::script::parse::MAX_EXPRESSION {
@@ -159,13 +178,16 @@ fn shown(expression: &Expression<'_>, found: &mut Vec<(u32, u32)>) {
     }
 }
 
-/// A literal with a word in it: two letters together, but for the names JavaScript gives a value.
-fn add(text: &str, start: u32, end: u32, found: &mut Vec<(u32, u32)>) {
-    let word = text
-        .chars()
+/// Two letters together.
+fn has_word(text: &str) -> bool {
+    text.chars()
         .zip(text.chars().skip(1))
-        .any(|(one, two)| one.is_alphabetic() && two.is_alphabetic());
-    if word && !matches!(text, "true" | "false" | "null" | "undefined") {
+        .any(|(one, two)| one.is_alphabetic() && two.is_alphabetic())
+}
+
+/// A literal with a word in it, but for the names JavaScript gives a value.
+fn add(text: &str, start: u32, end: u32, found: &mut Vec<(u32, u32)>) {
+    if has_word(text) && !matches!(text, "true" | "false" | "null" | "undefined") {
         found.push((start, end));
     }
 }

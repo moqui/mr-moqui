@@ -344,7 +344,7 @@ Server-static screens and xlsx:
 | Method | |
 |---|---|
 | `staticUrl(text, urlType)` | A static link's target (`path`, `exists`, `isTransition`, `isScreen`, `readOnly`, `method`) and its parameter definitions |
-| `staticShownWords(expression)` | The expression with the words it shows localized, as `ec.resource.expand` runs it |
+| `staticShownWords(expression, text)` | An expression of a text with the words it shows localized, as `ec.resource.expand` runs it |
 | `staticDisableKey(element)` | The key in the request package of a static control's availability |
 | `staticCheck(json)` | Records the expressions a static macro wrote, `[{expr, element, attr}]`, for a compatibility report |
 | `staticNote(kind, element, detail)` | Records server-only work a static macro could not write into the template |

@@ -808,7 +808,8 @@ covers a branch of `?:`, a side of `||` or `??`, the right side of `&&`, a part 
 map or list read by a key (`({d: 'Day', w: 'Week'})[unit]`). It applies wherever a text is localized and then expanded: a
 screen's texts, a `<message>`, a service's `<return message>` and `ec.resource.expand`. What is compared, passed to a call
 or in a template literal with a `${}` of its own is not localized, nor is a URL, a parameter's `value`, a `visible-when`'s
-`value` or a style. Whole sentences translate better than pieces: prefer `${late ? 'Order is late' : 'Order is on time'}`
+`value` or a style. A sentence of 256 characters or more has no row, so it stays English with the words in it: write a shorter one.
+Whole sentences translate better than pieces: prefer `${late ? 'Order is late' : 'Order is on time'}`
 to words joined to a shared rest.
 
 ### Screens an agent can tell apart

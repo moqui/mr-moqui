@@ -17,7 +17,8 @@
 use super::*;
 use crate::l10n;
 
-const LOCALIZE_LIMIT: usize = 256;
+/// A text this long has no `LocalizedMessage` row.
+pub(crate) const LOCALIZE_LIMIT: usize = 256;
 
 pub(crate) fn localized(template: &str) -> Result<String, Error> {
     if template.chars().count() < LOCALIZE_LIMIT {
@@ -50,7 +51,7 @@ pub(crate) fn shown_template_source(template: &str) -> (std::rc::Rc<str>, u64) {
     thread_local! {
         static SOURCES: std::cell::RefCell<TemplateSources> = std::cell::RefCell::default();
     }
-    if !template.contains(['\'', '"', '`']) {
+    if !template.contains(['\'', '"', '`']) || !crate::script::shown_words::applies(template) {
         return template_source(template);
     }
     SOURCES.with(|sources| {
