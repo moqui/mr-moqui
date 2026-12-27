@@ -1291,8 +1291,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::screen::get_screen_parents" allow-remote="false" read-only="true">
         <description>The screens Create screen may make a subscreen of: the screen files of targetComponent (the
-            outline's component when none) whose path has term; where it has none, as in a new site component, those of the
-            other components whose location has it. 50 at most.</description>
+            outline's component when none) whose path has term, and after them those of the other components whose
+            location has it. 50 at most in all.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="targetComponent"><description>A component, or component@rootId.</description></parameter>
@@ -1448,7 +1448,8 @@ along with this software (see the LICENSE.md file). If not, see
                 (screen/MySite.xml); the new screen is screen/MySite/(name).xml. For one of another component its location
                 (component://mr-boss/screen/Sales.xml): the new screen is at the same path in that component, whose
                 screen-extend of the parent, written too, mounts it.</description></parameter>
-            <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default.</description></parameter>
+            <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default. Under a
+                screen of another component, none it has a subscreen of already.</description></parameter>
             <parameter name="archetype"><description>Landing, List, Detail, Record360, Task, Board, Calendar, Split,
                 Settings, Wizard, Dialog, Report, Editor or Panel; None or nothing for an empty screen.</description></parameter>
             <parameter name="menuTitle"><description>The outline's title by default.</description></parameter>

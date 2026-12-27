@@ -632,8 +632,8 @@ fn parent_of(asked: &str, target: &str) -> Result<Parent, LibError> {
 }
 
 /// The parents offered for `term`, as [`parent_of`] takes them: those of `own`, the screen files of the component the
-/// new screen is made in, whose path has it; with none, as in a new site component, those of the `others` (each
-/// component with its screen files) whose location has it. [`PARENTS_LIMIT`] at most.
+/// new screen is made in, whose path has it, and after them those of the `others` (each component with its screen files)
+/// whose location has it. [`PARENTS_LIMIT`] at most in all.
 fn parent_options(
     own: Vec<String>,
     others: impl Iterator<Item = (String, Vec<String>)>,
@@ -641,21 +641,15 @@ fn parent_options(
 ) -> Vec<(String, String)> {
     let term = term.trim().to_lowercase();
     let has = |path: &str| term.is_empty() || path.to_lowercase().contains(&term);
-    let found: Vec<(String, String)> = own
+    let own = own
         .into_iter()
         .filter(|path| has(path))
-        .take(PARENTS_LIMIT)
-        .map(|path| (path.clone(), path))
-        .collect();
-    if !found.is_empty() {
-        return found;
-    }
-    others
+        .map(|path| (path.clone(), path));
+    let others = others
         .flat_map(|(component, paths)| paths.into_iter().map(move |path| format!("{component}/{path}")))
         .filter(|path| has(path))
-        .take(PARENTS_LIMIT)
-        .map(|path| (format!("component://{path}"), path))
-        .collect()
+        .map(|path| (format!("component://{path}"), path));
+    own.chain(others).take(PARENTS_LIMIT).collect()
 }
 
 /// `get#HempScreenParents`: the screens a new screen may be made a subscreen of: [`parent_options`] of the component
@@ -690,11 +684,12 @@ fn get_screen_parents(
 /// screen file of the component, `screen/MySite.xml`; the new one is `screen/MySite/<name>.xml`) in `targetComponent`
 /// (the outline's own component by default); a parent in another component is its location
 /// (`component://mr-boss/screen/Sales.xml`), and the new screen, at the same path in this one, is mounted by its
-/// `screen-extend` of the parent, as `create#Subscreen` does. It is made from the gallery's `archetype` (an empty
-/// screen for none) titled `menuTitle` (the outline's title by default), with a box for each section and a form for
-/// each form or table element; in one change set with the outline's `prototype` link to it, the screen's tag naming
-/// the outline, and each form's `implements` link and tag. Refused while the outline's screen is there; a link to one
-/// that is gone is replaced. Answers the screen's root, path, index id and the screen builder's url.
+/// `screen-extend` of the parent, as `create#Subscreen` does, unless the parent has a subscreen of that name already
+/// ([`crate::screens::check_name_free`]). It is made from the gallery's `archetype` (an empty screen for none) titled
+/// `menuTitle` (the outline's title by default), with a box for each section and a form for each form or table element;
+/// in one change set with the outline's `prototype` link to it, the screen's tag naming the outline, and each form's
+/// `implements` link and tag. Refused while the outline's screen is there; a link to one that is gone is replaced.
+/// Answers the screen's root, path, index id and the screen builder's url.
 fn create_outline_screen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -748,6 +743,10 @@ fn create_outline_screen(
         )));
     }
     let location = format!("component://{}/{in_component}", target.component);
+    if let Some(other) = &parent.other {
+        let parent = format!("component://{other}/{}", parent.path);
+        crate::screens::check_name_free(&context, &parent, &screen_name, &location)?;
+    }
     let artifact = format!("screen:{location}");
     let title = nonempty(parameters, "menuTitle")
         .or_else(|| outline.attr("title").map(str::to_string))
@@ -777,7 +776,10 @@ fn create_outline_screen(
     )?;
     if let Some(other) = &parent.other {
         // this component's screen-extend of the parent mounts the new screen under it
-        let (extend_root, extend_path) = here(&format!("screen-extend/{other}/{}", parent.path))?;
+        let (extend_root, extend_path) = here(&moqui_core::screen::screen_extend_path(
+            &target.component_dir(),
+            &format!("component://{other}/{}", parent.path),
+        ))?;
         let extend = read_relative(&context, &extend_root, &extend_path)?;
         let mounted = crate::screens::mounted_text(
             extend.as_ref().map(|loaded| loaded.text.as_str()),

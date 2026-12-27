@@ -420,7 +420,7 @@ fn an_outline_name_and_a_screen_place_are_checked() {
 }
 
 #[test]
-fn the_parents_of_other_components_are_offered_where_a_component_has_none_that_fits() {
+fn the_parents_of_other_components_are_offered_after_the_component_s_own() {
     let own = || vec!["screen/Site.xml".to_string(), "screen/Site/Pack.xml".to_string()];
     let others = || {
         vec![
@@ -441,8 +441,20 @@ fn the_parents_of_other_components_are_offered_where_a_component_has_none_that_f
         parent_options(own(), others(), " Sales "),
         vec![pair("component://mr-boss/screen/Sales.xml", "mr-boss/screen/Sales.xml")]
     );
+    // a site's own screen that fits does not hide the one it extends
+    let own_sales = vec!["screen/Sales/Pack.xml".to_string()];
+    assert_eq!(
+        parent_options(own_sales, others(), "sales"),
+        vec![
+            pair("screen/Sales/Pack.xml", "screen/Sales/Pack.xml"),
+            pair("component://mr-boss/screen/Sales.xml", "mr-boss/screen/Sales.xml")
+        ]
+    );
     // a new site component: every other one's
     assert_eq!(parent_options(Vec::new(), others(), "").len(), 3);
+    // no more in all than the list takes
+    let many = (0..PARENTS_LIMIT - 1).map(|at| format!("screen/S{at}.xml")).collect();
+    assert_eq!(parent_options(many, others(), "").len(), PARENTS_LIMIT);
 }
 
 #[test]

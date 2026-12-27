@@ -55,7 +55,7 @@ fn edit_file(
     root: &Root,
     relative: &str,
     missing: &str,
-    build: impl FnOnce(&OutlineNode) -> Vec<Op>,
+    build: impl FnOnce(&OutlineNode) -> Result<Vec<Op>, LibError>,
 ) -> Result<Parameters, LibError> {
     let resolved = context.resolve(root, relative)?;
     let (text, base) = match std::fs::read(&resolved.path) {
@@ -66,7 +66,7 @@ fn edit_file(
         Err(_) => (missing.to_string(), String::new()),
     };
     let outline = moqui_lib::xml_edit::outline(&text)?;
-    let ops = build(&outline);
+    let ops = build(&outline)?;
     if ops.is_empty() {
         return Ok(Parameters::new());
     }
@@ -109,11 +109,11 @@ fn update_subscreen(
         if !menu_index.is_empty() && mounted == "directory" {
             let own = format!("{}/{name}.xml", parent.trim_end_matches(".xml"));
             edit_file(&context, root, &own, "", |_| {
-                vec![Op::SetAttribute {
+                Ok(vec![Op::SetAttribute {
                     at: Locator::Path(Vec::new()),
                     name: "default-menu-index".into(),
                     value: menu_index.clone(),
-                }]
+                }])
             })?;
         }
         return edit_file(&context, root, &parent, "", |outline| {
@@ -158,7 +158,7 @@ fn update_subscreen(
                     });
                 }
             }
-            ops
+            Ok(ops)
         });
     }
     // an upstream parent: its subscreens merge in the site's screen-extend of it
@@ -193,8 +193,7 @@ fn extend_subscreens(
     add: bool,
 ) -> Result<Parameters, LibError> {
     let location = location_of(root, parent).ok_or_else(|| LibError::new(format!("{parent} is in no component")))?;
-    let after = location.strip_prefix("component://").unwrap_or(&location);
-    let target = site::site_path(context, &format!("screen-extend/{after}"))
+    let target = site::extension_of(context, &location)
         .ok_or_else(|| LibError::new("the parent is upstream and there is no site component to extend it in"))?;
     let site_root = context.root(&target.root_id)?.clone();
     edit_file(context, &site_root, &target.path, EMPTY_EXTEND, |outline| {
@@ -207,7 +206,7 @@ fn extend_subscreens(
 ///
 /// # Errors
 ///
-/// Returns an error when `text` is no XML.
+/// Returns an error when `text` is no XML, and when it mounts another screen as `name`.
 pub(crate) fn mounted_text(
     text: Option<&str>,
     name: &str,
@@ -219,18 +218,44 @@ pub(crate) fn mounted_text(
         ("location", location.to_string()),
         ("menu-title", menu_title.to_string()),
     ];
-    let ops = subscreens_ops(&moqui_lib::xml_edit::outline(text)?, name, false, &attributes, true);
+    let ops = subscreens_ops(&moqui_lib::xml_edit::outline(text)?, name, false, &attributes, true)?;
     Ok(moqui_lib::xml_edit::apply(text, &ops)?.text)
 }
 
-/// The operations of [`extend_subscreens`] on the outline of a `screen-extend`.
+/// Refuse to mount the screen at `location` as the subscreen `name` of another component's screen, the one at `parent`,
+/// while that has a subscreen of the name at another location: a file in its directory, an item of its own or of any
+/// component's `screen-extend`, the conf's, or a row's. The new one would take its place in the application.
+///
+/// # Errors
+///
+/// Returns an error when the name is taken, saying by what, and when the parent does not load.
+pub(crate) fn check_name_free(context: &Context, parent: &str, name: &str, location: &str) -> Result<(), LibError> {
+    let definition = moqui_core::screen::ScreenFacade::of(&context.factory).screen_def(&context.factory, parent)?;
+    match definition.subscreens.get(name) {
+        Some(there) => same_location(parent, name, &there.location, location),
+        None => Ok(()),
+    }
+}
+
+/// Refuse another `location` for the subscreen `name` of `parent`, which is mounted from `there`.
+fn same_location(parent: &str, name: &str, there: &str, location: &str) -> Result<(), LibError> {
+    if there == location {
+        return Ok(());
+    }
+    Err(LibError::new(format!(
+        "{parent} has a subscreen {name} already, {there}: give the new screen another name"
+    )))
+}
+
+/// The operations of [`extend_subscreens`] on the outline of a `screen-extend`. An item that is there keeps its
+/// location: another one is refused.
 fn subscreens_ops(
     outline: &OutlineNode,
     name: &str,
     make_default: bool,
     attributes: &[(&str, String)],
     add: bool,
-) -> Vec<Op> {
+) -> Result<Vec<Op>, LibError> {
     let item = format!(
         "<subscreens-item name=\"{name}\"{}/>",
         attributes
@@ -253,11 +278,20 @@ fn subscreens_ops(
                 .iter()
                 .find(|have| have.name == "subscreens-item" && have.attr("name") == Some(name))
             {
-                Some(have) => ops.extend(attributes.iter().map(|(attribute, value)| Op::SetAttribute {
-                    at: Locator::Path(have.path.clone()),
-                    name: (*attribute).to_string(),
-                    value: value.clone(),
-                })),
+                Some(have) => {
+                    let new = attributes.iter().find(|(attribute, _)| *attribute == "location");
+                    if let Some((_, new)) = new {
+                        // one without a location mounts the file of its name in the screen's own directory
+                        let there = have.attr("location").filter(|text| !text.is_empty());
+                        let there = there.unwrap_or("a file in the screen's directory");
+                        same_location("the screen-extend", name, there, new)?;
+                    }
+                    ops.extend(attributes.iter().map(|(attribute, value)| Op::SetAttribute {
+                        at: Locator::Path(have.path.clone()),
+                        name: (*attribute).to_string(),
+                        value: value.clone(),
+                    }));
+                }
                 None if add => ops.push(Op::Insert {
                     at: Locator::Path(node.path.clone()),
                     position: Position::Last,
@@ -281,7 +315,7 @@ fn subscreens_ops(
         }),
         None => {}
     }
-    ops
+    Ok(ops)
 }
 
 /// What references a screen, from the index: each with its file and line.
@@ -754,10 +788,7 @@ fn get_screen_view(
     let base = file_of(&context, &location);
     let base_site = base.as_ref().is_some_and(|file| file.site);
     let in_place = base_site || context.upstream_edits();
-    let after_scheme = location.strip_prefix("component://").unwrap_or(&location).to_string();
-    let extension = (!in_place)
-        .then(|| site::site_path(&context, &format!("screen-extend/{after_scheme}")))
-        .flatten();
+    let extension = (!in_place).then(|| site::extension_of(&context, &location)).flatten();
     let definition = moqui_core::screen::ScreenFacade::of(&context.factory).screen_def(&context.factory, &location)?;
     let parameters_list: Vec<Json> = definition
         .parameters
@@ -881,7 +912,8 @@ pub(crate) const ARCHETYPES: &[&str] = &[
 /// file; the new one at `<parent dir>/<Parent>/<name>.xml`), from an archetype of the gallery (its XML, with its menu
 /// title) or empty. For an upstream parent the file goes in the site component instead (`screen/<the parent's path
 /// under screen/>/<name>.xml`) and a `subscreens-item` with its location in the site's `screen-extend` of the parent
-/// mounts it there. Answers its root and path, and whether the parent is upstream.
+/// mounts it there, unless the parent has a subscreen of that name already ([`check_name_free`]). Answers its root and
+/// path, and whether the parent is upstream.
 fn create_subscreen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -929,10 +961,18 @@ fn create_subscreen(
         return Err(LibError::new(format!("{relative} is there already")));
     }
     let body = archetype_text(&context, &archetype, &title)?;
+    let mounted = if upstream {
+        let in_component = |root: &Root, path: &str| {
+            location_of(root, path).ok_or_else(|| LibError::new(format!("{path} is in no component")))
+        };
+        let location = in_component(&file_root, &relative)?;
+        check_name_free(&context, &in_component(root, &parent)?, &name, &location)?;
+        Some(location)
+    } else {
+        None
+    };
     let saved = crate::workspace::save_text(&context, &file_root, &resolved, &body, "", None)?;
-    if upstream {
-        let location = location_of(&file_root, &relative)
-            .ok_or_else(|| LibError::new(format!("{relative} is in no component")))?;
+    if let Some(location) = mounted {
         let menu_title = text(parameters, "menuTitle");
         let mut attributes = vec![("location", location)];
         if !menu_title.is_empty() {
@@ -1020,5 +1060,13 @@ mod tests {
         assert!(two.contains(&item) && two.contains("name=\"Ship\""), "{two}");
         let again = mounted_text(Some(&two), "Pack", location, "Pack & ship").unwrap();
         assert_eq!(again.matches("name=\"Pack\"").count(), 1, "{again}");
+        // one that mounts another screen keeps it: the new one takes another name
+        let refused =
+            mounted_text(Some(&two), "Pack", "component://my-site/screen/Other/Pack.xml", "Pack").unwrap_err();
+        assert!(refused.to_string().contains(location), "{refused}");
+        // its menu index is set without its location
+        let outline = moqui_lib::xml_edit::outline(&two).unwrap();
+        let ops = subscreens_ops(&outline, "Pack", false, &[("menu-index", "3".to_string())], true).unwrap();
+        assert_eq!(ops.len(), 1);
     }
 }

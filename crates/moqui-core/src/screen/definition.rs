@@ -1973,6 +1973,26 @@ pub(super) fn merged_screen(
     Ok(node)
 }
 
+/// The path, in the component at the directory `component`, of its `screen-extend` of the screen at `location`: the full
+/// one (`screen-extend/example/screen/Gallery/ExampleDetail.xml`), or the short one, the path under the screen's own
+/// `screen` directory (`screen-extend/Gallery/ExampleDetail.xml`), where only that is there. The render reads this
+/// file, so whatever writes an extension writes this one: a full one made beside a short one hides it. A file an overlay
+/// ([`super::overlay`]) stands at is there.
+#[must_use]
+pub fn screen_extend_path(component: &Path, location: &str) -> String {
+    let after_scheme = location.split_once("://").map_or(location, |(_, rest)| rest);
+    let full = format!("screen-extend/{}", after_scheme.trim_start_matches('/'));
+    let is_there = |path: &str| {
+        let file = component.join(path);
+        file.is_file() || super::overlay::text_of(&file.to_string_lossy()).is_some()
+    };
+    after_scheme
+        .split_once("/screen/")
+        .map(|(_, after)| format!("screen-extend/{after}"))
+        .filter(|short| !is_there(&full) && is_there(short))
+        .unwrap_or(full)
+}
+
 fn apply_screen_extends(
     factory: &ExecutionContextFactory,
     screen: &MNode,
@@ -1994,12 +2014,9 @@ fn apply_screen_extends(
         if !directory.is_dir() && !overlaid_here {
             continue;
         }
-        let mut found = full.clone();
-        if !found.is_file() && overlaid(&found).is_none() {
-            if let Some(after) = after_screen {
-                found = directory.join(after);
-            }
-        }
+        let found = component
+            .location
+            .join(screen_extend_path(&component.location, location));
         if let Some(text) = overlaid(&found) {
             // a source, as a file is: what stands at an overlay's text is known by it (sri::active_overlaid)
             sources.push(Source {

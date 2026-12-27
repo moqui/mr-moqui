@@ -82,13 +82,15 @@ feature("an element goes to another section with its links and fields and back, 
     }
 })
 
-// the story editor's own transitions, as its tree and its lanes post them
+// the story editor's own transitions, as its tree and its lanes post them, and what the last one said
+let said = ""
 const post = (name, parameters) => {
     const out = ec.screen
         .makeTest()
         .rootScreen("component://dev-aide/screen/DevAide.xml")
         .render("Requirements/Stories/Edit" + name, Object.assign({component: "hplc-site", rootId: ROOT, story: STORY.slice(6)}, parameters), "post")
     const errors = out.errorMessages.length ? String(out.errorMessages[0]) : ""
+    said = String(ec.message.getMessagesString() || "")
     ec.message.clearAll()
     return errors
 }
@@ -135,12 +137,13 @@ feature("the story editor's tree makes an alternate flow, and its lanes change t
 feature("a sentence typed as a new activity or as a detailed story's title says who does it and when, and an action typed on two lines is one", {
     expect() {
         const first = story()
-        post("/saveActivity", {hash: first.hash, key: "afw62", actorIds: "GroupManager", conditionText: "", actionText: "reviews the plan\nwith the group"}) == ""
+        post("/saveActivity", {hash: first.hash, key: "afw62", actorIds: "GroupManager,Contributor", conditionText: "", actionText: "reviews the plan\nwith the group"}) == ""
         const saved = story()
         saved.rows.find(row => row.id == "afw62").action == "reviews the plan with the group"
         read(STORY).includes("<action>reviews the plan with the group</action>")
         post("/saveActivity", {hash: saved.hash, actionText: "If a task is late, Group Manager calls Contributor."}) == ""
         const typed = story()
+        said.includes("Who does it was read from the text: Group Manager")
         const called = typed.rows.find(row => row.action == "calls Contributor")
         called.actors == "GroupManager" && called.condition == "If a task is late"
         post("/splitRows", {hash: typed.hash, keys: "afw62", detailTitle: "If a task is late, Contributor and Group Manager review the plan", detailName: "ReviewThePlan"}) == ""
@@ -148,8 +151,12 @@ feature("a sentence typed as a new activity or as a detailed story's title says 
         parent.condition == "If a task is late"
         parent.actors == "Contributor GroupManager"
         parent.action == "review the plan"
+        // a title that begins with the name of an actor who does none of the activities is no such sentence
+        post("/splitRows", {hash: story().hash, keys: called.id, detailTitle: "Contributor Returns", detailName: "ContributorReturns"}) == ""
+        const returns = story().rows.find(row => row.action == "Contributor Returns")
+        returns.actors == "GroupManager" && returns.detail.includes("ContributorReturns")
     },
     cleanup() {
-        fixture().cleanup(ROOT, [SITE + "story/ReviewThePlan.xml"])
+        fixture().cleanup(ROOT, ["ReviewThePlan", "ContributorReturns"].map(name => SITE + "story/" + name + ".xml"))
     }
 })

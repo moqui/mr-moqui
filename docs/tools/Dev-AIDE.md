@@ -194,24 +194,24 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action, with no
-  actor picked, gives the actors and the condition too: `Boards.js` `wordsOf`), and the pages that document it (their
-  links are made in Documentation); Move up and down; in a row's More, Add
-  below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
-  story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
+  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action,
+  with no actor picked, gives the actors and the condition too, and a message names the actors: `Boards.js` `wordsOf`),
+  and the pages that document it (their links are made in Documentation); Move up and down; in a row's More, Add below
+  and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any story of
+  any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
-  component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
-  activities with Restore; filters on actor and text (and the state and the links changed since, where there are any);
-  a time flow's period column, Add period and Remove period; a Commits column with the commits that deliver each activity
-  (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
-  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD,
-  once per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes
-  the story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and
-  the page shows it again. Rename, in the story's More
-  (`move#HempFile`), gives the file a new name and rewrites every link and tag that names the story or its activities,
-  in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
-  keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
-  story rewrite the links of the activities they move the same way.
+  component), Make a detailed story (`split#HempActivities`; its title is the high-level activity, done by the actors of
+  the activities, or by those of them it begins with where it is a sentence) and Delete; the clipboard's contents; the
+  deleted activities with Restore; filters on actor and text (and the state and the links changed since, where there are
+  any); a time flow's period column, Add period and Remove period; a Commits column with the commits that deliver each
+  activity (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
+  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD, once
+  per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes the
+  story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and the page
+  shows it again. Rename, in the story's More (`move#HempFile`), gives the file a new name and rewrites every link and
+  tag that names the story or its activities, in the HEMP files and boards of the sets in scope and in the tags of what
+  was built, in one change set; the story keeps its old name as its alias (`was`), so a link not rewritten resolves with
+  a warning. Move to and Make a detailed story rewrite the links of the activities they move the same way.
 
   The rows have two more views beside the list, with the filters off to move anything. The **tree** has the activities of a
   period under it and those of an alternate flow under the activity they follow; a row is dragged to its place, or moved
@@ -356,14 +356,15 @@ link registry validates.
 
 - **Create screen** (`create#HempOutlineScreen`) makes the outline's screen in the component picked among those the user
   may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
-  `screen/MySite/<Name>.xml`) or, where it has none that fits what is typed, of another component's
+  `screen/MySite/<Name>.xml`) or of another component's, which the field offers after them
   (`component://mr-boss/screen/Sales.xml` makes `screen/Sales/<Name>.xml`, which the component's `screen-extend` of the
-  parent, in the same change set, mounts), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
-  a box for each section and a form for each form or table element. One change set writes the screen with its tag
-  before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
-  links, each link and its tag planned by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the
-  operation holds; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
-  that is gone is replaced. The page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
+  parent, in the same change set, mounts; a name that parent has a subscreen of already is refused), from a gallery
+  archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with a box for each section and a form for each
+  form or table element. One change set writes the screen with its tag before the root, each form with its element's
+  tag, and the outline's `prototype` link and the forms' `implements` links, each link and its tag planned by the shared
+  built-for helper (`src/hemp/built.rs`, `plan`) over the texts the operation holds; a failed write puts back what was
+  written. It is refused while the outline's screen is there; a link to one that is gone is replaced. The page then
+  opens the screen builder (`Implementation/Screens/Design`) on the new file.
 - **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
 - **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
   screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
@@ -869,13 +870,15 @@ none).
 **Screen** (Implementation › Screen, `dev/Implementation/Screens`) is the screen tree as the screen facade mounts it, a
 level at a time, each screen with how it is mounted, its menu index, default and modes; Set default and menu index, Move
 (each file naming the old location saved naming the new one), Remove (refused naming what references it), and New
-subscreen from a gallery archetype, with a live preview of each.
+subscreen from a gallery archetype, with a live preview of each. Under an upstream screen a new subscreen is the site's,
+mounted by its `screen-extend`; a name the upstream screen has a subscreen of already is refused.
 
 A screen opens on the **design canvas**: its real render in a frame, from the tab's unsaved buffers, each widget stamped
 with its source. A click selects the element; the Outline (the block tree) and Properties (from the schema digest) edit
-it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it (form merges
-with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions before
-and after), and the Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
+it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it, the file the
+render reads (`screen-extend/<component>/screen/<path>`, or `screen-extend/<path>` where only that is there): form
+merges with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions
+before and after. The Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
 and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add column, Add field (placed in the
 form's `field-layout` or columns), Add filter, Add section, Add button (a transition calling a service and its link) and
 Add row action. A double click edits a label's or link's text in place.
