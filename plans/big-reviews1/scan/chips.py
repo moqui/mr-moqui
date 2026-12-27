@@ -6,12 +6,17 @@
 #                                                             each with its status-chip) and DIR/chips-relatives.tsv (the
 #                                                             close relatives, with a status-chip where one is derived, to
 #                                                             read by hand)
+#   python3 plans/big-reviews1/scan/chips.py --keys           the chips of a record's key (a grey chip before its name, KEY),
+#                                                             each with its status-chip look="filled"; with --write also
+#                                                             replaced in the files, each file checked to have changed there
+#                                                             and nowhere else
 #
 # Run from the repository root. A site is the render-mode element: its file, its first and last line, the shape, whether
 # the whole render-mode can go (its other texts show the same text, so the element's own output for those modes is the
 # same) and the element that replaces it. Text and color expressions are unwrapped from WebUtilities.encodeHtml and the
 # screens' html() (status-chip encodes), and written as XML attribute values.
 import re, os, collections, sys
+import xml.etree.ElementTree as ET
 
 root = os.path.abspath('runtime/components')  # run from the repository root
 args = sys.argv[1:]
@@ -23,6 +28,7 @@ tot = collections.Counter(); files = collections.defaultdict(set); shapes = coll
 empt = collections.Counter(); ef = collections.defaultdict(set)
 colorsrc = collections.Counter()
 samples = collections.defaultdict(list)
+KEY = re.compile(r'<q-chip dense square class="q-ma-none (q-mr-sm(?: text-mono)?)">\$\{\}</q-chip>')
 ONE = '<q-chip dense square class="q-ma-none m-tonal text-${}">${}</q-chip>'
 
 
@@ -143,13 +149,61 @@ def element(attrs):
     return '<status-chip ' + ' '.join(f'{k}="{xattr(v)}"' for k, v in attrs) + '/>'
 
 
+def key_chip(texts):
+    """The attributes of the status-chip look="filled" for a render-mode's texts by mode, when it is a chip of a record's key and
+    every other text shows the same text (the tui one as a strong text, all that the element writes there), or None."""
+    flat = re.sub(r'\s+', ' ', unwrap_cdata(texts.get('qvt', ''))).strip()
+    shape = KEY.fullmatch(shape_of(flat))
+    if not shape: return None
+    expr = bare([x for kind, x in exprs(flat) if kind == 'expr'][0])
+    others = {k: v for k, v in texts.items() if k != 'qvt'}
+    if not all(same_text(k, v, expr) for k, v in others.items()): return None
+    tui = tui_parts(others.get('tui', '')) or {}
+    tid = re.fullmatch(r'"([\w-]+)"', tui.get('id', '""'))
+    if tui.get('style') != '"strong"' or ('id' in tui and not tid): return None
+    m = re.fullmatch(r'String\((.*)\)', expr)
+    if m and balanced(m.group(1)): expr = m.group(1)
+    return ([('id', tid.group(1))] if tid else []) + [('text', '${' + expr + '}'), ('look', 'filled'), ('style', shape.group(1))]
+
+
+def render_mode_texts(node):
+    """A parsed render-mode's texts by mode, as the scan below reads them."""
+    return {k.strip(): child.text or '' for child in node if child.tag == 'text' for k in child.get('type', 'any').split(',')}
+
+
+def only_keys_changed(old, new):
+    """How many key chips of the old tree are their status-chip in the new one; an error at any other difference."""
+    if old.tag == 'render-mode' and new.tag == 'status-chip':
+        assert list(new.items()) == key_chip(render_mode_texts(old)) and not len(new) and not new.text and old.tail == new.tail, ET.tostring(new)
+        return 1
+    assert (old.tag, old.items(), old.text, old.tail, len(old)) == (new.tag, new.items(), new.text, new.tail, len(new)), ET.tostring(new)[:300]
+    return sum(only_keys_changed(a, b) for a, b in zip(old, new))
+
+
+def tree(text):
+    return ET.fromstring(text.encode('utf8'), ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True)))
+
+
+def replace_keys(path, text, found, write):
+    """The file's text with its key chips replaced, checked against the text before."""
+    out, at = [], 0
+    for start, end, attrs in found:
+        out += [text[at:start], element(attrs)]; at = end
+    out = ''.join(out) + text[at:]
+    assert only_keys_changed(tree(text), tree(out)) == len(found), path
+    if write:
+        with open(path, 'w', encoding='utf8', newline='') as f: f.write(out)
+
+
+keys = []
 sweep, relatives = [], []
 CHIP = re.compile(r'^<q-chip(?P<attrs>(?:\s+[\w:-]+(?:="[^"]*")?)*)\s*>(?P<body>.*?)</q-chip>(?P<tail>.*)$', re.S)
 for d, ds, fs in os.walk(root):
     ds[:] = sorted(x for x in ds if x not in ('target', 'node_modules', 'libs', '.git', 'test', 'dist'))
     for f in sorted(fs):
         if not f.endswith('.xml'): continue
-        p = os.path.join(d, f); s = open(p, encoding='utf8', errors='replace').read(); r = os.path.relpath(p, root); c = (r.split('/') + ['x'])[1]
+        p = os.path.join(d, f); s = open(p, encoding='utf8', errors='replace', newline='').read(); r = os.path.relpath(p, root); c = (r.split('/') + ['x'])[1]
+        file_keys = []
         for m in rm.finditer(s):
             t = {}
             for a, b in tx.findall(m.group(1)):
@@ -157,6 +211,8 @@ for d, ds, fs in os.walk(root):
                 for k in (ty.group(1) if ty else 'any').split(','): t[k.strip()] = b or ''
             q = t.get('qvt', '')
             ln = s[:m.start()].count('\n') + 1
+            key = key_chip(t)
+            if key: file_keys.append((m.start(), m.end(), key)); keys.append((r, ln, element(key)))
             end = s[:m.end()].count('\n') + 1
             # the columns (1-based) where the render-mode starts on its first line and ends on its last, for a line it shares
             col = m.start() - (s.rfind('\n', 0, m.start()) + 1) + 1
@@ -219,6 +275,12 @@ for d, ds, fs in os.walk(root):
                 derived = not notes and text_expr and color
                 relatives.append((r, ln, col, end, endcol, body[:160], 'yes' if derived and whole else 'check',
                                   element(el_attrs) if derived else '', '; '.join(notes) or ','.join(sorted(others))))
+        if file_keys and '--keys' in args: replace_keys(p, s, file_keys, '--write' in args)
+
+if '--keys' in args:
+    for row in keys: print('\t'.join(str(x) for x in row))
+    print('keys', len(keys), 'files', len({row[0] for row in keys}), 'replaced' if '--write' in args else 'not replaced')
+    sys.exit()
 
 print('chips', sum(tot.values()), dict(tot), 'files', sum(len(v) for v in files.values()), 'nohtml', dict(nohtml), sum(nohtml.values()), 'notui', dict(notui), 'multi', dict(many))
 print('empty tui', sum(empt.values()), dict(empt), 'files', {k: len(v) for k, v in ef.items()})
