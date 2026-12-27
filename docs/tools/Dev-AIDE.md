@@ -894,7 +894,7 @@ Repositories' **Create component**, and `./moq component-create`, make a compone
 A **Git remote** (`--git-remote`) starts the repository with that remote as origin: https with no user part, ssh,
 `git://` or `user@host:path`, never a credential or a local path. A name whose package is another component's (`org`,
 `moqui`, `mantle`), or a theme named as a webroot path, is refused. A new component loads after a restart; a native one
-after Rebuild. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
+after Rebuild. An App's seed data is loaded then (Technical Design › Initial Data): it has who may open its screens. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
 and SECA files ready) and names it in Settings.
 
 ## Dev Assist
