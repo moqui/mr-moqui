@@ -54,6 +54,22 @@ fn localize_walks_the_locale_chain_then_default() {
     assert_eq!(localize("Hello").unwrap(), "Hello (default)");
 }
 
+/// A label's text may be written over several lines in its screen; a message of its own with the line ends wins.
+#[test]
+fn a_text_of_several_lines_is_found_with_spaces_for_its_line_ends() {
+    let context = entity_context();
+    let _entered = context.enter();
+    message(&context, "One row for each   order", "es", "Una fila por orden");
+    assert_eq!(
+        localize_in("One row for each\n  order", "es_MX").unwrap(),
+        "Una fila por orden"
+    );
+    message(&context, "Dear reader\nhello", "es", "Hola");
+    message(&context, "Dear reader hello", "es", "Otra");
+    assert_eq!(localize_in("Dear reader\nhello", "es").unwrap(), "Hola");
+    assert_eq!(localize_in("No\nrow", "es").unwrap(), "No\nrow");
+}
+
 #[test]
 fn a_message_added_after_a_lookup_shows_on_the_next_one() {
     let context = entity_context();
