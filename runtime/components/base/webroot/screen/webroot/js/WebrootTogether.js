@@ -33,8 +33,6 @@
     const raw = (obj) => (root.Vue && root.Vue.markRaw ? root.Vue.markRaw(obj) : obj);
 
     const SECOND = 1000;
-    // what is typed is sent this long after, once for keys that come together
-    const TYPED = 200;
     // the server takes a page's word on what its user may edit for a little over three minutes
     const RENEW = 110 * SECOND;
     // a form made again (after a save, an applied change) is the same one to the others
@@ -358,6 +356,8 @@
     const moved = (place, [at, out, put]) => (place <= at ? place : place >= at + out ? place - out + put.length : at + put.length);
 
     const together = {
+        // what is typed is sent this long after, once for keys that come together (tests set it)
+        TYPED: 200,
         // the forms of the page that may be shared, by key
         shares: new Map(),
         // the records the user edits together, "entity id", for as long as the page is about them
@@ -927,7 +927,7 @@
         typed(share, name) {
             share.dirty.add(name);
             // a very long text goes to the others whole, so less often
-            const wait = share.hurry ? 0 : together.long(share, name) ? TYPED + String(share.known[name] || "").length / 32 : TYPED;
+            const wait = share.hurry ? 0 : together.TYPED + (together.long(share, name) ? String(share.known[name] || "").length / 32 : 0);
             if (share.hurry) { clearTimeout(share.sendTimer); share.sendTimer = null; }
             if (!share.sendTimer) share.sendTimer = setTimeout(() => together.flush(share), wait);
         },
