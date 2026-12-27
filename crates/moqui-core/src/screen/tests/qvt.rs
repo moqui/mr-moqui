@@ -2837,14 +2837,16 @@ fn a_url_built_in_a_peek_render_does_not_carry_peek() {
 
 /// `status-chip` (Big-Reviews1 5.1) writes every mode from one element: in qvt the tonal q-chip of its color, dense unless
 /// md, the text encoded (braces as references), with its id, icon, tooltip and class; a color that is not a color name is
-/// grey-7, so a row's value cannot break out of the class; a chip with no text or a false condition writes nothing. html is
-/// a span.status-chip with the color in data-color, html-print, text, csv and xml the text alone (csv and xml in the list's
-/// cells only), xlsx the text as the cell's value.
+/// grey-7, so a row's value cannot break out of the class; a filled chip (a record's key) is the q-chip with no tonal class or
+/// color; a chip with no text or a false condition writes nothing. html is a span.status-chip with the color in data-color
+/// (data-look for a filled one), html-print, text, csv and xml the text alone (csv and xml in the list's cells only), xlsx
+/// the text as the cell's value.
 #[test]
 fn a_status_chip_writes_its_text_and_color_in_every_mode() {
     let out = render_mode("StatusChips", "", "qvt", &[]);
     for expected in [
         r#"<q-chip id="Headline" square class="q-ma-none m-tonal text-primary q-ml-sm" icon="sym_o_rocket_launch">Released<q-tooltip>Since Monday</q-tooltip></q-chip>"#,
+        r#"<q-chip id="RecordKey" dense square class="q-ma-none q-mr-sm text-mono">RK-100</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-negative">Overdue</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-positive">Approved</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7">On &#123;&#123;hold}} &amp; &lt;b&gt;</q-chip>"#,
@@ -2859,6 +2861,7 @@ fn a_status_chip_writes_its_text_and_color_in_every_mode() {
     let html = render_mode("StatusChips", "", "html", &[]);
     for expected in [
         r#"<span id="Headline" class="status-chip q-ml-sm" data-color="primary" title="Since Monday">Released</span>"#,
+        r#"<span id="RecordKey" class="status-chip q-mr-sm text-mono" data-look="filled">RK-100</span>"#,
         r#"<span class="status-chip" data-color="negative">Overdue</span>"#,
         r#"<span class="status-chip" data-color="positive">Approved</span>"#,
         r#"<span class="status-chip" data-color="grey-7">On {{hold}} &amp; &lt;b&gt;</span>"#,
@@ -2877,7 +2880,7 @@ fn a_status_chip_writes_its_text_and_color_in_every_mode() {
         "{print}"
     );
     let text = render_mode("StatusChips", "", "text", &[]);
-    for expected in ["Released", "Overdue", "Approved", "On {{hold}} & <b>"] {
+    for expected in ["Released", "RK-100", "Overdue", "Approved", "On {{hold}} & <b>"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
     assert!(!text.contains("Hidden chip") && !text.contains("positive"), "{text}");

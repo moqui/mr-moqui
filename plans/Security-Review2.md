@@ -24,16 +24,16 @@
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
 > commit `8304034`), from a measure of what changed in the code since round 1 read it, and from the security items of this
-> week's three reviews ([Redundancy](proposals/Redundancy-Review.md), [Gotcha](proposals/Gotcha-Review.md),
-> [Easy wins](proposals/Easy-Wins-Review.md)). Nothing was run and no code was changed to write it. The owner decided its
+> week's three reviews ([Redundancy](archive/Redundancy-Review.md), [Gotcha](archive/Gotcha-Review.md),
+> [Easy wins](archive/Easy-Wins-Review.md)). Nothing was run and no code was changed to write it. The owner decided its
 > open points on 2026-12-15, ten and then five more that the first ten left ([Decisions](#decisions)), and the plan below
 > agrees with all fifteen. Nothing is left for the owner to decide before it starts.
 >
 > Big-Reviews1's security items were fixed on 2026-12-16; [check first](#state-after-the-fix-pass-of-december-16) says where each row stands.
 >
-> Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
+> Order, decided 2026-12-16: [Big-Reviews1](archive/Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
 > that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
-> [section 3](Big-Reviews1.md#3-step-2-access) says which rows to close, lower or add.
+> [section 3](archive/Big-Reviews1.md#3-step-2-access) says which rows to close, lower or add.
 
 This is the plan for the last security review before 0.1.0. It keeps round 1's terms so the two documents read as one
 record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity scale and status values, the same report
@@ -408,13 +408,13 @@ warehouse services with no caller (EW:C1-1 to C1-7, C1-10, C1-12), bearer links 
 revoke screen (EW:C2-6, C2-11), and the raw entity editor behind Commons search (EW:C2-1). Each adds surface. They
 wait until round 2 is done and are not built before it (decision 8). Easy wins that give a caller nothing new to
 reach can go ahead. Read again on 2026-12-16, that moves some items, and the owner agreed:
-[Big-Reviews1, section 7](Big-Reviews1.md#7-step-6-joins) has the list that holds. EW:C2-1 takes the raw editor away and
+[Big-Reviews1, section 7](archive/Big-Reviews1.md#7-step-6-joins) has the list that holds. EW:C2-1 takes the raw editor away and
 EW:C2-6 is the missing revoke screen, so both go ahead.
 
 ### State after the fix pass of December 16
 
 Big-Reviews1's security items and the rows of the table above were fixed on 2026-12-16, in batches each reviewed by a
-second agent before it landed, with a spec that failed first for each fault ([Big-Reviews1](Big-Reviews1.md) has the
+second agent before it landed, with a spec that failed first for each fault ([Big-Reviews1](archive/Big-Reviews1.md) has the
 item states). This review pins its commits after them, as decided. Commits are short ids in the repository named.
 
 | Row | State | Where |
@@ -433,11 +433,11 @@ item states). This review pins its commits after them, as decided. Commits are s
 | G:A2-3 | **Fixed.** No success message beside an error | mr-moqui a23c21f73 |
 | G:A2-9 | **Fixed.** `return error="true"` with no message refuses | mr-moqui a23c21f73; mr-marble 3efb9a97 |
 | G:A2-4, G:B1-8 | **Fixed.** `method="get"` is read-only, the writing links post, a lint refuses a read-only write; one `reads_only` | mr-moqui 33a15f978; mr-boss 349f81a6 |
-| G:A2-1, -2 | **Fixed in part.** A guard's refusal stands (1.2) and `ignore-error` takes back only its own errors. The `optional` call (Big-Reviews1 4.6) is not built | mr-moqui eef50202b |
+| G:A2-1, -2 | **Fixed in part.** A guard's refusal stands (1.2) and `ignore-error` takes back only its own errors. The `optional` call (Big-Reviews1 4.6) was built on December 17 | mr-moqui eef50202b, 71c170c3e |
 | R:A2 | **Fixed.** The framework's and the apps' refusals are 4xx, an entity ECA's included; `unmarked-refusal` is a lint error in every component | mr-moqui 06ad27032, 2f2874785, 8e472b1be, 91e895cac; mr-boss 0b98998d; mr-mantle 5f0d294a |
 | R:A4 | **Fixed.** Rspamd, SSO, printers and the load runner are guarded against link-local and metadata addresses, and MySQL under verify-full checks each address it connects to; the other hand-built clients are listed with why no guard applies | mr-moqui f09d16a05, 0bf3c9606, 7bf522701, 66452440a, 67e3cb225 |
 | R:B2-9 | **Low, fixed.** Forum, avatar, import and theme files are checked by their bytes (`PortalMedia.js`) | mr-mantle f3192449, 4253c8d0; mr-pass 413629e, 012c6ad |
-| G:C-7 | **Open.** LIKE escaping is Big-Reviews1 4.2, a find operator change; no injection | |
+| G:C-7 | **Fixed** December 17 and 27: typed searches use `contains` and `begins`, which escape (Big-Reviews1 4.2); there was no injection | |
 | R:C2-7 | **Closed: deliberate.** The anonymous intake form | |
 | G scan | **Open.** P1's starting list | |
 

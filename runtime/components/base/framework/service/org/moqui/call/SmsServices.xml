@@ -99,8 +99,9 @@ along with this software (see the LICENSE.md file). If not, see
             emergency, numberNotGranted, internationalNotEnabled, premiumNotEnabled, optedOut, consentRequired (isPromotional
             with no sms-consent provider saying yes: an app's, or one a component's conf registers, asked for the system
             too), dailyLimit (the user's and all users' texts, or the system's own; a promotional text also its number's
-            smsMaxPromotionalPerNumber, and one with no user that alone, not the system's). Out also the numbers in E.164
-            and the bridge.</description>
+            smsMaxPromotionalPerNumber, and one with no user that alone, not the system's; a notice with no user from another
+            number than the system's that number's own count, with the same limit). Out also the numbers in E.164 and the
+            bridge.</description>
         <in-parameters>
             <parameter name="fromNumber" required="true"/>
             <parameter name="toNumber" required="true"/>
@@ -133,11 +134,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="note" noun="SmsSent" allow-remote="false">
-        <description>Internal: a text went to the provider (taken, or not known): it counts for the day of userId (empty: the
-            system's) and of the deployment (BucketCounter).</description>
+        <description>Internal: a text went to the provider (taken, or not known): it counts for the day of userId and of
+            the deployment, or with no userId for the system's or fromNumber's (BucketCounter).</description>
         <in-parameters>
             <parameter name="userId"/>
-            <parameter name="fromNumber"><description>With isPromotional, the number whose promotional count it is</description></parameter>
+            <parameter name="fromNumber"><description>The number it went from, whose promotional texts or notices it counts with (empty:
+                the system's)</description></parameter>
             <parameter name="isPromotional" type="Boolean" default="false"/>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('noteSent', context))</script></actions>
@@ -150,7 +152,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId"/>
             <parameter name="chatRoomId"><description>A room's text to its text member: the room's count</description></parameter>
             <parameter name="counterDay"/>
-            <parameter name="fromNumber"><description>With isPromotional, the number whose promotional count it was</description></parameter>
+            <parameter name="fromNumber"><description>The number it was checked from, whose promotional texts or notices it counted with
+                (empty: the system's)</description></parameter>
             <parameter name="isPromotional" type="Boolean" default="false"/>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('releaseSend', context))</script></actions>

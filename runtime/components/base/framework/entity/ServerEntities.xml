@@ -1504,7 +1504,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="bucketId" type="id-long" is-pk="true"/>
         <field name="counterScope" type="id"/>
         <field name="counterKey" type="text-medium"><description>Absent for a hashed key such as an address or
-            promotional phone number.</description></field>
+            the phone number of promotional texts or notices.</description></field>
         <field name="windowStartDate" type="date-time"/>
         <field name="countValue" type="number-integer"/>
         <field name="lastCountDate" type="date-time"/>

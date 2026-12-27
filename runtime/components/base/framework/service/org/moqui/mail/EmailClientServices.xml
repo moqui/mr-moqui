@@ -88,13 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const cf = ec.entity.conditionFactory
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const LEVELS = {EapRead: 1, EapSend: 2, EapManage: 3}
             const PERMISSIONS = [null, 'EapRead', 'EapSend', 'EapManage']
             accountList = []
@@ -1528,13 +1522,7 @@ along with this software (see the LICENSE.md file). If not, see
             const LIST_FIELDS = ['emailMessageId', 'rootEmailMessageId', 'parentEmailMessageId', 'emailAccountId', 'emailFolderId',
                 'statusId', 'subject', 'snippet', 'fromAddress', 'fromName', 'toAddresses', 'ccAddresses', 'bccAddresses', 'messageDate', 'isRead',
                 'isFlagged', 'isAnswered', 'hasAttachment', 'snoozedThruDate', 'scheduledSendDate', 'archivedDate', 'sendError', 'messageSize']
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const {splitAddresses, recipientsOf} = ec.resource.script('component://framework/service/org/moqui/mail/MessageAddresses.js')
             threadList = []
             hasMore = false
@@ -1610,10 +1598,10 @@ along with this software (see the LICENSE.md file). If not, see
                 cf.makeCondition('snoozedThruDate', 'less-equals', now)], 'or')
 
             // the operators of the search line as conditions; false when one cannot match anything
-            const like = (field, text) => cf.makeCondition(field, 'like', `%${text}%`, false, true)
-            const notLike = (field, text) => cf.makeCondition(field, 'not-like', `%${text}%`, true, true)
-            const anyLike = (fields, text, negate) => negate ? cf.makeCondition(fields.map((field) => notLike(field, text)), 'and')
-                    : cf.makeCondition(fields.map((field) => like(field, text)), 'or')
+            const has = (field, text) => cf.makeCondition(field, 'contains', text, false, true)
+            const hasNot = (field, text) => cf.makeCondition(field, 'not-contains', text, true, true)
+            const anyHas = (fields, text, negate) => negate ? cf.makeCondition(fields.map((field) => hasNot(field, text)), 'and')
+                    : cf.makeCondition(fields.map((field) => has(field, text)), 'or')
             const flagIs = (field, on) => on ? cf.makeCondition(field, 'equals', 'Y') : cf.makeCondition(field, 'not-equals', 'Y', true)
             const idsIn = (ids, negate) => negate ? (ids.length ? cf.makeCondition('emailMessageId', 'not-in', ids) : null)
                     : (ids.length ? cf.makeCondition('emailMessageId', 'in', ids) : false)
@@ -1645,11 +1633,11 @@ along with this software (see the LICENSE.md file). If not, see
                 let condition = null
                 switch (term.operator) {
                     case 'in': continue
-                    case 'from': condition = anyLike(['fromAddress', 'fromName'], value, negate); break
-                    case 'to': condition = anyLike(['toAddresses', 'ccAddresses', 'bccAddresses'], value, negate); break
-                    case 'cc': condition = anyLike(['ccAddresses'], value, negate); break
-                    case 'bcc': condition = anyLike(['bccAddresses'], value, negate); break
-                    case 'subject': condition = anyLike(['subject'], value, negate); break
+                    case 'from': condition = anyHas(['fromAddress', 'fromName'], value, negate); break
+                    case 'to': condition = anyHas(['toAddresses', 'ccAddresses', 'bccAddresses'], value, negate); break
+                    case 'cc': condition = anyHas(['ccAddresses'], value, negate); break
+                    case 'bcc': condition = anyHas(['bccAddresses'], value, negate); break
+                    case 'subject': condition = anyHas(['subject'], value, negate); break
                     case 'has': condition = flagIs('hasAttachment', !negate); break
                     case 'is':
                         if (value === 'unread') condition = flagIs('isRead', negate)
@@ -1670,7 +1658,7 @@ along with this software (see the LICENSE.md file). If not, see
                         break
                     }
                     case 'filename': {
-                        const ids = Array.from(ec.entity.find('moqui.basic.email.EmailMessageAttachment').condition(like('fileName', value))
+                        const ids = Array.from(ec.entity.find('moqui.basic.email.EmailMessageAttachment').condition(has('fileName', value))
                                 .selectField('emailMessageId').list()).map((row) => row.emailMessageId)
                         condition = idsIn(Array.from(new Set(ids)), negate)
                         break
@@ -1775,9 +1763,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (searchMode == null) {
                     searchMode = 'text'
-                    for (const word of search.wordList || []) termConditions.push(anyLike(TEXT_FIELDS, word, false))
-                    for (const phrase of search.phraseList || []) termConditions.push(anyLike(TEXT_FIELDS, phrase, false))
-                    for (const text of search.excludeList || []) termConditions.push(anyLike(TEXT_FIELDS, text, true))
+                    for (const word of search.wordList || []) termConditions.push(anyHas(TEXT_FIELDS, word, false))
+                    for (const phrase of search.phraseList || []) termConditions.push(anyHas(TEXT_FIELDS, phrase, false))
+                    for (const text of search.excludeList || []) termConditions.push(anyHas(TEXT_FIELDS, text, true))
                 }
             }
             const notTrashJunk = () => trashJunk.length ? cf.makeCondition('emailFolderId', 'not-in', trashJunk, true) : null
@@ -1815,9 +1803,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (flaggedOnly) add(cf.makeCondition('isFlagged', 'equals', 'Y'))
                 if (hasAttachment === true) add(cf.makeCondition('hasAttachment', 'equals', 'Y'))
                 if (hasAttachment === false) add(cf.makeCondition('hasAttachment', 'not-equals', 'Y', true))
-                if (fromAddress) add(cf.makeCondition([like('fromAddress', fromAddress), like('fromName', fromAddress)], 'or'))
-                if (toAddress) add(cf.makeCondition([like('toAddresses', toAddress), like('ccAddresses', toAddress)], 'or'))
-                if (subject) add(like('subject', subject))
+                if (fromAddress) add(cf.makeCondition([has('fromAddress', fromAddress), has('fromName', fromAddress)], 'or'))
+                if (toAddress) add(cf.makeCondition([has('toAddresses', toAddress), has('ccAddresses', toAddress)], 'or'))
+                if (subject) add(has('subject', subject))
                 if (fromDate != null) add(cf.makeCondition('messageDate', 'greater-equals', fromDate))
                 if (thruDate != null) add(cf.makeCondition('messageDate', 'less', thruDate))
                 if (minSize != null) add(cf.makeCondition('messageSize', 'greater-equals', minSize))
@@ -2018,13 +2006,7 @@ along with this software (see the LICENSE.md file). If not, see
                 'emailIdentityId', 'statusId', 'emailTypeEnumId', 'messageId', 'subject', 'body', 'bodyText', 'contentType', 'fromAddress',
                 'fromName', 'toAddresses', 'ccAddresses', 'bccAddresses', 'inReplyTo', 'referencesHeader', 'isRead', 'isFlagged',
                 'isAnswered', 'hasAttachment', 'snippet', 'messageSize', 'sendError'].concat(DATE_FIELDS)
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             messageList = []
             unreadCount = 0
             canSend = false
@@ -3218,7 +3200,7 @@ along with this software (see the LICENSE.md file). If not, see
             const cf = ec.entity.conditionFactory
             const MAX_MESSAGES = 20000, CHUNK = 50
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
-            const millis = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
+            const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             changes = []; more = false; reset = false; lastSeq = 0
             const userId = ec.user.userId
             if (!userId) { ec.message.addError('No user'); return }
@@ -3413,7 +3395,7 @@ along with this software (see the LICENSE.md file). If not, see
             const cf = ec.entity.conditionFactory
             const MESSAGE = 'moqui.basic.email.EmailMessage'
             found = false; conflict = false; current = null; differentList = []
-            const millis = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
+            const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const truth = (value) => value === true || value === 'Y' || value === 'true'
             if (!emailMessageId && !rootEmailMessageId) return
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
@@ -3793,13 +3775,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const MESSAGE = 'moqui.basic.email.EmailMessage'
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             sent = false
             messageId = null
             sendError = null
@@ -5070,13 +5046,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const matched = {}
             const failing = new Set()
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             for (const id of ids) {
                 const message = ec.entity.find(MESSAGE).condition('emailMessageId', id).one()
                 if (message == null || message.emailAccountId !== accountId) continue
@@ -5708,7 +5678,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameters({userId: access.account.ownerUserId, emailAddressList: []}).disableAuthz().call()?.hookService ?? null
             const row = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
             if (row == null) return
-            const toMillis = (value) => value == null || value === '' ? null : Number(value)
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             outOfOffice = {emailAccountId: emailAccountId, enabled: row.disabled !== 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
                 subject: row.subject ?? null, bodyHtml: row.bodyHtml ?? null, internalBodyHtml: row.internalBodyHtml ?? null,
                 replyOncePerDays: row.replyOncePerDays ?? null, replyAudienceEnumId: row.replyAudienceEnumId || 'EraEveryone',
@@ -5819,13 +5789,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('send#OutOfOfficeReplies is internal')); return }
             const ids = Array.from(emailMessageIdList || []).filter((id) => id)
             if (!ids.length) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
             if (account == null || account.accountKindEnumId === 'EakInternal' || !account.emailServerId) return
             const reply = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
@@ -6032,7 +5996,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (groupIds.length) reach.push(cf.makeCondition('userGroupId', 'in', groupIds))
             let find = ec.entity.find('moqui.basic.email.EmailTextBlock').condition(cf.makeCondition(reach, 'or'))
             if (searchText) find = find.condition(cf.makeCondition(['title', 'shortcut', 'bodyHtml']
-                    .map((field) => cf.makeCondition(field, 'like', `%${searchText}%`, false, true)), 'or'))
+                    .map((field) => cf.makeCondition(field, 'contains', searchText, false, true)), 'or'))
             textBlockList = Array.from(find.orderBy('title').list()).map((row) => ({emailTextBlockId: row.emailTextBlockId,
                 ownerUserId: row.ownerUserId ?? null, userGroupId: row.userGroupId ?? null, title: row.title ?? null, shortcut: row.shortcut ?? null,
                 bodyHtml: row.bodyHtml ?? null, isOwner: row.ownerUserId === userId, isShared: !!row.userGroupId}))

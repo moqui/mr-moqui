@@ -465,7 +465,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="JmpElsewhereForm" transition="connectJmpElsewhere" map="jmpElsewhereForm">
                                 <field name="phoneNumber"><default-field title="Number">
-                                    <drop-down allow-empty="false"><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
+                                    <drop-down><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
                                 <field name="jid"><default-field title="JID" tooltip="The XMPP address JMP sends your texts to, as your XMPP app shows it"><text-line size="30" maxlength="320"/></default-field></field>
                                 <field name="password"><default-field title="Password" tooltip="The account's password, or an app password where the server has them. Empty keeps the one kept"><password size="30" maxlength="1024"/></default-field></field>
                                 <field name="host"><default-field title="Server (optional)" tooltip="Empty finds the server from the JID"><text-line size="30" maxlength="253"/></default-field></field>

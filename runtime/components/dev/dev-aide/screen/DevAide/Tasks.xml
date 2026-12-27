@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <form-single name="TaskSourceForm" transition="setSource">
             <field name="taskSourceId"><default-field title="Tasks from"><drop-down allow-empty="true">
                 <list-options list="sourceOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-            <field name="taskAppName"><default-field title="Open in"><drop-down allow-empty="false">
+            <field name="taskAppName"><default-field title="Open in"><drop-down>
                 <list-options list="appOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
             <field name="submitButton"><default-field title="Use"><submit/></default-field></field>
         </form-single>

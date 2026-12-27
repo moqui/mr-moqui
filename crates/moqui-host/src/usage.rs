@@ -289,7 +289,7 @@ moqui lint [file | --screens [report-file] | --report-defaults [report-file] | -
   moqui lint --screens
   moqui lint --screens /tmp/screen-lint.txt
   moqui lint --screens --qvt-static
-  moqui lint --report-defaults plans/big-reviews1/defaults-sites.txt
+  moqui lint --report-defaults plans/archive/big-reviews1/defaults-sites.txt
   moqui lint --groovy runtime/components/addon/mr-mantle
   moqui lint --groovy --all runtime/components/addon/mr-mantle
 

@@ -1,5 +1,5 @@
 # The local copies of ScriptLib functions and whether each answers as the library's (Big-Reviews1 5.2).
-# Written by plans/big-reviews1/scan/libeq.mjs; run it again on the tree the sweep starts from.
+# Written on December 17 by libeq.mjs, now scripts/script-lib-copies.mjs; run that again on the tree the sweep starts from.
 # 4729 files read; 1163 copies: 2 equal, 1161 differ, 0 not run.
 # equal: the copy can go, imported as `const <import> = lib` (its file's other names unchanged). differs: read by hand.
 # scope: top (the file's or script's top level) or nested (inside a function: the import goes there or at the top).

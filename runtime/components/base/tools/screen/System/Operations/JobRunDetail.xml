@@ -33,7 +33,6 @@ along with this software (see the LICENSE.md file). If not, see
                 in-map="{jobRunId:jobRunId}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="recordFound" from="!!found?.run"/>
-        <script>ec.message.clearErrors()</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <if condition="mount.raw">
             <entity-find-one entity-name="moqui.service.job.ServiceJobRun" value-field="serviceJobRun"/>

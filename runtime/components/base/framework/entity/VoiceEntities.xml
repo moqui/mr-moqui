@@ -934,7 +934,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="smsMaxPromotionalPerNumber" type="number-integer"><description>Promotional texts one of our numbers
             sends a day (1000 when empty), counted for the number (promo:(phoneNumber)): a campaign's texts, sent with no
             user, count here and not against smsSystemMaxPerDay, so they never use up what sign-in codes need; a user's
-            promotional text counts here too, beside the user's limits</description></field>
+            promotional text counts here too, beside the user's limits. The notices sent with no user from a number other
+            than smsSystemNumber have the same limit, counted apart (notice:(phoneNumber))</description></field>
         <field name="smsSpamFilter" type="text-indicator"><description>N turns the spam filter of texts from outside
             numbers off for everyone (SmsSpamServices, plans/archive/Comms-Messaging.md §18.3 phase 11); on when empty</description></field>
         <field name="smsSpamThreshold" type="number-integer"><description>The score at which a text is spam (100 when

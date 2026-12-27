@@ -38,7 +38,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.runList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {failed: 'negative', itemsFailed: 'deep-orange', stopped: 'deep-orange', running: 'info', waiting: 'info', succeeded: 'positive'}
             const duration = value => value == null ? '' : value < 1000 ? value + ' ms' : value < 120000 ? Math.round(value / 1000) + ' s' : Math.round(value / 60000) + ' min'
             runs = Array.from(found?.runList || []).map(row => Object.assign({}, row, {

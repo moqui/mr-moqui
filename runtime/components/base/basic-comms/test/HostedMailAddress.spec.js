@@ -3,7 +3,7 @@
 // makes one, gives one another address, or makes an account one (plans/archive/Security-Review.md SEC-MAIL-01); a mail user
 // still makes an account of another server.
 // The quota of such an account is set by a holder too (SEC-MAIL-07), and so is storeAllowPlain, which lets a plain imap or
-// pop3 store sign in without TLS (mr-moqui plans/Big-Reviews1.md, Joins: storeAllowPlain).
+// pop3 store sign in without TLS (mr-moqui plans/archive/Big-Reviews1.md, Joins: storeAllowPlain).
 // Run: ./moq test basic-comms --spec HostedMailAddress
 const USER = "SPEC_HMA_USER"
 const HOLDER = "SPEC_HMA_HOLDER"

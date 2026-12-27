@@ -4,16 +4,9 @@
 // permission with ec.user.hasPermission, never a group name. A refusal a person can act on (an unregistered key, a value out of
 // range, a stale revision) is answered as a reason (applied false, reasonCode, reason), never written; a missing permission or
 // a malformed request is an error. No dependency on Mantle or an app.
-const {find, one, rows, map, text, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
-const ms = value =>
-    value == null || value === ""
-        ? null
-        : value instanceof Date
-          ? value.getTime()
-          : /^-?\d+$/.test(String(value))
-            ? Number(value)
-            : Date.parse(String(value))
-const iso = value => (value == null ? null : new Date(ms(value)).toISOString())
+const {find, one, rows, map, text, refusal: refused, toMillis: ms} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+// what is not a time throws: a null of ms would read as 1970
+const iso = value => (value == null ? null : new Date(ms(value) ?? NaN).toISOString())
 // A row's revision: its lastUpdatedStamp, as the caller read it; "" for no row.
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
 

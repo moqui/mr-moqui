@@ -1,15 +1,19 @@
 # Big reviews, pass 1
 
-**Plan of 2026-12-16, with its [decisions](#9-decisions) made that day. The security items were fixed on December 16, and the
-rest of steps 1 to 6 on December 17, each batch reviewed before it merged ([decisions of December 17](#decided-on-december-17)). The
-remainder (6.11's joins, the WAITS joins and the faults found during the pass) is in progress: see [12](#12-the-remainder).** It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
+Archived 2026-12-27, built. What is for after 0.1.0 is in [Future-Plans](../Future-Plans.md#from-the-big-reviews), the
+checks nobody has made in [Testing-Needed](../Testing-Needed.md); nothing of the plan went to Remaining-Work. The
+security items are in [Security-Review2](../Security-Review2.md#state-after-the-fix-pass-of-december-16). The three reviews
+it came from are beside it; they also hold findings that were left out on purpose ([section 10](#10-left-out-and-why)).
+
+**Plan of 2026-12-16, with its [decisions](#9-decisions) made that day.** The security items were fixed on December 16, the
+rest of steps 1 to 6 on December 17, and [the remainder](#12-the-remainder) on December 17 and 27. It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
 read-only reviews of December 14 and 15, checked again and turned into work.
 
 | Source | Letter here |
 |---|---|
-| [Redundancy-Review](proposals/Redundancy-Review.md) | R |
-| [Gotcha-Review](proposals/Gotcha-Review.md) | G |
-| [Easy-Wins-Review](proposals/Easy-Wins-Review.md) | E |
+| [Redundancy-Review](Redundancy-Review.md) | R |
+| [Gotcha-Review](Gotcha-Review.md) | G |
+| [Easy-Wins-Review](Easy-Wins-Review.md) | E |
 
 The three reviews number alike, so an id carries its review's letter: `R:B2-3`, `G:B2-1`, `E:C2-1`. An id starting with
 `N` is a fault found while checking, which no review has. Work items are numbered by step: 1.1, 2.3.
@@ -64,7 +68,7 @@ Small, independent fixes of things that are wrong today. Each is a day or less. 
 | 1.2 | **Fixed December 16**, by an error mark the path's own actions cannot clear; a failed login before the path still answers 401. **A screen's actions can erase a guard's refusal.** `always-actions` refuses a hidden record, then the screen's own actions clear the errors and it renders. Found in Marble's project repositories screen, asked for by itself. | After a guard leaves an error, run no actions of the screen or transition. `ignore-error` takes back only its own errors. | N, G:A2-1, Framework NEW-1 | Yes |
 | 1.3 | **Fixed December 16** (with a milestone approval read by its kind). **A scope field in a find's map is dropped** when the map also holds the whole key: 23 sites. Erasing a forum member on one site ends their memberships on every site, and their data export lists the others. A member who knows a draft's (random) id can read or delete it. | `ForumCore.js:29` `one` sets each field on its own, which repairs 20 sites. `oneWith` at three in `ProjectServices.xml`. Correct four specs whose conditions name no field. Then the lint of 2.8. | G:B1-2, [Access](big-reviews1/Access.md) | Yes |
 | 1.4 | **Fixed December 16**, with `produce#AvailableAssemblies` and the raw receipts (`receive#ShipmentProduct`, `receive#EntireShipment`); a period close also needs FISCAL_CLOSE in the books' organization. **Packing by scan skips the pack permission** and the facility check. `create#PeriodCloseAcctgTrans` posts closing entries with no posting check. | The check at the top of `pack#ShipmentProductScan` and of the period close service. | R:B1-7, Access | Yes |
-| 1.5 | **Fixed December 16:** `has()` asks what is withheld first, and `systemAdmin()` is not held under a narrowed session or a withheld reach. **A permission turned off for agents still counts as held** when the user is an administrator, in Mantle and BOSS, against what [Assist](../docs/ai/Assist.md) promises. | `ProductAccess.has()` asks first whether the permission is withheld, before it passes an administrator (Q7). | N, Access NEW-1 | Yes |
+| 1.5 | **Fixed December 16:** `has()` asks what is withheld first, and `systemAdmin()` is not held under a narrowed session or a withheld reach. **A permission turned off for agents still counts as held** when the user is an administrator, in Mantle and BOSS, against what [Assist](../../docs/ai/Assist.md) promises. | `ProductAccess.has()` asks first whether the permission is withheld, before it passes an administrator (Q7). | N, Access NEW-1 | Yes |
 | 1.6 | **Fixed December 17** (`end#CatalogAssignment`, `ensure#CatalogAssignment`'s Through date, BOSS's bulk by operation). **Bulk "End existing row" ends nothing and reports success.** A product without the category gets it added. "Apply" drops the Through date. | `end#CatalogAssignment` in Mantle, and `thruDate` on `ensure#CatalogAssignment`. BOSS chooses by operation. | G:B2-1, [Answers](big-reviews1/Answers.md) | Yes |
 | 1.7 | **Fixed December 17**, and a csv text of a render-mode goes through the cell's formula guard. **The Status column is empty in CSV exports** of 59 lists. In 10 lists XLSX writes the raw id. | `ScreenCsv.js` and `ScreenText.js` fall back to the field's value. This corrects about 45 of the 62 chips; the chip element (5.1) does the rest. | N, [Consolidation](big-reviews1/Consolidation.md) | Yes |
 | 1.8 | **Fixed December 16.** **"Access token revoked" after the revoke failed.** 39 transitions show a success message beside the error. | `messageCall` in `XmlActions.js` shows no success message while an error stands. Correct the dev-tool template. | G:A2-3, Framework | Yes |
@@ -96,7 +100,7 @@ Who may act or see, decided in one place. The permission names are in [Access](b
 | 2.8 | **Fixed December 16:** `moqui lint --scripts`. **A lint for find maps** (G:B1-2) | Refuses a literal map with a key that is not a field, or with the whole key and more in a find ending `one()`. | M |
 | 2.9 | **Fixed December 16:** one line-manager reader, forum files checked by their bytes, one mail verdict (`ec.mail.authVerdict`). **Line managers, mail verdict, forum files** (R:B2-6, B2-8, B2-9) | One reader each. All three are low severity. | M each |
 
-**With [Security-Review2](Security-Review2.md).** Its "check first" table lists many of these. This pass fixes them, and
+**With [Security-Review2](../Security-Review2.md).** Its "check first" table lists many of these. This pass fixes them, and
 that review then pins its commits and reads the result (Q2). What its table should say by then:
 
 - Close `R:C1-8` (Mantle does check it) and `R:C2-7` (it is deliberate).
@@ -219,7 +223,7 @@ sequenced ids, as the house rule says. About 60 places make these ids. Two cauti
 ## 7. Step 6: joins
 
 Built capabilities that no app uses. All of them still hold after the data model work.
-[Security-Review2](Security-Review2.md) decision 8 holds back those that add surface. It is read as follows
+[Security-Review2](../Security-Review2.md) decision 8 holds back those that add surface. It is read as follows
 (Q2).
 
 **Can go ahead.** One batch for each row, since the items share files.
@@ -390,17 +394,30 @@ Payment holds are released by people with the organization check, never by Assis
   instance's default): its days, coverage ends and useful lives are counted in Chicago. Mantle's OrderProcureToPayBasicFlow
   pins Retail to UTC for its run; the warranty spec counts in Retail's zone.
 
-**Open for the next round:**
-- **D-11, texts for notices:** `queue#NoticeText` is built and unwired. Which notices go by text, and their throttling and
-  quiet hours, are the owner's to decide before a source calls it.
-- **Rounding tails** (payment code), by the currency's digits as 3.6 did: Mantle's shipping markups, time-entry billing,
-  `ProjectServices`, depreciation, bank-file parsing and `post#InvoiceAdjustmentItem`; BOSS's purchasing reports, orders,
-  sourcing, customer service orders and `BillingServices.xml`; Marble's `SalesSummary`; `PaymentWorkflow.js dueBucket` by
-  `Aging.overdue`.
-- **Sweeps, each alone:** 4.3's cleanup (28 `skip-form="false"`, 537 values equal to the default), 4.6's cleanup (461
-  `clearErrors()` after `ignore-error`, `AdminCalls.read()` on the optional call), 5.2's near-equal copies.
-- A `filled` style for `status-chip`, for the 44 record-header id chips; the 17 hand chips left by 5.1.
-- Marble's reports on the business report engine, so its users get downloads filtered by organization (today ADMIN only).
-- Follow-ups from review: a call leg is dropped from the connected list when its node's link goes down; the LLM timeout
-  tests are independent of `HTTP_PROXY`; `EditReport.xml` checks a governed document as the viewer does.
-- Then archive this plan: its after-0.1.0 items to Future-Plans, its checks to Testing-Needed.
+**Done December 27.** The open list of December 17 was read again in the code of that day, then built in batches, each
+reviewed by a fresh agent before it merged:
+- **D-11, texts for notices:** a customer who agreed to texts is told by text that the order shipped, only where the
+  organization has a ready sending profile for texts with the purpose Transactional. The profile gives the number, the
+  quiet hours and the throttle. A consent counts for the number it was given for, and notices no longer use up the
+  sign-in codes' daily count. No other notice goes by text (decided).
+- **Rounding tails**, by the currency's digits: adjustments, grouped time (each entry rounded, then added), milestone
+  shares, financial accounts, the 50/50 split, depreciation, shipping markups, tax of storeless orders, garnishments; BAI2
+  files, whose yen and dinars were read at the wrong scale; the apps' reports, and BOSS's rate dialog, which saved 0.125 as
+  0.13. The Due filter of open items goes by `Aging.overdue`. Postings of stock stay at cost precision, and fixed two-digit
+  display formats stay until a screen is open.
+- **Sweeps:** 488 dead `clearErrors()` by script and 35 more by hand, 553 values equal to the default (2 in widget templates stay, since
+  they are not the default everywhere), the 28 `skip-form="false"`, and the typed searches that were raw or hand-escaped LIKE (4.2's second half): 105 in
+  XML by script, those in scripts by hand.
+- **`AdminCalls.read()` stays off the optional call** (decided): it would lose the name of the missing permission.
+- **Status chips:** `look="filled"` for the 44 record ids, and 14 hand chips more are the element. Why the others stay is in
+  [Practices-App-Dev](../../docs/dev/Practices-App-Dev.md).
+- **Script library:** the near-equal copies are gone, 678 entries of the lint's list are 229, and those stay on purpose.
+  `scripts/script-lib-copies.mjs` compares copies with the library.
+- **Marble's reports** were on the report engine since December 10, a week before the list said otherwise. Its old Report Builder
+  checks a governed document when it lists or opens one for editing, as its viewer does.
+- **Review follow-ups:** a call leg leaves the connected list when its node's link goes down, and comes back with it; the
+  connect timeout tests do not depend on a proxy setting.
+- **Gaps found beside items marked fixed:** 6.2 (topics no app declared), 1.11 (lists cut before the search), 1.15 (flags that took
+  only `Y`), 2.2 (group tests; `MessageLinks.js` stays, as the framework's mail crate has the same test), R:B2-14 (finds
+  limited before templates were taken out), R:C1-11 (one set of open case statuses), a product's storage type, and a
+  photo of a receipt read by the model bound to extract (decided). Conversation and Files were on Commerce's orders already.

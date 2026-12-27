@@ -177,7 +177,7 @@ function build(ec, sri, options) {
 }
 
 // Whether the page finds by meaning (js/MoquiFind.js, docs/ui/Semantic-Find.md): a signed-in user on a server with an
-// embedding model; otherwise the script is not loaded and Ctrl+F stays the browser's own find (mr-moqui plans/Big-Reviews1.md
+// embedding model; otherwise the script is not loaded and Ctrl+F stays the browser's own find (mr-moqui plans/archive/Big-Reviews1.md
 // B-12). A page that turns it on attaches it to its text (BOSS's Knowledge reader).
 function findByMeaning(ec) {
     try {

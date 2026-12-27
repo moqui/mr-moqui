@@ -36,15 +36,7 @@ const OPEN = ['CtsRinging', 'CtsConsulting']
 /** The media encryption of every call but an end-to-end encrypted one (W8, e2ee-sframe), which takes no phone legs. */
 const PLAIN_MEDIA = 'dtls-srtp'
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one, rows, toMillis: ms} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const ringSeconds = () => clamp(Math.round(Number(ec.factory.getConfValue('calls@transfer-ring-seconds') || 30)) || 30, 10, 120)
 

@@ -3334,8 +3334,9 @@ surface but MCP; a worker's run has none of them.
   size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
   The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm). What the `extract` feature is bound to is where outsiders'
   documents go: Mantle's Read the bill (`read#Bill`, BOSS's bill uploads) sends a supplier's bill file to that model and to
-  nothing else, so binding `extract` to a remote provider sends suppliers' bills to that provider; mark the binding Local
-  Only to keep them on the site. With `extract` unbound the bill reader is off and says so.
+  nothing else, and so does Read receipt on an expense claim with a photo (`read#Receipt`). Binding `extract` to a remote
+  provider sends suppliers' bills and employees' receipts to that provider; mark the binding Local Only to keep them on the
+  site. With `extract` unbound the bill reader is off, a photo of a receipt is not read, and both say so.
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is

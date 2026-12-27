@@ -33,20 +33,11 @@
 // is shared beyond the caller's scope (design §4.1).
 const ADMIN_GROUP = "ADMIN"
 const MEMBER = "moqui.security.UserGroupMember"
-const {find, one, rows, map, text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {find, one, rows, map, text, toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const {onItsOwn, endOnItsOwn, endInGroups, endOwn: endGivenOwn} = ec.resource.script(
     "component://framework/service/org/moqui/admin/GivenLinks.js"
 )
-const ms = value =>
-    value == null || value === ""
-        ? null
-        : value instanceof Date
-          ? value.getTime()
-          : /^-?\d+$/.test(String(value))
-            ? Number(value)
-            : Date.parse(String(value))
 const open = (row, at) => (ms(row.fromDate) ?? -Infinity) <= at && (ms(row.thruDate) ?? Infinity) > at
-const nowMs = () => ms(ec.user.nowTimestamp)
 const memberKey = row => row.userGroupMemberId || row.userGroupId + "\u0000" + row.userId + "\u0000" + ms(row.fromDate)
 
 // For one group and one user or permission, return the interval a new grant may occupy.
@@ -358,9 +349,8 @@ function heldBeyond(userId) {
 // The accounts whose username or name holds a text, ignoring case: the first 200 by username.
 function accountsLike(term) {
     const factory = ec.entity.conditionFactory
-    const like = "%" + term.replace(/[\\%_]/g, character => "\\" + character) + "%"
     const named = factory.makeCondition(
-        ["username", "userFullName"].map(field => factory.makeCondition(field, "like", like).ignoreCase()),
+        ["username", "userFullName"].map(field => factory.makeCondition(field, "contains", term).ignoreCase()),
         "or"
     )
     return Array.from(find(ACCOUNT).condition(named).selectField("userId").orderBy("username").limit(200).list()).map(

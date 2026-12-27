@@ -60,16 +60,7 @@ const MAX_RULES = 50
 const MAX_LISTS = 50
 const MAX_ENTRIES = 500
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
-const {yes, blank, calendarDateText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {yes, blank, calendarDateText, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)
@@ -1310,10 +1301,9 @@ function searchDialable(p) {
     }
     if (unavailable) {
       // no app answers: the framework's users that a number of ours rings
-      const like = '%' + text.toLowerCase() + '%'
       const cf = ec.entity.conditionFactory
-      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'like', like, false, true),
-        cf.makeCondition('userFullName', 'like', like, false, true)], 'or')).limit(50).list())
+      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'contains', text, false, true),
+        cf.makeCondition('userFullName', 'contains', text, false, true)], 'or')).limit(50).list())
       for (const account of accounts) {
         if (resultList.length >= limit) break
         const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: account.userId }).map((n) => n.phoneNumber)

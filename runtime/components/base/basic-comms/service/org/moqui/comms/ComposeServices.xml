@@ -297,7 +297,7 @@ along with this software (see the LICENSE.md file). If not, see
             optionList = []
             const text = String(term || '').trim()
             const max = Math.max(1, Math.min(limit || 12, 50))
-            const like = (field) => cf.makeCondition(field, 'like', `%${text}%`, false, true)
+            const has = (field) => cf.makeCondition(field, 'contains', text, false, true)
             if (mode === 'internal') return
             if (text.length < 1) return
             const seen = new Set()
@@ -309,10 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList.push({value: clean ? `"${clean}" <${String(address).trim()}>` : String(address).trim(), label: clean ? `${clean} <${String(address).trim()}>` : String(address).trim(), kind: 'address'})
             }
             const userId = ec.user.userId
-            // users of this system, by name or address: the term is text, its % and _ no wildcards; more than a page is read,
-            // so the people left out below seldom leave it short
-            const termText = text.replace(/[\\%_]/g, '\\$&')
-            const has = (field) => cf.makeCondition(field, 'like', `%${termText}%`, false, true)
+            // users of this system, by name or address; more than a page is read, so the people left out below seldom leave it short
             const accounts = Array.from(ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition([has('username'), has('userFullName'),
                     has('emailAddress')], 'or')).condition('emailAddress', 'not-equals', null).condition(cf.makeCondition('disabled', 'not-equals', 'Y', true))
                     .condition('username', 'not-like', '\\_%').selectField('userId').selectField('emailAddress').selectField('userFullName')
@@ -334,7 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const accountIds = Array.from(access?.accountList || []).filter((account) => !account.isInternal).map((account) => account.emailAccountId)
                 if (accountIds.length) {
                     const rows = Array.from(ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
-                            .condition(cf.makeCondition([like('fromAddress'), like('fromName'), like('toAddresses')], 'or'))
+                            .condition(cf.makeCondition([has('fromAddress'), has('fromName'), has('toAddresses')], 'or'))
                             .selectField('fromAddress').selectField('fromName').selectField('toAddresses').orderBy('-messageDate').limit(60).list())
                     const lower = text.toLowerCase()
                     for (const row of rows) {

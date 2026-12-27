@@ -10,8 +10,7 @@ const PARTICIPANT = 'moqui.call.CallParticipant'
 /** The looks a page that joins late is told of. */
 const TOLD = 5
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
+const {find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const calls = (op, parameters) => ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute(op, parameters)
 
 function nameOf(userId, displayName) {

@@ -19,8 +19,7 @@ const ATTACHMENT = 'moqui.chat.ChatAttachment'
 const EVENT = 'moqui.chat.ChatEvent'
 const TYPES = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const localize = (text) => ec.l10n.localize(text)
 const expand = (text, values) => ec.resource.expand(localize(text), '', values)
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')

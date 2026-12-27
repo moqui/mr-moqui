@@ -17,21 +17,21 @@ David's three questions (Dec 14):
 3. Is there any value in LIKE rather than full-text search on columns with a full-text index? If so, separate them;
    otherwise keep as is, perhaps with an optional "LIKE++".
 
-This builds on the redundancy review (plans/proposals/Redundancy-*.md) and plans/archive/Data-Model-Review.md. Overlaps are
+This builds on the redundancy review (plans/archive/Redundancy-*.md) and plans/archive/Data-Model-Review.md. Overlaps are
 cited by id; what those reviews decide is skipped.
 
 ## How to read this
 
 - Each id points to its part file, where the evidence (file:line), proposal, size and risk are:
-  - `A1-*`: [parts/A1-list-form-defaults.md](parts/A1-list-form-defaults.md), list, form and input defaults.
-  - `A2-*`: [parts/A2-screen-practices.md](parts/A2-screen-practices.md), screen actions, transitions and structure.
-  - `B1-*`: [parts/B1-tool-overloads.md](parts/B1-tool-overloads.md), overloads in mr-moqui (schemas, conf, script API).
-  - `B2-*`: [parts/B2-app-overloads.md](parts/B2-app-overloads.md), overloads in Mantle, BOSS, Marble and PASS services.
-  - `C-*`: [parts/C-like-vs-fts.md](parts/C-like-vs-fts.md), LIKE versus full text, with the Postgres test in
-    [like-fts/results.md](like-fts/results.md) (script like_vs_fts.py beside it).
+  - `A1-*`: [parts/A1-list-form-defaults.md](Gotcha-A1-list-form-defaults.md), list, form and input defaults.
+  - `A2-*`: [parts/A2-screen-practices.md](Gotcha-A2-screen-practices.md), screen actions, transitions and structure.
+  - `B1-*`: [parts/B1-tool-overloads.md](Gotcha-B1-tool-overloads.md), overloads in mr-moqui (schemas, conf, script API).
+  - `B2-*`: [parts/B2-app-overloads.md](Gotcha-B2-app-overloads.md), overloads in Mantle, BOSS, Marble and PASS services.
+  - `C-*`: parts/C-like-vs-fts.md, LIKE versus full text, with the Postgres test in
+    like-fts/results.md (script like_vs_fts.py beside it).
 - Size: S a few files, M a module or a pattern in one component, L a pattern across components.
-- The raw counts are in [scan/gotcha-scan.md](scan/gotcha-scan.md) (rerun: `python3 -I scan/scan.py OUTDIR <the five
-  repo roots>`); the plan with the early finds is [plan.md](plan.md).
+- The raw counts are in scan/gotcha-scan.md (rerun: `python3 -I scan/scan.py OUTDIR <the five
+  repo roots>`); the plan with the early finds is plan.md.
 - Every file:line in the parts was read by the agent that wrote it. I re-read six: B2-1 (the bulk call drops
   `operation` and `thruDate`), A2-3 (transition `<actions>` are not guarded by the service-call's error), B1-1 (the
   BOSS `paginate="${!outageTab}"`), B1-8 (`setup` in the read-only verbs), A2-9 (`return error="true" message=""`) and

@@ -199,11 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="isArchived" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const CODES = {CrtDirect: 'direct', CrtPrivate: 'private', CrtPublic: 'public', CrtRecord: 'record'}
             const DEFAULT_VISIBILITY = {CrtDirect: 'CrvMembers', CrtPrivate: 'CrvMembers', CrtPublic: 'CrvUsers', CrtRecord: 'CrvRecord'}
             const ROLE_LEVEL = {CmrOwner: 4, CmrModerator: 3, CmrMember: 2, CmrAgent: 2}
@@ -881,11 +877,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reset" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             changeList = []; lastSeq = 0; more = false; reset = false
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
@@ -1058,11 +1050,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="serverNow" type="Long"><description>The server's clock, which a client's disappearing messages go by</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             const CODES = {CucMembership: 'membership', CucRoom: 'room', CucSettings: 'settings', CucRead: 'read', CucRetention: 'retention'}
             serverNow = Number(ec.user.nowTimestamp)
@@ -1359,11 +1347,7 @@ along with this software (see the LICENSE.md file). If not, see
             const meshState = (roomId, bridgeId) => {
                 const radio = radios[bridgeId]
                 if (!radio) return {}
-                const toMillis = (value) => {
-                    if (value == null || value === '') return null
-                    const number = Number(value)
-                    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-                }
+                const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
                 const limitedAt = toMillis(radio.limitedDate)
                 const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
                 const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusId: 'CdsPending'})
@@ -1572,11 +1556,7 @@ along with this software (see the LICENSE.md file). If not, see
                 blocked: filter spam lists them)</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             filteredCount = 0
             const CODES = {CrtDirect: 'direct', CrtPrivate: 'private', CrtPublic: 'public', CrtRecord: 'record'}
             const DEFAULT_VISIBILITY = {CrtDirect: 'CrvMembers', CrtPrivate: 'CrvMembers', CrtPublic: 'CrvUsers', CrtRecord: 'CrvRecord'}
@@ -1750,11 +1730,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="removedList" type="List"><parameter name="removed" type="Map"/></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             room = null; member = null; access = null; memberList = []; removedList = []
             const byRecord = !chatRoomId
             if (!chatRoomId) {
@@ -2520,11 +2496,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             serverNow = Number(ec.user.nowTimestamp)
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             const CODES = {CetMessage: 'message', CetEdit: 'edit', CetReaction: 'reaction', CetRedaction: 'redaction',
                 CetMembership: 'membership', CetPin: 'pin', CetCall: 'call', CetBoard: 'board', CetPoll: 'poll', CetSystem: 'system'}
@@ -2752,11 +2724,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextBeforeEventSeq" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const snippet = (text) => { const shown = String(text || '').replace(/\s+/g, ' ').trim(); return shown.length > 100 ? shown.slice(0, 99) + '…' : shown }
             threadList = []; hasMore = false; nextBeforeDate = null; nextBeforeEventSeq = null
             const me = ec.user.userId
@@ -4664,11 +4632,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextBeforeEventSeq" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             // a list of prefixes, as a List or as text with commas; like's own wildcards taken out
             const prefixes = (value) => (value == null ? [] : Array.isArray(value) || typeof value !== 'string' ? Array.from(value) : String(value).split(','))
                     .map((part) => String(part || '').trim().replace(/[%_]/g, '')).filter((part) => part)
@@ -4683,7 +4647,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (sealed && (include.length || exclude.length || String(searchText || '').trim())) return
             const size = Math.max(1, Math.min(100, Number(limit) || 30))
             const cf = ec.entity.conditionFactory
-            const text = String(searchText || '').trim().replace(/[%_]/g, '')
+            const text = String(searchText || '').trim()
             // the find of the room's files with the filters; made again for each query
             const filesFind = () => {
                 // a sticker's copy is no file of the room's lists (plans/archive/Comms-Messaging.md §18.3 phase 20)
@@ -4692,7 +4656,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (include.length) find = find.condition(cf.makeCondition(include.map((prefix) => cf.makeCondition('contentType', 'like', prefix + '%').ignoreCase()), 'or'))
                 for (const prefix of exclude) find = find.condition(cf.makeCondition([cf.makeCondition('contentType', 'equals', null),
                     cf.makeCondition('contentType', 'not-like', prefix + '%').ignoreCase()], 'or'))
-                if (text) find = find.condition(cf.makeCondition('fileName', 'like', '%' + text + '%').ignoreCase())
+                if (text) find = find.condition(cf.makeCondition('fileName', 'contains', text).ignoreCase())
                 return find
             }
             let first = filesFind()
@@ -4767,11 +4731,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="summaryMap" type="Map"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             summaryMap = {}
             const seqs = Array.from(new Set(Array.from(eventSeqList || []).map(Number).filter((seq) => Number.isFinite(seq))))
@@ -4862,11 +4822,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextBeforeEventSeq" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             links = []; nextBeforeEventSeq = null
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
             if (ec.message.hasError()) return
@@ -4874,13 +4830,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (access.room.encrypted) return
             const size = Math.max(1, Math.min(100, Number(limit) || 40))
             const cf = ec.entity.conditionFactory
-            const text = String(searchText || '').trim().replace(/[%_]/g, '')
+            const text = String(searchText || '').trim()
             // a search: the room's own links joined to their cached previews (ChatEventLinkPreview), by URL or title
             const linksFind = () => {
                 if (!text) return ec.entity.find('moqui.chat.ChatEventLink').condition('chatRoomId', chatRoomId)
                 return ec.entity.find('moqui.chat.ChatEventLinkPreview').condition('chatRoomId', chatRoomId).condition(cf.makeCondition([
-                    cf.makeCondition('url', 'like', '%' + text + '%').ignoreCase(),
-                    cf.makeCondition([cf.makeCondition('title', 'like', '%' + text + '%').ignoreCase(), cf.makeCondition('previewFailed', 'equals', 'N')], 'and')], 'or'))
+                    cf.makeCondition('url', 'contains', text).ignoreCase(),
+                    cf.makeCondition([cf.makeCondition('title', 'contains', text).ignoreCase(), cf.makeCondition('previewFailed', 'equals', 'N')], 'and')], 'or'))
                     .disableAuthz()
             }
             let first = linksFind()
@@ -4958,11 +4914,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextBeforeReactionSeq" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             messages = []; nextBeforeReactionSeq = null
             const me = ec.user.userId
@@ -5086,11 +5038,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextCursor"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             const KINDS = {mention: 'CuaMention', reply: 'CuaReply', threadReply: 'CuaThreadReply', reaction: 'CuaReaction', reminder: 'CuaReminder'}
             const CODES = {CuaMention: 'mention', CuaReply: 'reply', CuaThreadReply: 'threadReply', CuaReaction: 'reaction', CuaReminder: 'reminder'}
@@ -5297,11 +5245,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="pollMap" type="Map"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             pollMap = {}
             const seqs = Array.from(new Set(Array.from(eventSeqList || []).map(Number).filter((seq) => !Number.isNaN(seq))))
             if (!seqs.length) return
@@ -5692,11 +5636,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const cf = ec.entity.conditionFactory
             eventList = []; total = 0; reasonCode = null
             const me = ec.user.userId
@@ -5821,7 +5761,7 @@ along with this software (see the LICENSE.md file). If not, see
                             cf.makeCondition('expireDate', 'greater', new Date(Number(ec.user.nowTimestamp)))], 'or'))
                 // and never by an agent, as the search index has none
                 if (ec.user.agentId) found = found.condition('expireDate', null)
-                for (const word of words) found = found.condition(cf.makeCondition('bodyText', 'like', `%${word}%`, false, true))
+                for (const word of words) found = found.condition(cf.makeCondition('bodyText', 'contains', word, false, true))
                 return found
             }
             total = find().count()
@@ -5908,11 +5848,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="myStatus" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const OFFLINE_AFTER = 3 * 60000
             const CODES = {UpsOnline: 'online', UpsAway: 'away', UpsDnd: 'dnd', UpsInvisible: 'invisible'}
             statusMap = {}; myStatus = null
@@ -6107,11 +6043,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="published" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             published = false
             if (userId !== ec.user.userId && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('You disconnect only yourself')); return }
             const row = ec.entity.find('moqui.security.UserStatus').condition('userId', userId).forUpdate(true).disableAuthz().one()

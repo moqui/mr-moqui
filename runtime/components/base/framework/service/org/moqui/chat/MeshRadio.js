@@ -40,17 +40,9 @@ const FEATURE_CAP = 1000
 /** The sealed permission that keeps, gives and deletes a radio's key, besides ChatBridgeAdmin. */
 const KEY_PERMISSION = "MESH_RADIO_KEY"
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {blank, find, one, toMillis, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = text => ec.l10n.localize(text)
 const say = (text, values) => ec.resource.expand(L(text), "", values || {})
-const toMillis = value => {
-    if (value == null || value === "") return null
-    const number = Number(value)
-    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => toMillis(ec.user.nowTimestamp)
 const numberOf = value => (value == null || value === "" ? null : typeof value === "object" ? value.toNumber() : Number(value))
 const fingerprintOf = key =>
     String(key || "")

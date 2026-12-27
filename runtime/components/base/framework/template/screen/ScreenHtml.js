@@ -1901,11 +1901,13 @@
         };
 
         // A status-chip (Big-Reviews1 5.1) as a span.status-chip with its color in data-color (moqui-html.css, the stage chips' look
-        // without a state) and the status id in data-status; c is what S.statusChipFn gave.
+        // without a state), or data-look="filled" and no color, and the status id in data-status; c is what S.statusChipFn gave.
         const statusChip = (n, c) => {
+            const filled = at(n, "look") === "filled";
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             w("<span" + A({
-                id: nodeId(n) || null, class: cls("status-chip", xn(at(n, "style")) || null), "data-color": c.color,
+                id: nodeId(n) || null, class: cls("status-chip", xn(at(n, "style")) || null), "data-look": filled ? "filled" : null,
+                "data-color": filled ? null : c.color,
                 "data-status": c.statusId || null, title: tooltip && tooltip !== "null" ? tooltip : null
             }) + ">" + e(c.text) + "</span>\n");
         };

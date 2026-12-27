@@ -79,16 +79,7 @@ const ALGORITHMS = ['SHA-256', 'SHA-512-256', 'MD5']
 const NANP_OTHER_COUNTRIES = ['242', '246', '264', '268', '284', '345', '441', '473', '649', '658', '664', '721', '758', '767',
   '784', '809', '829', '849', '868', '869', '876']
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
-const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {yes, blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const flag = (value) => (yes(value) ? 'Y' : 'N')
 const list = (text) => String(text || '').split(',').map((x) => x.trim()).filter((x) => x)
 

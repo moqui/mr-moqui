@@ -42,9 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
             let find = ec.entity.find('moqui.etl.EtlMapping').orderBy('description').orderBy('mappingId')
             const text = String(context.term || '').trim()
             if (text) find = find.condition(ec.entity.conditionFactory.makeCondition([
-                ec.entity.conditionFactory.makeCondition('description', 'like', '%' + text + '%').ignoreCase(),
-                ec.entity.conditionFactory.makeCondition('targetName', 'like', '%' + text + '%').ignoreCase(),
-                ec.entity.conditionFactory.makeCondition('mappingId', 'like', '%' + text + '%').ignoreCase()], 'or'))
+                ec.entity.conditionFactory.makeCondition('description', 'contains', text).ignoreCase(),
+                ec.entity.conditionFactory.makeCondition('targetName', 'contains', text).ignoreCase(),
+                ec.entity.conditionFactory.makeCondition('mappingId', 'contains', text).ignoreCase()], 'or'))
             const sources = {EtlsEntity: 'Entity', EtlsSql: 'SQL', EtlsFile: 'File', EtlsFlatXml: ec.l10n.localize('Flat XML')}
             const isAdmin = ec.user.hasPermission('DATABASE_ADMIN')
             mappingList = find.limit(200).list().map((row) => ({mappingId: row.mappingId, description: row.description || row.mappingId,

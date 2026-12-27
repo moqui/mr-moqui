@@ -10,7 +10,8 @@
 // exception's own prefix (a database's "ERROR: ", "SQL: ", "URL: ", "JSON: ") is never taken as one, and a reason longer than a
 // refusal's sentence is not a refusal (an exception's text could otherwise reach the screen). The optional call
 // (ec.service.sync()...optional(), service/optional.rs coded and coded_start, Big-Reviews1 4.6 and Q15) reads codes by the
-// same rule in Rust; read() can move onto it, and then this copy goes.
+// same rule in Rust. read() stays off that call, where a missing permission is a fault or gets a fixed sentence: an
+// administrator would no longer read which permission is missing.
 const singleWordCodes = new Set([
     "ACTIVE",
     "CANCELLED",

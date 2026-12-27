@@ -393,7 +393,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="Snippet" initial="closed"><box-header title="Snippet"/><box-body>
                     <form-single name="SnippetForm" transition="runSnippet" map="snippetValues" body-parameters="snippetBody">
                         <field name="artifact" from="'service:' + serviceName"><default-field><hidden/></default-field></field>
-                        <field name="snippetLanguage"><default-field title="Language"><drop-down allow-empty="false">
+                        <field name="snippetLanguage"><default-field title="Language"><drop-down>
                             <option key="xml" text="XML Actions"/><option key="javascript" text="JavaScript"/></drop-down></default-field></field>
                         <field name="snippetBody"><default-field title="Body" tooltip="Run in the sim with the Try's values set"><text-area rows="6" cols="100"/></default-field></field>
                         <field name="submitButton"><conditional-field condition="hasSim &amp;&amp; canTryReal" title="Run in sim"><submit/></conditional-field>
@@ -411,7 +411,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="OverviewTab" condition="tab == 'overview'"><widgets>
                 <form-single name="ServiceSettings" transition="updateSettings" map="settingsValues">
                     <field name="artifact" from="'service:' + serviceName"><default-field><hidden/></default-field></field>
-                    <field name="authenticate"><default-field title="Authenticate"><drop-down allow-empty="false">
+                    <field name="authenticate"><default-field title="Authenticate"><drop-down>
                         <option key="true" text="true"/><option key="false" text="false"/><option key="anonymous-view"/><option key="anonymous-all"/></drop-down></default-field></field>
                     <field name="allowRemote"><default-field title="Allow remote"><check><option key="true" text="Callable over REST and from a browser"/></check></default-field></field>
                     <field name="transactionType"><default-field title="Transaction"><drop-down allow-empty="true">
@@ -548,7 +548,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="Into ${secasPath}, staged until Save." type="p"/>
                     <form-single name="AddSecaForm" transition="addSeca">
                         <field name="artifact" from="'service:' + serviceName"><default-field><hidden/></default-field></field>
-                        <field name="when" from="'post-service'"><default-field title="When"><drop-down allow-empty="false">
+                        <field name="when" from="'post-service'"><default-field title="When"><drop-down>
                             <option key="pre-auth"/><option key="pre-validate"/><option key="pre-service"/><option key="post-service"/>
                             <option key="post-commit"/><option key="tx-commit"/><option key="tx-rollback"/></drop-down></default-field></field>
                         <field name="condition"><default-field title="Condition" tooltip="An expression; empty runs it always"><text-line size="60"/></default-field></field>

@@ -26,17 +26,8 @@ const MAX_DEVICES = 10
 const NODE_STALE_MS = 60000
 const STATUS_CODES = { SdsActive: 'active', SdsRevoked: 'revoked' }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
+const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const yes = (value) => value === true || value === 'Y' || value === 'true' || value === 'y' || value === '1'
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const property = (name) => String((name.includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)) || '').trim()
 
 function refuse(reasonCode, text) {

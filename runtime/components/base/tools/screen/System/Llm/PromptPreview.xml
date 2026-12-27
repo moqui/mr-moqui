@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar><box-body>
             <!-- hemp: tools:outline/Agents#evuas -->
             <form-single name="PreviewOptions" transition=".">
-                <field name="agentId"><default-field title="Agent"><drop-down allow-empty="false" no-current-selected-key="assist">
+                <field name="agentId"><default-field title="Agent"><drop-down no-current-selected-key="assist">
                     <list-options list="agentList" key="${agentId}" text="${agentName ?? agentId}"/></drop-down></default-field></field>
                 <field name="surface"><default-field><drop-down allow-empty="true">
                     <option key="drawer"/><option key="chat"/><option key="a2a"/><option key="mcp"/><option key="job"/><option key="tui"/>

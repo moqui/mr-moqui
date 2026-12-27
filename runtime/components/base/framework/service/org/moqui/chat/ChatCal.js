@@ -27,8 +27,7 @@ const COUNTS = { CcaGoing: 'goingCount', CcaMaybe: 'maybeCount', CcaNo: 'noCount
 const DATE = 'EEE d MMM yyyy'
 const TIME = 'HH:mm'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const millis = (value) => (value == null || value === '' ? null : Number(value))
 const now = () => Number(ec.user.nowTimestamp)
 const localize = (text) => ec.l10n.localize(text)

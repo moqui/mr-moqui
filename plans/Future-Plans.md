@@ -880,6 +880,30 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
 - **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
   source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
 
+## From the big reviews
+
+From [Big-Reviews1](archive/Big-Reviews1.md) (archived 2026-12-27) and the three reviews it came from:
+
+- **`postgresql_embedded` and its 22 packages dropped** (R:A5), for `initdb` and `pg_ctl` run by the framework: the order and the
+  gate are in [Consolidation](archive/big-reviews1/Consolidation.md). It is every install's start path, so a cluster start on Windows in CI comes first.
+- **A scoped token in place of the call stack checks** (2.7; R:B1-7, B2-2), as `GroupPayment.js` has. `personCall` is on 274 lines in 77 files
+  of the add-ons, where the plan counted 32 call sites.
+- **Phone columns derived for lists** that name none (G:A1-14).
+- **A trigram index** (G:C-10): an index attribute, the right to `CREATE EXTENSION`, and a measured table first.
+- **One Drive file picker and one location sender** (R:C2-5, C2-6), in place of the copies in the apps and the maps.
+- **More notices by text** (D-11): a box at the shop's checkout to agree to texts about the order, then delivered, event reminders and
+  cancellations. Only a shipped order goes by text today, to customers whose consent staff recorded.
+- **`optional="true"` in place of `ignore-error="true"`**, over time and where a screen is open: about 1,000 calls. It gives no partial result
+  and warns of a fault, so each called service is read first.
+- **The switch between the old and the new form defaults** (`FORM_DEFAULTS_V2`) and its report taken out. About 8,900 attributes only repeat the
+  new defaults; new screens leave them out.
+- **Finds the script lint cannot check** (2.8): 366 name an entity it does not resolve, and a map held in a variable is not read. A dropped
+  scope field was a real fault at 23 literal maps.
+- **Searches of internal messages by the search facade** (G:C-5), not by LIKE on the body.
+- **A scanned PDF receipt read by the model**, as a photo of one is.
+- The easy wins' [low value list](archive/Easy-Wins-Review.md), of which editing, transfer and reversal of a financial account's entries in BOSS
+  and the undo of "not a duplicate" are the useful ones.
+
 ## Custom fields
 
 From [Order-Task-Screens](archive/Order-Task-Screens.md) (part B). The user held this for later on 2026-12-23.

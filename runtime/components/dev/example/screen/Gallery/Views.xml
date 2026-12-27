@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <form-list name="ExampleList" list="exampleList" views="board,list,calendar" header-dialog="true" saved-finds="true" show-page-size="true"
-                peek-url="../ExampleDetail" skip-form="false">
+                peek-url="../ExampleDetail">
             <entity-find entity-name="moqui.example.Example" list="exampleList">
                 <search-form-inputs default-order-by="exampleDate,exampleId"/>
             </entity-find>

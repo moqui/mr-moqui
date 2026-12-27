@@ -885,10 +885,7 @@ function readiness(p) {
 // nearest the view's middle (extent: west, south, east, north); each with its category, source datasets and licenses and
 // the theme's attribution. Local rows only: no outside request.
 function searchPlaces(p) {
-    const term = text(p.q)
-        .toLowerCase()
-        .replace(/[%_\\]/g, " ")
-        .trim()
+    const term = text(p.q).toLowerCase()
     const out = {results: [], attribution: null}
     if (term.length < 2) return out
     const activeIds = rows(REGION_THEME, {overtureThemeId: "PLACES"})
@@ -909,12 +906,12 @@ function searchPlaces(p) {
     }
     // first the names that start with the text (the importId and nameSearch index), then those that have it anywhere or
     // whose category does, each query bounded, merged and ranked
-    const prefixed = query(cf.makeCondition("nameSearch", "like", term + "%"), 50)
+    const prefixed = query(cf.makeCondition("nameSearch", "begins", term), 50)
     const containing = query(
         cf.makeCondition(
-            cf.makeCondition("nameSearch", "like", "%" + term + "%"),
+            cf.makeCondition("nameSearch", "contains", term),
             "or",
-            cf.makeCondition("basicCategory", "like", "%" + term.replace(/\s+/g, "_") + "%")
+            cf.makeCondition("basicCategory", "contains", term.replace(/\s+/g, "_"))
         ),
         150
     )

@@ -58,9 +58,7 @@ const REASONS = {
   failed: 'The message could not be sent',
 }
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const message = (err) => (err && err.message ? err.message : String(err))
 const millis = (value) => (value == null || value === '' ? null : Number(value))
 const now = () => Number(ec.user.nowTimestamp)
