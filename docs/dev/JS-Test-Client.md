@@ -476,7 +476,7 @@ feature.
 | `locator(css)`, `getByRole(role, { name, exact })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | Locators, resolved again on each use. A name or text is a substring ignoring case and spacing, the whole text with `exact`, or a regular expression |
 | `fill(css, value, { timeout })`, `click(css, { timeout })`, `press(key)`, `keyboard.press(key)` | Shortcuts for the locator actions; `press` goes to the focused element (`"Escape"`, `"Control+A"`) |
 | `evaluate(fn, arg)` | Run in the page: a function, called with `arg` (copied as JSON), or an expression text. A promise is awaited; the answer comes back as JSON |
-| `waitFor(fn, { arg, timeout })` | Evaluate in the page until truthy; its value. Else throw with the last value, the page's problems and the start of its text |
+| `waitFor(fn, { arg, timeout })` | Evaluate in the page until truthy, every 10 ms at first and every 100 ms after two seconds; its value. Else throw with the last value, the page's problems and the start of its text |
 | `waitForURL(match, { timeout })` | Until the URL is the text (the whole URL, or its path with or without the query), matches the regular expression, or the function of it is truthy; then settle. The current URL counts, so a navigation that already happened passes |
 | `settle({ timeout })` | Wait for the Moqui client to go idle; throw if it does not |
 | `screenshot(name, { fullPage })` | A PNG into the output directory (`.png` added); the path. `fullPage` up to 16,000 px |
@@ -517,7 +517,10 @@ An offline fixture that knows exactly when each input has taken effect can use
 `browser.newPage({ settleAfterAction: false })`. Locator actions and key presses then return without the automatic
 idle wait. They still send browser input, check for page problems and, for locators, wait for an actionable element.
 Wait for the relevant result before continuing, for example with `page.waitFor(() => !document.querySelector(".q-menu"))`
-after Escape. Navigation and explicit `page.settle()` still wait for idle. The default is `true`.
+after Escape. Explicit `page.settle()` still waits for idle. The waits of the harness itself are a frame long on such a
+page (25 ms): how long the client is idle after `setContent` or `goto`, how long a box is still before a click, and how
+long a feature's end waits for late problems (100, 50 and 100 ms otherwise). So a feature that ends with an input waits
+for its effect. The default is `true`.
 
 **Page problems** are:
 
