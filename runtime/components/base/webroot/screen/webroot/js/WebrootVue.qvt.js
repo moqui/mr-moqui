@@ -3750,14 +3750,14 @@
                 if (this.mWizard) this.mWizard.stepRefused(this);
                 this.focusRefused();
             },
-            // After a refusal the cursor of a form with a focus-field goes to the field to be corrected, its text selected: the one
-            // with an error, else the focus-field. A submit by Enter leaves the focus on the button (Quasar's own does), where what
+            // After a refusal the cursor goes to the field to be corrected, its text selected: the one with an error, else the
+            // focus-field of a form that has one. A submit by Enter leaves the focus on the button (Quasar's own does), where what
             // is typed or scanned next is lost. A user who has gone elsewhere meanwhile stays there.
             focusRefused() {
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 const at = root.document.activeElement;
-                if (!this.focusField || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const failed = Object.keys(this.fieldErrors);
+                if ((!this.focusField && !failed.length) || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const wanted = failed.length && !failed.includes(this.focusField) ? failed : [this.focusField];
                 const field = wanted.map((name) => formFocus.target(el, name)).find(Boolean) || formFocus.target(el, this.focusField);
                 if (!field || !field.focus) return;

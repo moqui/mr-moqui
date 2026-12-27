@@ -290,9 +290,9 @@ A reload in place that no form asked for, or a change made elsewhere that the pa
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
 as it closes. The page does not scroll to it.
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
-while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on its
-button again; in a form with a `focus-field` it goes to the field with the error, else to the `focus-field`, its text selected, so
-the correction is typed at once (`m-form` `focusRefused`).
+while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
+field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`
+`focusRefused`), and on its button again when there is neither.
 
 **A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it, by the screen that holds the
 box and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`. The macros write the holding
