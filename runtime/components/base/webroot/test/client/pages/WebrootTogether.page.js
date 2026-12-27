@@ -514,6 +514,9 @@ test("a text changed in many places goes as one, and one the server does not tak
     await until("told", () => told.length);
     assert.match(told[0], /^Note is too long to edit together/);
     await allSent(words("new").length);
+    // nor as the user goes on in another field
+    await type("own", "for me alone, too");
+    await allSent(words("new").length);
     assert.ok(setsOf("note", before).length <= 2, "not again and again");
     assert.equal(form().fields.note, words("new") + " more");
     room.refuses = false;
