@@ -4809,11 +4809,11 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { options(list) {
-            // A parent form render can recreate its empty initial-options array. Options that were fetched (a search's pages,
-            // what another field's change brought) are not discarded when that unchanged seed is rendered again: the value
-            // chosen from them would show as its bare key.
-            if (this.optionsUrl && !(list && list.length)) return;
+        watch: { options(list, before) {
+            // A parent form render can recreate its initial-options array, empty or with the option of the value it starts with.
+            // Options that were fetched (a search's pages, what another field's change brought) are not discarded when that
+            // unchanged seed is rendered again: the value chosen from them would show as its bare key.
+            if (this.optionsUrl && (!(list && list.length) || JSON.stringify(list) === JSON.stringify(before))) return;
             if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
             else { this.curOptions = list; this.allOptions = list; }
         } },

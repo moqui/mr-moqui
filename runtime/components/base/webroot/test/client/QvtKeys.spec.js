@@ -146,14 +146,14 @@ feature("remote choices retain a selection through form renders and search pages
             <m-drop-down id="dependent" name="dependent" v-model="fields.dependent" options-url="/choices" options-load-init
                 :options="[]" :fields="fields" :depends-on="{organization:'organization'}"></m-drop-down>
             <m-drop-down id="known" name="known" v-model="fields.known" options-url="/choices" server-search options-load-init
-                :options="known" :fields="fields"></m-drop-down>
+                :options="[{value:'Q',label:'Q'}]" :fields="fields"></m-drop-down>
             <input id="reason" v-model="fields.reason"><input id="organization" v-model="fields.organization">
             <m-form ref="refusedForm" action="/ui099-refused" :fields-initial="{recipients:[]}" v-slot="form">
                 <m-drop-down id="multiple-remote" name="recipients" label="Recipients" v-model="form.fields.recipients" multiple server-search
                     :server-min-length="0" options-url="/choices" :options="[]"></m-drop-down>
                 <q-btn id="submit-recipients" type="submit" label="Submit recipients"></q-btn>
             </m-form></div>`,
-            { fields: { one: null, dependent: null, known: "Q", reason: "", organization: "first" }, known: [{ value: "Q", label: "Q" }], loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
+            { fields: { one: null, dependent: null, known: "Q", reason: "", organization: "first" }, loading: 0, appRootPath: "", moquiSessionToken: "fixture-token" },
             `moqui.request = (url, init) => Promise.resolve({json: String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}]
                 : [{value:'A',label:'Alpha'}].concat(init.params.selected === 'Q' ? [{value:'Q',label:'Quince'}] : [])});
             window.recipientPosts=[];window.recipientAnswer=null;
@@ -167,11 +167,14 @@ feature("remote choices retain a selection through form renders and search pages
             moqui.formAnswered=(_form,answer)=>{window.recipientAnswer=answer;};`)
         page.evaluate(()=>{window.vm.getCsrfToken=()=>{};return true})
         // the label of the value a list starts with comes from the choices that are told which value is selected
+        const knownLabel = () => page.evaluate(()=>document.querySelector("#known").closest(".q-field__native").textContent.trim())
         page.waitFor(()=>document.querySelector("#known").closest(".q-field__native").textContent.trim() === "Quince")
         assert.equal(page.evaluate(()=>window.vm.fields.known), "Q")
         page.locator("#remote").fill("Zebra")
         page.getByRole("option", {name:"Zebra",exact:true}).click()
         page.locator("#reason").fill("Reviewed selection")
+        page.evaluate(()=>window.vm.$nextTick().then(()=>true))
+        assert.equal(knownLabel(), "Quince", "the form rendered again with the same first option keeps the label")
         page.waitFor(()=>window.vm.fields.one === "Z")
         page.locator("#remote").fill("Alpha")
         page.getByRole("option", {name:"Alpha",exact:true}).waitFor()
