@@ -64,7 +64,6 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.dev.ComponentServices.get#ConfFile" out-map="confFile" transaction="force-new" ignore-error="true"
                     in-map="{fileIndex:fileIndex}"/>
             <set field="readError" from="ec.message.hasError() ? ec.message.errorsString : null"/>
-            <script>ec.message.clearErrors()</script>
         </if>
         <set field="fileFound" from="!!confFile?.file"/>
         <set field="fileRows" from="(confFile?.files || []).map(file =&gt; ({fileIndex: String(file.index),
