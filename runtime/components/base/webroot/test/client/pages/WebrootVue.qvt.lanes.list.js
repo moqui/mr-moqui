@@ -12,6 +12,9 @@
 // its number, and a menu with a dialog that loads a screen. It has a tree (up is a row's parent) for each of vm.lists, or lanes with view: "lanes"; with deep the children of a row are
 // asked for as it opens, under(id).
 // The specs of the lanes and of the tree (WebrootVue.qvt.lanes, WebrootVue.qvt.tree) load this into their page after the client.
+// Dialogs open at once, and the queue says that it saves at its first look, and waits 250 ms for the user to do nothing, not a second.
+Quasar.QDialog.props.transitionDuration.default=0;
+Object.assign(moqui.laneTimes,{SLOW:400,PAUSE:250,SOON:50});
 const text='<m-text-line v-model="form.fields.note" name="note" label="Note"></m-text-line></m-form>';
 const form=(name,values)=>'<m-form name="'+name+'" action="/apps/x/'+name.toLowerCase()+'" :fields-initial="'+values+'" v-slot="form">'+text;
 const note=form('Note','{version:String($root.given||$root.version),note:&quot;&quot;}');

@@ -10956,9 +10956,12 @@
         if (answer.ok) saves++;
         laneQueues.forEach((queue) => queue.formAnswered(answer));
     });
+    // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
+    // again, and before it does for a form that waits for it.
+    moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
     const laneQueueOf = (id, where) => {
         if (laneQueues.has(id)) return laneQueues.get(id);
-        const LOOK = 500, SLOW = 1000, PAUSE = 1000, SOON = 200;
+        const { LOOK, SLOW, PAUSE, SOON } = moqui.laneTimes;
         const rules = moqui.laneChanges;
         // a page made anew for something else had another queue
         const kept = keptLanes.get(id);
