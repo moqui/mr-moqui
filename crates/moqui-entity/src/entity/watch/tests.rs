@@ -313,6 +313,19 @@ fn configuration_is_not_watched_and_an_entity_says_otherwise() {
     assert!(watch("moqui.basic.Enumeration").is_none());
     assert!(!watch("moqui.test.WatchCase").unwrap().full);
     assert!(watch(THING).unwrap().full);
+    // what is written at each use or as a sign of life, and is no part of a page
+    for stamped in [
+        "moqui.security.UserLoginKeyUse",
+        "moqui.security.public.DelegatedSession",
+        "moqui.server.BucketCounter",
+        "moqui.server.ClusterMember",
+        "moqui.agent.BrowserWorker",
+        "moqui.call.CallMediaNode",
+        "moqui.call.SipNode",
+        "moqui.edge.EdgeMemberLinks",
+    ] {
+        assert!(watch(stamped).is_none(), "{stamped}");
+    }
     create(&facade, "moqui.test.WatchCase", &[("caseId", text("C1"))]);
     let read = seen(&facade, || {
         assert!(read::record(
@@ -718,19 +731,6 @@ fn a_tab_may_check_what_it_was_told_of_once() {
     assert!(watches.may_check(&key, "s1") && !watches.may_check(&key, "s1"));
 }
 
-/// The tab `key` shows the record "T1" as what its screen is about, and is in view with `socket`.
-fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editing: bool) {
-    let focus = Focus {
-        entity: Arc::from(THING),
-        id: Arc::from("T1"),
-        key: 7,
-        viewers,
-    };
-    assert!(watches.register(part(key, "s1", 1), watches.seen_now(vec![(7, 1)], vec![focus])));
-    let mut live = live(&[("s1", 1)], 1);
-    live.editing = editing;
-    watches.show(key.clone(), session("S"), socket, live);
-}
 /// A tab that goes on naming parts nothing is held for is told to read each, but only so many of its user's checks a minute
 /// are the server's doing, whichever tab they are of.
 #[test]
@@ -755,6 +755,19 @@ fn a_user_cannot_have_checks_without_end() {
     assert!(moqui_lib::sync::lock(&watches.checks).is_empty());
 }
 
+/// The tab `key` shows the record "T1" as what its screen is about, and is in view with `socket`.
+fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editing: bool) {
+    let focus = Focus {
+        entity: Arc::from(THING),
+        id: Arc::from("T1"),
+        key: 7,
+        viewers,
+    };
+    assert!(watches.register(part(key, "s1", 1), watches.seen_now(vec![(7, 1)], vec![focus])));
+    let mut live = live(&[("s1", 1)], 1);
+    live.editing = editing;
+    watches.show(key.clone(), session("S"), socket, live);
+}
 
 /// Those told, each with how many records others have open too.
 fn told(watches: &Watches) -> Vec<(String, usize)> {
@@ -1021,6 +1034,16 @@ fn a_change_on_another_member_is_told_to_the_tabs_here() {
     here.receive(&shared);
     let news = here.take_news();
     assert!(news[0].scopes[0].changed, "{news:?}");
+
+    // that anything may have changed is told to a page too that was being made when it was heard
+    let making = made_up(&here, 0, 3);
+    here.receive(&shared);
+    let _to_the_page_before = here.take_news();
+    let made_after = made_up(&here, 0, 3);
+    assert!(here.register(part(&key, "s1", 3), making));
+    assert!(only(here.take_news()).changed);
+    assert!(here.register(part(&key, "s1", 4), made_after));
+    assert!(here.take_news().is_empty(), "read after it");
     there.share(false);
     change(&there, [1]);
     assert_eq!(there.take_shared(), None);
@@ -1082,16 +1105,6 @@ fn watch_scale() {
     );
     let time = |what: &str, calls: u64, body: &dyn Fn(u64)| {
         let start = Instant::now();
-
-    // that anything may have changed is told to a page too that was being made when it was heard
-    let making = made_up(&here, 0, 3);
-    here.receive(&shared);
-    let _to_the_page_before = here.take_news();
-    let made_after = made_up(&here, 0, 3);
-    assert!(here.register(part(&key, "s1", 3), making));
-    assert!(only(here.take_news()).changed);
-    assert!(here.register(part(&key, "s1", 4), made_after));
-    assert!(here.take_news().is_empty(), "read after it");
         for at in 0..calls {
             body(at);
         }

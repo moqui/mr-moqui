@@ -41,8 +41,8 @@ Apply shows the page as it is now and keeps what was typed:
 
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
-default may set too): their tabs are then not watched. How a screen of its own data takes changes is in
-[Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere).
+default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
+([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing.
 
 ### Who else is here
 
@@ -266,7 +266,7 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 |---|---|
 | `true` | Changes are told, and those who have a record of it open may see each other |
 | `changes` | Changes are told, and nobody is shown |
-| `false` | Not watched: what is written often and is no part of a page, such as read marks and presence |
+| `false` | Not watched: what is written often and is no part of a page, such as read marks, presence, the last use of a key and the signs of life of servers |
 
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
 the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
@@ -295,7 +295,7 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `max-tab-records` | `2000` | The most of one tab |
 | `max-user-tabs` | `50` | The most tabs of one user |
 | `max-find-rows` | `250` | The rows of one find that are watched |
-| `co-edit` | `true` | Whether forms may be edited together |
+| `co-edit` | `true` | Whether forms may be edited together. Pages, whiteboards and sheets are, whatever it says |
 
 At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
 and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)).

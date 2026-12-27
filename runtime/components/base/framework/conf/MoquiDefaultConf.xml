@@ -2433,7 +2433,7 @@
             does; a tab in use reads again before. max-records: the most records watched, all tabs together; empty is 1% of
             the memory limit, 50,000 to 2,000,000, with max-user-percent the most of them one user holds. max-tab-records,
             max-user-tabs: the most of one tab, and tabs of one user. max-find-rows: the rows of one find that are watched.
-            co-edit false turns off editing one form or document together -->
+            co-edit false turns off editing one form together; pages, boards and sheets go on being edited together -->
         <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
                 max-user-tabs="50" max-find-rows="250" co-edit="true"/>
 

@@ -388,7 +388,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_GUEST_LINK"><index-field name="callLinkId"/><index-field name="revokedDate"/></index>
     </entity>
 
-    <entity entity-name="CallMediaNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
+    <entity entity-name="CallMediaNode" package="moqui.call" watch="false" runtime="true" use="nontransactional" cache="never">
         <description>A server holding call media: its instance id (the cluster's), the address browsers send media to, and
             the last time it said it was up (the host refreshes it while its media socket is open). A call's media node
             whose heartbeat is older than the grace period is lost: its calls end with CerMediaNodeLost.</description>
