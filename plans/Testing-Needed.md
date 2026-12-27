@@ -303,6 +303,8 @@ left. Each check, its setup and what to record is in
 | Payments in Marble | Edit Payment: take off an invoice, deliver, apply again | [Security-Review2](Security-Review2.md#untested-changes) |
 | Event refunds | A called-off event's refunds with Authorize.Net and PayTrace, a declined one sent again among them; the test gateway was used (2026-12-26) | mr-mantle `EventRefunds` |
 | Counts in Marble | Enter counts with a real scanner and on a phone; the notice of a count on a device and by mail (2026-12-26) | mr-marble `Asset/PhysicalInventory/CountEntry` |
+| Notices in Marble | As a user of Marble alone, open and act on the notices of a credit hold (as Full: Money may not open the order), a high priority order, an order change, a late receipt, a return exception and its decision, a short pick, a receipt exception, production and a support case (2026-12-26) | mr-marble `data/ZmeMarbleErpShellSeedData.xml` |
+| Approvals taken back, appeals | Un-approve of a purchase order in Marble, and the approvers asked again; an appeal of a PASS post decided in BOSS's Comms › Moderation (2026-12-26) | mr-mantle `PurchaseApprovals`, mr-boss `Comms/Moderation` |
 | HTTPS port | A server started with `--https-port` behind a proxy or a port redirect (2026-12-26) | [Run-Deploy](../docs/Run-Deploy.md) |
 | Second person | In BOSS and Marble, a payment above the amount: ask, approve, deliver, reconcile. A bank file leaves out one that waits. A transfer with a fee. Who may raise the amount | [Security-Review2](Security-Review2.md#untested-changes) |
 | Purchase requests | A team member who is no buyer makes one; a buyer edits the items of one that is approved, and the approvers see it | [Security-Review2](Security-Review2.md#untested-changes) |

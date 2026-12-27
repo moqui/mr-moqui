@@ -2551,6 +2551,8 @@ all types there adds `confirmDemoData=true`. Development and test instances load
 
 - On their own account a user changes their name, locale, time zone, currency, username and email address. The end date, the
   allowed addresses, a password change asked for and any other field take `ADMIN_IDENTITY_MANAGE`, on one's own account too.
+  Letting one's own account sign in from more addresses, or loosening the sign-in rules of a group one is in, takes another
+  administrator or a member of `ADMIN`.
 - A mailed reset password, a code sent for a sign-in and a registration's link end when an administrator disables the account
   or it passes to another email address; whoever still needs one asks again. An account that was enabled or disabled by hand
   is no longer opened or closed by a registration for its address.
@@ -2598,21 +2600,27 @@ its directory, so a location begins with `components/`.
 1. An embedded database that was saved: move `runtime/db/embedded` away and restore the dump with `moqui load-save`.
 2. The seed data: `moqui load types=seed`. On an external database whose user may not alter tables, add the new columns
    that step 5 of the steps names before this.
-3. The files of `runtime/components/addon/mr-mantle/data/15-seed-initial/` that say who sees and does what, each with
+3. The framework's own setup, `runtime/components/base/framework/data/MoquiSetupData.xml`: the jobs, the notice topics and the mail
+   templates added since the instance was made, such as the job that follows the files of git mirror sets and the notices about
+   one's own sign-in. It writes the others as shipped, with the pause of each job, so note those of the installation first.
+4. The files of `runtime/components/addon/mr-mantle/data/15-seed-initial/` that say who sees and does what, each with
    `moqui load location=...`: `Access.xml`, `Accounting.xml`, `AreaFilters.xml`, `ContactSync.xml`, `InventoryAndWorkDocuments.xml`,
    `Notifications.xml`, `Operations.xml`, `OrganizationFilters.xml`, `Payroll.xml`, `People.xml`, `Purchasing.xml`,
    `SalesDocumentsAndReports.xml`, `ServicesAndJobs.xml` (with the job that gives the weeks of before their organization) and
-   `SupportCases.xml`.
-4. With MR BOSS, every `Boss*.xml` of `runtime/components/addon/mr-boss/data/`, in the order of their names, so that
+   `SupportCases.xml`. Then `runtime/components/addon/mr-mantle/data/20-install/TaxForms.xml`: until it is loaded, the taxpayer
+   numbers of a new W-2 or 1099 statement are stored unencrypted ([Tax forms](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-taxpayer-numbers-of-a-w-2-and-a-1099-december-2026)).
+5. With MR BOSS, every `Boss*.xml` of `runtime/components/addon/mr-boss/data/`, in the order of their names, so that
    `BossSetupZRoleRegistry.xml` is the last:
 
    ```sh
    for file in components/mr-boss/data/Boss*.xml; do moqui load location="$file" || break; done
    ```
-5. With MR Marble, in `runtime/components/addon/mr-marble/data/`: `ZmeMarbleErpSetupData.xml`,
+6. With MR Marble, in `runtime/components/addon/mr-marble/data/`: `ZmeMarbleErpSetupData.xml`,
    `ZmeMarbleErpSetupGroupsData.xml`, `ZmeMarbleErpSetupPermissionData.xml`, `ZmeMarbleErpSetupReportsData.xml`,
    `ZmeMarbleListPresetsData.xml` and `ZmeMarbleListPresetsWorkData.xml`.
-6. The installation's own changes, made again.
+7. With MR L10n, each language in use: `moqui load types=es` for Spanish, `moqui load types=zh` for Simplified Chinese. Until then the
+   new and changed texts show in English.
+8. The installation's own changes, made again.
 
 **After the start:**
 
@@ -2658,7 +2666,11 @@ its directory, so a location begins with `components/`.
    `EntityFilter.emptyMeans`, `entity_filter.empty_permission_id`, `VARCHAR(63)`, `EntityFilter.emptyPermissionId`, and
    `entity_filter_set.include_filter_set_id`, `VARCHAR(40)`, `EntityFilterSet.includeFilterSetId`, without any one of which
    every find of a user with entity filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`,
-   without which no managed credential is rotated). New seed data is not
+   without which no managed credential is rotated, `service_job_lock.lease_generation`, `NUMERIC(20,0)` on Postgres and
+   `DECIMAL(20,0)` on MySQL, `ServiceJobLock.leaseGeneration`, without which no scheduled job runs, and `status_flow.managed_by`,
+   `VARCHAR(63)`, `StatusFlow.managedBy`, without which the seed data of the status flows is not written). These are the columns
+   of the framework whose lack stops something, not all that are new: for all, with those of the components, start the new version
+   on a copy of the database whose user may alter tables, and take the statements from its log. New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 

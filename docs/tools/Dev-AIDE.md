@@ -84,8 +84,8 @@ one scrolls the page to it. On a wide page the chapter list and On this page sta
 
 A phase's page quotes the high-level activity chapter 2 of the book gives it, says who does it, lists its artifacts
 (each linking its screen where Dev AIDE has one, with its count and coverage line for the component picked, the
-Overview's; a worktree's set counts as its component) and links its chapter in the Book (About). The artifacts' own screens
-come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
+Overview's; a worktree's set counts as its component) and links its chapter in the Book (About). The phases and their
+artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
 Dev AIDE and the framework's components have HEMP sets of their own, each in the component's `hemp/`: what is built
