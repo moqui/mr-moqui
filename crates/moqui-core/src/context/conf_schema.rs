@@ -416,6 +416,7 @@ pub static CATALOG: &[Unit] = &[
             ("max-hours", Class::Live),
             ("max-per-user", Class::Live),
             ("wakes-per-hour", Class::Live),
+            ("wakes-per-day", Class::Live),
             ("wakes-unattended", Class::Live),
         ]),
         single("self-audit", LLM).attrs(&[

@@ -3,7 +3,7 @@
 # refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL, an open document. What
 # media and speech keep of a file they read is a cache of their own.
 org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile takeBack#CalcEdit
-org.moqui.agent.RemoteAgentServices: deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint test#AgentMcpServer test#AgentRemoteA2a
+org.moqui.agent.RemoteAgentServices: delete#AgentWakeEndpoint deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint store#AgentWakeEndpoint test#AgentMcpServer test#AgentRemoteA2a
 org.moqui.call.SpeechServices: prepare#SpeechAudio speak#Text stream#Speech transcribe#Audio
 org.moqui.chat.ChatPushServices: queue#ReadClear run#ChatPush wake#ChatPush
 org.moqui.chat.ChatServices: extract#LinkUrls fetch#LinkPage forget#AttachmentMedia make#AttachmentMedia make#AttachmentRendition push#Signal wake#BridgeDelivery

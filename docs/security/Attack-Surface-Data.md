@@ -272,10 +272,10 @@ sealed under the SecretValue data key), or memory only.
 
 ### Encrypted fields
 
-`encrypt="true"` is on 71 fields in `runtime/components` (`PartyIdentification.idValue`, `TaxAuthorityParty.partyTaxId` and `FormResponseAnswer.restrictedText` are declared in the entity and again in an `extend-entity`). No component other than these three has one; the framework spec `SecurityDocuments` fails when this list and the entity files differ. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
+`encrypt="true"` is on 72 fields in `runtime/components` (`PartyIdentification.idValue`, `TaxAuthorityParty.partyTaxId` and `FormResponseAnswer.restrictedText` are declared in the entity and again in an `extend-entity`). No component other than these three has one; the framework spec `SecurityDocuments` fails when this list and the entity files differ. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
 
-- Base framework, 49 (`runtime/components/base/framework/entity/`):
-  - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`, `AgentRemoteEndpoint.token`.
+- Base framework, 50 (`runtime/components/base/framework/entity/`):
+  - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`, `AgentRemoteEndpoint.token`, `AgentWakeEndpoint.token`.
   - `BasicEntities.xml`: `EmailServer.mailPassword`, `.smtpPassword`, `.oauthRefreshToken`, `EmailServerAccessToken.accessToken`, `EmailOAuthProvider.clientSecret`.
   - `ChatEntities.xml`: `ChatInviteLink.tokenText`, `ChatBridge.configJson`, `ChatAddress.commandKey`. `DatabaseEntities.xml`: `DatabaseConnection.password`.
   - `EdgeEntities.xml`: `EdgeReplicaValue.pkJson`, `.fieldsJson`, `EdgeReplicaConflict.itemKey`, `.pkJson`, `.fieldsJson`.

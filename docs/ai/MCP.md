@@ -296,7 +296,7 @@ or its address among the [resources](#resources) (`moqui://wiki/SPACE/Parent/Pag
 
 An agent that works with others on one document, or follows a record, need not read it again and again: it is told when it changes, what
 and by whom, and never the content. Three ways stand on the same rows (`moqui.agent.AgentWatch`), as no one way reaches every
-program. All are reads, so a read-only grant has them too. What may be watched, and what is told of it, is as
+program. All are reads, so a read-only grant has them too. An agent that is not at work can be [woken](#being-woken). What may be watched, and what is told of it, is as
 [Assist](Assist.md#watching-for-changes) has it for the server's own agents: a wiki `page` or board, a `sheet`, a screen `path`,
 one record of a screen (`path` with `entity` and `id`), or a record by itself with the permission `AgentWatchAll`.
 
@@ -332,10 +332,44 @@ with no cursor, begins the watch and answers a cursor; the next ones answer what
 `watch`, `what`, `text`, `by`, `at`, `times`, `sections`, `removedSections`, `working`, `fields` and `gone`. `maxEvents` and `maxAgeMs` are taken. A cursor
 whose watch is gone begins another and says so with `truncated`, as does an answer to one that is further behind than what is kept.
 A watch that a poll began goes an hour after its last poll; one that was stopped is `-32024` until a poll with no cursor. An unknown event is
-`-32023`, what may not be watched `-32024`, one watch too many `-32025`. There is no `events/stream` and no webhook.
+`-32023`, what may not be watched `-32024`, one watch too many `-32025`. There is no `events/stream` and none of the
+extension's webhooks; what wakes an agent that is not at work is the next part.
 
 The code is `crates/moqui-llm/src/mcp/watch.rs` and `crates/moqui-llm/src/agent_watch/outside.rs`, the command
 `crates/moqui-host/src/watch_cli.rs`; tested in `mcp/watch_tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
+
+### Being woken
+
+An agent that is not at work asks for nothing: a Claude Code routine, or one behind a webhook. An administrator sets a **wake
+endpoint** for its connection in System › LLM › Triggers › Wake Endpoints (`AgentAdmin`): the user, which of their connections
+(an OAuth grant, a login key or an app password), the kind, the address and its token. The agent then starts its watch with
+`wake`, and a change of it is posted there:
+
+| Kind | The body | The token |
+|---|---|---|
+| Webhook | `{"watch": "100012", "position": "100012.3"}` | `X-A2A-Notification-Token` |
+| Claude Code routine | `{"text": "Moqui watch 100012 changed. Position: 100012.3"}` | `Authorization: Bearer` |
+
+- **It says which watch and from where**, and nothing of the change. `wait` with that position as `since` answers at once with all
+  that came after it. It is the position before the news, as a new session remembers none.
+- **The woken agent starts the watch itself**, with the credential that the endpoint names, as a position is of no use over
+  another connection. A new login key or a new consent on the OAuth page is another connection, and needs an endpoint of its own.
+- `start` with `wake` is refused with `no_endpoint` where nothing would come: none is set, it is off or paused, or waking is turned
+  off. With `own` it is refused too, as what the woken agent does would wake the next one. A later `start` of the same watch
+  that does not name `wake` leaves it on, as other sessions may share the connection; `"wake": false` turns it off.
+- **A watch that ran out wakes once**, for its agent to start it again, as does one whose target the user may not see any more. One
+  that was stopped, or whose connection ended, does not.
+- **A wake that fails loses nothing.** It goes through the outbox of the A2A push notifications ([A2A](A2A.md#push-notifications)):
+  the same checks of the address, no redirect, and later tries. The next wake has the position of the last that got
+  through. A routine is not fired again when it may have begun (no answer, a 502 or a 504): that counts as told.
+- **Limits**, for each endpoint: `wakes-per-hour` (6) and `wakes-per-day` (24) of `llm-facade/agent-watch`
+  ([Run-Deploy](../Run-Deploy.md)); one wake of a watch waits at a time. What a limit held back is sent later, as one.
+- **A pause.** After three wakes in a row that failed for good, or at once when the answer is 401, 403, 404 or 410, nothing more is sent, and
+  the user's agent inbox says so. The screen shows why. Saving the endpoint ends the pause.
+- Before each try it is asked again whether the connection stands and may watch, the watch is on and the endpoint is as it was.
+
+The rows are `moqui.agent.AgentWakeEndpoint`, the code `crates/moqui-llm/src/agent_watch/endpoint.rs`, tested in
+`mcp/wake_tests.rs`. A routine's setup is in [Connect-Claude](Connect-Claude.md#a-claude-code-routine-woken-by-a-watch).
 
 ## Calls and approvals
 

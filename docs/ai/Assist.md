@@ -1854,6 +1854,8 @@ An agent that works with others on one document, or follows a record, need not r
   hashes every five minutes. A server holds the 20,000 oldest in force: past that the newest are told of nothing, and the log
   says so.
 - **An agent of another program** (Claude Code, Codex) watches over MCP or with `moqui watch`: [MCP, Watching for changes](MCP.md#watching-for-changes).
+  One that is not at work, such as a routine in the cloud, is woken at an address that an administrator set: [MCP, Being
+  woken](MCP.md#being-woken).
 - **An agent that should always have the tool** needs a rule in its tool policy that names `watch`.
 
 ## Follow

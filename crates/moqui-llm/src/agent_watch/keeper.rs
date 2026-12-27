@@ -43,7 +43,8 @@ use moqui_lib::sync::lock;
 
 use super::target::{self, look, Look, Seen, Target};
 use super::{
-    add_change, as_watcher, end, on_row, outside, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE, WATCH,
+    add_change, as_watcher, end, endpoint, on_row, outside, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE,
+    WATCH,
 };
 use crate::run::{engine, load_run, now_millis, quietly, stamp};
 
@@ -541,7 +542,7 @@ impl Keeper {
                 self.drop_watch(facade, &row.watch_id);
                 continue;
             }
-            if row.wake && row.has_news() {
+            if row.wake && row.caller.is_none() && row.has_news() {
                 news.insert(row.conversation_id.clone());
             }
             match self.held.get(&row.watch_id) {
@@ -565,6 +566,7 @@ impl Keeper {
         for conversation_id in news {
             self.wake(factory, facade, &conversation_id);
         }
+        endpoint::retry(factory, facade);
         if self
             .cleaned
             .is_none_or(|cleaned| cleaned.elapsed() >= Duration::from_secs(3600))
@@ -584,6 +586,7 @@ impl Keeper {
     fn told(&mut self, factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, row: &WatchRow) {
         if row.caller.is_some() {
             outside::came();
+            endpoint::wake_logged(factory, facade, &row.watch_id);
             return;
         }
         crate::run::waits::watch_moved(factory, facade, &row.conversation_id);

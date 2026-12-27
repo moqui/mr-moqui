@@ -544,13 +544,14 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What an agent watches for changes (the watch tool, crates/moqui-llm/src/agent_watch): a wiki page (targetId), a
             sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
             those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
-            One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server (an
-            OAuth grant, a login key's hash or an app password), whose credential's scope is narrowScope; it ends with that.
-            With tellOwn the changes made over the connection are told too.
+            One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server
+            (grant: and the id of an OAuth grant, key: and a login key's hash, or app: and the id of an app password), whose
+            credential's scope is narrowScope; it ends with that. With tellOwn the changes made over the connection are told too.
             markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
             changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
             last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
-            none; inboxSeq is the change of which the user's inbox said that it waits for them. An ended watch (endedDate, endReason) is told once and goes a day later.</description>
+            none; inboxSeq is the change of which the user's inbox said that it waits for them. An agent outside is woken at the
+            AgentWakeEndpoint of its connection instead, and wakeSeq is the last change it was woken for. An ended watch (endedDate, endReason) is told once and goes a day later.</description>
         <field name="agentWatchId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>
@@ -571,6 +572,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changeSeq" type="number-integer"/>
         <field name="toldSeq" type="number-integer"/>
         <field name="inboxSeq" type="number-integer"/>
+        <field name="wakeSeq" type="number-integer"/>
         <field name="changeDate" type="date-time"/>
         <field name="markText" type="text-very-long"/>
         <field name="markDate" type="date-time"/>
@@ -1116,12 +1118,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authenticationJson" type="text-very-long" encrypt="true"/>
         <!-- the wake of a remote member's turn (no task): the turn it carries -->
         <field name="remoteTurnId" type="id"/>
+        <!-- the wake of an agent outside for what it watches (no task): the watch, and the endpoint it is sent to -->
+        <field name="agentWatchId" type="id"/>
+        <field name="wakeEndpointId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one-nofk" title="Remote" related="moqui.agent.AgentRemoteTurn">
             <key-map field-name="remoteTurnId" related="turnId"/></relationship>
         <index name="AGENT_PUSH_RUN"><index-field name="agentRunId"/></index>
+        <index name="AGENT_PUSH_WATCH"><index-field name="agentWatchId"/></index>
+        <index name="AGENT_PUSH_WAKE"><index-field name="wakeEndpointId"/></index>
     </entity>
 
     <entity entity-name="AgentPushDelivery" package="moqui.agent" use="transactional" cache="never">
@@ -1190,6 +1197,32 @@ along with this software (see the LICENSE.md file). If not, see
             N: over MCP it reads and replies only (docs/ai/MCP.md "Remote chat members")</description></field>
         <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
+    </entity>
+
+    <entity entity-name="AgentWakeEndpoint" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="read">
+        <description>Where an agent of another program is woken for what it watches (docs/ai/MCP.md "Being woken"): one for each
+            connection (callerId, as on AgentWatch) of a user, set by an administrator (store#AgentWakeEndpoint). An AgentWatch
+            with wake has its id and a position posted to url when it changes, and nothing of the change. kindEnumId ArekWebhook
+            posts {"watch", "position"} with the token as X-A2A-Notification-Token; ArekRoutine posts {"text"} to a Claude Code
+            routine's fire URL with the token as its Bearer credential. The url is https and a public address, as an A2A push URL
+            is; the token is encrypted and never shown back. failureCount counts the wakes in a row that failed for good, and
+            lastError is why the last try did; from pausedDate on nothing is sent until it is saved again.</description>
+        <field name="wakeEndpointId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="callerId" type="text-medium"/>
+        <field name="kindEnumId" type="id"/>
+        <field name="url" type="text-medium"/>
+        <field name="token" type="text-medium" encrypt="true"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="pausedDate" type="date-time"/>
+        <field name="failureCount" type="number-integer"/>
+        <field name="lastError" type="text-long"/>
+        <field name="lastWakeDate" type="date-time"><description>When a wake last got through</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
+            <key-map field-name="kindEnumId"/></relationship>
+        <index name="AGENT_WAKE_CALLER" unique="true"><index-field name="callerId"/></index>
+        <index name="AGENT_WAKE_USER"><index-field name="userId"/></index>
     </entity>
 
     <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never" generic-access="read">

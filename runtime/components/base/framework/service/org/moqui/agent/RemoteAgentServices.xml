@@ -16,7 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
     docs/ai/A2A.md and docs/ai/MCP.md): the remote agents agents may delegate to and the MCP servers whose tools they may call.
     The bodies are Rust (crates/moqui-core/src/llm/remote.rs). Each needs AgentAdmin. A credential is set by its kind and
     secret and never returned. Remote chat members (docs/ai/Assist.md "Remote members", crates/moqui-llm/src/remote_member.rs):
-    where one is woken (store#AgentRemoteEndpoint) and its entry point (deliver#ChatTurn). -->
+    where one is woken (store#AgentRemoteEndpoint) and its entry point (deliver#ChatTurn). Where an agent of another program is
+    woken for what it watches (docs/ai/MCP.md "Being woken", crates/moqui-llm/src/agent_watch/endpoint.rs):
+    store#AgentWakeEndpoint and the services beside it. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- hemp: framework:interface/AgentToAgent -->
@@ -140,6 +142,47 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="endpointId"/>
             <parameter name="tokenCleared" type="Boolean"/>
         </out-parameters>
+    </service>
+
+    <service verb="find" noun="WakeConnections" type="rust" location="moqui_llm::agent_watch::endpoint::find_wake_connections">
+        <description>How a user is connected to the MCP server, for a wake endpoint to be set (store#AgentWakeEndpoint): each live
+            OAuth grant, login key of the account and app password for AI that has no endpoint yet, as a map with connection
+            (a name for that service alone, made of a key's hash and not that), connectedBy (grant, key or password),
+            connectionLabel (what the user or the client called it) and connectedDate.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="connectionList" type="List"/></out-parameters>
+    </service>
+    <service verb="find" noun="AgentWakeEndpoint" type="rust" location="moqui_llm::agent_watch::endpoint::find_wake_endpoint">
+        <description>The wake endpoints, each with what find#WakeConnections says of its connection, tokenSet and its state: on,
+            paused, disabled, ended (its connection has) or refused (its connection may not watch now). Never the token, nor what
+            the connection signs in with.</description>
+        <out-parameters><parameter name="endpointList" type="List"/></out-parameters>
+    </service>
+    <service verb="store" noun="AgentWakeEndpoint" type="rust" location="moqui_llm::agent_watch::endpoint::store_wake_endpoint">
+        <description>Set where the agents of a connection are woken for what they watch, or change that. A new endpoint is of a user
+            and one of their connections (find#WakeConnections), which may watch now and has none yet; neither changes later. The
+            url is checked as an A2A push URL is (https, no user info, a public address, unless the conf's a2a push allows the
+            host). The token is set only when given and never returned; another url clears a stored one not given again with it
+            (tokenCleared). A field left out keeps its value. Saving ends a pause. A change fails the wakes that wait in the push
+            outbox, and they are sent again as the endpoint is now.</description>
+        <in-parameters>
+            <parameter name="wakeEndpointId"/>
+            <parameter name="userId"/>
+            <parameter name="connection"/>
+            <parameter name="kindEnumId"/>
+            <parameter name="url"/>
+            <parameter name="token"/>
+            <parameter name="disabled"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wakeEndpointId"/>
+            <parameter name="tokenCleared" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="delete" noun="AgentWakeEndpoint" type="rust" location="moqui_llm::agent_watch::endpoint::delete_wake_endpoint">
+        <description>Delete a wake endpoint: the agents of its connection are woken no more, and a wake that waits is not
+            sent.</description>
+        <in-parameters><parameter name="wakeEndpointId" required="true"/></in-parameters>
     </service>
 
     <!-- hemp: framework:interface/AgentToAgent -->

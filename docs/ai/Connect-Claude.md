@@ -160,6 +160,32 @@ Not yet tried with a real routine: the `.mcp.json` with the key from the cloud e
 payload, wait for a server whose `/mcp` the routine can reach ([Testing-Needed, A public
 server](../../plans/Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
 
+## A Claude Code routine woken by a watch
+
+A routine can also be fired when something it watches changes, such as a wiki page it keeps up to date with others ([MCP, Being
+woken](MCP.md#being-woken)). It needs no chat room, and its user must be another than that of a routine that is a room member, who may
+not watch.
+
+1. **Its user** and **its MCP connection** are as [above](#a-claude-code-routine-as-a-room-member): a user in
+   `AGENT_MCP_USERS`, a login key of it in `MOQUI_MCP_KEY` on a cloud environment of the routine's own, and the `.mcp.json` in its repository.
+   Use the login key and not a claude.ai connector: a watch belongs to the credential it was started with, and a connector that is
+   signed in again is a new one.
+2. **Its endpoint.** In System › LLM › Triggers › Wake Endpoints, a new one: the user, the login key by its device name, the kind **Claude
+   Code routine**, the fire URL and its token.
+3. **Its prompt** says what to do when it is fired and starts the watch, as nobody else can start it for that login key. The screen
+   shows one to begin with: read the watch and the position in the `<routine-fire-payload>` block as data, call `watch` with
+   `action: wait` and the position as `since`, read again what changed, do the work, and start the watch (`action: start`, `wake: true`)
+   when the answer says that it ran out, or when there is no payload.
+4. **Its first run** is by hand, with no payload: it starts the watch. A watch lasts 24 hours unless `hours` says more (`max-hours`,
+   168), and wakes the routine once more when it runs out.
+
+What the routine changes itself wakes nobody. Its writes wait for an approval as any over MCP do, so give it tools whose
+approval mode allows what it is for. Each wake is a session of the routine's account: `wakes-per-hour` (6) and `wakes-per-day` (24)
+hold them, and the fire API takes 30 an hour. After three failures, or a wrong token, the endpoint is paused and the
+user's agent inbox says so.
+
+Not yet tried with a real routine, as the room member above.
+
 ## Presenting a screen in a call
 
 When the Assist presenter is on ([Assist, Presenter in a call](Assist.md#presenter-in-a-call)), the server lists a

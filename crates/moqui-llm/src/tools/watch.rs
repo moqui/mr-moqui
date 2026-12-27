@@ -254,12 +254,14 @@ pub(crate) struct Begun {
     pub known: bool,
     /// Its last change when it was looked at.
     pub seq: i64,
+    /// A change wakes the asker: it asked for that now, or when the watch began.
+    pub wakes: bool,
 }
 
 fn start(place: &Place, args: &Json) -> ToolOutcome {
     let wakes = args.get("wake").and_then(Json::as_bool).unwrap_or(false);
     let hours = hours_of(args);
-    let begun = match begin(place, args, wakes, hours * HOUR) {
+    let begun = match begin(place, args, Some(wakes), hours * HOUR) {
         Ok(begun) => begun,
         Err(error) => return error.outcome(),
     };
@@ -295,11 +297,12 @@ pub(crate) fn hours_of(args: &Json) -> i64 {
 }
 
 /// Watch what `args` name (`page`, `sheet`, `path`, `entity` with `id`) for `lasts` milliseconds, as the asker of `place`.
+/// `wakes` says whether a change wakes the asker; none leaves that as it is, off for a new watch.
 ///
 /// # Errors
 ///
 /// Why it is not watched: [`ARGUMENTS`], [`TOO_MANY`], [`NOT_WATCHED`], or that it could not be read.
-pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Result<Begun, ToolError> {
+pub(crate) fn begin(place: &Place, args: &Json, wakes: Option<bool>, lasts: i64) -> Result<Begun, ToolError> {
     let failed = |error: Error| unread(&error);
     let target = target_of(&place.facade, args);
     if let Err(error) = &target {
@@ -374,7 +377,7 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Resu
         // another agent of the connection may have asked for longer
         expires = expires.max(known.expires);
     }
-    keep(place, &target, &watch_id, known.is_some(), &seen, (expires, wakes)).map_err(failed)?;
+    keep(place, &target, &watch_id, known.as_ref(), &seen, (expires, wakes)).map_err(failed)?;
     place
         .facade
         .watches()
@@ -383,6 +386,7 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Resu
         watch_id,
         what: target.plain(),
         known: known.is_some(),
+        wakes: wakes.unwrap_or(known.as_ref().is_some_and(|known| known.wake)),
         seq: known.map_or(0, |known| known.change_seq),
     })
 }
@@ -400,9 +404,9 @@ fn keep(
     place: &Place,
     target: &Target,
     watch_id: &str,
-    known: bool,
+    known: Option<&WatchRow>,
     seen: &Seen,
-    (expires, wakes): (i64, bool),
+    (expires, wakes): (i64, Option<bool>),
 ) -> Result<(), Error> {
     let facade = &place.facade;
     quietly(|| {
@@ -410,7 +414,9 @@ fn keep(
             let mut row = facade.make_value(WATCH)?;
             row.set("agentWatchId", Value::string(watch_id));
             row.set("expireDate", stamp(expires));
-            row.set("wake", Value::string(if wakes { "Y" } else { "N" }));
+            if known.is_none() || wakes.is_some() {
+                row.set("wake", Value::string(if wakes == Some(true) { "Y" } else { "N" }));
+            }
             match &place.asker {
                 // the run that asks now is the one whose rights it has
                 Asker::Run(run_id) => {
@@ -426,7 +432,11 @@ fn keep(
                     );
                 }
             }
-            if known {
+            if let Some(known) = known {
+                if wakes == Some(true) && !known.wake {
+                    // what came before it asked to be woken is no reason to wake it
+                    row.set("wakeSeq", Value::I64(known.change_seq));
+                }
                 return row.update(facade);
             }
             let now = now_millis();
@@ -443,6 +453,7 @@ fn keep(
             }
             row.set("changeSeq", Value::I64(0));
             row.set("toldSeq", Value::I64(0));
+            row.set("wakeSeq", Value::I64(0));
             row.create(facade)
         })
     })

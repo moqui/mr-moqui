@@ -32,7 +32,7 @@ use super::tools::{count_hit, tool_result, Called, Ctx, Listed, Runs};
 use super::Caller;
 use crate::agent_watch::outside::{self, Connection, Position, Waiting};
 use crate::agent_watch::tell::{lines_of, Line};
-use crate::agent_watch::{self, end, Asker, EndReason, Told, WatchRow, TOOL};
+use crate::agent_watch::{self, end, endpoint, Asker, EndReason, Told, WatchRow, TOOL};
 use crate::prompt;
 use crate::run::{now_millis, quietly};
 use crate::tools::format::ToolError;
@@ -85,6 +85,12 @@ pub(super) fn listed() -> Listed {
             (
                 "hours",
                 json!({"type": "integer", "description": "start: how long, 24 without it"}),
+            ),
+            (
+                "wake",
+                json!({"type": "boolean", "description":
+                "start: a change also wakes you when you are not at work, where an administrator set a wake endpoint for your \
+                 connection. It is refused where there is none, and with own"}),
             ),
             (
                 "since",
@@ -169,17 +175,38 @@ fn answer(text: &str, structured: Json) -> Json {
 
 fn start(ctx: &Ctx<'_>, connection: &Connection, args: &Json) -> Result<Json, ToolError> {
     let hours = hours_of(args);
-    let begun = begin(&place(ctx, connection, args), args, false, hours * HOUR)?;
+    let place = place(ctx, connection, args);
+    let wake = args.get("wake").and_then(Json::as_bool);
+    if wake == Some(true) {
+        if place.own {
+            return Err(ToolError::new(
+                ARGUMENTS,
+                "wake does not go with own: what you do when you are woken would wake you again.",
+            ));
+        }
+        if let Err(why) = endpoint::endpoint_of(&ctx.facade, connection).map_err(|error| unread(&error))? {
+            return Err(ToolError::new(
+                "no_endpoint",
+                format!("{why} It is not watched: start without wake, and wait for the changes."),
+            ));
+        }
+    }
+    let begun = begin(&place, args, wake, hours * HOUR)?;
     let position = Position::at(&begun.watch_id, begun.seq).to_string();
     Ok(answer(
         &format!(
             "{} is {} as {} for {hours} hours. Position: {position}. Read it now if you have not, then call watch with action=wait and \
-             since=\"{position}\" to be told of what changes after this.",
+             since=\"{position}\" to be told of what changes after this.{}",
             begun.what,
             if begun.known { "still watched" } else { "watched" },
-            begun.watch_id
+            begun.watch_id,
+            if begun.wakes {
+                " A change also wakes you at the wake endpoint of your connection, with the position to wait with as since."
+            } else {
+                ""
+            }
         ),
-        json!({"watch": begun.watch_id, "position": position}),
+        json!({"watch": begun.watch_id, "position": position, "wake": begun.wakes}),
     ))
 }
 
@@ -301,10 +328,11 @@ fn list(facade: &EntityFacade, connection: &Connection) -> Result<Json, ToolErro
         .iter()
         .map(|watch| {
             format!(
-                "{}: {}, {} h left, position {}",
+                "{}: {}, {} h left{}, position {}",
                 watch.watch_id,
                 watch.target.plain(),
                 ((watch.expires - now).max(0) + HOUR - 1) / HOUR,
+                if watch.wake { ", wakes you" } else { "" },
                 Position::at(&watch.watch_id, watch.change_seq)
             )
         })
@@ -319,7 +347,7 @@ fn list(facade: &EntityFacade, connection: &Connection) -> Result<Json, ToolErro
     let rows: Vec<Json> = watches
         .iter()
         .map(|watch| {
-            json!({"watch": watch.watch_id, "what": watch.target.plain(), "expiresAt": watch.expires,
+            json!({"watch": watch.watch_id, "what": watch.target.plain(), "expiresAt": watch.expires, "wake": watch.wake,
                 "position": Position::at(&watch.watch_id, watch.change_seq).to_string()})
         })
         .collect();
@@ -459,7 +487,7 @@ pub fn poll_events(factory: &Arc<ExecutionContextFactory>, caller: &Caller, para
         }
     };
     let (Some(since), Some(watch)) = (&since, known) else {
-        let begun = begin(&place, &args, false, outside::POLLED).map_err(|error| refused(&error))?;
+        let begun = begin(&place, &args, None, outside::POLLED).map_err(|error| refused(&error))?;
         return Ok(result(
             Vec::new(),
             &Position::at(&begun.watch_id, begun.seq),
