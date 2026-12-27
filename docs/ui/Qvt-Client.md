@@ -258,6 +258,9 @@ loading the screen again in place (the menu data after the screen, a keep-open s
 closed it, and one the reload took away open opens again. The URL keeps the parameter: taking it out of `currentParameters`
 made the screen load again, which closed the dialog just opened.
 
+**The focus of a dialog** goes to its default focus, else to its first field, as its opening ends. A user who has gone to another
+field by then, or to a popup of one, stays there: with reduced motion the dialog looks open before that.
+
 **A form's `focus-field`** (`moqui.formFocus`): the field is the dialog's default focus (`.default-focus`), and the form
 focuses it when drawn on a screen gone to, or by a dynamic container's or dialog's load. A reload of the same screen (the
 same URL again, a keep-open dialog's save, the phone width) draws its forms anew without taking the focus for 15 s, except
@@ -657,7 +660,8 @@ Shift key counts. The terminal reads the character its terminal sends, where Cap
 it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation.
 Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
 screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
-the shell's create; the `?` overlay leaves out a screen key that a binding takes. Like the other single keys they never act
+the shell's create; the `?` overlay leaves out a screen key that a binding takes, and a chord whose first key a binding
+takes alone. Like the other single keys they never act
 while focus is in a text field; unlike them they act in an open dialog (on that dialog's keys). A press is a click on the
 element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
 the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record

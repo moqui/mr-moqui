@@ -580,6 +580,25 @@
             <parameter name="instances" type="List"/><parameter name="lastEvaluated" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RaiseAlert -->
+    <service verb="find" noun="FiringAlerts" authz-action="view" read-only="true">
+        <description>The alert rules firing now whose state is the viewer's to know (get#AlertState: their own, those of whose
+            audience they are with the owner's scope, and the operational rules whose sources they read), the one that has
+            fired longest first. A paused rule is not evaluated and a shipped one has no state, so neither is among them. The
+            Firing view of the alert screens lists exactly these rules.</description>
+        <in-parameters>
+            <parameter name="businessOnly" type="Boolean" default-value="false"><description>Only business rules, as an app lists that
+                tells every rule to an audience (docs/tools/Monitoring.md, alertAudience)</description></parameter>
+            <parameter name="hiddenComponents" type="List"><description>The components whose definitions the caller's app does not
+                show (reportHiddenComponents)</description><parameter name="component"/></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="alerts" type="List"><description>definitionId, title, own, ownerName, business, firingCount (the series that
+                fire), firingSince (milliseconds)</description></parameter>
+            <parameter name="alertCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/report/ReportReads.js').execute('findFiringAlerts', context))</script></actions>
+    </service>
     <service verb="find" noun="OwnedAlertRules" type="rust" location="moqui_core::report_alert::find_owned_alert_rules">
         <description>The alert rules userId owns, by name only (the owned-resource lookup): the viewer's own, or another
             user's for a holder of REPORT_OWNER_CHANGE.</description>

@@ -65,7 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="notificationList" type="List"><parameter name="notification" type="Map">
-                <parameter name="notificationMessageId"/><parameter name="topic"/><parameter name="topicDescription"/>
+                <parameter name="notificationMessageId"/><parameter name="topic"/>
+                <parameter name="topicDescription"><description>In the user's language</description></parameter>
                 <parameter name="subTopic"/><parameter name="inboxEnumId"/><parameter name="titleText"/>
                 <parameter name="linkText"/><parameter name="typeString"/>
                 <parameter name="showAlert" type="Boolean"><description>The message's own showAlert as it was stored (Y
@@ -178,7 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
                 notificationList.push({notificationMessageId: row.notificationMessageId, topic: row.topic,
-                    topicDescription: topicRow?.description || null, subTopic: row.subTopic, inboxEnumId: inboxOf(row.topic),
+                    topicDescription: topicRow?.description ? ec.l10n.localize(topicRow.description) : null, subTopic: row.subTopic, inboxEnumId: inboxOf(row.topic),
                     titleText: row.titleText, linkText: row.linkText, typeString: row.typeString,
                     showAlert: row.showAlert === 'Y', sentDate: row.sentDate,
                     userSentDate: row.userSentDate, viewedDate: row.viewedDate, reasonEnumId: row.reasonEnumId,
@@ -428,7 +429,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false">
         <description>One user's digest, for send#NotificationDigests: with nobody signed in (the job) the session takes
-            the user's time zone and locale, so the dates are the user's (the system's default, instance@default-time-zone, when the account has none);
+            the user's time zone and locale, so the dates and the topics are the user's (the system's default, instance@default-time-zone, when the account has none);
             sends the template with notificationList, notificationCount, userId and userFullName as its body parameters;
             and sets digestDate (and emailMessageId, when the email is saved) on each NotificationMessageUser row it
             carried. Unless ignoreHour, it sends only when the local hour is the user's NOTIFICATION_DIGEST_HOUR
@@ -479,7 +480,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!topics.has(row.topic)) topics.set(row.topic, ec.entity.find('moqui.security.user.NotificationTopic')
                             .condition('topic', row.topic).useCache(true).one())
                     return {notificationMessageId: row.notificationMessageId, topic: row.topic,
-                        topicDescription: topics.get(row.topic)?.description || row.topic, title: row.titleText || '',
+                        topicDescription: ec.l10n.localize(topics.get(row.topic)?.description || row.topic), title: row.titleText || '',
                         link: row.linkText || '', type: row.typeString || 'info', sentDate: row.sentDate,
                         sentText: ec.l10n.format(row.sentDate, 'yyyy-MM-dd HH:mm'), reasonEnumId: row.reasonEnumId,
                         appName: row.appName}

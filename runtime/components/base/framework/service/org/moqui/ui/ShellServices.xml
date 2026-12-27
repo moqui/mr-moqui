@@ -176,7 +176,9 @@ along with this software (see the LICENSE.md file). If not, see
             when no app the user may open declares the hook and no conf registers it, which is not the same as providers
             that answer nothing. A provider a component's conf registers (screen-facade shell-providers, its three hooks only)
             is asked after the apps' for every caller, the system with no user included, with authorization disabled, as
-            the conf that names it is trusted; it is asked even when an app's provider has the same name.</description>
+            the conf that names it is trusted; it is asked even when an app's provider has the same name. A world-source and a
+            world-act run as the screen that guards them. A world-source is refused as a mutation; a world-act is refused
+            unless it is one and sourceId names it, and when its service is not authorized as a change.</description>
         <in-parameters>
             <parameter name="hook" required="true"/>
             <parameter name="parameters" type="Map"/>

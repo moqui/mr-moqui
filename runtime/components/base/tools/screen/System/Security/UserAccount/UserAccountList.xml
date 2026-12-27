@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="loginFromDate"><header-field title="Login Date"><date-period/></header-field></field>
             <field name="topic"><header-field title="Topic Email">
                 <drop-down allow-multiple="true"><!-- NOTE considered show-not="true" but logic funny as involves topic and emailNotifications fields -->
-                    <entity-options key="${topic}" text="${description}">
+                    <entity-options key="${topic}" text="${ec.l10n.localize(description || topic)}">
                         <entity-find entity-name="moqui.security.user.NotificationTopic">
                             <order-by field-name="description"/></entity-find>
                     </entity-options>
