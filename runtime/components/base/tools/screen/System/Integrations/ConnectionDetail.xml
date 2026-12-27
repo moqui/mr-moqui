@@ -182,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="componentDelimiter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="escapeCharacter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="publicKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
-                                    <field name="privateKey" from="''"><default-field tooltip="${systemMessageRemote.privateKey ? 'One is stored. Leave empty to keep it; a change of the send or receive URL, the username, the send authentication or the signature header clears it unless it is entered again.' : 'None is stored.'}"><text-area cols="100" maxlength="4000"/></default-field></field>
+                                    <field name="privateKey" from="''"><default-field tooltip="${ec.l10n.localize(systemMessageRemote.privateKey ? 'One is stored. Leave empty to keep it; a change of the send or receive URL, the username, the send authentication or the signature header clears it unless it is entered again.' : 'None is stored.')}"><text-area cols="100" maxlength="4000"/></default-field></field>
                                     <field name="removePrivateKey" from="null">
                                         <conditional-field condition="systemMessageRemote.privateKey" title=" ">
                                             <check><option key="Y" text="Remove the stored key"/></check>

@@ -351,7 +351,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </default-field></field>
                 <field name="changedMark" hide="!anyChanged" priority="1">
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
-                            title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                            title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
                             parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, reference: reference}"/></conditional-field>
                     <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="imagesText"><default-field title="Images" tooltip="Attached wireframes"><display/></default-field></field>
@@ -510,7 +510,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="designsText"><default-field title="Activities"><display/></default-field></field>
                     <field name="changedMark" hide="!anyElementChanged" priority="1">
                         <conditional-field condition="changed" title="Changed"><dynamic-dialog id="ElementChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
-                                title="Changed since" tooltip="An activity it was made from was reworded since" transition="Changed"
+                                title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
                                 parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
                         <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="targetText"><default-field title="Goes to"><display/></default-field></field>

@@ -47,7 +47,8 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box type="info"><box-header title="Lanes: a list as steps with arrows"/>
             <box-toolbar><link url="startAgain" text="Start again" icon="sym_o_restart_alt" btn-type="default"/></box-toolbar><box-body>
-            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from the handle at its corner to another step to add an arrow, or press A. Click an arrow to remove it, or in the status flow to edit it. The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session."/>
+            <label type="p" text="Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from its handle to another step to add an arrow, or press A. Click an arrow to remove it, or in the status flow to edit it."/>
+            <label type="p" text="The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session."/>
         </box-body></container-box>
 
         <container-box><box-header title="A process story"/><box-body>
@@ -114,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <view-tree key-fields="stepId" parent-field="parentStepId" max-level="1" transition="moveStep"/>
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="stepName"><default-field title="Task"><display/></default-field></field>
-                <field name="number"><default-field title="Place"><display/></default-field></field>
+                <field name="number"><default-field title="Place##Position"><display/></default-field></field>
             </form-list>
         </box-body></container-box>
     </widgets>

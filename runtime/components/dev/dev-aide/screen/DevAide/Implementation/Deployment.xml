@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="NewFile" transition="createFile" focus-field="title">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
-                        <field name="title"><default-field title="Plan" tooltip="What goes into use: Go live at the first warehouse"><text-line size="50"/></default-field></field>
+                        <field name="title"><default-field title="Plan##Deployment" tooltip="What goes into use: Go live at the first warehouse"><text-line size="50"/></default-field></field>
                         <field name="description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
                         <field name="name"><default-field title="File name" tooltip="deployment/(name).xml; from the title when empty"><text-line size="30"/></default-field></field>
                         <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
@@ -210,7 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
                     text="No Deployment and Migration Plan yet. A plan says where the system runs, which data comes from the systems it replaces, and the steps of the day it goes into use."/>
             <!-- hemp: dev-aide:outline/DeploymentPlans#e9ck8 -->
             <form-list name="FileRows" list="fileRows" skip-form="true" paginate="false">
-                <field name="title"><default-field title="Plan"><link url="." text="${title}" link-type="anchor"
+                <field name="title"><default-field title="Plan##Deployment"><link url="." text="${title}" link-type="anchor"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, plan: name}"/></default-field></field>
                 <field name="descriptionText"><default-field title="Description"><display/></default-field></field>
                 <field name="environmentCount"><default-field title="Environments"><display/></default-field></field>
@@ -218,7 +218,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="stepCount"><default-field title="Steps"><display/></default-field></field>
                 <field name="changedMark" hide="!anyChanged" priority="1">
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
-                            title="Changed since" tooltip="An activity a step serves was reworded since" transition="Changed"
+                            title="Changed since" tooltip="An activity a step serves has been reworded since" transition="Changed"
                             parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
                     <default-field title="Changed"><display text=""/></default-field></field>
                 <columns type="mobile">
@@ -235,7 +235,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="Deployment and Migration Plan · ${shown.reference}" style="text-caption m-muted"/>
                 </container>
                 <dynamic-dialog id="PlanChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
-                        title="Changed since" tooltip="An activity a step serves was reworded since" transition="Changed"
+                        title="Changed since" tooltip="An activity a step serves has been reworded since" transition="Changed"
                         parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
                 <container-dialog id="EditDialog" button-text="Edit" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                     <form-single name="EditFile" transition="updateFile">
@@ -243,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                         <field name="plan" from="fileName"><default-field><hidden/></default-field></field>
                         <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
-                        <field name="title" from="shown.title"><default-field title="Plan"><text-line size="50"/></default-field></field>
+                        <field name="title" from="shown.title"><default-field title="Plan##Deployment"><text-line size="50"/></default-field></field>
                         <field name="description" from="shown.description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
                         <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                     </form-single>
@@ -327,7 +327,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                         <field name="title"><default-field title="From" tooltip="What comes from the old source: open orders of the old warehouse system"><text-line size="50"/></default-field></field>
                         <field name="text"><default-field title="How" tooltip="Exported and loaded once, or entered by hand, and by whom"><text-area rows="2" cols="70"/></default-field></field>
-                        <field name="check"><default-field title="Checked how" tooltip="How someone knows it arrived whole: the count and the total of each"><text-area rows="2" cols="70"/></default-field></field>
+                        <field name="check"><default-field title="How it is checked" tooltip="How someone knows it arrived whole: the count and the total of each"><text-area rows="2" cols="70"/></default-field></field>
                         <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                     </form-single>
                 </container-dialog>
@@ -348,8 +348,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="mayWrite" title="How"><text-area rows="2" cols="26" autogrow="true"/></conditional-field>
                     <default-field title="How"><display/></default-field></field>
                 <field name="check">
-                    <conditional-field condition="mayWrite" title="Checked how"><text-area rows="2" cols="26" autogrow="true"/></conditional-field>
-                    <default-field title="Checked how"><display/></default-field></field>
+                    <conditional-field condition="mayWrite" title="How it is checked"><text-area rows="2" cols="26" autogrow="true"/></conditional-field>
+                    <default-field title="How it is checked"><display/></default-field></field>
                 <field name="mapsText"><default-field title="To">
                     <label text="${mapsText}" type="div"/>
                     <label text="Built as ${builtText}" type="div" style="text-caption m-muted" condition="builtText"/></default-field></field>
@@ -412,7 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="activityText"><default-field title="Serves"><display/></default-field></field>
                 <field name="changedMark" hide="!anyStepChanged" priority="1">
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domId}" button-text="Changed since" icon="sym_o_history" type="warning"
-                            title="Changed since" tooltip="The activity it serves was reworded since" transition="Changed"
+                            title="Changed since" tooltip="The activity it serves has been reworded since" transition="Changed"
                             parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
                     <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="submitButton">

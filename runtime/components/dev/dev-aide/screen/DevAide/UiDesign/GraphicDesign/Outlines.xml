@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <label type="p" text="${linksSummary}" style="text-subtitle1"/>
         <label type="p" text="${linksError}" style="text-negative" condition="linksError"/>
-        <label type="p" text="It is for no outline yet." style="m-muted" condition="!linksError &amp;&amp; !linkRows.length"/>
+        <label type="p" text="No outline is linked yet." style="m-muted" condition="!linksError &amp;&amp; !linkRows.length"/>
         <form-list name="LinkedOutlines" list="linkRows" skip-form="true" paginate="false">
             <field name="summary">
                 <conditional-field condition="openUrl" title="Outline"><link url="${openUrl}" url-type="plain" text="${summary}" link-type="anchor"/></conditional-field>

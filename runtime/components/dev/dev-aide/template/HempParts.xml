@@ -149,7 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions><widgets>
             <label type="p" text="${changedSummary}" style="text-subtitle1"/>
             <label type="p" text="${changedError}" style="text-negative" condition="changedError"/>
-            <label type="p" text="Nothing is changed since: each activity says what it said when the link was made or last confirmed." style="m-muted"
+            <label type="p" text="Nothing has changed since: each activity says what it said when the link was made or last confirmed." style="m-muted"
                     condition="!changedError &amp;&amp; !changedGroups.length"/>
             <label type="p" text="The activity was reworded after a link to it was made or last confirmed. Still fits confirms the link. Where what was made from it no longer fits, change that first."
                     condition="changedGroups.length" style="m-muted"/>
