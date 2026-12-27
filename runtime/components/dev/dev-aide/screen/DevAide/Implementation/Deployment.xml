@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Deployment and Migration Plan (plans/Dev-HEMP.md H38): how the system goes into use, hemp/deployment/(Name).xml
+<!-- Deployment and Migration Plan (plans/archive/Dev-HEMP.md H38): how the system goes into use, hemp/deployment/(Name).xml
     (get#HempDeploymentPlans): the list with each plan's environments, migration items and steps counted; New plan; and a
     plan's environments (what each is for, never a password or a key: the check warns on what looks like one), its
     migration items (what comes from the old source, how, and how it is checked; the entities and fields it goes to,

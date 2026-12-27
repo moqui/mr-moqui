@@ -127,7 +127,7 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 ### dev-aide: `DevAide`
 
-The menu is the HEMP process ([Dev-HEMP §4](Dev-HEMP.md#4-the-menu-by-process)); the Overview is in
+The menu is the HEMP process ([Dev-HEMP §4](archive/Dev-HEMP.md#4-the-menu-by-process)); the Overview is in
 [ui-review-dev-aide-workspace.md](ui-review-dev-aide-workspace.md) with the other landing and tool screens.
 
 | Route / surface | XML source | Default / variants / boundary | Activities |

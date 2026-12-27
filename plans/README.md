@@ -39,8 +39,6 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
   are done, every finding above Low is fixed and the organization filter rules are built (2026-12-24); pass P7, the open
   Low findings and the final pin are left.
-- [HEMP-Code-Findings.md](HEMP-Code-Findings.md) lists the code faults, open decisions and outdated texts of Mantle, Marble,
-  BOSS and PASS found by reading while their HEMP sets were written (2026-12-22); none is fixed or run yet.
 
 **UI review plans**
 
@@ -96,19 +94,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [MantleUSL-Execution-Benchmark-Plan.md](MantleUSL-Execution-Benchmark-Plan.md): Stages A–E, the correctness gate, and the execution-method comparison. The audit and this plan cite `../experiments/mantle-execution/README.md`, which lives on a separate experiment branch, not in this repository.
 
 **Dev tools**
-- [Dev-HEMP.md](Dev-HEMP.md): Dev AIDE structured by HEMP (design of 2026-11-18, reviewed for implementation
-  2026-12-05; P0 to P7 built 2026-12-05; HEMP sets written for Dev AIDE and the framework's components 2026-12-22): the book's terms, the menu by its process (Requirements,
-  Existing System, User Interface Design, Technical Design, Implementation, Review), HEMP artifacts as XML files in a
-  component's `hemp/` directory and in the artifact index, Coarchy's process story, actor, value and gap and overlap
-  screens adapted, an overview of a site drawn as the HEMP artifact diagram with an item's trace in the Artifact
-  Browser, the HEMP book re-released under CC0 as Markdown in the component, adapted to the screens as their guide and
-  online help and versioned with the repository, and role skills for the dev agent. Requirements,
-  designs and code are found from one another (its §3.1 to §3.6): one form of reference, an id on every item, a
-  registry of the links, a `hemp:` tag in what is built from a design, `moqui refs --hemp` for the trace either way
-  and `moqui check --hemp` for a broken or one-sided link. It uses the whiteboard of
-  [Comms-Whiteboard](archive/Comms-Whiteboard.md), which is built: optional layout sketches, interview and design
-  boards in `hemp/` whose elements link to artifacts, and stories and the screen flow opened on a board; editing
-  stories on a board waits for the whiteboard plan's process editing.
+- [Dev-HEMP](archive/Dev-HEMP.md), built and archived 2026-12-27: Dev AIDE structured by HEMP. The book's terms and its process as the
+  menu, HEMP artifacts as XML files in a component's `hemp/` directory and in the artifact index, the story editor with its lanes, an
+  overview of a site drawn as the HEMP artifact diagram, the HEMP book as the screens' guide, and role skills for the dev agent.
+  Requirements, designs and code are found from one another by one form of reference, a `hemp:` tag in what is built from a design and
+  a pin that says when an activity changed since; `moqui refs --hemp` gives the trace and `moqui check --hemp` what is broken. What
+  is left is in [Future-Plans](Future-Plans.md#dev-aide); the guide is [Dev-AIDE](../docs/tools/Dev-AIDE.md).
 
 **Security**
 - The security proofs filed under OWASP ASVS 5.0.0 and, for the clients, MASVS are built: [Proofs-Initial](archive/Proofs-Initial.md),

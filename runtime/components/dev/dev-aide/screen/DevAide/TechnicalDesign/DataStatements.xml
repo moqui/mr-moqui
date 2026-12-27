@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Data Statements (plans/Dev-HEMP.md 7.3): a component's data concepts, hemp/data-statement/(Concept).xml, and their
+<!-- Data Statements (plans/archive/Dev-HEMP.md 7.3): a component's data concepts, hemp/data-statement/(Concept).xml, and their
     statements, each a sentence of two data concepts and a verb (get#HempDataStatements). By story flow: every activity of
     the component's stories in the order they tell it, with the statements written for it, and Add a statement on its row
     (the statement designs that activity); by data concept: a concept's statements edited in their rows, their activities

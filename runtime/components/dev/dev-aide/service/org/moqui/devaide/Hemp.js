@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
+// The HEMP process as Dev AIDE's menu (plans/archive/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
 // high-level activity chapter 2 gives it, who does it (in words, and the roles the Overview's phase panels badge), its
 // chapter of the book and its artifacts; and the Overview's groups, the artifact diagram's in the process's order, with
 // the map's counts (overview); and the help link of an artifact's screen (help). An artifact's path is its screen under
@@ -253,9 +253,9 @@ const PHASES = [
     }
 ]
 
-// The colour name of each derived activity state (src/hemp/state.rs, plans/Dev-HEMP.md §3.6) by what it means (the
-// style guide's status colours): Overlaps and Gaps' state chips and the Overview's state bars, so a state looks the
-// same on both.
+// The colour name of each derived activity state (src/hemp/state.rs, plans/archive/Dev-HEMP.md §3.6) by what it means
+// (the style guide's status colours): Overlaps and Gaps' state chips and the Overview's state bars, so a state looks
+// the same on both.
 const STATE_COLORS = {
     unknown: "grey", "not-analysed": "grey", "overlap-broken": "negative", "not-supported": "negative", gap: "warning",
     "partial-overlap": "warning", designed: "info", implemented: "primary", overlap: "positive",
@@ -280,7 +280,7 @@ const BUSINESS_IMPLEMENTATION = {
     ]
 }
 
-// The book's section about each artifact, for its About (plans/Dev-HEMP.md 9, "Help on the screens").
+// The book's section about each artifact, for its About (plans/archive/Dev-HEMP.md 9, "Help on the screens").
 const ABOUT = {
     "Process Story": "Gathering-Requirements.md#business-process-story",
     "Actor Definition": "Gathering-Requirements.md#actor-definition-and-experience-story",
@@ -314,8 +314,8 @@ const ABOUT = {
     Board: "User-Interface-Design.md#wireframe-and-prototype"
 }
 
-// The help link of an artifact's screen, named for the artifact (plans/Dev-HEMP.md 9, "Help on the screens"): its title
-// ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
+// The help link of an artifact's screen, named for the artifact (plans/archive/Dev-HEMP.md 9, "Help on the screens"):
+// its title ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
 const HELP_TITLES = {
     "Process Story": "About Process Stories",
     "Actor Definition": "About Actor Definitions",
@@ -382,7 +382,8 @@ function componentUrl(url, component) {
 }
 
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.
-// Given get#HempOverview's answer, each artifact has its counts (plans/Dev-HEMP.md 4: "its artifacts with counts").
+// Given get#HempOverview's answer, each artifact has its counts (plans/archive/Dev-HEMP.md 4: "its artifacts with
+// counts").
 function phase(key, hemp) {
     const found = PHASES.find(item => item.key === key)
     if (!found) return null

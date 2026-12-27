@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Implementation Review (plans/Dev-HEMP.md 7.5): a story's review, hemp/review/(Story).xml (get#HempReview).
+<!-- The Implementation Review (plans/archive/Dev-HEMP.md 7.5): a story's review, hemp/review/(Story).xml (get#HempReview).
     Start a round writes a round with an item for each activity of the story and its detailed stories, from the HEAD
     commit of the story's root; the current round's items each with the activity's sentence and derived state, the steps of
     test scenarios that test it with what their last run came to (src/hemp/results.rs; no state is made of it, H39), the

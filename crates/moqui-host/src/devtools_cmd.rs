@@ -258,14 +258,15 @@ fn report_problems(problems: &[Problem], json: bool, what: &str) -> Result<(), E
 /// The files git shows as changed that a HEMP check looks at: a HEMP file, a board, and the files that carry tags.
 const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
 
-/// `moqui check --hemp [paths]` (plans/Dev-HEMP.md §3.5, "The check"): the components of the paths (each component a
-/// path is in or holds), or with none every component with a `hemp/` set and those of the files git shows as changed;
-/// their HEMP XML files' XML checks (the schema among them), and the HEMP rules of `moqui_devkit::hemp::check` over the
-/// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
-/// the tags in the framework's Rust too. The writable components (a built-for link's target there needs its tag) are
-/// Dev AIDE's as the conf sets them (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or
-/// is in no loaded component is an error. With `--extensions`, the extension checks too. With `--pin`, no check: the
-/// pins that the components' links lack are written ([`moqui_devkit::hemp::pin_files::missing`]).
+/// `moqui check --hemp [paths]` (plans/archive/Dev-HEMP.md §3.5, "The check"): the components of the paths (each
+/// component a path is in or holds), or with none every component with a `hemp/` set and those of the files git shows
+/// as changed; their HEMP XML files' XML checks (the schema among them), and the HEMP rules of
+/// `moqui_devkit::hemp::check` over the memory index of every loaded component. In the framework's checkout, with no
+/// paths or a path at or in `crates/`, the tags in the framework's Rust too. The writable components (a built-for
+/// link's target there needs its tag) are Dev AIDE's as the conf sets them
+/// (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or is in no loaded component is an
+/// error. With `--extensions`, the extension checks too. With `--pin`, no check: the pins that the components' links
+/// lack are written ([`moqui_devkit::hemp::pin_files::missing`]).
 fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
     if let Some(missing) = args.paths.iter().find(|path| !path.exists()) {
         return Err(Error::new(format!(
@@ -1069,8 +1070,9 @@ fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
 /// what it uses (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The
 /// name is an index id (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a
 /// file; `--kind` keeps the references whose other side is of that kind (entity, field, service, screen, transition,
-/// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`, plans/Dev-HEMP.md
-/// §3.5). With `--hemp`, the trace of plans/Dev-HEMP.md §3.5 in place of one step ([`local_trace`]).
+/// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`,
+/// plans/archive/Dev-HEMP.md §3.5). With `--hemp`, the trace of plans/archive/Dev-HEMP.md §3.5 in place of one step
+/// ([`local_trace`]).
 pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     let parsed = parse_refs(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
@@ -1168,10 +1170,10 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// `moqui refs <name> --hemp`: the trace of plans/Dev-HEMP.md §3.5 over a memory index of every loaded component's
-/// files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a `component://` location
-/// of one, starts from every artifact it defines. Toward implementation from a HEMP item or file, toward requirements
-/// from anything else, unless `toward` says. Printed grouped by the step of the process
+/// `moqui refs <name> --hemp`: the trace of plans/archive/Dev-HEMP.md §3.5 over a memory index of every loaded
+/// component's files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a
+/// `component://` location of one, starts from every artifact it defines. Toward implementation from a HEMP item or
+/// file, toward requirements from anything else, unless `toward` says. Printed grouped by the step of the process
 /// ([`moqui_devkit::hemp::trace_text`]), or with `json` as the trace's JSON.
 fn local_trace(
     project: Option<&ProjectArg>,

@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Make activity (plans/Dev-HEMP.md H35): the notes of a board as activities of a story, each note linked to the one
-//! made from it, the story and the board in one change set. Which notes, their order and their words are the board
-//! screen's (`Boards.js`, `makeActivities`).
+//! Make activity (plans/archive/Dev-HEMP.md H35): the notes of a board as activities of a story, each note linked to
+//! the one made from it, the story and the board in one change set. Which notes, their order and their words are the
+//! board screen's (`Boards.js`, `makeActivities`).
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};

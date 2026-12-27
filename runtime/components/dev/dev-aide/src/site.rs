@@ -79,8 +79,8 @@ pub(crate) fn site_file(
 }
 
 /// [`site_file`]'s choice in the component whose directory in `root` is `component_path`: the HEMP services' Add to
-/// data model (plans/Dev-HEMP.md §7.3) picks the entities file of the design's own component, a worktree's included, by
-/// the entity modeler's rule.
+/// data model (plans/archive/Dev-HEMP.md §7.3) picks the entities file of the design's own component, a worktree's
+/// included, by the entity modeler's rule.
 pub(crate) fn file_in(
     root: &Root,
     component_path: &str,

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The story editor's Objectives of an activity dialog (plans/Dev-HEMP.md 5; Coarchy's ManageValues): every objective
+<!-- The story editor's Objectives of an activity dialog (plans/archive/Dev-HEMP.md 5; Coarchy's ManageValues): every objective
     of the component's business case, general ones with the detailed under them, those that link to the activity
     checked (get#HempActivityObjectives); Save makes the business case link exactly the objectives checked
     (set#HempActivityObjectives), in business-case.xml. -->

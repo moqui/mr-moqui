@@ -14,8 +14,8 @@
 
 //! `org.moqui.devaide.VcsServices`: the git of a root (plans/archive/design-dev-aide.md 4.5 and 4.6): status, diffs and the log;
 //! stage, unstage and discard by file; commit with the current task's trailer and the `Activity:` trailers of the
-//! activities it delivers (plans/Dev-HEMP.md H21), on a shared dev server the user as author and the server's git
-//! identity as committer, on one developer's the repository's git identity as both;
+//! activities it delivers (plans/archive/Dev-HEMP.md H21), on a shared dev server the user as author and the server's
+//! git identity as committer, on one developer's the repository's git identity as both;
 //! fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's
 //! changes staged, committed and pushed, to the publish branch when one is set (question 15), with the activities
 //! offered from what changed (`crate::activity`).
@@ -843,7 +843,7 @@ fn message_of(root: &Root, parameters: &Parameters) -> Result<String, LibError> 
 }
 
 /// The activities of an `activities` parameter (a list, or text separated by commas or whitespace), each an
-/// activity's reference with its component, for the commit's `Activity:` trailers (plans/Dev-HEMP.md H21).
+/// activity's reference with its component, for the commit's `Activity:` trailers (plans/archive/Dev-HEMP.md H21).
 pub(crate) fn activities(parameters: &Parameters) -> Result<Vec<String>, LibError> {
     let written: Vec<String> = match parameters.get("activities") {
         Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
@@ -1000,7 +1000,7 @@ pub(crate) fn fetch_remote(
 /// The files the pull changed are reloaded at once (the watcher then passes over them), which keeps the artifact index
 /// current, and the answer names the site's extensions whose targets the pull removed (`extensionsAffected`, the
 /// upgrade checklist of plans/archive/design-dev-aide.md 4.7), and beside them the HEMP links and tags whose targets it
-/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/Dev-HEMP.md §3.5, H32).
+/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/archive/Dev-HEMP.md §3.5, H32).
 pub(crate) fn pull_remote(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1045,7 +1045,7 @@ pub(crate) fn pull_remote(
 }
 
 /// Reload the files `changed` that git brought at once, and name what they broke: the HEMP links and tags whose target is
-/// removed or renamed (plans/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
+/// removed or renamed (plans/archive/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
 pub(crate) fn reload_changed(
     context: &Context,
     changed: &[std::path::PathBuf],

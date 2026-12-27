@@ -1419,7 +1419,7 @@ const HEMP_UP_STORY: &str = r#"<process-story title="Ship">
 </process-story>
 "#;
 
-/// A HEMP operation that writes several files is checked once all of them are written (plans/Dev-HEMP.md §3.2;
+/// A HEMP operation that writes several files is checked once all of them are written (plans/archive/Dev-HEMP.md §3.2;
 /// HEMP-UI-003 of the HEMP UI review): an activity copied from an upstream story with an actor the site lacks, a
 /// process outline's built-for link with its tag in the service file, and a data statement's field added to an upstream
 /// entity by a site extension each answer no problem, where a check of the first file before the second was written
@@ -1787,9 +1787,9 @@ const HEMP_SCREEN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!-- hemp: acme-site:outline/Widgets -->
 <screen><widgets><label text="Plan"/></widgets></screen>"#;
 
-/// The rows' queries the HEMP trace makes, against the database (plans/Dev-HEMP.md §3.5): the reference type filter
-/// in the query (`LIKE` for a prefix, equal for a type, nothing for a pattern character), the children of several ids
-/// at once, and the trace over [`DbSource`] both ways, through an earlier reference.
+/// The rows' queries the HEMP trace makes, against the database (plans/archive/Dev-HEMP.md §3.5): the reference type
+/// filter in the query (`LIKE` for a prefix, equal for a type, nothing for a pattern character), the children of
+/// several ids at once, and the trace over [`DbSource`] both ways, through an earlier reference.
 fn hemp_rows(factory: &Arc<ExecutionContextFactory>) {
     use moqui_devkit::autodoc::source::DbSource;
     use moqui_devkit::hemp::trace::{trace, Toward, PARENT};

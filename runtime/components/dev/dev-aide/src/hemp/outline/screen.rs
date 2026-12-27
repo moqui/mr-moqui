@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The hand-off of a Screen Outline to the screen builder (plans/Dev-HEMP.md §7.2, §3.3, §3.4, H20): Create screen
-//! makes the outline's screen in a component the user may write, a subscreen of a screen they pick, from a gallery
-//! archetype with a box for each section and a form for each form or table element, and writes in one change set the
-//! outline's `prototype` link and the screen's tag (the forms made too, each with its element's `implements` link and
-//! tag); Finish makes the prototype the `implements`, once the screen is there; Link element records a form or
+//! The hand-off of a Screen Outline to the screen builder (plans/archive/Dev-HEMP.md §7.2, §3.3, §3.4, H20): Create
+//! screen makes the outline's screen in a component the user may write, a subscreen of a screen they pick, from a
+//! gallery archetype with a box for each section and a form for each form or table element, and writes in one change
+//! set the outline's `prototype` link and the screen's tag (the forms made too, each with its element's `implements`
+//! link and tag); Finish makes the prototype the `implements`, once the screen is there; Link element records a form or
 //! transition of the screen on an element, link and tag together. Each link and its tag are the shared helper's
 //! ([`built::plan`], [`built::plan_removal`]), over the texts this module holds, so Create screen is one change set.
 

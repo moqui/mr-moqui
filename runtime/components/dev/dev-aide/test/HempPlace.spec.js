@@ -1,9 +1,9 @@
-// A drag's place in an ordered HEMP list (plans/Dev-HEMP.md H41), over the example component's story and outline in a
-// throw-away root (test/GuidedFixture.js): place#HempItem moves the one item and gives the file's bytes again when it
-// goes back, an item goes under another row and a step to another actor's lane in one change, and a stale hash, a place
-// that means nothing and a move to where it is write nothing; the story editor's transitions for its tree and lanes, and
-// a new activity in a lane; and the words of an activity, typed in its row or as a detailed story's title. The places
-// themselves are the Rust tests' (src/hemp/place/).
+// A drag's place in an ordered HEMP list (plans/archive/Dev-HEMP.md H41), over the example component's story and
+// outline in a throw-away root (test/GuidedFixture.js): place#HempItem moves the one item and gives the file's bytes
+// again when it goes back, an item goes under another row and a step to another actor's lane in one change, and a stale
+// hash, a place that means nothing and a move to where it is write nothing; the story editor's transitions for its tree
+// and lanes, and a new activity in a lane; and the words of an activity, typed in its row or as a detailed story's
+// title. The places themselves are the Rust tests' (src/hemp/place/).
 // Run: ./moq test dev-aide --spec HempPlace
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-place"

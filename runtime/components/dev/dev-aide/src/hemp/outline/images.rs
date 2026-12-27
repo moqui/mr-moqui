@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The images kept beside a HEMP file and named for it (plans/Dev-HEMP.md §7.2, H20): a Screen Outline's attached
-//! wireframes (`outline/Pack.png`, `Pack-2.svg` for another state) and a Graphic Design's mockups
+//! The images kept beside a HEMP file and named for it (plans/archive/Dev-HEMP.md §7.2, H20): a Screen Outline's
+//! attached wireframes (`outline/Pack.png`, `Pack-2.svg` for another state) and a Graphic Design's mockups
 //! (`graphic-design/Look.png`, H38), images drawn elsewhere, listed, uploaded, removed and sent for the screen to show
 //! with the policy that runs nothing in an SVG, and moved with their file when that is renamed or moved ([`moves`],
 //! [`move_beside`]). The two kinds of file are one set of operations over a [`Kept`]. The Overview counts them with

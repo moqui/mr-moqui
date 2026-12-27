@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The story editor's operations (plans/Dev-HEMP.md H4, H17, H34, §5), each one submit on a story file: create a story
-//! or a time flow, add an activity at the end or below a row, edit a row, a paragraph break, move a row up or down,
-//! delete (a tombstone, H28) and restore, a time flow's periods, alternate flows, the detailed story of a high-level
-//! activity (a loop refused), and the split of a run of activities into a new detailed story.
+//! The story editor's operations (plans/archive/Dev-HEMP.md H4, H17, H34, §5), each one submit on a story file: create
+//! a story or a time flow, add an activity at the end or below a row, edit a row, a paragraph break, move a row up or
+//! down, delete (a tombstone, H28) and restore, a time flow's periods, alternate flows, the detailed story of a
+//! high-level activity (a loop refused), and the split of a run of activities into a new detailed story.
 //!
 //! Order is the order in the file: a move swaps a row with its neighbour and nothing is renumbered, in this story or
 //! any other (Coarchy's arrows renumbered the organization's stories, §2.2). An activity moves with the alternate flows

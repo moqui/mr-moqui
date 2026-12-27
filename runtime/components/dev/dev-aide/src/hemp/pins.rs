@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! The pins of a change set's links to activities (plans/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): what
+//! The pins of a change set's links to activities (plans/archive/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): what
 //! [`super::changes::commit`] does with every HEMP file it writes, so no operation writes a pin itself. A link the
 //! change adds gets the pin of what its activity says once the change set is written, whatever pin it was given; a link
 //! that was there keeps what it had, with none it gets none ([`pinned::settle`]). An operation that renames or moves

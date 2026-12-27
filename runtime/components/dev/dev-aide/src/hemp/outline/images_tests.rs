@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The attached wireframes' names and checks (plans/Dev-HEMP.md H20).
+//! The attached wireframes' names and checks (plans/archive/Dev-HEMP.md H20).
 
 use super::*;
 

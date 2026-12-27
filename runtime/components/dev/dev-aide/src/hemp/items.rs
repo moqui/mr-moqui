@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations of the HEMP files other than stories (plans/Dev-HEMP.md §3, §5): the Actor Definitions (add, edit,
-//! delete refused while an activity names the actor, as in Coarchy; rename is [`super::rename`]), the Requirement
+//! The operations of the HEMP files other than stories (plans/archive/Dev-HEMP.md §3, §5): the Actor Definitions (add,
+//! edit, delete refused while an activity names the actor, as in Coarchy; rename is [`super::rename`]), the Requirement
 //! Statements and Ideas to Incorporate (an idea's status), the Business Case (its narratives, and its objectives,
 //! general with detailed ones under them, each with a priority of its own), the Experience Stories and their
 //! paragraphs, and the delete (a tombstone, §3.2) and restore of any item. A file that is not there yet is made by the

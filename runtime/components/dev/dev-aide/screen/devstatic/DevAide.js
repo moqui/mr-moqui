@@ -211,7 +211,7 @@
         return "M" + x1 + " " + y1 + " C" + (x1 + bend) + " " + y1 + " " + (x2 - bend) + " " + y2 + " " + x2 + " " + y2;
     };
 
-    // ---- the Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
+    // ---- the Overview's map (plans/archive/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
 
     // Fixed places on a pan-and-zoom layer, as the book draws them (book/figures/HempArtifactDiagram.svg at 2.4 times,
     // the cards sized for a count and a coverage line): no layout library. The groups' boxes, the role legend top right,
@@ -619,9 +619,9 @@
         if (last && last === trailer) lines.pop();
         return lines.join("\n").replace(/\n+$/, "");
     };
-    // Publish's activity picker (plans/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each activity
-    // offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the message
-    // with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
+    // Publish's activity picker (plans/archive/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each
+    // activity offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the
+    // message with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
     pure.publishChoices = (offer) => {
         const activities = (offer && offer.activities) || [];
         const items = activities.map((activity) => ({
@@ -720,10 +720,10 @@
         return { file, rootId: place.rootId, relativePath: place.relativePath, line: problem.line || 0,
             name: (file || path) + (problem.line ? ":" + problem.line : "") };
     };
-    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
-    // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
-    // where it is. The links come from the whole index, so a pull of an upstream root breaks links in the site's: each is
-    // placed in its root (pure.rootPlace).
+    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/archive/Dev-HEMP.md §3.5, H32) as
+    // items of the References panel: what each names and the target the pull removed or renamed, worded as a save's
+    // problem is, and where it is. The links come from the whole index, so a pull of an upstream root breaks links in
+    // the site's: each is placed in its root (pure.rootPlace).
     pure.brokenHempLinks = (links, roots) => {
         return (links || []).map((link) => {
             const path = String(link.path || "").replace(/\\/g, "/");
@@ -856,7 +856,8 @@
                 editors: [],
                 // the editor setting typeCheck: a server script's tab checked by TypeScript (5.4)
                 typeCheck: false,
-                // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
+                // the reload log (plans/archive/Dev-HEMP.md H16): what each save or outside edit reloaded, and its
+                // problems
                 reloadLog: { rows: [], loading: false, error: "" },
                 // the task panel (14): the user's open tasks from their source, and the open issues of the root's
                 // hosted repository (21.6)
@@ -2880,9 +2881,9 @@
     };
 
     // hemp: dev-aide:outline/DesignedBy
-    // "Designed by" on the entity, service and screen views (plans/Dev-HEMP.md 3.5, 6): the design items that name the
-    // artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy transition),
-    // each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
+    // "Designed by" on the entity, service and screen views (plans/archive/Dev-HEMP.md 3.5, 6): the design items that
+    // name the artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy
+    // transition), each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
     const designedBy = {
         name: "mDevDesignedBy",
         props: { base: { type: String, required: true }, artifactId: String },

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Process Outlines (plans/Dev-HEMP.md 7.4): a component's automated processes, hemp/process/(Name).xml
+<!-- Process Outlines (plans/archive/Dev-HEMP.md 7.4): a component's automated processes, hemp/process/(Name).xml
     (get#HempProcessOutlines): the list with each one's trigger, steps, activities and what it became; New process outline;
     and an outline's trigger and steps in pseudo code, each edited in its row, added below the last, moved up or down,
     deleted (a tombstone) and restored; the activities it designs in the Activities dialog (ProcessOutlines/Links.xml)

@@ -12,12 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What looks like a secret in prose (plans/Dev-HEMP.md H38): a deployment plan names its environments and says what they
-//! are for, and is read by everyone who reads the repository, so a password, a key or an address with one has no place
-//! in it. The names that name a secret are the framework's one list ([`moqui_core::context::secret_parameter`], what the
-//! HTTP log and request details leave out), and the shapes of known tokens the one the log of model calls uses
-//! ([`moqui_lib::string::token_shaped`]). A heuristic for a warning: it says what it saw, never the value. A plan is made
-//! of dated files, database names, commits and places, so what those look like is no secret.
+//! What looks like a secret in prose (plans/archive/Dev-HEMP.md H38): a deployment plan names its environments and says
+//! what they are for, and is read by everyone who reads the repository, so a password, a key or an address with one has
+//! no place in it. The names that name a secret are the framework's one list
+//! ([`moqui_core::context::secret_parameter`], what the HTTP log and request details leave out), and the shapes of
+//! known tokens the one the log of model calls uses ([`moqui_lib::string::token_shaped`]). A heuristic for a warning:
+//! it says what it saw, never the value. A plan is made of dated files, database names, commits and places, so what
+//! those look like is no secret.
 
 use moqui_core::context::secret_parameter;
 use moqui_lib::string::token_shaped;

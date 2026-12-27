@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     and Pull all (root by root; one that fails is reported and the others go on; a pull reloads what it changed and
     says when it broke a site extension); Get a component through ./moq component-get, Clone a URL into the
     component directory, Create site component and Create component from the component template (once Home's,
-    plans/Dev-HEMP.md H16). A change to the set of components needs a restart. A list, so the terminal reaches it.
+    plans/archive/Dev-HEMP.md H16). A change to the set of components needs a restart. A list, so the terminal reaches it.
     Terminal opens a shell on the server in the root's directory (the browser terminal's host session, for a user
     who may). Add hosted root makes a root of a repository of this server's git hosting at a branch (4.10), one the
     user may update: edited in the Workspace with each Save a commit, never loaded or run. -->

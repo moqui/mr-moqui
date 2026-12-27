@@ -529,9 +529,9 @@ fn get_roots(
     Ok(out)
 }
 
-/// `get#Reloads`: the reload log alone, for the Workspace's Reloads (plans/Dev-HEMP.md H16): the last reports, newest
-/// first, a row per file with its root and its path in that root (the absolute path only for a file in no root), what
-/// was reloaded, and its problems. No git command runs.
+/// `get#Reloads`: the reload log alone, for the Workspace's Reloads (plans/archive/Dev-HEMP.md H16): the last reports,
+/// newest first, a row per file with its root and its path in that root (the absolute path only for a file in no root),
+/// what was reloaded, and its problems. No git command runs.
 fn get_reloads(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -847,9 +847,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), LibError> {
     })
 }
 
-/// The HEMP checks of a saved file under a component's `hemp/` (plans/Dev-HEMP.md §8): its text's, and with `reloaded`
-/// (the save reloaded it, so the index's rows hold it) its links over the rows. A built-for link's target needs its tag
-/// in a site component, or in any while the upstream lock is off (D17).
+/// The HEMP checks of a saved file under a component's `hemp/` (plans/archive/Dev-HEMP.md §8): its text's, and with
+/// `reloaded` (the save reloaded it, so the index's rows hold it) its links over the rows. A built-for link's target
+/// needs its tag in a site component, or in any while the upstream lock is off (D17).
 fn hemp_problems(
     context: &Context,
     root: &Root,
@@ -888,10 +888,10 @@ pub(crate) struct SetFile<'a> {
     pub text: Option<String>,
 }
 
-/// The HEMP checks of a change set (plans/Dev-HEMP.md §3.2), once all of its files are written and reloaded, so the
-/// index holds every one: each HEMP file's ([`hemp_problems`]), and the links elsewhere that the set's changes broke
-/// and that are broken still (a link a later file of the set rewrote is not). Each problem with the path in its root
-/// of the file it is about: the one checked, or for a broken link the file whose change broke it.
+/// The HEMP checks of a change set (plans/archive/Dev-HEMP.md §3.2), once all of its files are written and reloaded, so
+/// the index holds every one: each HEMP file's ([`hemp_problems`]), and the links elsewhere that the set's changes
+/// broke and that are broken still (a link a later file of the set rewrote is not). Each problem with the path in its
+/// root of the file it is about: the one checked, or for a broken link the file whose change broke it.
 pub(crate) fn change_set_problems(context: &Context, files: &[SetFile<'_>]) -> Vec<(String, moqui_devkit::Problem)> {
     let mut problems = Vec::new();
     for file in files {
@@ -944,8 +944,8 @@ fn hemp_place(root: &Root, resolved: &confine::Resolved) -> Option<(String, Stri
 }
 
 /// Why a save of `content` is refused before it is written: a story whose detail links would make a loop of detailed
-/// stories (plans/Dev-HEMP.md §3.5, §8: the save that would make one is refused), named, over the index's rows. A
-/// worktree's files are not in the rows, so a worktree's save is checked after it is written instead.
+/// stories (plans/archive/Dev-HEMP.md §3.5, §8: the save that would make one is refused), named, over the index's rows.
+/// A worktree's files are not in the rows, so a worktree's save is checked after it is written instead.
 fn refused_save(context: &Context, root: &Root, resolved: &confine::Resolved, content: &str) -> Option<String> {
     if root.worktree_of.is_some() {
         return None;
@@ -992,7 +992,7 @@ fn after_write(
             problems.extend(hemp_problems(context, root, resolved, text, !paths.is_empty()));
         }
     }
-    // the HEMP links elsewhere whose target this save removed or renamed (plans/Dev-HEMP.md §3.5, H32)
+    // the HEMP links elsewhere whose target this save removed or renamed (plans/archive/Dev-HEMP.md §3.5, H32)
     if checks == HempChecks::Now {
         problems.extend(
             moqui_devkit::index::take_broken_links(&context.factory, paths)
@@ -1672,8 +1672,8 @@ pub(crate) fn search_root(
 }
 
 /// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and
-/// for a file of a HEMP set its HEMP checks (plans/Dev-HEMP.md §8), its links over the index's rows only while the text
-/// is the file's on disk (the rows hold what was saved, not the buffer).
+/// for a file of a HEMP set its HEMP checks (plans/archive/Dev-HEMP.md §8), its links over the index's rows only while
+/// the text is the file's on disk (the rows hold what was saved, not the buffer).
 fn check_file(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,

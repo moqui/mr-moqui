@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! "Designed by" on the entity, service and screen editors (plans/Dev-HEMP.md §3.5, §6): the design items that name an
-//! implementation artifact or one of its descendants (a screen's forms and their fields), from the artifact index in a
-//! few bounded queries: the descendants level by level, then the HEMP links to them (`hemp-implements`,
+//! "Designed by" on the entity, service and screen editors (plans/archive/Dev-HEMP.md §3.5, §6): the design items that
+//! name an implementation artifact or one of its descendants (a screen's forms and their fields), from the artifact
+//! index in a few bounded queries: the descendants level by level, then the HEMP links to them (`hemp-implements`,
 //! `hemp-prototype`, `hemp-maps` and the rest, written in the design's file) and the tags in them (`hemp-tag`, written in
 //! the implementation file), each design item once with how it names the artifact and the Artifact Browser's url on it
 //! for its Trace.

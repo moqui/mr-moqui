@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What an activity says, and its pin (plans/Dev-HEMP.md §3.3): a short hash that a link to the activity carries
-//! (`pin="1a2b3c4d"`), made when the link was made or last confirmed. When the activity says something else now, the
-//! link is "changed since": a mark beside the derived state, which it never changes. A link with no pin is not reported.
+//! What an activity says, and its pin (plans/archive/Dev-HEMP.md §3.3): a short hash that a link to the activity
+//! carries (`pin="1a2b3c4d"`), made when the link was made or last confirmed. When the activity says something else
+//! now, the link is "changed since": a mark beside the derived state, which it never changes. A link with no pin is not
+//! reported.
 //!
 //! This is the one place the hash is made ([`Said::pin`]) and compared ([`is_changed`]): the index keeps it with each
 //! activity ([`crate::index::hemp::pin_of`]) and the pin of each link as written ([`crate::index::RefRow::pin`]), and

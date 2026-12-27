@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Requirement Statements and Ideas to Incorporate (plans/Dev-HEMP.md 3, 4, 8): a component's requirements.xml
+<!-- Requirement Statements and Ideas to Incorporate (plans/archive/Dev-HEMP.md 3, 4, 8): a component's requirements.xml
     (get#HempRequirements), each statement's or idea's text, and an idea's status (open, incorporated), edited in its row;
     New, Delete (left as its tombstone) and Restore; and the activities each links to, a statement to those that meet it
     (requires) and an idea to those that incorporate it (incorporates), in the Activities dialog (Statements/Links.xml).

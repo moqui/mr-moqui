@@ -1,13 +1,13 @@
-// The Boards of a HEMP set (plans/Dev-HEMP.md §7.6, H23 to H26), service/org/moqui/devaide/Boards.js: Draw sketch's
-// skeleton of the example outline as data (a frame per section in order, a shape per element labelled and linked to it)
-// and only what a sketch lacks; Open as board's Mermaid of the example story (a lane per actor, each node its activity's
-// id and linked to it); and on a throw-away root (test/GuidedFixture.js) with one unloaded component, hbrd-site, a board
-// saved through the editor's save transition with its preview in the runtime's cache (never in the root), a preview with
-// active content not kept, a Save at a stale hash answered as a conflict and a scene that may not be saved (an element
-// type, a link off the allowlist) refused; the list's one render with the preview and the board editor's, in the
-// terminal's mode (its own tui template), with the board's texts and links; and Make activity (H35): the order and the words
-// of the notes, and the activities, the notes' links and the board written together or not at all.
-// Run: ./moq test dev-aide --spec HempBoards
+// The Boards of a HEMP set (plans/archive/Dev-HEMP.md §7.6, H23 to H26), service/org/moqui/devaide/Boards.js: Draw
+// sketch's skeleton of the example outline as data (a frame per section in order, a shape per element labelled and
+// linked to it) and only what a sketch lacks; Open as board's Mermaid of the example story (a lane per actor, each node
+// its activity's id and linked to it); and on a throw-away root (test/GuidedFixture.js) with one unloaded component,
+// hbrd-site, a board saved through the editor's save transition with its preview in the runtime's cache (never in the
+// root), a preview with active content not kept, a Save at a stale hash answered as a conflict and a scene that may not
+// be saved (an element type, a link off the allowlist) refused; the list's one render with the preview and the board
+// editor's, in the terminal's mode (its own tui template), with the board's texts and links; and Make activity (H35):
+// the order and the words of the notes, and the activities, the notes' links and the board written together or not at
+// all. Run: ./moq test dev-aide --spec HempBoards
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const boards = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
 const ROOT = "dev-aide-hemp-boards"

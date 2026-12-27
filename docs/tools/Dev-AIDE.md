@@ -60,7 +60,7 @@ upstream components turns the lock off for the full tier, for working on the fra
 ## The menu
 
 The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide/book/README.md) in the component
-([Dev-HEMP §4](../../plans/Dev-HEMP.md#4-the-menu-by-process)), then the tools, then the Book:
+([Dev-HEMP §4](../../plans/archive/Dev-HEMP.md#4-the-menu-by-process)), then the tools, then the Book:
 
 | Menu | Path (`/qapps/dev/...`) | What |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ Implementation under it, Test Definition at the bottom and the role legend top r
 where the book dashes them. Each card is in its role's colours and carries the role's short form, which the legend
 spells out; it shows the artifact's count and one coverage line, and opens the artifact's screen. Its List link opens
 `OverviewList.xml`, the list twin the terminal shows: a heading per group and a row per card with its count, coverage,
-split by component, maker and About. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
+split by component, maker and About. See the [Overview design](../../plans/archive/Dev-HEMP.md#6-overview-and-trace).
 
 Every view reads one answer, the `overview` transition of `Overview.xml`: the counts, `Hemp.js`'s phases (with each
 phase's roles) and the diagram's groups, and the activity states' colours, which the Overlaps and Gaps chips share. In
@@ -180,7 +180,7 @@ list the total with the reviews'.
 
 ### Requirements
 
-The Requirements screens ([Dev-HEMP §5](../../plans/Dev-HEMP.md#5-coarchys-screens-in-dev-aide); how each is used is
+The Requirements screens ([Dev-HEMP §5](../../plans/archive/Dev-HEMP.md#5-coarchys-screens-in-dev-aide); how each is used is
 chapter 3 of [the book](../../runtime/components/dev/dev-aide/book/Gathering-Requirements.md)) are XML screens, form-lists
 and dialogs, the same in the browser and the terminal, over `HempServices` (`src/hemp/`): one operation a submit, each
 through the save pipeline, so a write has the audit, the lock, the problems and the reload log every save has. Each has
@@ -270,7 +270,7 @@ place. Move to, on a row of an outline's elements and fields, puts it first in a
 
 ### Existing System
 
-Existing System › Overlaps and Gaps (`ExistingSystem/Analysis.xml`, [Dev-HEMP §7.1](../../plans/Dev-HEMP.md#71-existing-system);
+Existing System › Overlaps and Gaps (`ExistingSystem/Analysis.xml`, [Dev-HEMP §7.1](../../plans/archive/Dev-HEMP.md#71-existing-system);
 the method is chapter 4 of the book, which its About opens) records how the existing system, the upstream components,
 supports each activity of a story. Pick the component (the site component by default) and the story; its live
 activities are listed in order, each with its state and the descriptions that name it. Select rows and Describe the
@@ -285,7 +285,7 @@ and an overlap's `existing` links. The services are in `HempServices.xml` (`src/
 component, as every HEMP write); a delete is `delete#HempItem`, an upstream artifact `add#HempLink` and `remove#HempLink`
 of the type `existing`. Each write takes the file's `hash` as read and is refused when the file changed since.
 
-An activity's **derived state** ([Dev-HEMP §3.6](../../plans/Dev-HEMP.md#36-derived-state-h10)) is one function,
+An activity's **derived state** ([Dev-HEMP §3.6](../../plans/archive/Dev-HEMP.md#36-derived-state-h10)) is one function,
 `States` in `src/hemp/state.rs`, which `get#HempStory` (each activity row's `state` and `stateText`, and its `state`
 filter), `get#HempAnalysis` and the Overview read. From least to most advanced: unknown (a high-level activity whose
 detailed story is in a component not loaded, or not there), not analysed, overlap broken (an overlap whose upstream
@@ -340,7 +340,7 @@ is **changed since**. It is a mark beside the state, never one, and a link with 
 
 ### User Interface Design
 
-User Interface Design › Screen Outline (`UiDesign/Outlines.xml`, [Dev-HEMP §7.2](../../plans/Dev-HEMP.md#72-screen-outlines);
+User Interface Design › Screen Outline (`UiDesign/Outlines.xml`, [Dev-HEMP §7.2](../../plans/archive/Dev-HEMP.md#72-screen-outlines);
 the method is chapter 5 of the book, which About Screen Outlines opens) lists a component's outlines,
 `hemp/outline/<Screen>.xml`, each with its counts and the state of its screen: no screen yet, prototype (the
 Functional Wireframe), finished, or missing (its link names a screen file that is not there). New outline makes one from
@@ -383,7 +383,7 @@ node's `hemp:` link to its outline (`links` and `labels` by node id, and `title`
 is disabled with the reason for a set the user may not write. The services are in
 `HempServices.xml` (`src/hemp/outline/`); each write takes the outline's `hash` as read.
 
-**Graphic Design** (`UiDesign/GraphicDesign.xml`, [Dev-HEMP](../../plans/Dev-HEMP.md)) is how the finished screens look:
+**Graphic Design** (`UiDesign/GraphicDesign.xml`, [Dev-HEMP](../../plans/archive/Dev-HEMP.md)) is how the finished screens look:
 `hemp/graphic-design/<Name>.xml`, and the mockups beside it. The list gives each design the outlines it is for, its
 style rules and mockups counted and what was made from it, and below it the outlines no design is for. A design has:
 
@@ -409,7 +409,7 @@ and Trace, the Artifact Browser on it; 50 at most, nothing while the index is no
 
 ### Technical Design
 
-Technical Design's screens ([Dev-HEMP §7.3, §7.4](../../plans/Dev-HEMP.md#73-data-statements-data-model-data-mapping);
+Technical Design's screens ([Dev-HEMP §7.3, §7.4](../../plans/archive/Dev-HEMP.md#73-data-statements-data-model-data-mapping);
 the method is chapter 6 of the book, which each screen's About opens) keep the System Architect's designs in the
 component's `hemp/` set. Each has the component picker (the site component by default), and an upstream set is read
 only, its actions shown disabled with the reason.
@@ -473,7 +473,7 @@ file's `hash` as read and is refused when it changed since.
 
 ### Review
 
-Review's screens ([Dev-HEMP §7.5](../../plans/Dev-HEMP.md#75-review); the method is chapter 7 of the book, which each
+Review's screens ([Dev-HEMP §7.5](../../plans/archive/Dev-HEMP.md#75-review); the method is chapter 7 of the book, which each
 screen's About opens) keep the record of the review and the test scenarios in the component's `hemp/` set, with the
 component picker. On an upstream set this user may not write, the head says it is read only and why, the buttons that
 open a form (Start a round; Create scenario, Save as spec, Edit, New step) are shown disabled with that reason, and the
@@ -561,7 +561,7 @@ links kept, by `delete#HempItem`.
 
 ### Boards
 
-A board ([Dev-HEMP §7.6](../../plans/Dev-HEMP.md#76-boards), H23 to H26) is an Excalidraw drawing kept with a
+A board ([Dev-HEMP §7.6](../../plans/archive/Dev-HEMP.md#76-boards), H23 to H26) is an Excalidraw drawing kept with a
 component's designs: `hemp/board/<Name>.excalidraw`, or an outline's layout sketch `hemp/outline/<Screen>.excalidraw`
 (`<Screen>-2.excalidraw` for a second state). An image put on a board is written in the directory named for it
 (`board/<Name>/`, `outline/<Screen>/`) by its file id (`<id>.png`, a hash of its bytes), within `board@max-image-bytes`,
@@ -762,7 +762,7 @@ it in the background at start, and each reload or pull updates the files it chan
   it uses to its right, grouped by kind in cards; a row expands into the next column. Filters: kinds, framework
   artifacts, static and observed links; the center has Open in Text, Try, Data, Preview, the List view and Copy name.
   It pans and zooms (drag, wheel, pinch, the arrow keys, + and - and 0 to fit).
-  - **The trace** ([plans/Dev-HEMP.md H9, §6](../../plans/Dev-HEMP.md#6-overview-and-trace)). A HEMP item or file in the
+  - **The trace** ([plans/archive/Dev-HEMP.md H9, §6](../../plans/archive/Dev-HEMP.md#6-overview-and-trace)). A HEMP item or file in the
     center has its sides by the links' flow (§3.3), not by the direction a link is written in: toward requirements
     what it came from (an activity's story, objectives, requirement statements, ideas, experience paragraphs and
     actors, the items and file it is in, and further every requirement and high-level activity above it) and toward
@@ -935,7 +935,7 @@ An `AGENTS.md` of a folder below a root's top is named in the answer of the firs
 conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row
 (`DevAideAgentsFileNamed`), so it holds after a restart and on any node, and is swept with its conversation.
 
-**The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
+**The role skills** (`skill/hemp-*.md`, [plans/archive/Dev-HEMP.md §10](../../plans/archive/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
 which the agent reads with `source`, and each writing only through `propose_edit` change sets:
 
@@ -1431,7 +1431,7 @@ runtime of that tree with all that its conf names, so run one only where you wou
   `--json` prints one object a line; `--extensions` checks every site extension against what it extends, and the budget
   of an extended screen's agent tools. It exits 1 on an error, so it runs as a git or agent hook. `moqui check
   --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`) whether the commit's author has signed.
-- **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
+- **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/archive/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
   of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
   git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded
   component into memory (no `--server`), runs the XML checks of the HEMP files, and reports by rule
@@ -1487,7 +1487,7 @@ runtime of that tree with all that its conf names, so run one only where you wou
   that the upstream lock keeps read only as it is.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
-- **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
+- **`moqui refs <name> --hemp`** is the HEMP trace ([plans/archive/Dev-HEMP.md §3.5](../../plans/archive/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
   from code to the designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
   story, an outline element) to the screens, forms, services and tagged files built for it. The name is looked up
   exactly: an artifact id, a HEMP reference with its component (`example:story/GroupManagerReviewsGroupTasks#a3wcn`), or

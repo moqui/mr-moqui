@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Stories › View (plans/Dev-HEMP.md 5; Coarchy's ViewProcessStory and ViewProcessStoryOutline): a story read as prose,
+<!-- Stories › View (plans/archive/Dev-HEMP.md 5; Coarchy's ViewProcessStory and ViewProcessStoryOutline): a story read as prose,
     its sentences in paragraphs with each high-level activity in bold linking its detailed story, and its detailed stories
     to any depth below it (Show and Hide); or as a numbered outline, a detailed story's activities numbered under the
     high-level activity (2.1, 2.1.3); or as lanes, a lane an actor, with the arrows that follow from its order, read only
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
             laneRows.forEach(row => { row.lanesUrl = row.detailUrl ? row.detailUrl.replace('/Stories/Edit?', '/Stories/View?') + '&mode=lanes' : '' })
             viewParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, mode: mode || '', details: details || ''}
             editUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'Edit', hempHead.rootId) : ''
-            // Open as board (plans/Dev-HEMP.md 7.6, H26): the story's flow on a board of its component
+            // Open as board (plans/archive/Dev-HEMP.md 7.6, H26): the story's flow on a board of its component
             const boards = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
             boardUrl = hasStory && !hempHead.readOnly && boards.storyBoardPath(storyName) ? boards.boardUrl(hempHead, boards.storyBoardPath(storyName),
                 {frame: 'story:' + hempHead.component + ':story/' + storyName}) : ''

@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Deployment and Migration Plan (plans/Dev-HEMP.md H38): `deployment/<Name>.xml`, the environments (a name, what
-//! it is for, notes; ids `e` and four characters), the migration items (what comes from the old source, how, and how it
-//! is checked; ids `m`; to which entity or field, `maps`, and by which service or data file, `implements` with its tag)
-//! and the steps of the cut-over in order (who does it, `actors`, as an activity's; ids `c`; and the activity a step
-//! serves, `serves`, a link that carries a pin). A plan names no password, key or token: the check warns on what looks
-//! like one (`moqui_devkit::hemp::secret`).
+//! The Deployment and Migration Plan (plans/archive/Dev-HEMP.md H38): `deployment/<Name>.xml`, the environments (a
+//! name, what it is for, notes; ids `e` and four characters), the migration items (what comes from the old source, how,
+//! and how it is checked; ids `m`; to which entity or field, `maps`, and by which service or data file, `implements`
+//! with its tag) and the steps of the cut-over in order (who does it, `actors`, as an activity's; ids `c`; and the
+//! activity a step serves, `serves`, a link that carries a pin). A plan names no password, key or token: the check
+//! warns on what looks like one (`moqui_devkit::hemp::secret`).
 //!
 //! Its file is one of [`super::sections`]. A delete is `delete#HempItem`'s tombstone, a `maps` or `serves` link
 //! `add#HempLink`, a built-for link `link#HempBuilt`, and Rename `move#HempFile`.

@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- HEMP: the requirements and designs of a component, the XML files under its hemp/ directory
-    (plans/Dev-HEMP.md §3). No Java counterpart (MR Moqui). The names are the book's (H1). The link registry, which
+    (plans/archive/Dev-HEMP.md §3). No Java counterpart (MR Moqui). The names are the book's (H1). The link registry, which
     says what each link type is from and to, its flow and whether a tag mirrors it, is
     crates/moqui-devkit/src/hemp/registry.rs.
 

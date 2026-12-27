@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The board editor (plans/Dev-HEMP.md 7.6, H23 to H26): a board of a HEMP set in m-whiteboard's file mode
+<!-- The board editor (plans/archive/Dev-HEMP.md 7.6, H23 to H26): a board of a HEMP set in m-whiteboard's file mode
     (/js/WebrootWhiteboard.js) with the wireframe and flowchart libraries and the hemp: and artifact: link schemes. Save
     is the whiteboard's: it posts the scene and a small SVG preview (no fonts inlined, no images) to saveBoard with the
     hash the board was read at, and a conflict (someone saved first) is shown with Download yours and Open theirs. A

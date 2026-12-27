@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Process Outlines and System Interfaces on texts (plans/Dev-HEMP.md §7.4).
+//! Process Outlines and System Interfaces on texts (plans/archive/Dev-HEMP.md §7.4).
 
 use super::*;
 use crate::hemp::links::{add_link_text, LinkTarget};

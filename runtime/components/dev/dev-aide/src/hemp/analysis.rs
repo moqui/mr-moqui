@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Existing System's Overlap and Gap Descriptions (plans/Dev-HEMP.md §7.1, H11, H34): a story's activities in order
-//! with their analysis and derived state, and the operations on `analysis/<Story>.xml`, made by its first item with the
-//! story it is named for. An item describes an activity or a run of them (its `analysed` links): an overlap, full or
-//! partial, with the instructions an end user would follow and the upstream screens and services that support it (its
+//! The Existing System's Overlap and Gap Descriptions (plans/archive/Dev-HEMP.md §7.1, H11, H34): a story's activities
+//! in order with their analysis and derived state, and the operations on `analysis/<Story>.xml`, made by its first item
+//! with the story it is named for. An item describes an activity or a run of them (its `analysed` links): an overlap,
+//! full or partial, with the instructions an end user would follow and the upstream screens and services that support
+//! it (its
 //! `existing` links, exact index ids), or a gap, or no system interaction with the reason in its text. One operation
 //! per submit, through the save pipeline; a delete is `delete#HempItem`'s tombstone, and one upstream artifact more or
 //! less is `add#HempLink` and `remove#HempLink` of the type `existing`.

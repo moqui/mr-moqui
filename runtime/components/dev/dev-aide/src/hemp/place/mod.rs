@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `place#HempItem` (plans/Dev-HEMP.md H41): an item of an ordered HEMP list put at a place, in one change of its file,
-//! by a drag in a list or in a story's lanes. The arrows ([`super::story`], [`super::outline`], [`super::process`],
-//! [`super::scenario`]) move an item by one place through the same [`text::put`].
+//! `place#HempItem` (plans/archive/Dev-HEMP.md H41): an item of an ordered HEMP list put at a place, in one change of
+//! its file, by a drag in a list or in a story's lanes. The arrows ([`super::story`], [`super::outline`],
+//! [`super::process`], [`super::scenario`]) move an item by one place through the same [`text::put`].
 //!
 //! A place is the item it goes under and the item it comes after among those, as a tree view posts it, or only the row
 //! before it in the list as it shows, as the lanes post it: then what it goes under is worked out from that row. The

@@ -122,8 +122,8 @@ test("the restart banner follows a rebuild and offers Rebuild only where it can 
     assert.equal(pure.rebuildNote({ needed: false }), "");
 });
 
-// The Overview's map (Overview.qvue, plans/Dev-HEMP.md 6): its fixed places hold together, and the check finds a map
-// that does not.
+// The Overview's map (Overview.qvue, plans/archive/Dev-HEMP.md 6): its fixed places hold together, and the check finds
+// a map that does not.
 test("the Overview's map: no card overlaps another, every arrow runs between cards, the legend names every role", () => {
     const map = pure.hempMap;
     assert.deepEqual(pure.hempMapProblems(map), []);
@@ -162,9 +162,9 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
 });
 
-// The Overview's views (Overview.qvue, plans/Dev-HEMP.md 6): Relationships follows the book's arrows one hop, through
-// the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only Relationships a
-// focus.
+// The Overview's views (Overview.qvue, plans/archive/Dev-HEMP.md 6): Relationships follows the book's arrows one hop,
+// through the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only
+// Relationships a focus.
 test("the Overview's views: one hop of the diagram, a measure a phase, and their urls", () => {
     const arrows = pure.hempMap.arrows;
     // the Screen Outline's two inputs reach it together, the Gap Description's arrow dashed

@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The items of a deployment plan and a graphic design, each put where the schema orders it (plans/Dev-HEMP.md H38).
+//! The items of a deployment plan and a graphic design, each put where the schema orders it (plans/archive/Dev-HEMP.md
+//! H38).
 
 use super::*;
 use crate::hemp::deployment::{ENVIRONMENTS, MIGRATION, STEPS};

@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A built-for link and its tag in one change set (plans/Dev-HEMP.md §3.4). The tags of these fixtures are built from
+//! A built-for link and its tag in one change set (plans/archive/Dev-HEMP.md §3.4). The tags of these fixtures are
+//! built from
 //! `TAG`, so that the index's line scan of this file does not read them as Dev AIDE's own.
 
 use std::collections::{HashMap, HashSet};

@@ -183,8 +183,8 @@ feature(
 )
 
 // check#File (the browser editor's check, the terminal's Check and its live check) finds what a save of the text finds in
-// a story of a HEMP set (plans/Dev-HEMP.md §8): a row with no actor and a system-specific verb, and a duplicate id. The
-// text is given, not written: a file of the loaded dev-aide component's set that is not there.
+// a story of a HEMP set (plans/archive/Dev-HEMP.md §8): a row with no actor and a system-specific verb, and a duplicate
+// id. The text is given, not written: a file of the loaded dev-aide component's set that is not there.
 feature("check#File finds a story's HEMP problems in the text, as its save would", {
     when() {
         const base = Array.from(ws("get#Roots").roots || []).find(one =>
@@ -244,11 +244,11 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
     }
 })
 
-// The Overview (plans/Dev-HEMP.md 6): its one render in each mode, the map's page (Overview.qvue) in qvue and its
-// terminal form in tui, the list twin (OverviewList.xml) in its dynamic container; and the list's one render, for the
-// example component's HEMP set: a heading per group linking its page, a row per artifact type with its count and coverage
-// line, linking its screen, each with About; no Publish, since the spec's root is no site's and has no git. The map's
-// data, the overview transition, counts the same set. And one phase page's render (template/HempParts.xml),
+// The Overview (plans/archive/Dev-HEMP.md 6): its one render in each mode, the map's page (Overview.qvue) in qvue and
+// its terminal form in tui, the list twin (OverviewList.xml) in its dynamic container; and the list's one render, for
+// the example component's HEMP set: a heading per group linking its page, a row per artifact type with its count and
+// coverage line, linking its screen, each with About; no Publish, since the spec's root is no site's and has no git.
+// The map's data, the overview transition, counts the same set. And one phase page's render (template/HempParts.xml),
 // Requirements': the activity quoted, who, its artifacts and About for its chapter.
 feature("the Overview maps and lists the HEMP artifacts by group with their counts, and a phase's page quotes its activity", {
     when() {
@@ -343,9 +343,10 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
     }
 })
 
-// The Overview list's Publish dialog (OverviewList/Publish.xml, plans/Dev-HEMP.md H21), its one render, in the terminal:
-// the spec's root holds no site component, so get#PublishActivities refuses it, and the dialog says the activities could
-// not be offered and still has its summary and Publish. The offer itself is the crate's (src/activity/offer_tests.rs).
+// The Overview list's Publish dialog (OverviewList/Publish.xml, plans/archive/Dev-HEMP.md H21), its one render, in the
+// terminal: the spec's root holds no site component, so get#PublishActivities refuses it, and the dialog says the
+// activities could not be offered and still has its summary and Publish. The offer itself is the crate's
+// (src/activity/offer_tests.rs).
 feature("Publish's dialog in the terminal goes on with no activity when they cannot be offered", {
     when() {
         const page = devAide().renderMode("tui").render("OverviewList/Publish", {rootId: rootOf().id}, null)
@@ -361,10 +362,10 @@ feature("Publish's dialog in the terminal goes on with no activity when they can
     }
 })
 
-// Existing System's Overlaps and Gaps (plans/Dev-HEMP.md 7.1), its one render: the example component's first story, which
-// has no analysis, its activities in order each a gap by the derived state, the file the first description makes, the
-// row selection's Describe the selected (upstream edits are on for the spec), and the help link to chapter 4. The
-// operations and the states over an analysis are HempOps' and the crate's.
+// Existing System's Overlaps and Gaps (plans/archive/Dev-HEMP.md 7.1), its one render: the example component's first
+// story, which has no analysis, its activities in order each a gap by the derived state, the file the first description
+// makes, the row selection's Describe the selected (upstream edits are on for the spec), and the help link to chapter
+// 4. The operations and the states over an analysis are HempOps' and the crate's.
 feature("Existing System lists a story's activities with their state and describes the selected", {
     when() {
         const page = devAide().render("ExistingSystem/Analysis", {component: "example"}, null)

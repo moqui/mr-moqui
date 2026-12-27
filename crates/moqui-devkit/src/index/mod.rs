@@ -192,7 +192,8 @@ fn crates_in(checkout: &Path) -> Option<PathBuf> {
     (checkout.join("Cargo.toml").is_file() && crates.is_dir()).then_some(crates)
 }
 
-/// `path` as a Rust file of a crate in `crates` (canonical), read only for its HEMP tags (plans/Dev-HEMP.md §3.4), at
+/// `path` as a Rust file of a crate in `crates` (canonical), read only for its HEMP tags (plans/archive/Dev-HEMP.md
+/// §3.4), at
 /// `crate://<crate>/src/<path>`. The tests beside the code and in `tests` and `testdata` directories are not: their
 /// tags are fixtures' text.
 #[must_use]
@@ -339,11 +340,12 @@ fn canonical(path: &Path) -> PathBuf {
 /// extends. 8 a screen's allow-extra-path mark, and a form's bindings by the path it posts to, its own screen's
 /// transition too. 9 a view entity's members, alias-alls and aliases, the parameters written before an auto-parameters,
 /// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column. 12 HEMP
-/// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
-/// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
-/// activity's summary cut to the column. 13 a screen's tools for agents and their includes. 14 a `code` link to a file of
-/// the framework's crates. 15 the pins of HEMP links and of what each activity says ([`crate::hemp::pin`]). 16 graphic
-/// designs, deployment plans and documentation: their files and links, and the tags in CSS and in the pages of `docs/`.
+/// (plans/archive/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact
+/// reference targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript,
+/// and an activity's summary cut to the column. 13 a screen's tools for agents and their includes. 14 a `code` link to
+/// a file of the framework's crates. 15 the pins of HEMP links and of what each activity says ([`crate::hemp::pin`]).
+/// 16 graphic designs, deployment plans and documentation: their files and links, and the tags in CSS and in the pages
+/// of `docs/`.
 pub const EXTRACT_VERSION: u32 = 16;
 
 /// A short hash of a file's text: whether it changed since it was read.
@@ -1372,7 +1374,8 @@ pub struct BuildReport {
     /// Writing the rows.
     pub write_millis: u128,
     pub millis: u128,
-    /// The HEMP links and tags elsewhere whose target this update removed or renamed (plans/Dev-HEMP.md §3.5, H32).
+    /// The HEMP links and tags elsewhere whose target this update removed or renamed (plans/archive/Dev-HEMP.md §3.5,
+    /// H32).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub broken: Vec<hemp::BrokenLink>,
 }

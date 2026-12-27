@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The pins of the files of the sets loaded, for the command line (plans/Dev-HEMP.md §3.5): `moqui check --hemp --pin`
-//! gives each link that has none its pin ([`missing`]), and `--repin` confirms the links of a design, an analysis, a
-//! scenario or a review that changed since, or every one to an activity, and renews those that an actor's rename alone
-//! changed ([`changed_of`]). They are read from the memory index and written by [`write_plan`]: each file once, the pins
-//! alone, and none of a component the caller may not write.
+//! The pins of the files of the sets loaded, for the command line (plans/archive/Dev-HEMP.md §3.5): `moqui check --hemp
+//! --pin` gives each link that has none its pin ([`missing`]), and `--repin` confirms the links of a design, an
+//! analysis, a scenario or a review that changed since, or every one to an activity, and renews those that an actor's
+//! rename alone changed ([`changed_of`]). They are read from the memory index and written by [`write_plan`]: each file
+//! once, the pins alone, and none of a component the caller may not write.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;

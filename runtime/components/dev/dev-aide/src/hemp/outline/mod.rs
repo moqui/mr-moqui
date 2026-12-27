@@ -12,14 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! User Interface Design's Screen Outlines (plans/Dev-HEMP.md §7.2, H20, H30): `outline/<Screen>.xml`, its sections,
-//! their elements (label, link, button, form, table, field: what each shows, the interaction and the response) and the
-//! elements' fields. Reading an outline and the list of a component's outlines are here; the operations on its text
-//! are [`ops`] (each one edit of the file given the hash it was read at; a delete is `delete#HempItem`'s tombstone, and
-//! the `designs`, `target` and `maps` links are `add#HempLink`'s, which the registry validates); the hand-off to the
-//! screen builder, Create screen, Finish and Link element, which write a link and its tag in one change set, are
-//! [`screen`]; the attached wireframes beside an outline (`outline/<Screen>.png`, `<Screen>-2.svg`, H20) are
-//! [`images`]; and the Screen Flow Diagram, Mermaid made from the elements' `target` links (H26), is [`flow`].
+//! User Interface Design's Screen Outlines (plans/archive/Dev-HEMP.md §7.2, H20, H30): `outline/<Screen>.xml`, its
+//! sections, their elements (label, link, button, form, table, field: what each shows, the interaction and the
+//! response) and the elements' fields. Reading an outline and the list of a component's outlines are here; the
+//! operations on its text are [`ops`] (each one edit of the file given the hash it was read at; a delete is
+//! `delete#HempItem`'s tombstone, and the `designs`, `target` and `maps` links are `add#HempLink`'s, which the registry
+//! validates); the hand-off to the screen builder, Create screen, Finish and Link element, which write a link and its
+//! tag in one change set, are [`screen`]; the attached wireframes beside an outline (`outline/<Screen>.png`,
+//! `<Screen>-2.svg`, H20) are [`images`]; and the Screen Flow Diagram, Mermaid made from the elements' `target` links
+//! (H26), is [`flow`].
 
 mod flow;
 pub(crate) mod images;

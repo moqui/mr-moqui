@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The End User Documentation (plans/Dev-HEMP.md H38): the Markdown pages of a component's `docs/`
+//! The End User Documentation (plans/archive/Dev-HEMP.md H38): the Markdown pages of a component's `docs/`
 //! (`moqui_devkit::index::hemp::is_doc_page`: at any depth, but plans), and the `documents` links that name them from a
 //! story, an activity or an outline, each with its tag in the page. A link and its tag are written together by
 //! `link#HempBuilt` and taken out by `unlink#HempBuilt` ([`super::built`]), as code's are. Here are the reading, each

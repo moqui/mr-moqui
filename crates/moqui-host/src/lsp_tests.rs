@@ -705,7 +705,7 @@ fn the_safety_scan_reads_plain_text_everywhere() {
     assert!(unsaved.contains("New.xml:1"), "{unsaved}");
 }
 
-// ---- HEMP links (plans/Dev-HEMP.md §3.5, H32) ----
+// ---- HEMP links (plans/archive/Dev-HEMP.md §3.5, H32) ----
 
 const HEMP_CONF: &str = r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#;
 

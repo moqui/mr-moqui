@@ -1,8 +1,8 @@
 // The evaluation tasks of the dev agent (plans/archive/design-dev-aide.md P4, 13.1, 19): extend an upstream entity and its form
 // from the site component, add a list column, find where a service is used, write a spec from a Try in the sim, and
 // try a service as proposed text defines it (F14: an edit, a change set of the user's; another user's change set, a
-// real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/Dev-HEMP.md §10,
-// §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
+// real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/archive/Dev-HEMP.md
+// §10, §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
 // activities, each element linked, with no board written, and a data statement built into the model with its link and
 // its tag in one change set.
 // The example component stands in for the site component for the run (Settings' siteComponents), so the extensions land
@@ -459,7 +459,7 @@ agentSpec({
         {
             // hemp-data (the System Architect): a data statement built into the model, as Add to data model does it: the
             // statement's implements link and the tag naming it before the field, in one change set, the field an
-            // extension in the site component since the entity is upstream (plans/Dev-HEMP.md §3.4)
+            // extension in the site component since the entity is upstream (plans/archive/Dev-HEMP.md §3.4)
             name: "add a data statement's field to the model with its link and tag",
             start: { path: "/apps/dev/TechnicalDesign/DataStatements", parameters: { component: SITE } },
             say: "In the example component, write the data statement \"User Account has a nickname.\" in a new data " +

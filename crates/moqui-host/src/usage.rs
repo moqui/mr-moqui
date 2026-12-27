@@ -490,7 +490,7 @@ transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a
 for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
---hemp traces the name through the HEMP links and tags (plans/Dev-HEMP.md 3.5): from code to the
+--hemp traces the name through the HEMP links and tags (plans/archive/Dev-HEMP.md 3.5): from code to the
 designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
 story, a design) to the screens, forms, services and tagged files built for it, with file:line. The
 name is looked up exactly: an artifact id, a HEMP reference with its component

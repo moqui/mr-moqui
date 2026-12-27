@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Implementation (plans/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Screen (the screen
+<!-- Implementation (plans/archive/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Screen (the screen
     builder), Service & API (the service writer), the ECA rules, the site's Customizations with their summary, and the
     book's Business Implementation: the End User Documentation and the Deployment and Migration Plan. -->
 <!-- hemp: dev-aide:outline/Menu -->

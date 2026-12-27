@@ -11,12 +11,12 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! What an activity said when a link to it was made or last confirmed (plans/Dev-HEMP.md §3.3): the sentence of its
-//! link's pin, looked for in the git history of the story's file. The versions of the file are read the newest first until
-//! each pin wanted is found, at most [`MOST_VERSIONS`] of them, what a merge wrote and what one left out too; where the
-//! activity or its file was moved or renamed, as the file on disk or a version says (`was`), the search goes on in the
-//! file it came from. It is read when the changed links' dialog opens ([`super::changed`]), never for a list. A root with
-//! no git, or a sentence never committed, has none, and the dialog says so.
+//! What an activity said when a link to it was made or last confirmed (plans/archive/Dev-HEMP.md §3.3): the sentence of
+//! its link's pin, looked for in the git history of the story's file. The versions of the file are read the newest
+//! first until each pin wanted is found, at most [`MOST_VERSIONS`] of them, what a merge wrote and what one left out
+//! too; where the activity or its file was moved or renamed, as the file on disk or a version says (`was`), the search
+//! goes on in the file it came from. It is read when the changed links' dialog opens ([`super::changed`]), never for a
+//! list. A root with no git, or a sentence never committed, has none, and the dialog says so.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};

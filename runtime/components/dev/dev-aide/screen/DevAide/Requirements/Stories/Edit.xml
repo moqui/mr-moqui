@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Stories › Edit, the story editor (plans/Dev-HEMP.md 5, H34, H17; Coarchy's EditProcessStoryV3 and Full Edit): a
+<!-- Stories › Edit, the story editor (plans/archive/Dev-HEMP.md 5, H34, H17; Coarchy's EditProcessStoryV3 and Full Edit): a
     story's rows (get#HempStory) in a form-list, each activity edited in its row (actors, condition, action, phase) and
     saved with no dialog, a new activity added in the last row; on each row Move up and down and, in More, Add below,
     Paragraph below, Paste below, an alternate flow, the detailed story (Edit/Detail.xml), the activity's objectives
@@ -606,7 +606,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 condition="rowKind == 'new'" parameter-map="Object.assign({period: period}, editParams)"/>
                         <link url="paste" text="Paste" tooltip="The clipboard at the end" link-type="hidden-form"
                                 condition="rowKind == 'new' &amp;&amp; hasClipboard" parameter-map="Object.assign({period: period}, editParams)"/>
-                        <!-- Trace: the Artifact Browser on the activity, what it came from and what it led to (plans/Dev-HEMP.md §6) -->
+                        <!-- Trace: the Artifact Browser on the activity, what it came from and what it led to (plans/archive/Dev-HEMP.md §6) -->
                         <link url="${traceUrl}" url-type="plain" text="Trace" link-type="anchor" condition="traceUrl"
                                 tooltip="The Artifact Browser on the activity: what it came from and what it led to"/>
                         <button-menu text="" icon="more_horiz" condition="mayWrite &amp;&amp; rowKind != 'new'">

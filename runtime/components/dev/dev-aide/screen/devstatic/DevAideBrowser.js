@@ -21,7 +21,7 @@
  * layout is a pure function (columns by generation, cards in their source rows' order, each at its row's height and
  * pushed past the card above it, in one sweep) over the sizes measured after render. The data is the index's
  * (get#ArtifactDetail and get#Refs, the Workspace's transitions); Refs is the same as lists, for the keyboard and the
- * terminal. A HEMP item or file in the center has its sides by the links' flow instead (plans/Dev-HEMP.md H9, §6): what it
+ * terminal. A HEMP item or file in the center has its sides by the links' flow instead (plans/archive/Dev-HEMP.md H9, §6): what it
  * came from toward requirements before it, what it led to toward implementation after it, the boards it is drawn on below
  * it; any other artifact has the design items naming it (Designed by) under its users, and its boards (get#ArtifactFlow,
  * pure.flowCards). Trace opens the whole trace both ways as a list (Artifacts/Trace).
@@ -87,11 +87,12 @@
         return Object.keys(sections).sort().map((kind) => sections[kind]);
     };
 
-    // The side cards of a center from get#ArtifactFlow (plans/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a HEMP item's
-    // by the links' flow, toward requirements before it and toward implementation after it; any other artifact's users and
-    // uses as get#Refs has them (refs null: the card reads them), with the design items naming it under its users; and the
-    // boards it is drawn on below the center (generation 0). Each {key, direction, step, order, label, side, refs,
-    // truncated}: truncated when the group was cut at its limit (the answer's truncated by group).
+    // The side cards of a center from get#ArtifactFlow (plans/archive/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a
+    // HEMP item's by the links' flow, toward requirements before it and toward implementation after it; any other
+    // artifact's users and uses as get#Refs has them (refs null: the card reads them), with the design items naming it
+    // under its users; and the boards it is drawn on below the center (generation 0). Each {key, direction, step,
+    // order, label, side, refs, truncated}: truncated when the group was cut at its limit (the answer's truncated by
+    // group).
     pure.flowCards = (flow) => {
         const f = flow || {};
         const cut = f.truncated || {};

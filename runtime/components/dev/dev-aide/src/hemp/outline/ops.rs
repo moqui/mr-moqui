@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations on a Screen Outline's text (plans/Dev-HEMP.md §7.2): the outline's title and description, its
+//! The operations on a Screen Outline's text (plans/archive/Dev-HEMP.md §7.2): the outline's title and description, its
 //! sections, their elements and the elements' fields, each added, edited and moved up and down among its live
 //! siblings, one operation a submit given the hash the outline was read at.
 

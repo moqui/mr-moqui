@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's outlines, never edited, a node
-//! for each outline and an edge for each live element's `target`, as Mermaid for `markdown-view`.
+//! The Screen Flow Diagram (plans/archive/Dev-HEMP.md §7.2, H26): derived from a component's outlines, never edited, a
+//! node for each outline and an edge for each live element's `target`, as Mermaid for `markdown-view`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

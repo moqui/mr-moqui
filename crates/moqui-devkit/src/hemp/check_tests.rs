@@ -13,7 +13,7 @@
  */
 
 //! The HEMP check's rules on small sets read by the extractor and resolved as the memory index resolves them
-//! (plans/Dev-HEMP.md §3.5 "The check", §8).
+//! (plans/archive/Dev-HEMP.md §3.5 "The check", §8).
 
 use super::*;
 use crate::index::extract::extract;

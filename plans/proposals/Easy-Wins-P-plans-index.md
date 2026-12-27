@@ -96,7 +96,7 @@ build"), **question** (impl §5), **finding** (impl §6), **limit** (a built ste
 | Code search in Projects, read only | after 0.1.0 | FP:478; impl-projects.md:769; docs/Run-Deploy.md:3020; plans/Dogfood.md:1158-1179 | Dev AIDE has the widgets (next row) |
 | Semantic catalog search for Shop "with the framework embedder" | question, later | pass/design-shop.md:1905 | Postgres search is the first release's |
 | `get#InventoryProjectedInfo` "does not run"; `get#PriceHistoryInfo` "Left unimplemented … has no callers" | limit | plans/archive/SearchFacade.md:97, :506 | Insights registers the first as a metric source (usl:54-57) |
-| Board text in search; spec results on a scenario | open (Dev HEMP §12) | plans/Dev-HEMP.md:1060-1105 | |
+| Board text in search; spec results on a scenario | open (Dev HEMP §12) | plans/archive/Dev-HEMP.md:1060-1105 | |
 | Extracted text of office files (docx, pptx, odt) for search and preview | deferred | RW:153; impl-drawers-commons.md:698-699 | PDFs, spreadsheets and text built Oct 21 |
 
 ### Files, content and revisions
@@ -369,7 +369,7 @@ build"), **question** (impl §5), **finding** (impl §6), **limit** (a built ste
 | Designed with a blank Implemented cell: ProjectServices 6, TimeServices 7 (`upload#`/`import#TimeDetailFile`, `get#TeamTimesheetInfo`) | inventory | usl:1816-1821, :1851-1866 | Mantle services |
 | Worker invoices from time; clock in for another person | inventory (blank / §7) | ss:187, :192, :780-781 | Marble has both (MU:155-156) |
 | Git services: "no BOSS screen calls them yet" (said Oct 21); 8 of 28 still have neither cell | inventory | usl:12; section 4 | |
-| Dev HEMP: editing stories on a board "waits for the process editing plan (H26)" | open | plans/Dev-HEMP.md:1105 | |
+| Dev HEMP: editing stories on a board "waits for the process editing plan (H26)" | open | plans/archive/Dev-HEMP.md:1105 | |
 | mr-marble time screens; `create#Task` and `add#WorkEffortParty` checked by either rule | open | crosscut:4060-4096; MU:912-915 | |
 
 ### Customer service

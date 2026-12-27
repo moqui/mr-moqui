@@ -1,10 +1,10 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The Boards of a component's HEMP set (plans/Dev-HEMP.md §7.6, H23 to H26): its boards (`hemp/board/<Name>.excalidraw`)
-// and its outlines' layout sketches (`hemp/outline/<Screen>.excalidraw`, `<Screen>-2.excalidraw` for a second state),
-// each an Excalidraw file saved whole through Dev AIDE's save pipeline (WorkspaceServices save#File: the tier, the
-// upstream lock, the confinement to a root, the audit and the base hash), with its images in the directory named for it
-// (`board/<Name>/`, `outline/<Screen>/`):
+// The Boards of a component's HEMP set (plans/archive/Dev-HEMP.md §7.6, H23 to H26): its boards
+// (`hemp/board/<Name>.excalidraw`) and its outlines' layout sketches (`hemp/outline/<Screen>.excalidraw`,
+// `<Screen>-2.excalidraw` for a second state), each an Excalidraw file saved whole through Dev AIDE's save pipeline
+// (WorkspaceServices save#File: the tier, the upstream lock, the confinement to a root, the audit and the base hash),
+// with its images in the directory named for it (`board/<Name>/`, `outline/<Screen>/`):
 //
 // - an image put on a board is uploaded as `<dir>/<Name>/<file id>.<ext>` (Excalidraw's file id is a hash of its
 //   bytes, so a name is its content), within board@max-images and board@max-total-image-bytes, its first bytes those of

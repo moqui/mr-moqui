@@ -18,8 +18,8 @@
 //! (docs/tools/Component-Deploy.md, "Viewing and editing the conf").
 //!
 //! The comments directly before an element are its leading ones ([`leading`]), which the layer's remove and move
-//! carry with it, and among them its HEMP tag ([`tag`], plans/Dev-HEMP.md §3.4), which `set-tag` and `remove-tag`
-//! write.
+//! carry with it, and among them its HEMP tag ([`tag`], plans/archive/Dev-HEMP.md §3.4), which `set-tag` and
+//! `remove-tag` write.
 
 use serde::Serialize;
 
@@ -160,7 +160,8 @@ pub fn leading_start(doc: &Doc<'_>, element: usize) -> usize {
         .map_or(doc.nodes[element].span.start, |comment| doc.nodes[*comment].span.start)
 }
 
-/// The prefix of a HEMP tag's text (plans/Dev-HEMP.md §3.4): a comment that is `hemp:` and one or more references.
+/// The prefix of a HEMP tag's text (plans/archive/Dev-HEMP.md §3.4): a comment that is `hemp:` and one or more
+/// references.
 pub const TAG_PREFIX: &str = "hemp:";
 
 /// Whether comment node `comment` is a HEMP tag.

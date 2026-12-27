@@ -551,8 +551,8 @@ fn get_artifact_extensions(
     }))
 }
 
-/// `get#HempTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a file by
-/// its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
+/// `get#HempTrace`: the trace of plans/archive/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a
+/// file by its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
 /// implementation (when not given: implementation from a HEMP item or file, requirements from anything else), at most
 /// `limit` artifacts. From the rows, another project's index, or with `components` a memory index of those loaded
 /// components' files read now. Out: `trace` ([`Trace`], each file as its `component://` location), or for a name that

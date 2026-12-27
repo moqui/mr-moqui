@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The pickers of the Requirements screens (plans/Dev-HEMP.md 4, 5), each a transition a screen takes in by
+<!-- The pickers of the Requirements screens (plans/archive/Dev-HEMP.md 4, 5), each a transition a screen takes in by
     transition-include (one include a transition): the activities a component's stories reach (a link to an activity),
     a component's stories by reference (a detailed story) or by name (Copy to, Move to), and a story's rows (where they
     go). Each answers [{value, label}] for a server-search drop-down from service/org/moqui/devaide/HempScreens.js, which

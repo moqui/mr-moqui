@@ -13,11 +13,11 @@
  */
 
 //! The trace on the rows the extractor reads from a small HEMP set and its screen and spec, resolved as the memory
-//! index resolves them (plans/Dev-HEMP.md §3.1, §3.3, §3.4): an objective of activity a7k2 in story FulfilOrder, which
-//! story Summary's high-level activity details (and which details Summary back, a loop); an outline element designing
-//! a7k2 (and a tombstone, an item by its earlier reference, an item of a component not loaded and one that is not
-//! there) and implemented by a form of the Pack screen, which with its form and a form field carries tags; a scenario
-//! step testing a7k2 with the scenario's spec.
+//! index resolves them (plans/archive/Dev-HEMP.md §3.1, §3.3, §3.4): an objective of activity a7k2 in story
+//! FulfilOrder, which story Summary's high-level activity details (and which details Summary back, a loop); an outline
+//! element designing a7k2 (and a tombstone, an item by its earlier reference, an item of a component not loaded and one
+//! that is not there) and implemented by a form of the Pack screen, which with its form and a form field carries tags;
+//! a scenario step testing a7k2 with the scenario's spec.
 
 use super::*;
 use crate::autodoc::source::MemorySource;

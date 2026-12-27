@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The story editor's Detailed story dialog (plans/Dev-HEMP.md 5, H4; Coarchy's CreateOrSelectSubstory): the detailed
+<!-- The story editor's Detailed story dialog (plans/archive/Dev-HEMP.md 5, H4; Coarchy's CreateOrSelectSubstory): the detailed
     story of a high-level activity, any story of any component picked (set#HempActivityDetail), or a new story made in
     this component (create#HempStory) and picked; a story that would make a loop of detailed stories is refused, and the
     refusal, which names the loop, shows on the editor. Clear makes it an activity with no detailed story again. -->

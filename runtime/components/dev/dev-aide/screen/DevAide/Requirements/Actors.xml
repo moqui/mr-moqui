@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Actor Definitions (plans/Dev-HEMP.md 5; Coarchy's Actor and ViewActors): a component's actors.xml (get#HempActors),
+<!-- Actor Definitions (plans/archive/Dev-HEMP.md 5; Coarchy's Actor and ViewActors): a component's actors.xml (get#HempActors),
     each actor's nature and description edited in its row, with the number of activities that name it; New actor, Rename
     (rename#HempActor rewrites every actors attribute, link and tag naming it, and its experience story), Delete (left as
     its tombstone; refused while an activity names it, with the stories named) and Restore. The read view is the glossary,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! HEMP links (plans/Dev-HEMP.md §3.3): adding and removing a `<link>` under an item, validated by the registry
+//! HEMP links (plans/archive/Dev-HEMP.md §3.3): adding and removing a `<link>` under an item, validated by the registry
 //! ([`registry::link_type`] for the item's kind, and the target's attribute and kind), the Objectives of an activity
 //! dialog (which writes `business-case.xml`), and the rewrite of every link and tag that names something moved or
 //! renamed ([`Remap`], §3.2): in the HEMP files of every set in scope (`ref`, `detail`, `actors`, a file's named

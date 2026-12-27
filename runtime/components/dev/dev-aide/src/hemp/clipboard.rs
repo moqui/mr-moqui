@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The activity clipboard (plans/Dev-HEMP.md §5, H34): per user and in memory, as the edit buffers are
+//! The activity clipboard (plans/archive/Dev-HEMP.md §5, H34): per user and in memory, as the edit buffers are
 //! (`crate::buffers`), where Coarchy kept five entries in the database. Cut and Copy put a story's selected activities
 //! on it, Paste puts them below a row of any story of any component; Copy to and Move to do the same in one step.
 //!

@@ -11,10 +11,11 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! The links that are "changed since" (plans/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): the activity a design, an
-//! analysis, a test or a review was made from says something else than it did when the link was made or last confirmed.
-//! It is a mark beside the derived state, which it never changes, and a link with no pin has none. A link that names its
-//! activity by an earlier reference is one to where that is now ([`Catalog::present`], [`super::present`]).
+//! The links that are "changed since" (plans/archive/Dev-HEMP.md §3.3, `moqui_devkit::hemp::pin`): the activity a
+//! design, an analysis, a test or a review was made from says something else than it did when the link was made or last
+//! confirmed. It is a mark beside the derived state, which it never changes, and a link with no pin has none. A link
+//! that names its activity by an earlier reference is one to where that is now ([`Catalog::present`],
+//! [`super::present`]).
 //!
 //! - The marks of the lists: a file's own rows count the changed links of each item ([`Changed`]), a story's rows and the
 //!   Overview's cards the changed links to each activity, over the sets loaded ([`Pins`]).

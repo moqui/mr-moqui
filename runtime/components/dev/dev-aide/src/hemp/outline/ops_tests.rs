@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations on an outline's text (plans/Dev-HEMP.md §7.2).
+//! The operations on an outline's text (plans/archive/Dev-HEMP.md §7.2).
 
 use super::super::test_support::{input, pack};
 use super::*;

@@ -1,8 +1,8 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The Artifact Browser mounted (DevAideBrowser.js, plans/Dev-HEMP.md H9): with Vue and Quasar, its transitions answered
-// in the page and m-pan-zoom a plain stand-in, a HEMP item drawn on a board renders its center, its sides by flow and the
-// boards' card under the center, which is no center and is joined to nothing.
+// The Artifact Browser mounted (DevAideBrowser.js, plans/archive/Dev-HEMP.md H9): with Vue and Quasar, its transitions
+// answered in the page and m-pan-zoom a plain stand-in, a HEMP item drawn on a board renders its center, its sides by
+// flow and the boards' card under the center, which is no center and is joined to nothing.
 "use strict";
 
 const settle = async () => {

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A page made from a story, and what is read of one (plans/Dev-HEMP.md H38).
+//! A page made from a story, and what is read of one (plans/archive/Dev-HEMP.md H38).
 
 use super::*;
 use crate::hemp::built::plan;

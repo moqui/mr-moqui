@@ -15,10 +15,11 @@
 //! `vcs` (plans/archive/design-dev-aide.md 13.2): a root's git status, a file's diff and the log (reads); a commit of named
 //! files with its message (a write the user approves, the card naming the files); and a push (EXTERNAL, the card naming
 //! the remote and the commits). For the extend tier the push is Publish of the site component, which may name the
-//! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
-//! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold. Auto-approve lets a
-//! commit on the branch of the session's own worktree through unjudged, when git runs nothing with it ([`super::act_place`]).
-//! A commit that no person approved is not signed. `worktree`, `merge_main` and `land` are in [`super::land`].
+//! activities its commit delivers (plans/archive/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the
+//! dev-aide's own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold.
+//! Auto-approve lets a commit on the branch of the session's own worktree through unjudged, when git runs nothing with
+//! it ([`super::act_place`]). A commit that no person approved is not signed. `worktree`, `merge_main` and `land` are
+//! in [`super::land`].
 
 use std::collections::BTreeMap;
 

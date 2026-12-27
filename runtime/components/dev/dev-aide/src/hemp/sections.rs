@@ -13,10 +13,10 @@
  */
 
 //! A HEMP file whose root holds lists of items in the schema's order, one list a kind of item: a Graphic Design's style
-//! rules, a Deployment and Migration Plan's environments, migration items and steps (plans/Dev-HEMP.md H38). The file's
-//! own operations (made with its title, its head changed, an item moved up and down) are those of [`super::process`],
-//! given the file's [`Kind`]; here is what an item with several texts needs: each text put where the schema orders it,
-//! and a new item at the end of its own list, not of the file.
+//! rules, a Deployment and Migration Plan's environments, migration items and steps (plans/archive/Dev-HEMP.md H38).
+//! The file's own operations (made with its title, its head changed, an item moved up and down) are those of
+//! [`super::process`], given the file's [`Kind`]; here is what an item with several texts needs: each text put where
+//! the schema orders it, and a new item at the end of its own list, not of the file.
 
 use std::collections::BTreeMap;
 

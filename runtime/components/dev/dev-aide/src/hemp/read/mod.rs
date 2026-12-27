@@ -12,12 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reading a HEMP set (plans/Dev-HEMP.md §5, H18): the component picker's list, the story tree from a component's
-//! summary stories through `detail` links across components to any depth, a story's rows with their sentences ("*When
-//! all items are picked,* **Packer** packs the shipment."), the actors with the activities that name each, the
-//! requirement statements and ideas, the business case, the experience stories, and the links of an item both ways.
-//! The files are read directly (a worktree root is never indexed); the index answers only the tags in implementation
-//! files. The single files' views are [`files`], the activity pickers' read [`activities`], the links [`links`].
+//! Reading a HEMP set (plans/archive/Dev-HEMP.md §5, H18): the component picker's list, the story tree from a
+//! component's summary stories through `detail` links across components to any depth, a story's rows with their
+//! sentences ("*When all items are picked,* **Packer** packs the shipment."), the actors with the activities that name
+//! each, the requirement statements and ideas, the business case, the experience stories, and the links of an item both
+//! ways. The files are read directly (a worktree root is never indexed); the index answers only the tags in
+//! implementation files. The single files' views are [`files`], the activity pickers' read [`activities`], the links
+//! [`links`].
 //!
 //! What a story says is read by [`moqui_devkit::hemp::story`], which a server without Dev AIDE reads its loaded
 //! components' stories with. Here is what is Dev AIDE's: the sets of its roots, worktrees among them ([`Catalog`]), and

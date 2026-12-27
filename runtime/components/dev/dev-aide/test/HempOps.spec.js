@@ -1,15 +1,15 @@
-// The HEMP services' operations (plans/Dev-HEMP.md P2, §3.2, §5) on a throw-away root (test/GuidedFixture.js) holding
-// two unloaded components' hemp/ sets, hops-site and hops-base, and an implementation file with tags: an activity
-// inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed rewrites the
-// links and tags that name it in both components, renames its analysis with it and leaves an alias; an activity moved
-// to another component's story keeps its id and links and records where it was; a pasted copy has a new id and no
-// links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
-// read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and filters by it;
-// an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited, refused at a
-// stale hash and deleted to its tombstone; a Screen Outline (User Interface Design, §7.2) is built and handed to the
-// screen builder: Create screen writes the screen with its tag and the outline's prototype link together, Finish makes
-// it the implementation, an element is linked to a form with the form's tag, an image is attached, and the Screen Flow
-// has the outline's transition. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
+// The HEMP services' operations (plans/archive/Dev-HEMP.md P2, §3.2, §5) on a throw-away root (test/GuidedFixture.js)
+// holding two unloaded components' hemp/ sets, hops-site and hops-base, and an implementation file with tags: an
+// activity inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed
+// rewrites the links and tags that name it in both components, renames its analysis with it and leaves an alias; an
+// activity moved to another component's story keeps its id and links and records where it was; a pasted copy has a new
+// id and no links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the
+// story was read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and
+// filters by it; an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited,
+// refused at a stale hash and deleted to its tombstone; a Screen Outline (User Interface Design, §7.2) is built and
+// handed to the screen builder: Create screen writes the screen with its tag and the outline's prototype link together,
+// Finish makes it the implementation, an element is linked to a form with the form's tag, an image is attached, and the
+// Screen Flow has the outline's transition. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
 // data model (a new entity's field, an upstream entity's extension, an upstream field refused), each writing the link and
 // its tag together; a process outline's steps and its built-for link with its tag (an unnamed ECA rule refused), taken
 // out with its tag; an interface field's mapping in Data Mapping. And the gaps the P2 screens found: get#HempActivities,
@@ -114,7 +114,8 @@ const MADE = [
 ]
 
 const read = path => fixture().read(ROOT, path)
-// a link to an activity in text, with the pin of what the activity said when it was made (plans/Dev-HEMP.md 3.3): the pin
+// a link to an activity in text, with the pin of what the activity said when it was made (plans/archive/Dev-HEMP.md
+// 3.3): the pin
 const pinOf = (text, type, ref) =>
     (new RegExp(`<link type="${type}" ref="${ref}" pin="([0-9a-f]{8})"/>`).exec(text) || [])[1] || ""
 const site = (noun, parameters) => call(S + noun, Object.assign({component: "hops-site", rootId: ROOT}, parameters))
@@ -269,9 +270,9 @@ feature("a delete leaves a tombstone with its content, and Restore drops the mar
     }
 })
 
-// The derived state (plans/Dev-HEMP.md 3.6) on the files as the features above left them: hops-site's activities are
-// gaps while no analysis names one of them; a3col details hops-base's Returns, whose least is a7k2x, not analysed since
-// hops-base has an analysis (the gap of a2pck, which Refund's outline designs).
+// The derived state (plans/archive/Dev-HEMP.md 3.6) on the files as the features above left them: hops-site's
+// activities are gaps while no analysis names one of them; a3col details hops-base's Returns, whose least is a7k2x, not
+// analysed since hops-base has an analysis (the gap of a2pck, which Refund's outline designs).
 const stateOf = (rows, id) => (rows.find(row => row.id == id) || {}).state
 feature("a story's rows carry each activity's derived state, and filter by it", {
     expect() {
@@ -661,12 +662,12 @@ feature("get#HempActivities matches a story title, the component asked for first
     }
 })
 
-// A Screen Outline (User Interface Design, plans/Dev-HEMP.md 7.2, H20) built with one operation a submit and handed to
-// the screen builder: Create screen makes a subscreen of the fixture's Pack screen with the outline's tag and a form for
-// its form element tagged with the element, and the outline's prototype link, in one change set; a second Create screen
-// is refused while that screen is there; Finish makes the prototype the implementation; an element linked to the form
-// adds itself to the form's tag; an attached image is named for the outline; the Screen Flow has the button's target.
-// The Screen Outline and Screen Flow Diagram screens are rendered once each, in the terminal's mode.
+// A Screen Outline (User Interface Design, plans/archive/Dev-HEMP.md 7.2, H20) built with one operation a submit and
+// handed to the screen builder: Create screen makes a subscreen of the fixture's Pack screen with the outline's tag and
+// a form for its form element tagged with the element, and the outline's prototype link, in one change set; a second
+// Create screen is refused while that screen is there; Finish makes the prototype the implementation; an element linked
+// to the form adds itself to the form's tag; an attached image is named for the outline; the Screen Flow has the
+// button's target. The Screen Outline and Screen Flow Diagram screens are rendered once each, in the terminal's mode.
 const outlineOf = name => site("get#HempOutline", {outline: name})
 feature("an outline is built, its screen created, finished and linked, and the screens show it", {
     expect() {
@@ -914,7 +915,8 @@ feature("a review round's marks change the activities' state, and a scenario sav
     }
 })
 
-// A link is changed since when its activity says something else than when it was made or last confirmed (plans/Dev-HEMP.md
+// A link is changed since when its activity says something else than when it was made or last confirmed
+// (plans/archive/Dev-HEMP.md
 // 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link; a rename of the
 // actor renews the pins, so it marks nothing. The two Review screens and the Data Statements are rendered here, marked, and the dialog once.
 feature("a link whose activity is reworded is marked until Still fits, and a renamed actor marks nothing", {

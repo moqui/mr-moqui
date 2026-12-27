@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Rename and Move (plans/Dev-HEMP.md §3.2, H28): a file's name is its artifact's identity, so renaming a story, an
-//! outline or any HEMP file, or moving it to another component, rewrites every link and tag that names it or its items
-//! (in the HEMP files and boards of every set in scope, and the implementation files' tags) in one change set, and
-//! leaves an alias: the file's root records where it was (`was`), and the index reads each item as having been there
-//! with its id. A file named for another artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`,
+//! Rename and Move (plans/archive/Dev-HEMP.md §3.2, H28): a file's name is its artifact's identity, so renaming a
+//! story, an outline or any HEMP file, or moving it to another component, rewrites every link and tag that names it or
+//! its items (in the HEMP files and boards of every set in scope, and the implementation files' tags) in one change
+//! set, and leaves an alias: the file's root records where it was (`was`), and the index reads each item as having been
+//! there with its id. A file named for another artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`,
 //! `experience/<Actor>`) is renamed with it, and the images beside an outline or a graphic design and an outline's
 //! layout sketches, which are found by its name, go with it. Renaming an actor rewrites every `actors` attribute and
 //! every link and tag that names it, and records its earlier id. The pin of each link that matched its activity is

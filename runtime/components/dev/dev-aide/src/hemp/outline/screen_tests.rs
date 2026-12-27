@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Create screen's text and change set, Finish and Link element (plans/Dev-HEMP.md §7.2, §3.3, §3.4).
+//! Create screen's text and change set, Finish and Link element (plans/archive/Dev-HEMP.md §7.2, §3.3, §3.4).
 
 use std::collections::HashMap;
 

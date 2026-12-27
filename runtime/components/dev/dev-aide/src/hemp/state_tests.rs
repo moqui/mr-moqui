@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The derived state's rules (plans/Dev-HEMP.md §3.6) on two sets written to a scratch directory and read as the
-//! Overview and the story rows read them (`crate::overview::read_set`): a site with an analysis, and an upstream
+//! The derived state's rules (plans/archive/Dev-HEMP.md §3.6) on two sets written to a scratch directory and read as
+//! the Overview and the story rows read them (`crate::overview::read_set`): a site with an analysis, and an upstream
 //! component with none, whose story a high-level activity of the site details.
 
 use std::collections::BTreeSet;

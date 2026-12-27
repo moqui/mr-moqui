@@ -291,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addMessage(out.message || (ec.l10n.localize(done[context.command]) + (last ? ': ' + last : '')), 'success')
                     if (out.extensionsAffected) ec.message.addMessage(out.extensionsAffected + ' ' +
                         ec.l10n.localize('site extensions are affected: see Implementation › Customization'), 'warning')
-                    // beside them, the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md 3.5, H32), the first five
+                    // beside them, the HEMP links and tags whose target the pull removed or renamed (plans/archive/Dev-HEMP.md 3.5, H32), the first five
                     if (out.hempLinksAffected) {
                         const broken = Array.from(out.brokenHempLinks || [])
                         // the links come from the whole index: each is named in the root whose path is the longest prefix of its file
@@ -507,7 +507,7 @@ along with this software (see the LICENSE.md file). If not, see
                 commitDiff = sides ? diffText(sides.original, sides.modified, 'a/' + commitPath, 'b/' + commitPath) || ec.l10n.localize('No changes') : ''
             }
         }
-        // ---- Reloads: what each save or outside edit reloaded, and its problems (the reload log, plans/Dev-HEMP.md H16) ----
+        // ---- Reloads: what each save or outside edit reloaded, and its problems (the reload log, plans/archive/Dev-HEMP.md H16) ----
         reloadRows = []
         if (tab === 'reloads') {
             const reloaded = read('org.moqui.devaide.WorkspaceServices.get#Reloads', {})

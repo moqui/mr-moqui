@@ -214,8 +214,9 @@ pub enum ToKind {
     /// A REST resource by its path (`/mantle/orders`), as an artifact group's member names it.
     Rest,
     /// An artifact by its exact index id: a HEMP link's `artifact` and a board's `artifact:` link, and a HEMP link's
-    /// `file` as `file:<location>` (plans/Dev-HEMP.md §3.1, §3.5). Resolved by the id alone, never loosely as a screen
-    /// or an entity is; a `file:` id with no artifact (a file with no tag) resolves, to none, while the file exists.
+    /// `file` as `file:<location>` (plans/archive/Dev-HEMP.md §3.1, §3.5). Resolved by the id alone, never loosely as a
+    /// screen or an entity is; a `file:` id with no artifact (a file with no tag) resolves, to none, while the file
+    /// exists.
     Id,
     /// A HEMP file or item by its reference with its component (`my-site:story/FulfilOrder#a7k2`): a HEMP link's `ref`,
     /// an activity's `actors` and `detail`, a board's `hemp:` link and a tag. Resolved exactly, through the references
@@ -581,8 +582,8 @@ impl Reader<'_> {
         format!("file:{}", self.info.location)
     }
 
-    /// The tags before `node` (plans/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made` when it
-    /// is at the element, else from `from`, the artifact the element is in.
+    /// The tags before `node` (plans/archive/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made`
+    /// when it is at the element, else from `from`, the artifact the element is in.
     fn element_tags(&mut self, node: &MNode, made: usize, from: &str) {
         let Some(refs) = self.tags.remove(&(node.line(), node.column())) else {
             return;
@@ -1664,7 +1665,7 @@ impl Reader<'_> {
         let id = format!("script:{location}");
         self.artifact(id.clone(), "script", &location, None, String::new(), None);
         self.script_refs(&id, text, 1, self.origin, true);
-        // a spec's tags above its features name the scenario steps they cover (plans/Dev-HEMP.md §3.4)
+        // a spec's tags above its features name the scenario steps they cover (plans/archive/Dev-HEMP.md §3.4)
         for (line, refs) in super::hemp::tag_lines(self.info.location, text) {
             for reference in &refs {
                 self.tag(&id, reference, line, 1);

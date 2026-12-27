@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Maps to dialog of a System Interface's field (plans/Dev-HEMP.md 7.3, 7.4): the entity fields it carries (its maps
+<!-- The Maps to dialog of a System Interface's field (plans/archive/Dev-HEMP.md 7.3, 7.4): the entity fields it carries (its maps
     links, the Data Mapping), each with Remove, and an entity field picked from the artifact index's search to map it to.
     A mapping is usage: written in the interface file only, never tagged, so a field of any component may be named. -->
 <!-- hemp: dev-aide:outline/SystemInterfaces -->

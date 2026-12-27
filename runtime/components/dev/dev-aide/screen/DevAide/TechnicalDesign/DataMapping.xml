@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Data Mapping (plans/Dev-HEMP.md 7.3): a read view by entity of every screen outline field and system interface field
+<!-- Data Mapping (plans/archive/Dev-HEMP.md 7.3): a read view by entity of every screen outline field and system interface field
     that maps to one of its fields (get#HempDataMapping, bounded), with the entities and their counts, an entity to
     narrow it to, each mapping's outline or interface opened where it is written (an interface on System Interfaces, an
     outline's file in the Workspace), and a field the model no longer has marked. A mapping is written on the outline's or

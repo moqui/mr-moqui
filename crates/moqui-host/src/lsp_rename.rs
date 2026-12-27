@@ -22,7 +22,7 @@
 //! form's `field-ref`s, a relationship's or view member's `key-map` that names it in its `field-name` or `related`,
 //! and in data files a record's attribute of the field, or a value that is the service's name.
 //!
-//! It rewrites the HEMP links that name one of them by its index id (plans/Dev-HEMP.md §3.5, H32): a `<link
+//! It rewrites the HEMP links that name one of them by its index id (plans/archive/Dev-HEMP.md §3.5, H32): a `<link
 //! artifact="...">` in a `hemp/` file (an outline's or interface's `maps`, a process outline's `implements`, an
 //! overlap's `existing`) and a board element's `artifact:` link, found by the index's `hemp-` references to the exact
 //! id ([`hemp_links`]). A tag names a HEMP item, not the artifact it is on, so it has no edit: its comment stays before
@@ -810,7 +810,8 @@ fn references(
     Ok(())
 }
 
-/// Each HEMP link to one of `ids` (plans/Dev-HEMP.md §3.5, H32), by the index's `hemp-` references to the exact id: a
+/// Each HEMP link to one of `ids` (plans/archive/Dev-HEMP.md §3.5, H32), by the index's `hemp-` references to the exact
+/// id: a
 /// `<link>`'s `artifact` in a `hemp/` file, or the `link` of a board's element (`artifact:<index id>`). A link writes
 /// the whole index id ([`ToKind::Id`]), so the edit is of the name at its end (a field's or parameter's after its
 /// owner, a service's whole name after `service:`), and nothing else of the file changes; a board's JSON stays valid,

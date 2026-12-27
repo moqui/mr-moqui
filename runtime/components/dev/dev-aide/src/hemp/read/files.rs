@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The read views of a set's single files and experience stories (plans/Dev-HEMP.md §5): the actors with the activities
-//! that name each, the requirement statements and ideas, the business case and an activity's objectives, and the
-//! experience stories; each answers its file's hash, which a write gives back.
+//! The read views of a set's single files and experience stories (plans/archive/Dev-HEMP.md §5): the actors with the
+//! activities that name each, the requirement statements and ideas, the business case and an activity's objectives, and
+//! the experience stories; each answers its file's hash, which a write gives back.
 
 use super::*;
 

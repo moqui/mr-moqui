@@ -1,11 +1,11 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// What the Requirements screens (plans/Dev-HEMP.md §4, §5: screen/DevAide/Requirements/**) make of the HEMP services'
-// answers (HempServices.xml, src/hemp/): the component picker and the head every screen shows (the file it edits with its
-// Text link, read only and why, the help link), the story editor's rows, a story as prose and as a numbered outline with
-// its detailed stories, the read views of the actors, the business case and an experience story, and the choices of the
-// pickers. A write goes through write(), which shows a save's problems as a warning; the services check the tier and
-// refuse what they refuse. It holds no state.
+// What the Requirements screens (plans/archive/Dev-HEMP.md §4, §5: screen/DevAide/Requirements/**) make of the HEMP
+// services' answers (HempServices.xml, src/hemp/): the component picker and the head every screen shows (the file it
+// edits with its Text link, read only and why, the help link), the story editor's rows, a story as prose and as a
+// numbered outline with its detailed stories, the read views of the actors, the business case and an experience story,
+// and the choices of the pickers. A write goes through write(), which shows a save's problems as a warning; the
+// services check the tier and refuse what they refuse. It holds no state.
 
 const S = "org.moqui.devaide.HempServices."
 const DEV = "/qapps/dev/"
@@ -389,7 +389,7 @@ function editorRows(answer, editable, filtered, commits, whole) {
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
-        // Trace: the Artifact Browser on the activity, its sides by flow (plans/Dev-HEMP.md §6)
+        // Trace: the Artifact Browser on the activity, its sides by flow (plans/archive/Dev-HEMP.md §6)
         out.traceUrl = out.activityReference
             ? DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("activity:" + out.activityReference)
             : ""
