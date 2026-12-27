@@ -484,6 +484,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (approvalCount < required) missingList.push(approvalCount + ' of ' + required + ' approvals')
                 if (approvalCount < required && approvals.pusherUserIdList?.length) missingList.push(ec.l10n.localize(
                     'An approval of who pushed commits counts once another person approves these commits'))
+                if (approvals.protectedPathRefusal) missingList.push(String(approvals.protectedPathRefusal))
                 const passed = checkList.filter((check) => check.state === 'success').map((check) => check.context)
                 const failing = Array.from(rules.requiredStatusContexts || []).filter((context) => !passed.includes(context))
                 if (failing.length) missingList.push('Checks not passed: ' + failing.join(', '))
@@ -760,13 +761,17 @@ along with this software (see the LICENSE.md file). If not, see
             branch rules: approved (of the current head when the rules dismiss stale approvals) by a user who may push
             to the repository now, decided as that user. Where the rules say so (excludePusherApprovals) the approval of
             who pushed commits the merge would bring counts only once another's approval covers these commits.
-            merge#MergeRequest counts the same way.</description>
+            merge#MergeRequest counts the same way. For an open or draft one that changes a protected path of the
+            target's rules (protectedPaths), why the paths still need an approval of the current head by a member of
+            the rule's pathApproverGroupId.</description>
         <in-parameters><parameter name="mergeRequestId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="approvalCount" type="Integer"/>
             <parameter name="approverUserIdList" type="List"/>
             <parameter name="pusherUserIdList" type="List"><description>Who approved and is not counted, for the commits
                 they pushed</description></parameter>
+            <parameter name="protectedPathRefusal"><description>GitProtectedPath: the paths and the group; empty when
+                no protected path waits for an approval</description></parameter>
         </out-parameters>
     </service>
 

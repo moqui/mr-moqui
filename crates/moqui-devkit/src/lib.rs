@@ -47,6 +47,7 @@ pub mod schema;
 pub mod screen_lint;
 pub mod script_lint;
 pub mod service;
+pub mod surface;
 mod shortcut_lint;
 pub mod testkit;
 pub mod typegen;
