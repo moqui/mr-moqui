@@ -549,7 +549,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
-                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
                     <default-field title="Detailed story"><display/></default-field></field>
@@ -578,7 +578,7 @@ along with this software (see the LICENSE.md file). If not, see
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
                     <!-- the terminal reads a badge from here -->
-                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
                 <field name="lineText"><default-field title="Line"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
