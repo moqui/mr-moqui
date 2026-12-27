@@ -1648,6 +1648,7 @@ check "the suite removes its own database directory" 1 '' -- test -d "$(dirname 
 lacks "test-apps reuses the framework server without Cargo" 'cargo ' -- dry "$M" test-apps
 check "test-apps runs the app specs" 0 'moq test --debug --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
 check "test-apps serves the app client specs" 0 'moq test-client --debug --nobuild -- --serve app-x$' -- dry "$M" test-apps
+check "test-apps runs the client specs that need no server" 0 'moq test-client --debug --nobuild -- --offline app-y$' -- dry "$M" test-apps
 check "single build reuses the integration test server" 0 'moq test --debug --nobuild -- fw-x --workers 4$' -- \
     dry "$M" test-framework
 check "single build uses the same server for app specs" 0 'moq test --debug --nobuild.* -- app-x --workers 4$' -- \
