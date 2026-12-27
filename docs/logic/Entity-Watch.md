@@ -216,8 +216,8 @@ the text of a Knowledge page or a note.
   and Publish.
 - **A review is decided beside its change only.** The reviews that wait are above the page's text, and **Approve and publish**, **Request
   changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
-  another was published since the review was asked for, the dialog says that approving takes it away. A page opened from a review or a
-  notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
+  another was published since the review was asked for, the dialog says that approving takes it away. The browser's compare of a review
+  says it too. A page opened from a review or a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
   that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
   of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish nothing. **Approve
   selected** refuses a page review in a browser as well.
