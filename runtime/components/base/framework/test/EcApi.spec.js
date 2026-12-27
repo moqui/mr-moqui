@@ -185,3 +185,49 @@ feature("a notification's email links its page by the server's own address, one 
         whole == ["https://shop.example.com/apps/my"];
     }
 });
+
+feature("a notification's email and the daily digest name the topic in the language of who gets them", {
+    when() {
+        login("john.doe");
+        const id = "EC_API_NOTED", topic = "EcApiTopic", description = "Spec topic", capture = ec.factory.getTool("MailCapture");
+        const authzOff = ec.artifactExecution.disableAuthz();
+        const make = (entity, fields) => ec.entity.makeValue(entity).setAll(fields).createOrUpdate();
+        const template = () => ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "NOTIFICATION_DIGEST").one();
+        const { fromAddress } = template();
+        const drop = () => {
+            for (const [entity, by] of [["moqui.security.user.NotificationMessageUser", { userId: id }], ["moqui.security.user.NotificationMessage", { topic }],
+                ["moqui.security.user.NotificationTopic", { topic }], ["moqui.basic.LocalizedMessage", { original: description }], ["moqui.basic.email.EmailMessage", { toUserId: id }],
+                ["moqui.security.UserAccount", { userId: id }]])
+                ec.entity.find(entity).condition(by).deleteAll();
+        };
+        try {
+            make("moqui.basic.LocalizedMessage", { original: description, locale: "xx", localized: "xx topic" });
+            make("moqui.security.UserAccount", { userId: id, username: "ecapi.noted", emailAddress: "ecapi.noted@example.com", locale: "xx" });
+            make("moqui.security.user.NotificationTopic", { topic, description });
+            make("moqui.security.user.NotificationMessage", { notificationMessageId: id, topic, titleText: "Spec note", sentDate: ec.user.nowTimestamp });
+            make("moqui.security.user.NotificationMessageUser", { notificationMessageId: id, userId: id });
+            const mail = (toUserId) => ec.screen.makeRender().rootScreen("component://framework/screen/NotificationEmail.xml").renderMode("text")
+                .parameters({ topic, topicDescription: description, title: "Mail", sentDate: 0, toUserId }).render().trim().split("\n")[0];
+            const out = { reader: mail(id), other: mail("EX_JOHN_DOE") };
+            template().set("fromAddress", "notes@example.com").update();
+            ec.user.logoutUser();
+            capture.enable();
+            capture.clear();
+            call("org.moqui.ui.NotificationServices.send#UserNotificationDigest", { userId: id, notificationMessageIdList: [id], ignoreHour: true });
+            out.digest = Array.from(capture.getMessages()).map((sent) => String(sent.bodyText)).join("");
+            return out;
+        } finally {
+            template().set("fromAddress", fromAddress).update();
+            ec.user.setLocale(null);
+            ec.user.setTimeZone(null);
+            capture.reset();
+            drop();
+            if (!authzOff) ec.artifactExecution.enableAuthz();
+        }
+    },
+    then({ reader, other, digest }) {
+        reader === "xx topic Notification (info)";
+        other === "Spec topic Notification (info)";
+        digest.includes("Spec note") && digest.includes("xx topic") && !digest.includes("Spec topic");
+    }
+});

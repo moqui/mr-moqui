@@ -16,6 +16,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <!-- for fields available see NotificationMessageImpl.getWrappedMessageMap(), this is generic so nothing from the 'message' Map within it -->
     <actions>
+        <!-- the topic in the reader's language: the mail is made in the session of who caused the notification, so the
+            locale is that of the account it goes to (toUserId, a parameter of send#EmailTemplate), else the system's -->
+        <script><![CDATA[
+            const reader = context.toUserId ? ec.entity.find('moqui.security.UserAccount').condition('userId', toUserId)
+                    .useCache(true).disableAuthz().one() : null
+            topicText = context.topicDescription ? ec.l10n.localize(topicDescription, reader?.locale || ec.user.defaultLocale) : ''
+        ]]></script>
         <!-- a whole address stays as it is; a path of this server's gets the start every link of a mail has (AccountNoticeEmail.xml) -->
         <if condition="link &amp;&amp; /^https?:/.test(link)"><then>
             <set field="linkUrl" from="link"/>
@@ -27,14 +34,14 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets><render-mode>
         <text type="html"><![CDATA[
 <html><body>
-    <h2>${html(topicDescription ?? "")} Notification (${html(type ?? "info")})</h2>
+    <h2>${html(topicText)} Notification (${html(type ?? "info")})</h2>
     <h4>${html(title)}</h4>
     <#if linkUrl><p><#if linkUrl.startsWith("http")><a href="${html(linkUrl)}">${html(linkUrl)}</a><#else>${html(linkUrl)}</#if></p></#if>
     <p><#if notificationMessageId>Notification Message ID ${html(notificationMessageId)} </#if>Sent ${html(ec.l10n.format(sentDate, ""))} to topic '${html(topic)}'</p>
 </body></html>
         ]]></text>
         <text type="text"><![CDATA[
-${topicDescription ?? ""} Notification (${type ?? "info"})
+${topicText} Notification (${type ?? "info"})
 
 ${title}
 
