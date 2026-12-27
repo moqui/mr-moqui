@@ -509,6 +509,10 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
         "import-rehearsal",
         "it reads another database with the credentials its settings name",
     ),
+    (
+        "gate",
+        "it copies production data, with the account tokens in it, and runs each of its jobs",
+    ),
     ("old-writers", "it runs the prior release's binary it is given"),
     ("one-build", "it runs the command it is given"),
     (
