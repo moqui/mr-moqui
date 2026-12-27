@@ -56,9 +56,9 @@ impl Room {
 }
 
 /// Whether the parameter `name` may be kept: not one that names a secret, nor the body as it came, which holds every field
-/// again. A statement typed at the SQL page is on the list of what logs leave out and is no secret of its own: the page
-/// shows a failed one again.
-fn keeps(name: &str) -> bool {
+/// again. The answer to a form leaves the same out. A statement typed at the SQL page is on the list of what logs leave out
+/// and is no secret of its own: the page shows a failed one again.
+pub(crate) fn keeps(name: &str) -> bool {
     name.eq_ignore_ascii_case("sql") || !(name.starts_with("_requestBody") || crate::context::secret_parameter(name))
 }
 
