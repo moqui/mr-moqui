@@ -684,12 +684,12 @@ fn get_screen_parents(
 /// screen file of the component, `screen/MySite.xml`; the new one is `screen/MySite/<name>.xml`) in `targetComponent`
 /// (the outline's own component by default); a parent in another component is its location
 /// (`component://mr-boss/screen/Sales.xml`), and the new screen, at the same path in this one, is mounted by its
-/// `screen-extend` of the parent, as `create#Subscreen` does, unless the parent has a subscreen of that name already
-/// ([`crate::screens::check_name_free`]). It is made from the gallery's `archetype` (an empty screen for none) titled
-/// `menuTitle` (the outline's title by default), with a box for each section and a form for each form or table element;
-/// in one change set with the outline's `prototype` link to it, the screen's tag naming the outline, and each form's
-/// `implements` link and tag. Refused while the outline's screen is there; a link to one that is gone is replaced.
-/// Answers the screen's root, path, index id and the screen builder's url.
+/// `screen-extend` of the parent, as `create#Subscreen` does. Refused where the parent has a subscreen of that name
+/// from another place ([`crate::screens::check_name_free`]). It is made from the gallery's `archetype` (an empty screen
+/// for none) titled `menuTitle` (the outline's title by default), with a box for each section and a form for each form
+/// or table element; in one change set with the outline's `prototype` link to it, the screen's tag naming the outline,
+/// and each form's `implements` link and tag. Refused while the outline's screen is there; a link to one that is gone
+/// is replaced. Answers the screen's root, path, index id and the screen builder's url.
 fn create_outline_screen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -743,9 +743,20 @@ fn create_outline_screen(
         )));
     }
     let location = format!("component://{}/{in_component}", target.component);
-    if let Some(other) = &parent.other {
-        let parent = format!("component://{other}/{}", parent.path);
-        crate::screens::check_name_free(&context, &parent, &screen_name, &location)?;
+    let parent_location = format!(
+        "component://{}/{}",
+        parent.other.as_deref().unwrap_or(&target.component),
+        parent.path
+    );
+    match &parent.other {
+        Some(_) => crate::screens::check_name_free(&context, &parent_location, &screen_name, &location)?,
+        None => crate::screens::check_own_name_free(
+            &context,
+            &target.component_dir().join(&parent.path),
+            &parent_location,
+            &screen_name,
+            &location,
+        )?,
     }
     let artifact = format!("screen:{location}");
     let title = nonempty(parameters, "menuTitle")
@@ -774,11 +785,11 @@ fn create_outline_screen(
         old.as_ref(),
         &forms,
     )?;
-    if let Some(other) = &parent.other {
+    if parent.other.is_some() {
         // this component's screen-extend of the parent mounts the new screen under it
         let (extend_root, extend_path) = here(&moqui_core::screen::screen_extend_path(
             &target.component_dir(),
-            &format!("component://{other}/{}", parent.path),
+            &parent_location,
         ))?;
         let extend = read_relative(&context, &extend_root, &extend_path)?;
         let mounted = crate::screens::mounted_text(

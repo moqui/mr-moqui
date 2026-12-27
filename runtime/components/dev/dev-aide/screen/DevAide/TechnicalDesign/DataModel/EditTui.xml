@@ -117,6 +117,8 @@ along with this software (see the LICENSE.md file). If not, see
             else if (added && added.refused) ec.message.addError(added.refused)
             else if (!added || !added.name) ec.message.addError(ec.l10n.localize('A field needs a name: say what it holds'))
             else if (!/^[a-z][A-Za-z0-9]*$/.test(added.name)) ec.message.addError('A field name is a letter then letters and digits: ' + added.name)
+            else if (ops.hasField(added.name, entity.entity, entity.view.fields, entity.editFile))
+                ec.message.addError(ec.resource.expand('The entity has a field ${name} already: change it in its row', '', {name: added.name}))
             else if (added.seed.length && !entity.seed) ec.message.addError(ec.l10n.localize('No site component to write the seed data in: create one in Repositories'))
             else {
                 guided.apply(entity.target, entity.edit, built.ops)

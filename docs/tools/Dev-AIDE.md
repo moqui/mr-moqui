@@ -358,13 +358,13 @@ link registry validates.
   may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
   `screen/MySite/<Name>.xml`) or of another component's, which the field offers after them
   (`component://mr-boss/screen/Sales.xml` makes `screen/Sales/<Name>.xml`, which the component's `screen-extend` of the
-  parent, in the same change set, mounts; a name that parent has a subscreen of already is refused), from a gallery
-  archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with a box for each section and a form for each
-  form or table element. One change set writes the screen with its tag before the root, each form with its element's
-  tag, and the outline's `prototype` link and the forms' `implements` links, each link and its tag planned by the shared
-  built-for helper (`src/hemp/built.rs`, `plan`) over the texts the operation holds; a failed write puts back what was
-  written. It is refused while the outline's screen is there; a link to one that is gone is replaced. The page then
-  opens the screen builder (`Implementation/Screens/Design`) on the new file.
+  parent, in the same change set, mounts), refused where the parent has a subscreen of that name from another place,
+  from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with a box for each section and
+  a form for each form or table element. One change set writes the screen with its tag before the root, each form with
+  its element's tag, and the outline's `prototype` link and the forms' `implements` links, each link and its tag planned
+  by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the operation holds; a failed write puts
+  back what was written. It is refused while the outline's screen is there; a link to one that is gone is replaced. The
+  page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
 - **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
 - **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
   screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
@@ -798,13 +798,13 @@ it in the background at start, and each reload or pull updates the files it chan
 ## Entities and data files
 
 The **entity view** shows an entity as the server merged it, each field with its origin (the defining component, each
-extension, a DbForm). Edits of an upstream entity go into the site's `extend-entity`. **Add field** by kind; Picklist
-and Status write the field, its relationship and their seed records (into the site's seed data file, loaded on Save).
-The view has the relationships, the incoming ones, indexes, a view entity's members (a diagram, or a table) and
-aliases with its condition, order and Run (the SQL a find makes and its first rows), the table against the fields, a
-label in another language, and a Doc tab. Saving relinks the model and adds the columns. The full tier also has the
-changes the table check never makes (drop a column, change a type, copy a renamed field, recreate the table), each
-after the table's name is typed back and audited.
+extension, a DbForm). Edits of an upstream entity go into the site's `extend-entity`. **Add field** by kind, refused for
+a name the entity has already, its own or an extension's; Picklist and Status write the field, its relationship and
+their seed records (into the site's seed data file, loaded on Save). The view has the relationships, the incoming ones,
+indexes, a view entity's members (a diagram, or a table) and aliases with its condition, order and Run (the SQL a find
+makes and its first rows), the table against the fields, a label in another language, and a Doc tab. Saving relinks the
+model and adds the columns. The full tier also has the changes the table check never makes (drop a column, change a
+type, copy a renamed field, recreate the table), each after the table's name is typed back and audited.
 
 **Initial Data** (Technical Design › Initial Data, `dev/TechnicalDesign/InitialData`) lists the data files of the loaded
 components by component and type. A data file opens with its records as tables per entity (Edit, Remove, Add row) and
@@ -871,17 +871,19 @@ none).
 level at a time, each screen with how it is mounted, its menu index, default and modes; Set default and menu index, Move
 (each file naming the old location saved naming the new one), Remove (refused naming what references it), and New
 subscreen from a gallery archetype, with a live preview of each. Under an upstream screen a new subscreen is the site's,
-mounted by its `screen-extend`; a name the upstream screen has a subscreen of already is refused.
+mounted by its `screen-extend`. A name that the parent, upstream or the component's own, has a subscreen of from another
+place is refused.
 
 A screen opens on the **design canvas**: its real render in a frame, from the tab's unsaved buffers, each widget stamped
 with its source. A click selects the element; the Outline (the block tree) and Properties (from the schema digest) edit
 it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it, the file the
 render reads (`screen-extend/<component>/screen/<path>`, or `screen-extend/<path>` where only that is there): form
 merges with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions
-before and after. The Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
-and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add column, Add field (placed in the
-form's `field-layout` or columns), Add filter, Add section, Add button (a transition calling a service and its link) and
-Add row action. A double click edits a label's or link's text in place.
+before and after. Such a file opened itself is shown on the screen it extends; one whose short path fits screens of
+several components is refused, naming them. The Extension points list names its anchors; an unnamed anchor is reported
+with the nearest named one, and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add
+column, Add field (placed in the form's `field-layout` or columns), Add filter, Add section, Add button (a transition
+calling a service and its link) and Add row action. A double click edits a label's or link's text in place.
 
 A **`.qvue` screen** is one tab of its two files: Design (the page framed, rendered from both unsaved buffers, an
 element selected by its stamp and edited, moved, removed or inserted beside), Text .qvue and Text .xml, saved together.

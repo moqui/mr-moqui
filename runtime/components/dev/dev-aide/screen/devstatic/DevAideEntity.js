@@ -59,13 +59,16 @@
     ops.entityElements = (outline) => children(outline, ["entity", "view-entity", "extend-entity"]).map((node) => ({
         node, kind: node.name, entityName: attrOf(node, "entity-name") || "", package: attrOf(node, "package") || ""
     }));
-    // The element of `fullName` in an entities file: its definition, or an extend-entity of it.
-    ops.findEntityElement = (outline, fullName, kinds) => {
+    // The elements of `fullName` in an entities file: its definition and the extend-entity elements of it.
+    ops.elementsOf = (outline, fullName) => {
         const short = ops.shortName(fullName);
         const pkg = String(fullName || "").indexOf(".") > 0 ? String(fullName).slice(0, String(fullName).lastIndexOf(".")) : "";
-        return ops.entityElements(outline).find((entry) => (!kinds || kinds.indexOf(entry.kind) >= 0) &&
-            (entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)))) || null;
+        return ops.entityElements(outline).filter((entry) =>
+            entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)));
     };
+    // The first of them, or the first of one of `kinds`.
+    ops.findEntityElement = (outline, fullName, kinds) =>
+        ops.elementsOf(outline, fullName).find((entry) => !kinds || kinds.indexOf(entry.kind) >= 0) || null;
     ops.childNamed = (node, name, key, value) => children(node, [name]).find((child) => attrOf(child, key || "name") === value) || null;
     const last = (list) => list.length ? list[list.length - 1] : null;
 
@@ -100,6 +103,15 @@
         const first = children(element)[0];
         if (first) return [{ op: "insert", at: first.path, position: "before", xml }];
         return [{ op: "insert", at: element.path, position: "last", xml }];
+    };
+    // Whether `entity` (the server's, with its merged fields) has a field `name`, which Add field does not write twice:
+    // in `file` ({rootId, path, outline}, where the edits go, as it is now) or in another, its own or an extension's
+    // (`origins`: each field with the file it is written in). One taken out of `file` and not saved yet may be made again.
+    ops.hasField = (name, entity, origins, file) => {
+        if (file && ops.elementsOf(file.outline, entity.fullEntityName).some((entry) => ops.childNamed(entry.node, "field", "name", name))) return true;
+        if (!(entity.fields || []).some((field) => field.name === name)) return false;
+        const origin = (origins || []).find((field) => field.name === name);
+        return !(file && origin && origin.rootId === file.rootId && origin.path === file.path);
     };
     ops.addField = (element, field, afterName) => insertAmong(element, ["field"], ops.fieldXml(field), afterName);
     // An attribute of a field: set on the field element when the element has it, else an override field of that name
@@ -530,6 +542,11 @@
             addField() {
                 const add = this.adding;
                 if (!add.name) { this.ctx.note(moqui.l10n.localize("A field needs a name"), "warning"); return; }
+                const buffer = this.buffer;
+                if (ops.hasField(add.name, this.entity, this.view.fields, buffer && { rootId: this.target.inTab ? this.ctx.rootId : buffer.rootId, path: buffer.path, outline: buffer.outline })) {
+                    this.ctx.note(moqui.l10n.localize("The entity has a field ${name} already: change it in its row").replace("${name}", () => add.name), "warning");
+                    return;
+                }
                 // a primary key only where the site defines the entity: on an upstream entity's extension it would change its table's key
                 const field = { name: add.name, type: add.type, isPk: add.isPk && this.inPlace, notNull: add.notNull, description: add.description };
                 const label = add.locale && add.localized ? ops.localizedXml(add.title || ops.titleOf(add.name), add.locale, add.localized) : "";

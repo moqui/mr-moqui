@@ -26,7 +26,7 @@ use std::sync::Arc;
 use moqui_lib::node::MNode;
 
 use super::cache::ScreenFacade;
-use crate::context::{Error, ExecutionContextFactory};
+use crate::context::{ComponentInfo, Error, ExecutionContextFactory};
 
 /// Name of the context field a wrapped XML condition sets when it holds.
 pub(crate) const CONDITION_FIELD: &str = "screenConditionResult";
@@ -1991,6 +1991,32 @@ pub fn screen_extend_path(component: &Path, location: &str) -> String {
         .map(|(_, after)| format!("screen-extend/{after}"))
         .filter(|short| !is_there(&full) && is_there(short))
         .unwrap_or(full)
+}
+
+/// The locations of the screens that the `screen-extend` file at `location` extends, [`screen_extend_path`] the other way
+/// round: the one its full path names, else, at a short path, the screen at that path under `screen` in each of
+/// `components`. One that the file's component extends at the full path is left out, since that file is read in its place.
+#[must_use]
+pub fn extended_screens(components: &[ComponentInfo], location: &str) -> Vec<String> {
+    let Some((own, rest)) = location.split_once("/screen-extend/") else {
+        return Vec::new();
+    };
+    let own = own.strip_prefix("component://").unwrap_or(own);
+    let named = |name: &str| components.iter().find(|component| component.name == name);
+    if let Some((name, path)) = rest.split_once('/') {
+        if named(name).is_some_and(|component| component.location.join(path).is_file()) {
+            return vec![format!("component://{rest}")];
+        }
+    }
+    let read_in_its_place = |extended: &ComponentInfo| {
+        let full = format!("screen-extend/{}/screen/{rest}", extended.name);
+        named(own).is_some_and(|component| component.location.join(full).is_file())
+    };
+    components
+        .iter()
+        .filter(|component| component.location.join("screen").join(rest).is_file() && !read_in_its_place(component))
+        .map(|component| format!("component://{}/screen/{rest}", component.name))
+        .collect()
 }
 
 fn apply_screen_extends(

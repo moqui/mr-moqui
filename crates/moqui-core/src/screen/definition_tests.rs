@@ -15,7 +15,7 @@
 use moqui_lib::node::MNode;
 
 use super::{client_libraries, merge_extend, Extended, ScreenDef, SectionKind};
-use crate::context::ExecutionContextFactory;
+use crate::context::{ComponentInfo, ExecutionContextFactory};
 
 fn names_in(node: &MNode) -> Vec<String> {
     node.children()
@@ -88,6 +88,45 @@ fn a_screen_extend_is_written_where_the_render_reads_it() {
     write(full);
     assert_eq!(of(location), full);
     let _ = std::fs::remove_dir_all(&site);
+}
+
+/// The screens a screen-extend file extends: the one of its full path; at the short path, each component's screen there,
+/// but not one that is extended at the full path too, which is read instead.
+#[test]
+fn a_screen_extend_names_its_screen_by_the_full_path_or_the_screens_that_the_short_one_fits() {
+    let dir = std::env::temp_dir().join(format!("moqui-extended-screens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |path: &str| {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), "<screen/>").unwrap();
+    };
+    let components = ["up", "other", "site"].map(|name| ComponentInfo {
+        name: name.to_string(),
+        version: String::new(),
+        location: dir.join(name),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    });
+    let of = |path: &str| super::extended_screens(&components, &format!("component://site/screen-extend/{path}"));
+    write("up/screen/Things/Edit.xml");
+    assert_eq!(
+        of("up/screen/Things/Edit.xml"),
+        ["component://up/screen/Things/Edit.xml"]
+    );
+    assert_eq!(of("Things/Edit.xml"), ["component://up/screen/Things/Edit.xml"]);
+    assert!(of("Things/Gone.xml").is_empty() && of("up/screen/Things/Gone.xml").is_empty());
+    write("other/screen/Things/Edit.xml");
+    assert_eq!(
+        of("Things/Edit.xml"),
+        [
+            "component://up/screen/Things/Edit.xml",
+            "component://other/screen/Things/Edit.xml"
+        ]
+    );
+    write("site/screen-extend/other/screen/Things/Edit.xml");
+    assert_eq!(of("Things/Edit.xml"), ["component://up/screen/Things/Edit.xml"]);
+    assert!(super::extended_screens(&components, "component://up/screen/Things/Edit.xml").is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `widgets-extend where="prepend|append"` puts its widgets first or last inside the named element: a section's
