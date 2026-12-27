@@ -4,7 +4,7 @@ spec({ server: false, timeout: 60 })
 
 feature("code editor names reach the editable content, restored buffers and the plain-text fallback", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.allowProblems(/The code editor could not load; editing as plain text[\s\S]*fixture bundle unavailable/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <section id="field"><m-text-area editor-type="code" name="description" language="json" :label="label" v-model="content"></m-text-area></section>
@@ -54,10 +54,11 @@ browser.runInPage({
 
 // moqui.mermaid.run (m-mermaid, an m-markdown fence, the Assist canvas) with what a diagram may load: each kind with an
 // address of this site, which is shown, and with one of another host. The page's policy refuses what is not of this site
-// before a request is made, and says so in an event: none may come.
+// before a request is made, and says so in an event with the address: none may come. All diagrams stay in the page and are waited for
+// together, so an address of the other host has the diagram's name in it.
 feature("a diagram shows this site's images and asks nothing of another host while it is drawn", {
     when() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.allowProblems(/diagram|mermaid/i)
         page.setContent(`<!doctype html><html><head><script>
             window.asked = [];
@@ -67,6 +68,7 @@ feature("a diagram shows this site's images and asks nothing of another host whi
         page.evaluate(() => {
             const own = "/files/component/webroot/screen/webroot/images/pwa-icon-192.png"
             const far = "https://far.example/a.png"
+            const named = (text, name) => text.replace(/far\.example\//g, `far.example/${name}/`)
             const kinds = {
                 node: (at) => `flowchart LR\n  a@{ img: "${at}", label: "Picture", w: 60, h: 60, constraint: "on" } --> b`,
                 nodeLines: (at) => `flowchart LR\n  a@{\n    label: 'Picture'\n    img: ${at}\n  }\n  a --> b`,
@@ -121,24 +123,24 @@ feature("a diagram shows this site's images and asks nothing of another host whi
                 const node = document.createElement("pre")
                 node.textContent = text
                 document.body.appendChild(node)
-                const before = window.asked.length
                 await moqui.mermaid.run([node], { theme: "default" }).catch(() => null)
-                await new Promise((done) => setTimeout(done, 60))
                 const images = Array.from(node.querySelectorAll("img, image")).map((el) => el.getAttribute("src") || el.getAttribute("href") || el.getAttribute("xlink:href"))
-                return { drawn: !!node.querySelector("svg"), images, asked: window.asked.slice(before),
+                return { drawn: !!node.querySelector("svg"), images,
                     css: /url\([^)]*(far\.example|pwa-icon)/.test(node.innerHTML), words: Array.from(node.querySelectorAll("foreignObject"), (el) => el.textContent).join(" ") || node.textContent.trim() }
             }
             ;(async () => {
                 const out = { own: {}, far: {}, hidden: {}, plain: {} }
-                for (const [name, text] of Object.entries(kinds)) { out.own[name] = await draw(text(own)); out.far[name] = await draw(text(far)) }
-                for (const [name, text] of Object.entries(hidden)) out.hidden[name] = await draw(text)
-                for (const [name, text] of Object.entries(plain)) out.plain[name] = await draw(text)
+                for (const [name, text] of Object.entries(kinds)) { out.own[name] = await draw(text(own)); out.far[name] = await draw(named(text(far), "far-" + name)) }
+                for (const [name, text] of Object.entries(hidden)) out.hidden[name] = await draw(named(text, "hidden-" + name))
+                for (const [name, text] of Object.entries(plain)) out.plain[name] = await draw(named(text, "plain-" + name))
+                // an address in CSS is asked for as the page is drawn, one frame after the diagram is there
+                await new Promise((done) => setTimeout(done, 100))
+                out.asked = window.asked.splice(0)
                 // the policy does tell: a picture of another host the page itself shows
-                const before = window.asked.length
                 const image = new Image()
                 image.src = far
                 await new Promise((done) => setTimeout(done, 100))
-                out.told = window.asked.length - before
+                out.told = window.asked
                 window.out = out
             })()
         })
@@ -146,17 +148,16 @@ feature("a diagram shows this site's images and asks nothing of another host whi
         page.close()
         return out
     },
-    then({ own, far, hidden, plain, told }) {
-        told == 1
+    then({ own, far, hidden, plain, asked, told }) {
+        asked.join() == "" && told.join() == "https://far.example/a.png"
         // a picture of this site is shown, one of another left out with its words kept; an address in CSS leaves the text as it is
         const names = (of, test) => Object.keys(of).filter((name) => test(of[name])).join()
         names(own, (one) => one.drawn && one.images.length && one.images.every((src) => src.endsWith("pwa-icon-192.png"))) == "edge,label,node,nodeLines,participant"
         names(far, (one) => one.drawn && !one.images.length) == "edge,label,node,nodeLines,participant"
         far.node.words.includes("Picture") && far.label.words.includes("[Picture] words") && far.edge.words.includes("[Picture] words")
         names(own, (one) => !one.drawn) == "person,style" && names(far, (one) => !one.drawn) == "person,style"
-        names(far, (one) => one.asked.length) == "" && names(hidden, (one) => one.asked.length) == ""
         names(hidden, (one) => one.drawn) == "entity,generic,htmlEntity,markdown,media,purify,slashes,svg"
-        names(plain, (one) => !one.drawn || one.asked.length) == ""
+        names(plain, (one) => !one.drawn) == ""
         hidden.theme.words.startsWith("%%{init:")
     },
 })
@@ -176,7 +177,7 @@ browser.runInPage({
 // explain's plan with its marks. The services themselves are tested in crates/moqui-tools.
 feature("the SQL screen runs a statement, fetches more, confirms changes and shows a plan", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/libs/codemirror/codemirror.min.js"></script><script src="/js/MoquiLib.js"></script>
@@ -271,7 +272,7 @@ feature("the SQL screen runs a statement, fetches more, confirms changes and sho
 // save with a refused row marked and its edits kept, a pasted range, undo, and an export sent as a download.
 feature("the data grid loads rows, edits, saves with a refused row, pastes a range, undoes and exports", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/MoquiL10n.js"></script><script>
