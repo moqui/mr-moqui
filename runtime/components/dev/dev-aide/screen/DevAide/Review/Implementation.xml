@@ -96,7 +96,8 @@ along with this software (see the LICENSE.md file). If not, see
                 markWho: when(item.supportBy, item.supportDate), acceptedWho: when(item.acceptedBy, item.acceptedDate),
                 mayAccept: item.support == 'supported' || item.support == 'not-applicable',
                 testSteps: (item.steps || []).map(step => Object.assign({}, step, lib.stepResult(step.result, step.rootId, step.specPath), {
-                    stepText: 'Step ' + step.number + ' of ' + step.scenarioTitle,
+                    // a scenario has its story's title unless it was given another
+                    stepText: 'Step ' + step.number + (step.scenarioTitle == found.storyTitle ? '' : ' of ' + step.scenarioTitle),
                     stepUrl: '/qapps/dev/Review/TestScenarios?component=' + encodeURIComponent(step.component) + '&scenario=' + encodeURIComponent(step.scenario)}))}))
             anyTested = itemRows.some(item => item.testSteps.length)
             anyChanged = itemRows.some(item => item.changed)
@@ -192,12 +193,12 @@ along with this software (see the LICENSE.md file). If not, see
                                 title="Changed since" tooltip="The activity has been reworded since the round started or it was last confirmed" transition="Changed"
                                 parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
                         <default-field title="Changed"><display text=""/></default-field></field>
-                    <field name="support">
+                    <field name="support" priority="1">
                         <conditional-field condition="mayWrite" title="Mark" tooltip="Not applicable: the condition of the activity was not met"><drop-down allow-empty="true">
                             <option key="supported" text="functionally supported"/><option key="not-supported" text="not supported"/>
                             <option key="not-applicable" text="not applicable"/></drop-down></conditional-field>
                         <default-field title="Mark"><display text="${supportText}"/></default-field></field>
-                    <field name="note">
+                    <field name="note" priority="1">
                         <conditional-field condition="mayWrite" title="Note"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
                         <default-field title="Note"><display/></default-field></field>
                     <field name="submitButton" priority="1">
