@@ -556,6 +556,8 @@ From [Dev-HEMP](archive/Dev-HEMP.md), archived 2026-12-27:
 - **Pages of the framework's guide** as End User Documentation: a component names only pages of its own `docs/`, so the stories of Dev
   AIDE, Tools and the others here have none. A `docs://` address, as `crate://` is for Rust files, would do it.
 - **A supporting document in the lanes** is known by its place, so one that moves while somebody edits is refused.
+- **Still fits in a list's dialog** closes the dialog, so somebody who confirms several changed activities opens it again for each. A dialog of a
+  row would have to tell its own screen its id, or a link's form take part in `keep-open`: a change of the browser's client and the terminal.
 - Find (`/`) in the terminal's lanes; the title of a detailed story in the story list, which shows its file's name; a pin's dialog and
   the rest of Dev AIDE's texts in other languages (about 800 texts have none).
 
