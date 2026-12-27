@@ -3482,6 +3482,8 @@
         CONTROLS: 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
         // how long a box may be drawn without the control before another takes its place
         LATE: 1000,
+        // how often it is looked for
+        LOOK: 100,
         now: null,
         label(el) { return el.tagName + " " + (el.getAttribute("aria-label") || el.textContent || "").trim(); },
         controls(box, also) {
@@ -3529,9 +3531,9 @@
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
                     if (found) { found.focus({ preventScroll: true }); control = found; gone = 0; }
                 }
-                setTimeout(look, 100);
+                setTimeout(look, focusBack.LOOK);
             };
-            setTimeout(look, 100);
+            setTimeout(look, focusBack.LOOK);
         },
         // The page loads again in place, after no save of a form: the control that has the focus, but not one in a dialog.
         reload() {
