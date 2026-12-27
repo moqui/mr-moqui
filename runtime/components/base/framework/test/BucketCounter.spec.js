@@ -42,12 +42,12 @@ feature("a newly created budget admits two of five simultaneous reservations and
     }
 })
 
-feature("promotional and incoming phone numbers are absent from stored keys and ids", {
+feature("promotional, notice and incoming phone numbers are absent from stored keys and ids", {
     when() {
         ec.artifactExecution.disableAuthz()
         const time = Date.UTC(2021, 1, 2)
         const counts = ec.resource.script(lib)
-        const keys = ["promo", "group", "groups", "pairs", "pairs-held"].map(name => name + ":+12025551234")
+        const keys = ["promo", "notice", "group", "groups", "pairs", "pairs-held"].map(name => name + ":+12025551234")
         for (const key of keys) counts.adjust("SmsSend", key, time, 1)
         const rows = Array.from(ec.entity.find("moqui.server.BucketCounter").condition("counterScope", "SmsSend")
             .condition("windowStartDate", new Date(time)).list())
@@ -57,7 +57,7 @@ feature("promotional and incoming phone numbers are absent from stored keys and 
         return {hidden, separate, count: rows.length}
     },
     then({hidden, separate, count}) {
-        count == 5
+        count == 6
         hidden == true && separate == true
     }
 })
