@@ -27,8 +27,8 @@ function sys(run) {
     ec.artifactExecution.disableAuthz()
     try { return run() } finally { ec.artifactExecution.enableAuthz() }
 }
-// a row of the inherited list: the Default's logo, taken from the parent
-const INHERITED_LOGO = /'fromThemeId':'DEFAULT_QUASAR'[^}]*'resourceTypeEnumId':'STRT_HEADER_LOGO'/
+// a row of the inherited list by its Override link: the Default's logo, taken from the parent
+const INHERITED_LOGO = /name="fromThemeId" value="DEFAULT_QUASAR"><input type="hidden" name="resourceTypeEnumId" value="STRT_HEADER_LOGO"/
 const logoRows = () => sys(() => ec.entity.find("moqui.screen.ScreenThemeResource")
     .condition({screenThemeId: THEME, resourceTypeEnumId: "STRT_HEADER_LOGO"}).useCache(false).list())
 
