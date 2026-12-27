@@ -926,7 +926,8 @@
             let description = options.get(current);
             const optionsHasCurrent = !!description;
             if (!optionsHasCurrent && at(n, "current-description")) description = x(at(n, "current-description"));
-            else if (!optionsHasCurrent && dyn && current && !multiple) {
+            // the current value of a remote list shows its label when the page is written
+            if (!description && dyn && current && !multiple) {
                 description = sri.getFieldTransitionValue(at(dyn, "transition"), dyn, current, at(dyn, "label-field") || "label", false);
             }
             const check = validate(n.parent);
@@ -953,14 +954,6 @@
                     "options-load-init": remoteInfo.hasDepends || (dyn.children || []).length > 1 || undefined
                 });
                 if (!attrs["options-load-init"]) delete attrs["options-load-init"];
-                // the current value of a remote list shows its label when the page is written
-                if (current && !multiple && !optionsHasCurrent && !description) {
-                    try {
-                        const text = sri.getFieldTransitionValue ? sri.getFieldTransitionValue(at(dyn, "transition"), dyn, current, at(dyn, "label-field") || "label", true) : "";
-                        if (text) list[0].label = text;
-                        attrs[":options"] = js_(list);
-                    } catch (err) { /* the value is its own label */ }
-                }
             }
             const model = multiple ? bind(name, currentList.filter((item) => item)) : bind(name, current);
             if (!st.inForm && multiple) { delete model["model-value"]; model[":model-value"] = js_(currentList.filter((item) => item)); }

@@ -964,7 +964,7 @@ fn a_search_drop_down_shows_its_values_label_before_a_search() {
     let link = FakeLink::from_json(&[SEARCH_LABEL_JSON]).unwrap();
     link.answer_options(
         "/label/parties",
-        map(&[("orgId", "O1"), ("term", "P2"), ("pageIndex", "0")]),
+        map(&[("orgId", "O1"), ("term", "P2"), ("selected", "P2"), ("pageIndex", "0")]),
         vec![Choice {
             value: "P2".into(),
             label: "Beta Company".into(),

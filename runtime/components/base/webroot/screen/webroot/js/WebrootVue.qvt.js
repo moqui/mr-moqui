@@ -4851,6 +4851,7 @@
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.optionsParameters);
                 if (params) { reqData.term = params.term || ""; reqData.pageIndex = (params.page || 1) - 1; }
                 else if (this.serverSearch) { reqData.term = ""; reqData.pageIndex = 0; }
+                if (params && params.selected) reqData.selected = params.selected;
                 if (!hasAllParms && !this.dependsOptional) {
                     this.curOptions = [];
                     this.allOptions = [];
@@ -4933,7 +4934,8 @@
                 }
                 if (this.optionsLoadInit) {
                     if (!this.serverSearch) this.populateFromUrl();
-                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue });
+                    // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
+                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
                 }
             }
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose

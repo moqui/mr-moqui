@@ -1637,6 +1637,74 @@ fn a_dynamic_drop_down_shows_the_transition_label_of_its_value() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The label is that of the option whose value it is, asked for as the browser asks: a transition that finds others too, or
+/// gives the selected one only when it is named, shows the right label, and one that does not know the value shows the value.
+#[test]
+fn a_dynamic_drop_down_never_shows_the_label_of_another_value() {
+    let dir = std::env::temp_dir().join(format!("moqui-forms-other-value-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("Form.xml").to_string_lossy().into_owned();
+    let answers = [
+        ("found", "[{value: 'K71', label: 'Other'}, {value: 'K7', label: 'Kind seven'}]"),
+        (
+            "asked",
+            "{options: [{value: 'K1', label: 'Other'}].concat(selected === 'K7' ? [{value: 'K7', label: 'Kind asked'}] : [])}",
+        ),
+        ("unknown", "[{value: 'K1', label: 'Other'}, 'Other']"),
+        ("named", "[{kindId: 'K1', kindName: 'Other'}, {kindId: 'K7', kindName: 'Kind named'}]"),
+        ("one", "{value: 'K7', label: 'Kind alone'}"),
+        ("oneOther", "{value: 'K1', label: 'Other'}"),
+    ];
+    let transitions: String = answers
+        .iter()
+        .map(|(name, answer)| {
+            format!(
+                r#"<transition name="{name}" read-only="true"><actions><script>ec.web.sendJsonResponse({answer})</script></actions>
+                <default-response type="none"/></transition>"#
+            )
+        })
+        .collect();
+    let fields: String = answers
+        .iter()
+        .map(|(name, _)| {
+            let named = if *name == "named" {
+                r#" value-field="kindId" label-field="kindName""#
+            } else {
+                ""
+            };
+            format!(
+                r#"<field name="{name}Kind" from="'K7'"><default-field><drop-down>
+                <dynamic-options transition="{name}" server-search="true"{named}/></drop-down></default-field></field>"#
+            )
+        })
+        .collect();
+    std::fs::write(
+        &root,
+        format!(
+            r#"<screen require-authentication="false">{transitions}
+    <widgets><form-single name="Pick">{fields}
+        <field name="amount" from="'5'"><default-field><display dynamic-transition="oneOther"/></default-field></field>
+    </form-single></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    let world = World::open("");
+    let html = serve_at(&world.factory, request("GET", "/"), &root).body_text();
+    for label in ["Kind seven", "Kind asked", "Kind named", "Kind alone"] {
+        assert!(html.contains(&format!(">{label}</option>")), "{label}: {html}");
+    }
+    assert_eq!(html.matches(">K7</option>").count(), 2, "{html}");
+    assert!(!html.contains(">Other</option>"), "{html}");
+    let mut get = request("GET", "/");
+    get.query.push(("renderMode".into(), "qvt".into()));
+    let qvt = serve_at(&world.factory, get, &root).body_text();
+    for label in ["Kind seven", "Kind asked", "Kind named", "Kind alone"] {
+        assert!(qvt.contains(label), "{label}: {qvt}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A multi form-list posts `name_N` for each row with `_isMulti=true`; the service-call shortcut of the transition it posts
 /// to (whose `multi` then defaults to `parameter`) calls the service once for each row. A shortcut no multi form posts to
 /// is one call with `_isMulti=true` too, and in a row a value the always-actions pinned is not replaced by a posted

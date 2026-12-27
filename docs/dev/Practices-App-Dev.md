@@ -776,9 +776,11 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   filtered in the client. Opening a picker chooses nothing. A hand-written `m-drop-down` in a `.qvue` searches from
   `:server-min-length` (0 unset). No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
   named sources, like an operations table: each finds its authorized rows, searches its fields in the query (§4), and
-  reads a selected value outside the page on its own; an unknown choice throws. A term that is a value finds that row: the
-  page asks so for the label of a field's current value, and shows the bare value when nothing answers. Give the field's value
-  as `selected` in the `parameter-map` too. A spec calls every choice once with a selected value that is not in the page.
+  reads a selected value outside the page on its own; an unknown choice throws. For the label of a field's current value the
+  page (qvt, html and tui, and their clients) asks with that value as `term` and as `selected`, takes the option whose value
+  it is, and shows the bare value when none is: a source finds a row by its value or adds the selected one. Give the field's
+  value as `selected` in the `parameter-map` too, for the searches after that. A spec calls every choice once with a selected
+  value that is not in the page.
 - **Closed lists** (languages, currencies, units, types) are drop-downs from the server's options.
 - **Wording:** dialog titles and buttons in the user's words, saying what they do ("Edit category membership",
   "Review price changes"), not form names. Hints go in `tooltip`, not in the field title ("Through", not "Through
