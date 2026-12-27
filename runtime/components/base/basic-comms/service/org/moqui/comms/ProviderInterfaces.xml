@@ -218,6 +218,37 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sameUserIdList" type="List"/>
         </out-parameters>
     </service>
+    <service verb="socket" noun="Room" type="interface">
+        <description>socket-room: whether the current user may be in a place where people see each other, and what they see there
+            (docs/tools/Comms.md, Rooms). Registered in a component's conf (screen-facade shell-providers) and asked by the
+            notification socket when a page joins and again every 35 seconds: 60 seconds after the last good answer the page is
+            out. Unlike the other providers of a conf it runs as the user with authorization on. Of the others there nothing is
+            asked: a zone the answer gives as full shows this user everyone shown in it.</description>
+        <in-parameters>
+            <parameter name="place" required="true"><description>The whole name, {provider}/{name}</description></parameter>
+            <parameter name="name" required="true"><description>What the component calls it, as the page gave it: check it</description></parameter>
+            <parameter name="sessionPlaces" type="List"><description>The places the other pages of this login are in now</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="admitted" type="Boolean"><description>Anything but true refuses them</description></parameter>
+            <parameter name="shown" type="Boolean"><description>Whether the others see them; one who is not shown sees nobody
+                either</description></parameter>
+            <parameter name="sees"><description>all: they see the others also when not shown</description></parameter>
+            <parameter name="figure" type="Map"><description>How they look, given to the others' pages as it is: 1024 bytes at
+                most</description></parameter>
+            <parameter name="status"><description>available (the default), away, busy or call</description></parameter>
+            <parameter name="bounds" type="List"><description>[x0, z0, x1, z1] in metres; a position outside is not
+                taken</description></parameter>
+            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters}: sees is how this user
+                sees those in it (full, veiled: that somebody is there and nothing else, or none), enters whether they may
+                be in it. The first zone with a position in it counts; one in no zone is not taken.</description></parameter>
+            <parameter name="says" type="Map"><description>By word, {crosses, text, seconds}: crosses tells those who see the zone
+                veiled that it was said, by nobody; text lets it carry up to 80 characters; seconds is the least time between two
+                of one person. The words wave, nod, shrug, point, follow, unfollow, knock and bell need no entry.</description></parameter>
+            <parameter name="userIds" type="Boolean"><description>Whether the page is given the user id of those this user may start a
+                chat with</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="call" noun="Target" type="interface">
         <description>call-target: which of the users in userIdList the current user may not call, transfer a call to or add
             to a call (org.moqui.call.CallTransferServices transfer#Call and add#CallParticipant, CallServices start#Call),

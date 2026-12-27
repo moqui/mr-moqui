@@ -212,6 +212,7 @@ fn a_components_conf_providers_merge_by_hook_and_name() {
             <sms-consent name="other.consent" service="other.B.check#Two" sequence="-1"/>
             <sms-consent name="mantle.consent" service="mantle.A.check#Again"/>
             <inbox-source name="other.inbox" service="other.B.get#Inbox"/>
+            <socket-room name="other" service="other.B.admit#Person"/>
         </shell-providers></screen-facade></moqui-conf>"#,
     )
     .unwrap();
@@ -227,7 +228,8 @@ fn a_components_conf_providers_merge_by_hook_and_name() {
         found,
         [
             ("other.consent".to_string(), "other.B.check#Two".to_string()),
-            ("mantle.consent".to_string(), "mantle.A.check#Again".to_string())
+            ("mantle.consent".to_string(), "mantle.A.check#Again".to_string()),
+            ("other".to_string(), "other.B.admit#Person".to_string())
         ]
     );
 }

@@ -273,7 +273,15 @@ pub static CATALOG: &[Unit] = &[
                 .secrets(&[("cookie-key", Secret::Generated)]),
             // the sockets' switches: each route is mounted always and reads its switch on each request; the timeout is
             // read as each socket opens (plans/archive/Runtime-Config.md §3.8, RC9)
-            keyed("endpoint", &["path"], ROUTES).attrs(&[("timeout", Class::Live)]),
+            // and the rooms' switch and limits are read as each frame arrives and at each turn (notws/room.rs)
+            keyed("endpoint", &["path"], ROUTES).attrs(&[
+                ("timeout", Class::Live),
+                ("rooms", Class::Live),
+                ("rooms-open", Class::Live),
+                ("room-people", Class::Live),
+                ("room-frame-bytes", Class::Live),
+                ("room-moves-per-second", Class::Live),
+            ]),
             keyed("response-header", &["type", "name"], Class::Live),
             // the listener's limits are read when it starts
             single("web-protection", WEB_PROTECTION).children(&[
