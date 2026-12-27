@@ -845,8 +845,10 @@
     // ---------- click to edit ----------
 
     const initEditable = (node) => {
+        // while the value of now is asked for, a second click would draw the editor again, over what is typed in the first
+        let asking = false;
         node.addEventListener("click", () => {
-            if (node.querySelector("form")) return;
+            if (asking || node.querySelector("form")) return;
             const originalHtml = node.innerHTML;
             const original = node.dataset.empty === "true" ? "" : node.textContent;
             const widget = node.dataset.widget;
@@ -881,15 +883,20 @@
                     }).catch((err) => { restore(); notify(String(err.message || err), "danger"); });
                 });
             };
+            const askValue = (currentValue, loaded) => {
+                asking = true;
+                post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue })).then((response) => {
+                    if (!response.ok) throw new Error(response.status + " " + response.statusText);
+                    return response.text();
+                }).then(loaded).catch((err) => notify(String(err.message || err), "danger")).finally(() => { asking = false; });
+            };
             if (widget === "select") {
                 const given = parseJson(node.dataset.options, []);
                 const current = node.dataset.value !== undefined ? node.dataset.value : ((given.find((option) => option.label === original) || {}).value ?? original);
                 if (node.dataset.loadUrl) {
-                    post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: current })).then((r) => r.json())
-                        .then((answer) => { const loaded = editableOptions(answer); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); })
-                        .catch((err) => notify(String(err.message || err), "danger"));
+                    askValue(current, (text) => { const loaded = editableOptions(JSON.parse(text)); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); });
                 } else render(current, given);
-            } else if (node.dataset.loadUrl) post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: original })).then((r) => r.text()).then((text) => render(text));
+            } else if (node.dataset.loadUrl) askValue(original, (text) => render(text));
             else render(original);
         });
     };
