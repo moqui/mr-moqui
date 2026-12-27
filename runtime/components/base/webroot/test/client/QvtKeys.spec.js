@@ -1,28 +1,52 @@
 // Keys of the qvt widgets, with Vue and Quasar in the page and real key events. Was js/qvt-keys-browser.test.js.
-spec({ server: false, timeout: 60 })
+// The features have one page, whose app is made anew for each (loading the libraries takes longer than most of them).
+spec({ server: false, timeout: 60, setupSpec() { openPage() } })
 
 const states = "[{value:'AL',label:'Alabama'},{value:'AK',label:'Alaska'},{value:'AZ',label:'Arizona'}]"
 
-function mount(template, data, setup = "") {
-    const page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
+let page = null
+
+function openPage() {
+    page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
     page.setContent(`<!doctype html><html><head>
         <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
-        </head><body><div id="app"></div>
+        </head><body>
         <script src="/libs/vue/vue.global.prod.js"></script>
         <script src="/libs/quasar/quasar.umd.prod.js"></script>
         <script src="/js/MoquiLib.js"></script>
         <script src="/js/MoquiL10n.js"></script>
         <script src="/js/WebrootVue.qvt.js"></script>
         <script>
-        ${setup}
-        const app = Vue.createApp({ data() { return ${JSON.stringify(data)}; }, template: ${JSON.stringify(template)} });
-        app.use(Quasar);
-        Object.keys(moqui.qvt.components).forEach((name) => app.component(name, moqui.qvt.components[name]));
-        window.vm = app.mount("#app");
-        window.lastKey = null;
+        // menus and dialogs open at once, and a server search goes 20 ms after a key
+        [Quasar.QSelect, Quasar.QMenu, Quasar.QDialog].forEach((one) => { one.props.transitionDuration.default = 0; });
+        moqui.qvt.components["m-drop-down"].props.serverDelay.default = 20;
+        // a quick ENTER waits until no key came for 200 ms, twice as long as the search of the options in the page
+        const waits = moqui.qvt.quickKeyWaits;
+        moqui.qvt.quickKeyWaits = (loading, last, now) => waits(loading, last, now, 200);
+        const own = { fetch: window.fetch, request: moqui.request, notifyMessages: moqui.notifyMessages, formAnswered: moqui.formAnswered, v2: moqui.qvt.formDefaultsV2 };
+        let app = null;
+        window.mountApp = (template, data, setup) => {
+            if (app) { app.unmount(); document.getElementById("app").remove(); }
+            const { fetch, v2, ...rest } = own;
+            window.fetch = fetch;
+            moqui.qvt.formDefaultsV2 = v2;
+            Object.assign(moqui, rest);
+            document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
+            new Function(setup)();
+            app = Vue.createApp({ data() { return data; }, template });
+            app.use(Quasar);
+            Object.keys(moqui.qvt.components).forEach((name) => app.component(name, moqui.qvt.components[name]));
+            window.vm = app.mount("#app");
+            window.lastKey = null;
+        };
         document.addEventListener("keydown", (event) => { window.lastKey = { key: event.key, prevented: event.defaultPrevented }; });
         </script></body></html>`)
-    page.waitFor(() => document.querySelector("#app input"))
+    page.waitFor(() => !!window.mountApp)
+}
+
+function mount(template, data, setup = "") {
+    page.evaluate((given) => { mountApp(given.template, given.data, given.setup); return true }, { template, data, setup })
+    page.waitFor(() => !!document.querySelector("#app input"))
     return page
 }
 
