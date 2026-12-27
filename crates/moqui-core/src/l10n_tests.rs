@@ -611,11 +611,24 @@ fn frozen_literal(literal: &str) -> bool {
         || text.contains("MMM")
 }
 
-/// A translation has the placeholders of its original, each as often, in the order its language puts them. Only the
-/// words quoted in one may be translated, and not a format.
+/// Whether an expression only puts the ending of an English plural (`count === 1 ? '' : 's'`), which a language without
+/// one leaves out.
+fn is_plural_ending(expression: &str) -> bool {
+    let tight: String = expression.chars().filter(|ch| !ch.is_whitespace()).collect();
+    ["?'':'s'", "?'':'es'", "?'s':''", "?'es':''"]
+        .iter()
+        .any(|ending| tight.contains(ending))
+}
+
+/// A translation has the placeholders of its original, each as often, in the order its language puts them, but for the
+/// ending of an English plural. Only the words quoted in one may be translated, and not a format.
 fn assert_same_placeholders(original: &str, localized: &str) {
     let masked = |text: &str| {
-        let mut found: Vec<String> = dollar_placeholders(text).into_iter().map(mask_quotes).collect();
+        let mut found: Vec<String> = dollar_placeholders(text)
+            .into_iter()
+            .filter(|part| !is_plural_ending(part))
+            .map(mask_quotes)
+            .collect();
         found.sort();
         found
     };
@@ -771,7 +784,9 @@ fn chinese_catalog_files_match_the_message_keys() {
         }
     }
     for original in seen.keys() {
-        assert!(es_originals.contains(original), "extra {original}");
+        // a part of a sentence with a space outside it, the same in Spanish: the list of those holds it without the space
+        let listed = es_originals.contains(original) || es_originals.contains(original.trim());
+        assert!(listed, "extra {original}");
     }
     for original in &unchanged {
         assert!(
