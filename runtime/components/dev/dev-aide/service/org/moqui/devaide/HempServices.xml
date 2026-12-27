@@ -1289,7 +1289,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::screen::get_screen_parents" allow-remote="false" read-only="true">
         <description>The screens Create screen may make a subscreen of: the screen files of targetComponent (the
-            outline's component when none), whose path has term; 50 at most.</description>
+            outline's component when none) whose path has term; where it has none, as in a new site component, those of the
+            other components whose location has it. 50 at most.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="targetComponent"><description>A component, or component@rootId.</description></parameter>
@@ -1298,7 +1299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/>
             <parameter name="options" type="List"><description>Maps: value (screen/MySite.xml, the path in the
-                component), label.</description></parameter>
+                component, or component://mr-boss/screen/Sales.xml for another one's), label.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::images::get_outline_image" allow-remote="false" read-only="true">
@@ -1442,7 +1443,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="targetComponent"><description>The component it is made in, or component@rootId; the
                 outline's own by default.</description></parameter>
             <parameter name="parentPath" required="true"><description>A screen file of that component, its path in it
-                (screen/MySite.xml); the new screen is screen/MySite/(name).xml.</description></parameter>
+                (screen/MySite.xml); the new screen is screen/MySite/(name).xml. For one of another component its location
+                (component://mr-boss/screen/Sales.xml): the new screen is at the same path in that component, whose
+                screen-extend of the parent, written too, mounts it.</description></parameter>
             <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default.</description></parameter>
             <parameter name="archetype"><description>Landing, List, Detail, Record360, Task, Board, Calendar, Split,
                 Settings, Wizard, Dialog, Report, Editor or Panel; empty for an empty screen.</description></parameter>

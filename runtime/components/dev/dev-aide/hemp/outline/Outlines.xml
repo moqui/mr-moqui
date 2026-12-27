@@ -75,8 +75,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#abhb7"/>
         </element>
         <element id="ecrsc" kind="button" label="Create screen">
-            <shows>the component to make it in, the screen it is a subscreen of, its name, the archetype and the menu
-                title</shows>
+            <shows>the component to make it in, the screen it is a subscreen of (that component's, or another one's where
+                it has none that fits), its name, the archetype and the menu title</shows>
             <interaction>the choices made and Create screen clicked</interaction>
             <response>a subscreen from the archetype with a box for each section and a form for each form or table
                 element, the outline's prototype link and the screen's tag written together, and the screen builder opened

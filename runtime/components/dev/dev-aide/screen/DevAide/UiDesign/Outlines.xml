@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the screens of the component a new screen is made in, to make it a subscreen of -->
+    <!-- the screens of the component a new screen is made in, or of the others when it has none, to make it a subscreen of -->
     <transition name="parentChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -403,7 +403,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
                             <field name="targetComponent" from="defaultTarget"><default-field title="Component" tooltip="The component the screen is made in: the site component unless another you may write is picked">
                                 <drop-down allow-empty="false"><list-options list="targetComponentOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory">
+                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory. Under a screen of another component it is mounted by a screen-extend in the component picked above">
                                 <drop-down allow-empty="false"><dynamic-options transition="parentChoices" server-search="true" min-length="0"
                                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"><depends-on field="targetComponent"/></dynamic-options></drop-down></default-field></field>
                             <field name="screenName" from="found.name.replace(/[^A-Za-z0-9_]/g, '')"><default-field title="Screen name" tooltip="Letters, digits and _"><text-line size="30"/></default-field></field>
