@@ -121,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="col"/>
                 <container-dialog id="NewExperienceDialog" button-text="New experience story" type="primary"
                         disable-condition="!mayWrite || !actorOptions.length"
-                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : (anyActor ? 'Every actor has an experience story: add an actor first (Actor Definition)' : 'No actor yet: add the actors first (Actor Definition)')}">
+                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || ec.l10n.localize('This component cannot be written here')) : ec.l10n.localize(anyActor ? 'Every actor has an experience story: add an actor first (Actor Definition)' : 'No actor yet: add the actors first (Actor Definition)')}">
                     <form-single name="NewExperience" transition="createStory">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>

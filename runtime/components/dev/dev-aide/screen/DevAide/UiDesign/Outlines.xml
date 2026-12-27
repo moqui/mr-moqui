@@ -396,7 +396,7 @@ along with this software (see the LICENSE.md file). If not, see
                             condition="screenInfo.state == 'none' || screenInfo.state == 'missing'"
                             disable-condition="!mayCreateScreen" disable-message="${readOnlyMessage}">
                         <label type="p" text="A new subscreen with a box for each section of the outline and a form for each form or table element: its Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
-                        <label type="p" text="With an archetype it begins with the example page of that kind from the gallery (List: a find and a list; Detail: a record with its parts), example data and all, and the outline's boxes come below it, for you to cut the example down to what fits. None gives the boxes alone." style="m-muted"/>
+                        <label type="p" text="With an archetype it begins with that kind's example page from the gallery (List: a find and a list; Detail: a record with its parts), example data and all. The outline's boxes come below it: cut the example down to what fits. None gives the boxes alone." style="m-muted"/>
                         <form-single name="CreateScreen" transition="createScreen">
                             <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
