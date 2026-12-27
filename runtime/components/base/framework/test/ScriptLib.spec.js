@@ -1,9 +1,9 @@
 // The framework's script library (Big-Reviews1 5.2): each function over the table of inputs the equality harness runs
-// the copies over (plans/big-reviews1/scan/libeq.mjs), in two session zones where the zone matters.
+// the copies over (scripts/script-lib-copies.mjs), in two session zones where the zone matters.
 const LIB = "component://framework/service/org/moqui/ScriptLib.js"
 const lib = () => ec.resource.script(LIB)
 const MOMENT = 1709647629123
-// the inputs of plans/big-reviews1/scan/libeq.mjs (eq.mjs's, and white space inside text, a tab, an invalid Date and an array), by name
+// the inputs of scripts/script-lib-copies.mjs, by name
 const inputs = () => ({
     null: null,
     undef: undefined,

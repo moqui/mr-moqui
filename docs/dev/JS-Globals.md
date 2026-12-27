@@ -321,7 +321,7 @@ Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` a
 need a separate check of the caller's access to the records. Service calls and probes keep the
 [nested service checks](JS-Service-Scripts.md#authorization). `moqui lint --scripts` refuses a new local copy of one of these
 functions ([JS-Types-Tooling](JS-Types-Tooling.md), `script-lib-copy`); the copies there were are being replaced where
-they are proved to answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
+they are proved to answer the same (`node scripts/script-lib-copies.mjs` compares each with the library's). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
 `dateText`, `partyName`, the posting operations) beside the ones it shares.
 
 ## Helper objects
