@@ -34,6 +34,8 @@ const NAMES: &str = "org.moqui.ui.WatchServices.get#UserNames";
 const FRESH: Duration = Duration::from_secs(600);
 /// How long the word that one may start a chat with the other is used before it is asked again ([`ask_people`]).
 const CHAT_FRESH: Duration = Duration::from_secs(60);
+/// How long it holds when it was not asked again: past it nobody may be started a chat with.
+const CHAT_HOLDS: Duration = Duration::from_secs(120);
 /// The people one call asks of, the most the service takes.
 const ASKED_AT_ONCE: usize = 200;
 /// The most names kept; past it all are forgotten and asked again. A room of two hundred people needs forty thousand.
@@ -112,7 +114,7 @@ pub fn known(viewer: &str, other: &str) -> Option<Known> {
     let name = kept.get(&(viewer.to_string(), person(other).to_string()))?;
     Some(Known {
         name: for_agent(other, name.name.clone()),
-        may_chat: name.chat.is_some_and(|(may, _)| may),
+        may_chat: name.chat.is_some_and(|(may, at)| may && at.elapsed() < CHAT_HOLDS),
     })
 }
 
@@ -143,7 +145,11 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
         ("userIdList".to_string(), Value::List(ids)),
         ("chat".to_string(), Value::Bool(chat)),
     ]);
-    let answer = crate::user::as_user(viewer, || sync_checked(NAMES, &parameters, &CallOptions::default()));
+    let answer = crate::user::as_user(viewer, || {
+        // who is in a place together is kept nowhere
+        let _unrecorded = chat.then(crate::telemetry::unrecorded);
+        sync_checked(NAMES, &parameters, &CallOptions::default())
+    });
     let mut reached = BTreeSet::new();
     let names = match answer {
         Some(Ok(mut out)) => {
@@ -158,8 +164,16 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
         }
         None => None,
     };
-    let Some(Value::Map(names)) = names else { return };
     let mut kept = lock(kept());
+    let Some(Value::Map(names)) = names else {
+        // no answer is no word that one may; the name stays, as it did
+        for other in wanted.iter().filter(|_| chat) {
+            if let Some(name) = kept.get_mut(&(viewer.to_string(), (*other).to_string())) {
+                name.chat = None;
+            }
+        }
+        return;
+    };
     if kept.len() + wanted.len() > MOST {
         kept.clear();
     }
@@ -192,6 +206,16 @@ pub fn put_person_for_test(viewer: &str, other: &str, name: &str, may_chat: bool
     let key = (viewer.to_string(), other.to_string());
     let chat = Some((may_chat, at));
     lock(kept()).insert(key, Name { name, at, chat });
+}
+
+/// Make what `viewer` is told of `other` so much older.
+#[cfg(test)]
+pub(crate) fn age_for_test(viewer: &str, other: &str, by: Duration) {
+    if let Some(name) = lock(kept()).get_mut(&(viewer.to_string(), other.to_string())) {
+        let before = |at: Instant| at.checked_sub(by).unwrap_or(at);
+        name.at = before(name.at);
+        name.chat = name.chat.map(|(may, at)| (may, before(at)));
+    }
 }
 
 /// `message` with the names `viewer` is told: of the user it is of (`userId`, `name`) and of its `peers`. None when it
