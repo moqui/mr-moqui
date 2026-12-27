@@ -3520,23 +3520,28 @@
                 const all = focusBack.controls(box, control);
                 boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
             }
-            return { label, boxes, form: (control.form && control.form.id) || "" };
+            const form = (control.form && control.form.id) || "";
+            return { label, boxes, form, last: !focusBack.row(form, 1) };
+        },
+        // The form of the row n after the one whose form is form (<list>_<n>), or null.
+        row(form, n) {
+            const at = /^(.+_)(\d+)$/.exec(form);
+            return at && root.document.getElementById(at[1] + (Number(at[2]) + n));
         },
         // The first field of a list's add row that is a row like the others, whose button (label) saved a line: the line has the
-        // row's place and its form's id (<list>_<n>), and the add row is the next and the last. The next line is typed at once.
-        added(form, label) {
-            const at = /^(.+_)(\d+)$/.exec(form);
-            const row = (n) => root.document.getElementById(at[1] + (Number(at[2]) + n));
-            const next = at && !row(2) ? row(1) : null;
+        // row's place and its form's id (<list>_<n>), and the add row is the next and the last. The next line is typed at once. A
+        // row that was not the last (last) is a record's: the next one is another record, not typed into unasked.
+        added(form, label, last) {
+            const next = last && !focusBack.row(form, 2) ? focusBack.row(form, 1) : null;
             return next && next.tagName === "FORM" && focusBack.controls(next).some((el) => focusBack.label(el) === label) ? formFocus.firstControl(next) : null;
         },
-        find({ label, boxes, form }, late) {
+        find({ label, boxes, form, last }, late) {
             const doc = root.document;
             const there = boxes.find(({ id }) => !id || doc.getElementById(id));
             const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
             const same = all.filter((el) => focusBack.label(el) === label);
             if (same.length) return same[Math.min(there.nth, same.length - 1)];
-            const added = focusBack.added(form, label);
+            const added = focusBack.added(form, label, last);
             if (added) return added;
             return late && there && there.id && all.length ? all[Math.min(there.at, all.length - 1)] : null;
         },

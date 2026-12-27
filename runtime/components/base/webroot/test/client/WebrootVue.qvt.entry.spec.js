@@ -397,7 +397,7 @@ feature("a save that draws its page again gives the keyboard back to where the u
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],lines:['x',''],open:true,refuse:false,late:false,
                 answer:{screenUrl:'/qapps/app/Order',screenAgain:true},currentLinkUrl:'/qapps/app/Order?orderId=A&tab=lines',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){setTimeout(()=>{this.round++;this.late=true;},20);},
-                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;if(saved==='/line')this.lines.splice(-1,0,'y');this.round++;},20);}}});
+                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;if(saved==='/line'){if(this.lines[0]==='x')this.lines.splice(-1,0,'y');else this.lines[0]='';}this.round++;},20);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -506,5 +506,11 @@ feature("a save that draws its page again gives the keyboard back to where the u
         press("Add line")
         drawnAgain(13)
         page.waitFor(() => document.activeElement.name === 'text' && document.activeElement.form.id === 'Line_2')
+        // a record's row that has no such button after its save: not the next record, whose button is like it
+        page.evaluate(() => { vm.lines = ['first', 'second']; return true })
+        page.waitFor(() => !document.getElementById('Line_2'))
+        press("Keep")
+        drawnAgain(14)
+        page.waitFor(() => at("Add line") && document.activeElement.form.id === 'Line_0')
     },
 })
