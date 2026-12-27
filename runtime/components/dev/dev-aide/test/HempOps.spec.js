@@ -70,6 +70,13 @@ const FILES = {
     </service>
 </services>
 `,
+    // its extension of the gallery, at the short path
+    "hops-site/screen-extend/Gallery.xml": `${XML}<screen-extend>
+    <subscreens>
+        <subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>
+    </subscreens>
+</screen-extend>
+`,
     [BASE + "actors.xml"]: `${XML}<actors>
     <actor name="Clerk"/>
 </actors>
@@ -106,6 +113,8 @@ const MADE = [
     SITE + "outline/Pack.png",
     "hops-site/screen/Pack/PackScreen.xml",
     "hops-site/screen/Pack",
+    "hops-site/screen/Gallery/ShipScreen.xml",
+    "hops-site/screen/Gallery",
     SITE + "story/Delivery.xml",
     SITE + "review/Delivery.xml",
     SITE + "scenario/Delivery.xml",
@@ -826,6 +835,27 @@ feature("an outline is built, its screen created, finished and linked, and the s
         diagram.out.includes('"button":"About the Screen Flow Diagram"')
         diagram.out.includes("Ship it") && !diagram.out.includes("flowchart LR")
         diagram.out.includes("path=board%2FScreenFlow.excalidraw&frame=flow")
+    }
+})
+
+// Create screen under a screen of another component: the new one is mounted by the component's screen-extend of the
+// parent, the file the framework reads (here the short path, the only one there), and a name that the parent, or that
+// file, mounts another screen by is refused with what is there and nothing written.
+feature("a screen made under another component's is mounted by the extension that is read, and a name that is taken is refused", {
+    expect() {
+        const make = {outline: "Ship", hash: outlineOf("Ship").hash, parentPath: "component://example/screen/Gallery.xml", archetype: ""}
+        const extension = "hops-site/screen-extend/Gallery.xml"
+        const before = read(extension)
+        const refused = name => refusal("create#HempOutlineScreen", Object.assign({component: "hops-site", rootId: ROOT, name}, make))
+        refused("ExampleDetail").includes("component://example/screen/Gallery/ExampleDetail.xml")
+        refused("Weigh").includes("component://hops-site/screen/Weigh.xml")
+        read("hops-site/screen/Gallery/ExampleDetail.xml") == null && read(extension) == before
+        const made = site("create#HempOutlineScreen", Object.assign({name: "ShipScreen"}, make))
+        made.path == "hops-site/screen/Gallery/ShipScreen.xml" && made.saved.length == 3
+        const after = read(extension)
+        after.includes('<subscreens-item name="ShipScreen" location="component://hops-site/screen/Gallery/ShipScreen.xml"')
+        after.includes('<subscreens-item name="Weigh" location="component://hops-site/screen/Weigh.xml"/>')
+        read("hops-site/screen-extend/example/screen/Gallery.xml") == null
     }
 })
 

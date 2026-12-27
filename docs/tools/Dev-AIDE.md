@@ -358,12 +358,13 @@ link registry validates.
   may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
   `screen/MySite/<Name>.xml`) or of another component's, which the field offers after them
   (`component://mr-boss/screen/Sales.xml` makes `screen/Sales/<Name>.xml`, which the component's `screen-extend` of the
-  parent, in the same change set, mounts), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
-  a box for each section and a form for each form or table element. One change set writes the screen with its tag
-  before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
-  links, each link and its tag planned by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the
-  operation holds; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
-  that is gone is replaced. The page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
+  parent, in the same change set, mounts; a name that parent has a subscreen of already is refused), from a gallery
+  archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with a box for each section and a form for each
+  form or table element. One change set writes the screen with its tag before the root, each form with its element's
+  tag, and the outline's `prototype` link and the forms' `implements` links, each link and its tag planned by the shared
+  built-for helper (`src/hemp/built.rs`, `plan`) over the texts the operation holds; a failed write puts back what was
+  written. It is refused while the outline's screen is there; a link to one that is gone is replaced. The page then
+  opens the screen builder (`Implementation/Screens/Design`) on the new file.
 - **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
 - **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
   screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
@@ -869,7 +870,8 @@ none).
 **Screen** (Implementation › Screen, `dev/Implementation/Screens`) is the screen tree as the screen facade mounts it, a
 level at a time, each screen with how it is mounted, its menu index, default and modes; Set default and menu index, Move
 (each file naming the old location saved naming the new one), Remove (refused naming what references it), and New
-subscreen from a gallery archetype, with a live preview of each.
+subscreen from a gallery archetype, with a live preview of each. Under an upstream screen a new subscreen is the site's,
+mounted by its `screen-extend`; a name the upstream screen has a subscreen of already is refused.
 
 A screen opens on the **design canvas**: its real render in a frame, from the tab's unsaved buffers, each widget stamped
 with its source. A click selects the element; the Outline (the block tree) and Properties (from the schema digest) edit

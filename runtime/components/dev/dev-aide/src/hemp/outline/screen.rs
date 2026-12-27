@@ -684,11 +684,12 @@ fn get_screen_parents(
 /// screen file of the component, `screen/MySite.xml`; the new one is `screen/MySite/<name>.xml`) in `targetComponent`
 /// (the outline's own component by default); a parent in another component is its location
 /// (`component://mr-boss/screen/Sales.xml`), and the new screen, at the same path in this one, is mounted by its
-/// `screen-extend` of the parent, as `create#Subscreen` does. It is made from the gallery's `archetype` (an empty
-/// screen for none) titled `menuTitle` (the outline's title by default), with a box for each section and a form for
-/// each form or table element; in one change set with the outline's `prototype` link to it, the screen's tag naming
-/// the outline, and each form's `implements` link and tag. Refused while the outline's screen is there; a link to one
-/// that is gone is replaced. Answers the screen's root, path, index id and the screen builder's url.
+/// `screen-extend` of the parent, as `create#Subscreen` does, unless the parent has a subscreen of that name already
+/// ([`crate::screens::check_name_free`]). It is made from the gallery's `archetype` (an empty screen for none) titled
+/// `menuTitle` (the outline's title by default), with a box for each section and a form for each form or table element;
+/// in one change set with the outline's `prototype` link to it, the screen's tag naming the outline, and each form's
+/// `implements` link and tag. Refused while the outline's screen is there; a link to one that is gone is replaced.
+/// Answers the screen's root, path, index id and the screen builder's url.
 fn create_outline_screen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -742,6 +743,10 @@ fn create_outline_screen(
         )));
     }
     let location = format!("component://{}/{in_component}", target.component);
+    if let Some(other) = &parent.other {
+        let parent = format!("component://{other}/{}", parent.path);
+        crate::screens::check_name_free(&context, &parent, &screen_name, &location)?;
+    }
     let artifact = format!("screen:{location}");
     let title = nonempty(parameters, "menuTitle")
         .or_else(|| outline.attr("title").map(str::to_string))
