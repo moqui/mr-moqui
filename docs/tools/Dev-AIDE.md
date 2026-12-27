@@ -425,7 +425,8 @@ only, its actions shown disabled with the reason.
   concept's statements edited in rows, their Activities (`designs`), Delete (a tombstone) and Restore, and the Data model
   dialog: what was made for the statement (`implements`), and **Add to data model**, which makes the entity, the field,
   or for an upstream entity an `extend-entity` with the field in the component's entities file (the entity modeler's
-  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it.
+  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it (a
+  new entity has no primary key yet: the message says to add its field there).
 - **Data Mapping** (`TechnicalDesign/DataMapping.xml`): by entity, every screen outline and system interface field that
   maps (`maps`) to one of its fields, read from the HEMP files of the sets in scope (at most 500, an entity to narrow
   them), each opening its outline or interface, a field the index no longer has marked "not in the model", and one

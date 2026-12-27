@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
                 index linked, or a link removed</interaction>
             <response>the entity, field or extend-entity made in the component's entities file (an upstream entity
                 extended), the implements link and its tag written together, and the entity modeler opened on the
-                entity</response>
+                entity, with what to do next for a new one, which has no primary key yet</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#AddDataModel"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#addDataModel:post"/>
             <link type="designs" ref="story/TechnicalDesign#asgsv"/>

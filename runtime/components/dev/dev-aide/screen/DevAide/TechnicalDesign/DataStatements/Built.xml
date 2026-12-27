@@ -54,6 +54,11 @@ along with this software (see the LICENSE.md file). If not, see
                         field: String(field || '').trim(), fieldType: fieldType || ''})
                 if (!ec.message.hasError()) {
                     ec.message.addMessage((out.made ? 'Made ' + out.made + ', and linked' : 'Linked') + ' with its tag in ' + (out.targetPath || 'the entities file'), 'success')
+                    if (String(out.made || '').startsWith('the entity ')) {
+                        const short = entity.split('.').pop()
+                        ec.message.addMessage('The entity has no primary key yet. Add field here: ' + short.charAt(0).toLowerCase() + short.slice(1) +
+                            'Id, for example, with the type id and Primary key checked', 'warning')
+                    }
                     modelerArtifact = String(out.url || '').replace(/^.*[?&]artifact=/, '')
                     modelerArtifact = modelerArtifact ? decodeURIComponent(modelerArtifact) : ''
                 }
@@ -78,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <section-include name="HempBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
         <container-dialog id="AddDataModelDialog" button-text="Add to data model" type="primary" disable-condition="!addMayWrite" disable-message="This component is read only for you: its data model is extended in the site component">
-            <label type="p" style="m-muted" text="Makes what the statement names in this component's entities file: a new entity, a new field, or for an upstream entity an extension with the field. Then the entity modeler opens on it."/>
+            <label type="p" style="m-muted" text="Makes what the statement names in this component's entities file: a new entity, a new field, or for an upstream entity an extension with the field. Then the entity modeler opens on it. A new entity has no primary key yet: give it one there."/>
             <!-- hemp: dev-aide:outline/DataStatements#eujqd -->
             <form-single name="AddDataModel" transition="addDataModel">
                 <field name="component"><default-field><hidden/></default-field></field>
@@ -90,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="view"><default-field><hidden/></default-field></field>
                 <field name="entityName"><default-field title="Entity" tooltip="An entity of the data model; an upstream one is extended in this component"><drop-down allow-empty="true">
                     <dynamic-options transition="entityChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
-                <field name="newEntity"><default-field title="or a new entity" tooltip="Its full name with its package: my.site.Pack"><text-line size="40"/></default-field></field>
+                <field name="newEntity"><default-field title="or a new entity" tooltip="Its full name with its package: my.site.Pack. Its primary key is added in the entity modeler, which opens next"><text-line size="40"/></default-field></field>
                 <field name="field"><default-field title="Field" tooltip="A new field, or one the entity has in this component; empty for the entity itself"><text-line size="30"/></default-field></field>
                 <field name="fieldType"><default-field title="Type of a new field"><drop-down no-current-selected-key="text-medium">
                     <option key="id" text="id"/><option key="text-short" text="text-short"/><option key="text-medium" text="text-medium"/>
