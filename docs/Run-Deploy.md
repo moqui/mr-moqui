@@ -3239,7 +3239,7 @@ The cluster itself is as in [Cluster](#cluster): one external database, the same
 1. Set up the edge node as for one local node. Start the first member, and pair it and run the wizard (System › Edge
    Node) as for one local node.
 2. Copy its whole `.env`, with what pairing wrote, to each other member, add that member's own `cluster-member@base-url`,
-   and start it. Never copy `runtime/db`: each member keeps its own instance id and member key there.
+   and start it from the first one's recovery bundle, as in [Cluster](#cluster) (Steps, 2). Never copy `runtime/db`: each member keeps its own instance id and member key there.
 3. Check System › Edge Clients › Clients on the edge node: each member under Members, linked and live.
 
 - **Joining.** While a member is linked, a new one is admitted only when a linked member's cluster lists it as live:
@@ -3343,9 +3343,10 @@ The conf, the `.env` names, the DNS records and the commands are in
 [runtime/conf/edge-cluster](../runtime/conf/edge-cluster/README.md). The members are a cluster as in
 [Cluster](#cluster): one external database, the same `.env` and secrets, a distinct instance id each.
 
-1. Start the first member once, so it generates its secrets into `.env`, among them `edge@link-key`, the one link key
-   every member presents and every local node pins.
-2. Copy that `.env` to each other member before its first start, and give each member its own `cluster-member@base-url` and
+1. Start the first member, so it makes its secrets, among them `edge@link-key`, the one link key every member presents and
+   every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
+2. Copy its `.env`, for the settings, to each other member and start that from the first one's recovery bundle, as in
+   [Cluster](#cluster) (Steps, 2). Give each member its own `cluster-member@base-url` and
    `edge@link-url` (its own public `https` address, where local nodes dial it), and its own mail, media and SIP
    addresses.
 3. Check System › Edge Clients › Edge cluster on any member: each member live, with its link address. It warns of a
@@ -3399,7 +3400,8 @@ The confs, the `.env` names, the DNS and the commands are in [runtime/conf/front
 1. Start the front node, with a certificate for its own name. Start the first member of the cluster.
 2. Make a pairing code on the front (System › Edge Clients › Clients) and pair the first member with it (System › Edge
    Node; the Pair screen shows the role, front, before the code is spent). Run the wizard: host names and XMPP.
-3. Copy that member's `.env` to each other member, with its own `cluster-member@base-url`, and start it.
+3. Copy that member's `.env` to each other member, with its own `cluster-member@base-url`, and start it from the first one's
+   recovery bundle, as in [Cluster](#cluster) (Steps, 2).
 
 - **The front pairing.** Pairing with a node whose role is `front` writes `edge/front-node@url`, `edge/front-node@key`,
   `edge/front-node@pin` and `edge/front-node@id`, a pairing of its own beside any edge pairing (`edge_node_*`). It carries web
@@ -3447,7 +3449,8 @@ cluster as in [An edge cluster](#an-edge-cluster).
    front node) and copy the `front_node_*` lines to every edge member. On the front, add port 25 of kind SMTP for the
    edge cluster's pairing (Edge Clients › Ports).
 2. Start the local cluster, pair one local member with the edge cluster at the edge cluster's own name, run the wizard
-   (host names, mail, chat, calls, phones, PASS), and copy its `.env` to the other local members.
+   (host names, mail, chat, calls, phones, PASS), and copy its `.env` to the other local members, which start from its
+   recovery bundle as in [Cluster](#cluster) (Steps, 2).
 3. Create the sites on the authority with the hosts the edge members' `public-site` bindings name.
 
 - **The edge members' role.** `front_edge` (the conf's default): the members forward their local nodes' names, which
@@ -3522,16 +3525,20 @@ node](#a-local-cluster-with-an-edge-node).
   For git hosting, `ssh-server@host-key` and `git-server@lfs-token-key` too: behind a load balancer or an edge node's pool a client's
   SSH connections and LFS requests reach any member, and another one after a failover, so a member with its own host
   key is a changed host to git clients and one with its own LFS key refuses the others' tokens. A member whose SSH
-  host key differs from a live member's warns at startup; no member row shows the LFS key. Copying the first member's
-  whole `.env` gives each the same ([Git-Hosting](interfaces/Git-Hosting.md#behind-a-front-or-edge-node-and-in-a-pool)).
+  host key differs from a live member's warns at startup; no member row shows the LFS key. The first member makes them all
+  and keeps them [sealed](#where-secrets-live), in its `runtime/db/seal.json` and the shared database and not in `.env`: a
+  member started from its recovery bundle has the same ([Git-Hosting](interfaces/Git-Hosting.md#behind-a-front-or-edge-node-and-in-a-pool)).
 - **A distinct instance id**: each member keeps its own in `runtime/db/instance_id` (or `instance@id`). It is not in
   `.env`, so copying `.env` between members is safe.
 
 ### Steps
 
-1. Start the first member once with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in
-   `.env`, so it generates its secrets into `.env`.
-2. Copy that `.env` to each other member before its first start.
+1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`, so it
+   makes its secrets, and once it serves write its recovery bundle: `moqui operator export-seal FILE`.
+2. On each other member, before its first start: copy the first one's `.env`, which has the settings and none of those
+   secrets, and restore the bundle with `moqui operator init --from FILE`. Start it, `moqui operator unseal --recovery` with the
+   recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
+   member keeps its own instance id there.
 3. Set `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444` on each member. Empty is
    `https://127.0.0.1:8444`, which logs an error once other members are live.
 4. Open port 8444 between the members only. A member opens it only while another is live

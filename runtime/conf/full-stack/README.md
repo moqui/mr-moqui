@@ -89,7 +89,8 @@ The order to pair, each tier with the one before it:
    at the members' own addresses with 443 open, or a copied one in `cert/`. The rows are shared, so every member
    writes it.
 2. **The edge cluster with the front.** Start the first edge member once with the shared database settings, copy its
-   `.env` to each other member, add each member's own lines, and start them (as in `../edge-cluster/`). On the front,
+   `.env` to each other member, add each member's own lines, and start them from its recovery bundle (as in
+   `../edge-cluster/`). On the front,
    System › Edge Clients › Clients, make a pairing code; on one edge member, System › Edge Node, Pair with a front node.
    Copy the `front_node_*` lines it wrote to every other edge member's `.env`, and restart them. The front's Clients
    shows each edge member linked; Domains shows each one's link name. On the front's Ports add port 25, kind SMTP, for
@@ -99,7 +100,7 @@ The order to pair, each tier with the one before it:
    own name (`https://edge.example.com`), or at an edge member's link name once it has a certificate, and run the
    wizard: host names, mail, chat, calls, phones, and PASS with the
    sites the edge members serve. Copy its `.env` to each other local member, add its own `cluster-member@base-url`, and start
-   it.
+   it from the first one's recovery bundle (as in `../local-cluster/`).
 4. **With `edge` members only, the local cluster with the front.** On the front make another pairing code; on the
    first local member pair with the front, copy the `front_node_*` lines to every local member, and run the wizard
    again: the names go to the front.

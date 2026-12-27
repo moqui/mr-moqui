@@ -61,7 +61,8 @@ members' own addresses (TURN, SIP SRV), not the front's.
 2. Start the first member once, so it generates its secrets.
 3. On the front, System › Edge Clients › Clients, make a pairing code; on the first member, System › Edge Node, pair
    with the front's address (the Pair screen shows its role, front) and run the wizard: host names, and XMPP if used.
-4. Copy the first member's whole `.env` to each other member, add its own `cluster-member@base-url`, and start it. Each links
+4. Copy the first member's whole `.env` to each other member, add its own `cluster-member@base-url`, and start it from the first
+   one's recovery bundle (as in [`../local-cluster/`](../local-cluster/README.md)). Each links
    once its cluster lists it as live.
 5. For mail in through the front: on the front, System › Edge Clients › Ports, add port 25 of kind SMTP for the
    cluster's pairing, and run the SMTP listener on every member in internet mode. The front passes it as it does to an

@@ -23,8 +23,9 @@ limits: [Run-Deploy](../../../docs/Run-Deploy.md#a-local-node-with-a-standby).
 ## `.env`
 
 - **Both machines, the same**: the first machine's whole `.env`, pairing's lines (`edge/node@url`, `edge/node@key`,
-  `edge/node@pin`, `edge/node@id`, `edge/node@pairing`) and `moqui_conf__entity_facade__crypt_pass` among them. Copy it again after the
-  wizard or a setting changes.
+  `edge/node@pin`, `edge/node@id`, `edge/node@pairing`) among them. Copy it again after the wizard or a setting changes. The
+  secrets the first machine made, such as `moqui_conf__entity_facade__crypt_pass`, are not in it: the standby starts from the
+  first machine's recovery bundle ([Run-Deploy, Cluster](../../../docs/Run-Deploy.md#cluster), Steps).
 - **Each machine, its own**: `runtime/db/instance_id` and `runtime/db/edge_member_key`. Never copy `runtime/db`.
 
 The conf keeps the SSH server on `127.0.0.1` (on every address by default): the edge node's SSH tunnel is served in
@@ -37,7 +38,8 @@ process, so neither machine opens an inbound port.
 ```
 
 1. Pair the first machine with its edge node and run the wizard (System › Edge Node).
-2. Copy its `.env` to the standby. Keep the data ready: the database's address, a replica, or the mirrored backups.
+2. Copy its `.env` to the standby and restore its recovery bundle there (`moqui operator export-seal FILE`, `moqui operator
+   init --from FILE`). Keep the data ready: the database's address, a replica, or the mirrored backups.
 3. When the first machine dies: promote the replica or restore the last backup (`moqui load-save`), then start the
    standby. On the edge node, System › Edge Clients › Clients shows the takeover. After a restore, use **Deliver
    again** there, since the backup's time.

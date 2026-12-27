@@ -433,6 +433,24 @@ impl Drop for CleanSsh {
     }
 }
 
+/// Members are reached over NOTIFY by the address of their row, which a base URL set beside the transport makes another:
+/// what goes only over HTTPS is then sent, and the start says that NOTIFY is not used.
+#[test]
+fn a_base_url_beside_the_notify_transport_is_the_address() {
+    let _lock = lock();
+    let _clean = Clean;
+    let _clean_ssh = CleanSsh;
+    preset("inst-notify");
+    env::set_property("moqui_conf__cluster_member__transport", "notify");
+    let (ctx, _facade) = open_facade();
+    let factory = ctx.factory();
+    crate::watch::cluster::with_tabs_for_test(factory);
+    let shares = || crate::watch::cluster::drafts_are_shared(factory);
+    assert!(super::reached_by_notify(factory) && !super::notify_is_not_used(factory) && !shares());
+    env::set_property("moqui_conf__cluster_member__base_url", "https://127.0.0.1:18443");
+    assert!(!super::reached_by_notify(factory) && super::notify_is_not_used(factory) && shares());
+}
+
 /// An SSH server that binds again while the server runs has this member's row rewritten with its new address, the
 /// base URL of `transport="ssh"`, and its host key (plans/archive/Runtime-Config.md §3.4, RC3); nothing is written before the
 /// start, which writes the row itself.

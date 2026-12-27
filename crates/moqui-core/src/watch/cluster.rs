@@ -290,7 +290,7 @@ fn form_of(form: &Json) -> Option<Form> {
 #[must_use]
 pub fn drafts_are_shared(factory: &ExecutionContextFactory) -> bool {
     let with_tabs = sharing(factory).is_some_and(|sharing| !lock(&sharing.others).with_tabs.is_empty());
-    with_tabs && crate::context::conf_env::setting("cluster-member@transport") != "notify"
+    with_tabs && !cluster::reached_by_notify(factory)
 }
 
 /// Take it that another member has tabs, as after its word, for a test of what is sent to it.
