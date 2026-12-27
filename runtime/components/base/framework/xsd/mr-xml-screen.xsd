@@ -785,6 +785,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="fill-source"/>
             <xs:element ref="custom-field-screens"/>
             <xs:element ref="world-source"/>
+            <xs:element ref="world-act"/>
         </xs:choice>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
@@ -858,15 +859,22 @@ along with this software (see the LICENSE.md file). If not, see
         that the user may see; given partyId, that one record, or none when the user may not see it. Each record
         {partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country,
         countryCode}. With no provider only the user's own account (name and email) is offered.</xs:documentation></xs:annotation></xs:element>
-    <xs:element name="world-source"><xs:annotation><xs:documentation>A reading of the app's data, or an act on it, for a place
-        outside the app's own screens (the village of IronStone THREE). The caller's own grant says nothing of the app, so each
-        names the screen that guards it: one with no screen is refused, one whose screen the user may not view is left out as
-        if it were not there, and the service runs as that screen, with its grant (view only, say) and entity filters. The
-        component that asks says what the service takes and answers.</xs:documentation></xs:annotation><xs:complexType>
+    <xs:complexType name="guarded-provider-type">
         <xs:attributeGroup ref="provider-attributes"/>
         <xs:attribute name="screen" type="xs:string" use="required"><xs:annotation><xs:documentation>The screen that guards it:
             a path under the apps root, in the app that declares it (Warehouse/Receiving).</xs:documentation></xs:annotation></xs:attribute>
-    </xs:complexType></xs:element>
+    </xs:complexType>
+    <xs:element name="world-source" type="guarded-provider-type"><xs:annotation><xs:documentation>A reading of the app's data
+        for a place outside the app's own screens (the village of IronStone THREE). The caller's own grant says nothing of the
+        app, so each names the screen that guards it: one with no screen is refused, one whose screen the user may not view is
+        left out as if it were not there, and the service runs as that screen, with its grant (view only, say) and entity
+        filters. It is never called as a mutation. The component that asks says what the service takes and
+        answers.</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="world-act" type="guarded-provider-type"><xs:annotation><xs:documentation>An act on the app's data from such
+        a place, guarded as a world-source is. It is called only as a mutation and one at a time, by its name as the sourceId,
+        in the caller's transaction. A user who may only view the screen is refused: the service has to be authorized as a
+        change (no authz-action of view, by its attribute or its verb, and authenticate as the default is), and one that is not
+        is never run.</xs:documentation></xs:annotation></xs:element>
     <xs:element name="custom-field-screens" type="provider-type"><xs:annotation><xs:documentation>The screens of the app whose
         custom fields the current user manages (org.moqui.impl.CustomFieldServices.get#ManagedScreens, called by
         find#CustomField and store#CustomField): screenList, each {screenPath, label, entityNames}, and groupList, the groups
