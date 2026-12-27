@@ -385,7 +385,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="row items-center q-gutter-sm" id="OutlineScreen">
                     <label text="Screen:" style="text-weight-medium"/>
                     <status-chip text="${screenInfo.stateText || ''}" color="${screenColor}"/>
-                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption" condition="screenInfo.artifact"/>
+                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption m-wrap-anywhere" condition="screenInfo.artifact"/>
                     <link url="${screenInfo.builderUrl}" url-type="plain" text="Open in screen builder" link-type="anchor" icon="sym_o_design_services"
                             condition="screenInfo.builderUrl" id="OutlineBuilderLink"/>
                 </container>
