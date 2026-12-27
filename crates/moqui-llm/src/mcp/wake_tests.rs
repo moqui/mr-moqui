@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -29,7 +29,8 @@ use serde_json::{json, Value as Json};
 
 use super::tests::{bed_with_pools, grant, login_key, row, Bed, OTHER, USER};
 use super::watch_tests::{key_changes, other_changes, stored, text, until, watch, watched, EMAIL};
-use crate::agent_watch::WATCH;
+use crate::a2a::push as outbox;
+use crate::agent_watch::{keeper, WATCH};
 use crate::run::{now_millis, quietly, stamp};
 use crate::text_of;
 
@@ -44,6 +45,8 @@ struct Hook {
     url: String,
     /// What it answers.
     status: Arc<AtomicU16>,
+    /// It keeps its next answer back while this is set.
+    holds: Arc<AtomicBool>,
     /// The requests it got, each with its headers.
     got: mpsc::Receiver<String>,
 }
@@ -55,6 +58,8 @@ impl Hook {
         let status = Arc::new(AtomicU16::new(200));
         let (tx, got) = mpsc::channel();
         let answers = Arc::clone(&status);
+        let holds = Arc::new(AtomicBool::new(false));
+        let held = Arc::clone(&holds);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
@@ -68,16 +73,25 @@ impl Hook {
                     }
                 }
                 let status = answers.load(Ordering::SeqCst);
+                let sent = tx.send(String::from_utf8_lossy(&seen).into_owned());
+                while held.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
                 );
-                if tx.send(String::from_utf8_lossy(&seen).into_owned()).is_err() {
+                if sent.is_err() {
                     return;
                 }
             }
         });
-        Self { url, status, got }
+        Self {
+            url,
+            status,
+            holds,
+            got,
+        }
     }
 
     fn answers(&self, status: u16) {
@@ -173,6 +187,37 @@ fn endpoint(hook: &Hook, kind: &str) -> String {
 fn change_endpoint(id: &str, mut change: Json) {
     change["wakeEndpointId"] = json!(id);
     assert_eq!(serve(ADMIN, STORE, change).1, "");
+}
+
+/// The state of the one endpoint, as an administrator sees it.
+fn state() -> String {
+    let (out, errors) = serve(
+        ADMIN,
+        "org.moqui.agent.RemoteAgentServices.find#AgentWakeEndpoint",
+        json!({}),
+    );
+    assert_eq!(errors, "");
+    let list = moqui_lib::json::to_json(&out["endpointList"]);
+    text(&list[0], "state").to_string()
+}
+
+/// Write `value` to the field of the rows of `entity`, past the services.
+fn put(bed: &Bed, entity: &str, field: &str, value: Value) {
+    quietly(|| {
+        let find = bed.facade.find(entity).unwrap();
+        find.update_all([(field.to_string(), value)])
+    })
+    .unwrap();
+}
+
+/// A watch whose agent asks for a wake is told that none comes now, with `why`, when it begins the watch again and in its list.
+fn not_woken(bed: &Bed, key: &str, why: &str) {
+    let (words, begun) = watch(bed, key, json!({"action": "start", "entity": EMAIL, "id": "E1"}));
+    assert_eq!(begun["wake"], json!(false), "{words}");
+    assert!(words.contains("no change does now") && words.contains(why), "{words}");
+    let (words, listed) = watch(bed, key, json!({"action": "list"}));
+    assert_eq!(listed["watches"][0]["wake"], json!(false), "{words}");
+    assert!(!words.contains("wakes you,") && words.contains(why), "{words}");
 }
 
 /// A field of the endpoint `id`.
@@ -397,13 +442,7 @@ fn a_watch_that_ran_out_wakes_once_and_one_that_was_stopped_or_whose_connection_
     settle();
     assert_eq!(wakes(&bed), (4, 0));
     // and the endpoint says so
-    let (out, _) = serve(
-        ADMIN,
-        "org.moqui.agent.RemoteAgentServices.find#AgentWakeEndpoint",
-        json!({}),
-    );
-    let list = moqui_lib::json::to_json(&out["endpointList"]);
-    assert_eq!(text(&list[0], "state"), "ended", "{list}");
+    assert_eq!(state(), "ended");
 }
 
 #[test]
@@ -480,6 +519,7 @@ fn an_endpoint_that_fails_is_paused_and_its_user_told_once() {
         json!({"action": "start", "entity": EMAIL, "id": "E1", "wake": true}),
     );
     assert!(words.contains("no_endpoint") && words.contains("paused"), "{words}");
+    not_woken(&bed, &key, "is paused");
 
     // saved again it goes on with what was not told; an answer that says the token is wrong is not tried three times
     hook.answers(401);
@@ -658,4 +698,200 @@ fn an_administrator_alone_sets_an_endpoint_and_sees_neither_token_nor_key() {
     assert_eq!((errors.as_str(), wakes(&bed)), ("", (1, 0)));
     push(&bed);
     hook.none();
+    not_woken(&bed, &key, "No wake endpoint is set");
+}
+
+#[test]
+fn the_last_wake_of_a_watch_that_ran_out_is_held_for_a_month() {
+    let bed = waking("", 2);
+    let _entered = bed.ctx.enter();
+    let key = login_key(USER);
+    let hook = Hook::new();
+    let endpoint_id = endpoint(&hook, "ArekWebhook");
+    let id = start(&bed, &key);
+    change_endpoint(&endpoint_id, json!({"disabled": "Y"}));
+    put(&bed, WATCH, "expireDate", stamp(now_millis() - 1));
+    until("it ran out", || stored(&bed, &id, "endReason") == "expired");
+    let day = 86_400_000;
+    let left_after = |days: i64| {
+        keeper::clean(&bed.facade, now_millis() + days * day).unwrap();
+        quietly(|| bed.facade.find(WATCH).unwrap().count()).unwrap()
+    };
+    assert_eq!(left_after(29), 1);
+    change_endpoint(&endpoint_id, json!({"disabled": "N"}));
+    queued(&bed, 1);
+    push(&bed);
+    assert_eq!(text(&hook.one().1, "position"), format!("{id}.0"));
+    // told of, it goes as any other, a day after that
+    put(&bed, WATCH, "endedDate", stamp(now_millis() - 20 * day));
+    assert_eq!((left_after(0), left_after(2)), (1, 0));
+
+    // not for longer, nor for a connection that has no endpoint
+    let again = |disabled: &str| {
+        change_endpoint(&endpoint_id, json!({"disabled": "N"}));
+        let id = start(&bed, &key);
+        change_endpoint(&endpoint_id, json!({"disabled": disabled}));
+        put(&bed, WATCH, "expireDate", stamp(now_millis() - 1));
+        until("it ran out", || stored(&bed, &id, "endReason") == "expired");
+    };
+    again("Y");
+    assert_eq!((left_after(29), left_after(31)), (1, 0));
+    again("Y");
+    let gone = json!({"wakeEndpointId": endpoint_id});
+    let (_, errors) = serve(
+        ADMIN,
+        "org.moqui.agent.RemoteAgentServices.delete#AgentWakeEndpoint",
+        gone,
+    );
+    assert_eq!((errors.as_str(), left_after(2)), ("", 0));
+}
+
+#[test]
+fn an_endpoint_changed_while_a_wake_is_on_its_way_has_one_wake_for_a_change() {
+    let bed = waking(r#"wakes-per-hour="50" wakes-per-day="50""#, 1);
+    let _entered = bed.ctx.enter();
+    let key = login_key(USER);
+    let hook = Hook::new();
+    let endpoint_id = endpoint(&hook, "ArekWebhook");
+    let id = start(&bed, &key);
+    // the token is changed as a wake with the old one waits for its answer, and the next wake is queued
+    let on_its_way = |count: usize, status: u16, token: &str| {
+        hook.answers(status);
+        hook.holds.store(true, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let factory = bed.factory.clone();
+            let sender = scope.spawn(move || {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                outbox::tick(&factory).unwrap();
+            });
+            let request = hook.got.recv_timeout(Duration::from_secs(10));
+            change_endpoint(&endpoint_id, json!({"token": token}));
+            queued(&bed, count + 1);
+            hook.holds.store(false, Ordering::SeqCst);
+            sender.join().unwrap();
+            request.expect("a wake was sent");
+        });
+    };
+    changes(&bed, &id, 1);
+    queued(&bed, 1);
+    // refused with the old token, which says nothing of the new one
+    on_its_way(1, 401, "second");
+    assert_eq!(kept(&bed, &endpoint_id, "pausedDate"), "");
+    assert_eq!(kept(&bed, &endpoint_id, "failureCount"), "0");
+    hook.answers(200);
+    push(&bed);
+    assert!(hook.one().0.contains("x-a2a-notification-token: second"));
+    assert_eq!((wakes(&bed), stored(&bed, &id, "wakeSeq")), ((2, 0), "1".to_string()));
+    // it got through all the same: the other is not sent
+    changes(&bed, &id, 2);
+    queued(&bed, 3);
+    on_its_way(3, 200, "third");
+    assert_eq!(stored(&bed, &id, "wakeSeq"), "2");
+    push(&bed);
+    hook.none();
+    settle();
+    assert_eq!(wakes(&bed), (4, 0));
+
+    // changed between the read of a wake and its claim: it does not go with the token that was changed
+    changes(&bed, &id, 3);
+    queued(&bed, 5);
+    let (config, waiting) = quietly(|| {
+        let configs = bed.facade.find("moqui.agent.AgentPushConfig").unwrap().list().unwrap();
+        let rows = configs.values().iter().find_map(|config| {
+            let config_id = text_of(config, "pushConfigId")?;
+            let waiting = outbox::head_of(&bed.facade, &config_id, now_millis()).unwrap()?;
+            Some((config.clone(), waiting))
+        });
+        rows.unwrap()
+    });
+    change_endpoint(&endpoint_id, json!({"token": "fourth"}));
+    let conf = crate::facade(&bed.factory).conf().a2a.push.clone();
+    let sent = quietly(|| outbox::deliver_one(&bed.factory, &bed.facade, &config, &waiting, &conf));
+    assert!(!sent.unwrap());
+    hook.none();
+}
+
+#[test]
+fn nobody_is_woken_where_waking_is_turned_off_or_the_address_is_no_longer_allowed() {
+    for off in [r#"wakes-per-day="0""#, r#"wakes-per-hour="0""#] {
+        let bed = waking(off, 2);
+        let _entered = bed.ctx.enter();
+        let key = login_key(USER);
+        endpoint(&Hook::new(), "ArekWebhook");
+        assert_eq!(state(), "off");
+        let asked = json!({"action": "start", "entity": EMAIL, "id": "E1", "wake": true});
+        let refused = watch(&bed, &key, asked).0;
+        assert!(
+            refused.contains("no_endpoint") && refused.contains("turned off"),
+            "{refused}"
+        );
+    }
+
+    let bed = waking("", 2);
+    let _entered = bed.ctx.enter();
+    let key = login_key(USER);
+    let hook = Hook::new();
+    let endpoint_id = endpoint(&hook, "ArekWebhook");
+    let id = start(&bed, &key);
+    assert_eq!(state(), "on");
+    // Entity Watch is turned off with a wake that waits, and on again
+    let switch = |on: bool| {
+        let conf = format!(r#"<moqui-conf><entity-facade><entity-watch enabled="{on}"/></entity-facade></moqui-conf>"#);
+        let conf = moqui_lib::node::MNode::parse_text("conf", &conf).unwrap();
+        bed.facade.watches().configure(&conf);
+    };
+    changes(&bed, &id, 1);
+    queued(&bed, 1);
+    switch(false);
+    push(&bed);
+    hook.none();
+    assert_eq!((wakes(&bed), stored(&bed, &id, "wakeSeq")), ((1, 0), "0".to_string()));
+    assert_eq!(state(), "off");
+    switch(true);
+    queued(&bed, 2);
+    push(&bed);
+    hook.one();
+
+    // an address that passed as it was set, and does not by now
+    put(&bed, ENDPOINT, "url", Value::string("https://10.0.0.7/wake"));
+    changes(&bed, &id, 2);
+    until("it is paused", || state() == "paused");
+    assert!(kept(&bed, &endpoint_id, "lastError").contains("public address"));
+    assert_eq!((wakes(&bed), inbox(&bed).len()), ((2, 0), 1));
+}
+
+#[test]
+fn an_endpoint_whose_connection_cannot_be_read_leaves_the_others_shown() {
+    let bed = waking("", 2);
+    let _entered = bed.ctx.enter();
+    login_key(USER);
+    // an account with no name cannot be entered, which is a failure and no answer
+    row(&bed.facade, "moqui.security.UserAccount", &[("userId", "A_NAMELESS")]);
+    row(
+        &bed.facade,
+        "moqui.security.UserLoginKey",
+        &[
+            ("loginKey", "nameless-hash"),
+            ("userId", "A_NAMELESS"),
+            ("scope", "account"),
+        ],
+    );
+    let fields = [
+        ("wakeEndpointId", "FIRST"),
+        ("userId", "A_NAMELESS"),
+        ("callerId", "key:nameless-hash"),
+        ("kindEnumId", "ArekWebhook"),
+        ("url", "https://hooks.example.com/wake"),
+    ];
+    row(&bed.facade, ENDPOINT, &fields);
+    endpoint(&Hook::new(), "ArekWebhook");
+    let (out, errors) = serve(
+        ADMIN,
+        "org.moqui.agent.RemoteAgentServices.find#AgentWakeEndpoint",
+        json!({}),
+    );
+    let shown = moqui_lib::json::to_json(&out["endpointList"]);
+    let states: Vec<&str> = shown.as_array().unwrap().iter().map(|row| text(row, "state")).collect();
+    assert_eq!((errors.as_str(), states), ("", vec!["unknown", "on"]), "{shown}");
 }

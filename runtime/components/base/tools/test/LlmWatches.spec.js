@@ -5,6 +5,7 @@
 const WATCH = "SPEC_WATCH"
 const STOP = "org.moqui.agent.AgentAdminServices.stop#AgentWatch"
 const WAKE = "moqui.agent.AgentWakeEndpoint"
+const MCP_USERS = "AGENT_MCP_USERS"
 const row = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().one()
 const remove = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().deleteAll()
 const stop = () => {
@@ -30,6 +31,7 @@ spec({
         login("john.doe")
         remove()
         ec.entity.find(WAKE).condition("url", "like", "https://agents.example.com/spec-%").disableAuthz().deleteAll()
+        ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: MCP_USERS, userId: ec.user.userId}).disableAuthz().deleteAll()
     }
 })
 
@@ -39,10 +41,17 @@ feature("the wake endpoints are shown with their state, without the token or the
         ec.artifactExecution.disableAuthz()
         const key = ec.user.getLoginKey(1)
         const hash = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).orderBy("-fromDate").list()[0].loginKey
+        // another connection, that may watch, of an endpoint that would be on
+        ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: MCP_USERS, userId: ec.user.userId, fromDate: ec.user.nowTimestamp}).create()
+        ec.user.getLoginKey(1)
+        const hashes = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).list().map(row => row.loginKey)
+        const other = hashes.find(one => one !== hash)
         const make = fields => ec.entity.makeValue(WAKE).setAll({userId: ec.user.userId, kindEnumId: "ArekRoutine", token: "spec-shown-never", ...fields}).create()
         make({wakeEndpointId: "SPEC_WAKE_OFF", callerId: "key:" + hash, url: "https://agents.example.com/spec-live", disabled: "Y"})
         make({wakeEndpointId: "SPEC_WAKE_ENDED", callerId: "key:spec-ended-hash", url: "https://agents.example.com/spec-ended",
             failureCount: 3, lastError: "the receiver answered 401"})
+        make({wakeEndpointId: "SPEC_WAKE_ON", callerId: "key:" + other, url: "https://agents.example.com/spec-on"})
+        setConf("llm-facade/agent-watch@wakes-per-day", "0")
         const connection = ec.service.sync().name("org.moqui.agent.RemoteAgentServices.find#AgentWakeEndpoint").call()
             .endpointList.find(row => row.wakeEndpointId === "SPEC_WAKE_OFF")
         const errors = ec.message.getErrorsString()
@@ -56,6 +65,7 @@ feature("the wake endpoints are shown with their state, without the token or the
         failed.length == 0
         text.includes("spec-live") && text.includes("spec-ended")
         text.includes("Connection ended") && text.includes("the receiver answered 401")
+        text.includes("Waking is turned off")
         !text.includes("spec-shown-never")
         !text.includes(hash) && !text.includes("spec-ended-hash") && !text.includes(key)
         !hash.includes(connection)

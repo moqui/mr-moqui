@@ -20,7 +20,10 @@
 //! - **Through the push outbox** ([`crate::a2a::push`]): the address is checked, an internal one refused, no redirect
 //!   followed, and a failure tried again later. One wake of a watch waits at a time.
 //! - **Nothing is lost by a wake that fails.** The row's `wakeSeq`, the last change that was covered, moves only once a wake got
-//!   through, or may have started a routine's session; [`retry`] finds what is still to be told.
+//!   through, or may have started a routine's session; [`retry`] finds what is still to be told, of a watch that ended
+//!   meanwhile too ([`held_back_of_ended`]).
+//! - **At work or not.** Whether a session of the connection is at work or waits is not known for sure, so the wake is sent
+//!   all the same, and two sessions may work on one thing.
 //! - **Asked again before each try** ([`still_wanted`]): the connection stands and may watch, the watch is on, the endpoint is
 //!   on and has the address the wake was made for.
 //! - **An end to it**: `wakes-per-hour` and `wakes-per-day` for each endpoint; three failures in a row, or one answer that says
@@ -41,6 +44,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 use serde_json::json;
 
+use super::keeper::ENDED_UNTOLD_DAYS;
 use super::outside::{self, Connection, Position};
 use super::{as_watcher, enabled, on_row, Asker, EndReason, Settings, WatchRow, WATCH};
 use crate::a2a::push::{self, Owner, Wanted};
@@ -85,6 +89,12 @@ fn is_paused(endpoint: &EntityValue) -> bool {
     endpoint.get("pausedDate").is_some_and(|date| !is_empty(date))
 }
 
+/// Whether no agent of another program is woken on this server, whatever its endpoint.
+fn turned_off(facade: &EntityFacade) -> bool {
+    let settings = Settings::now();
+    !enabled(facade) || settings.wakes_per_hour == 0 || settings.wakes_per_day == 0
+}
+
 /// The endpoint that wakes the agents of `connection`, as far as that lasts, or why none does, worded for them. What holds
 /// for the moment only (a wake that waits, the limits) is no part of it.
 ///
@@ -95,8 +105,7 @@ pub(crate) fn endpoint_of(
     facade: &EntityFacade,
     connection: &Connection,
 ) -> Result<Result<EntityValue, &'static str>, Error> {
-    let settings = Settings::now();
-    if !enabled(facade) || settings.wakes_per_hour == 0 || settings.wakes_per_day == 0 {
+    if turned_off(facade) {
         return Ok(Err("Waking agents of other programs is turned off on this server."));
     }
     let endpoint = quietly(|| {
@@ -295,6 +304,40 @@ pub(super) fn retry(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacad
     }
 }
 
+/// The watches that ended between `oldest` and `before` and whose agents are still to be woken for what came: their
+/// connection has an endpoint, which a pause, a limit or an administrator holds back.
+///
+/// # Errors
+///
+/// When the watches or the endpoints cannot be read.
+pub(super) fn held_back_of_ended(facade: &EntityFacade, oldest: i64, before: i64) -> Result<Vec<Value>, Error> {
+    let rows = facade
+        .find(WATCH)?
+        .eq("wake", Value::string("Y"))
+        .condition(Condition::is_not_null("callerId"))
+        .condition(Condition::greater_equal("endedDate", stamp(oldest)))
+        .condition(Condition::less("endedDate", stamp(before)))
+        .disable_authz()
+        .list()?;
+    let watches = rows.values().iter().map(WatchRow::of);
+    let untold: Vec<WatchRow> = watches
+        .filter(|watch| watch.change_seq > watch.wake_seq && to_wake(watch).is_some())
+        .collect();
+    if untold.is_empty() {
+        return Ok(Vec::new());
+    }
+    let endpoints = facade.find(ENDPOINT)?.select_field("callerId").disable_authz().list()?;
+    let callers: Vec<String> = endpoints
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "callerId"))
+        .collect();
+    let held = untold
+        .iter()
+        .filter(|watch| watch.caller.as_ref().is_some_and(|caller| callers.contains(caller)));
+    Ok(held.map(|watch| Value::string(&watch.watch_id)).collect())
+}
+
 /// Whether a wake of `watch_id` that waits in the outbox may still go to `url`, and then how it is sent and the last change
 /// it is of: what is asked before each try.
 ///
@@ -308,7 +351,8 @@ pub(crate) fn still_wanted(
     endpoint_id: &str,
     url: &str,
 ) -> Result<Option<Wanted>, Error> {
-    let Some(watch) = row_of(facade, watch_id)? else {
+    // one that was on its way as the endpoint was changed may have covered it since
+    let Some(watch) = row_of(facade, watch_id)?.filter(|watch| watch.change_seq > watch.wake_seq) else {
         return Ok(None);
     };
     let Some(connection) = to_wake(&watch) else {
@@ -450,7 +494,8 @@ pub(crate) fn say_paused(factory: &ExecutionContextFactory, paused: &Paused) {
         .unwrap_or_default();
     let message = json!({"kind": "wake", "wakeEndpointId": paused.endpoint_id,
         "detail": format!("Nothing is sent any more to the address where your agent of another program is woken, as that failed{answer}. \
-            An administrator turns it on again (System, LLM and Agents, Triggers, Wake Endpoints). What the agent watches is watched on.")});
+            An administrator turns it on again (System, LLM and Agents, Triggers, Wake Endpoints). What the agent watches is watched on \
+            until that runs out, and the agent is woken for what came meanwhile once it is on again, within {ENDED_UNTOLD_DAYS} days.")});
     quietly(|| {
         crate::trigger::inbox(
             factory,
@@ -613,8 +658,31 @@ fn find_wake_connections(parameters: &Parameters, facade: &EntityFacade) -> Out 
     Ok(BTreeMap::from([("connectionList".to_string(), Value::List(rows))]))
 }
 
+/// The state of the endpoint `row`, of a connection that is there no more when `linked` is false.
+fn state_of(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    row: &EntityValue,
+    linked: bool,
+) -> Result<&'static str, Error> {
+    let of = |field: &str| text_of(row, field).unwrap_or_default();
+    Ok(if !linked {
+        "ended"
+    } else if flag_of(row, "disabled") == Some(true) {
+        "disabled"
+    } else if !may_watch(factory, facade, &of("userId"), &of("callerId"))? {
+        "refused"
+    } else if is_paused(row) {
+        "paused"
+    } else if turned_off(facade) {
+        "off"
+    } else {
+        "on"
+    })
+}
+
 /// `find#AgentWakeEndpoint` (AgentAdmin): the endpoints with the state of each, without the token or what the connection signs in
-/// with.
+/// with. One whose connection cannot be read is `unknown`, and can be changed or deleted as the others.
 fn find_wake_endpoint(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !administers() {
         return Ok(BTreeMap::new());
@@ -630,27 +698,27 @@ fn find_wake_endpoint(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             .disable_authz()
             .list()
     })?;
-    let mut known: BTreeMap<String, Vec<Linked>> = BTreeMap::new();
+    // none for a user whose connections could not be read
+    let mut known: BTreeMap<String, Option<Vec<Linked>>> = BTreeMap::new();
     let mut found = Vec::new();
     for row in rows.values() {
         let user_id = text_of(row, "userId").unwrap_or_default();
         let caller = text_of(row, "callerId").unwrap_or_default();
+        let endpoint_id = text_of(row, "wakeEndpointId").unwrap_or_default();
+        let unread = |error: &Error| {
+            tracing::error!("the connection of wake endpoint {endpoint_id} could not be read: {error}");
+        };
         if !known.contains_key(&user_id) {
-            known.insert(user_id.clone(), quietly(|| connections_of(facade, &user_id))?);
+            let all = quietly(|| connections_of(facade, &user_id));
+            known.insert(user_id.clone(), all.inspect_err(unread).ok());
         }
-        let linked = known
-            .get(&user_id)
-            .and_then(|all| all.iter().find(|linked| linked.id == caller));
-        let state = if linked.is_none() {
-            "ended"
-        } else if flag_of(row, "disabled") == Some(true) {
-            "disabled"
-        } else if !may_watch(&factory, facade, &user_id, &caller)? {
-            "refused"
-        } else if is_paused(row) {
-            "paused"
-        } else {
-            "on"
+        let all = known.get(&user_id).and_then(Option::as_ref);
+        let linked = all.and_then(|all| all.iter().find(|linked| linked.id == caller));
+        let state = match all {
+            None => "unknown",
+            Some(_) => quietly(|| state_of(&factory, facade, row, linked.is_some()))
+                .inspect_err(unread)
+                .unwrap_or("unknown"),
         };
         let mut fields = linked.map(Linked::fields).unwrap_or_default();
         for name in [

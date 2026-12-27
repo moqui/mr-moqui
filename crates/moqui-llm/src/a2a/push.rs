@@ -366,7 +366,9 @@ impl Owner {
     fn unwanted(&self) -> &'static str {
         match self {
             Self::Turn(_) => "the turn ended, or the remote member's endpoint changed",
-            Self::Watch { .. } => "the watch or its connection ended, or its wake endpoint changed",
+            Self::Watch { .. } => {
+                "the watch or its connection ended, its wake endpoint changed, or another wake was of the same"
+            }
         }
     }
 }
@@ -1013,7 +1015,7 @@ pub(crate) fn due_heads(waiting: &[Waiting], now: i64) -> Vec<Waiting> {
 }
 
 /// The head row of `config_id`, when there is one and it is due.
-fn head_of(facade: &EntityFacade, config_id: &str, now: i64) -> Result<Option<EntityValue>, Error> {
+pub(crate) fn head_of(facade: &EntityFacade, config_id: &str, now: i64) -> Result<Option<EntityValue>, Error> {
     let head = facade
         .find(DELIVERY)?
         .eq("pushConfigId", Value::string(config_id))
@@ -1173,7 +1175,7 @@ fn deliver(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, deadli
 }
 
 /// Send one row when it is due and this node claims it. Out: whether it got through.
-fn deliver_one(
+pub(crate) fn deliver_one(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     config: &EntityValue,

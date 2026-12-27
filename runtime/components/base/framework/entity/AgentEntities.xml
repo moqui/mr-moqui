@@ -551,7 +551,9 @@ along with this software (see the LICENSE.md file). If not, see
             changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
             last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
             none; inboxSeq is the change of which the user's inbox said that it waits for them. An agent outside is woken at the
-            AgentWakeEndpoint of its connection instead, and wakeSeq is the last change it was woken for. An ended watch (endedDate, endReason) is told once and goes a day later.</description>
+            AgentWakeEndpoint of its connection instead, and wakeSeq is the last change it was woken for. An ended watch
+            (endedDate, endReason) is told once and goes a day later, or after 30 days while an agent outside is still to be
+            woken for it.</description>
         <field name="agentWatchId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>

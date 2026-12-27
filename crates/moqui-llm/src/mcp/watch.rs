@@ -89,8 +89,9 @@ pub(super) fn listed() -> Listed {
             (
                 "wake",
                 json!({"type": "boolean", "description":
-                "start: a change also wakes you when you are not at work, where an administrator set a wake endpoint for your \
-                 connection. It is refused where there is none, and with own"}),
+                "start: a change also wakes you, where an administrator set a wake endpoint for your connection: also while you \
+                 are at work or wait, so another session of yours may then work on the same. It is refused where there is \
+                 none, and with own"}),
             ),
             (
                 "since",
@@ -173,6 +174,21 @@ fn answer(text: &str, structured: Json) -> Json {
     answer
 }
 
+/// Why no change wakes the agents of `connection` now, though a watch of theirs asks for that; none where one does.
+fn not_woken(facade: &EntityFacade, connection: &Connection) -> Option<&'static str> {
+    match endpoint::endpoint_of(facade, connection) {
+        Ok(Ok(_)) => None,
+        Ok(Err(why)) => Some(why),
+        Err(error) => {
+            tracing::warn!(
+                "the wake endpoint of a connection of user {} was not read: {error}",
+                connection.user_id
+            );
+            Some("Whether you have a wake endpoint could not be read.")
+        }
+    }
+}
+
 fn start(ctx: &Ctx<'_>, connection: &Connection, args: &Json) -> Result<Json, ToolError> {
     let hours = hours_of(args);
     let place = place(ctx, connection, args);
@@ -193,20 +209,26 @@ fn start(ctx: &Ctx<'_>, connection: &Connection, args: &Json) -> Result<Json, To
     }
     let begun = begin(&place, args, wake, hours * HOUR)?;
     let position = Position::at(&begun.watch_id, begun.seq).to_string();
+    // asked whether or not the call named it: a watch that goes on may have asked for it before its endpoint went
+    let why = begun.wakes.then(|| not_woken(&ctx.facade, connection)).flatten();
+    let woken = match (begun.wakes, why) {
+        (false, _) => String::new(),
+        (true, None) => {
+            " A change also wakes you at the wake endpoint of your connection, at work or not, with the position to \
+             wait with as since."
+                .to_string()
+        }
+        (true, Some(why)) => format!(" It asks to wake you, but no change does now, so do not count on that. {why}"),
+    };
     Ok(answer(
         &format!(
             "{} is {} as {} for {hours} hours. Position: {position}. Read it now if you have not, then call watch with action=wait and \
-             since=\"{position}\" to be told of what changes after this.{}",
+             since=\"{position}\" to be told of what changes after this.{woken}",
             begun.what,
             if begun.known { "still watched" } else { "watched" },
             begun.watch_id,
-            if begun.wakes {
-                " A change also wakes you at the wake endpoint of your connection, with the position to wait with as since."
-            } else {
-                ""
-            }
         ),
-        json!({"watch": begun.watch_id, "position": position, "wake": begun.wakes}),
+        json!({"watch": begun.watch_id, "position": position, "wake": begun.wakes && why.is_none()}),
     ))
 }
 
@@ -323,6 +345,8 @@ fn after(watch: &WatchRow, told: i64) -> (Vec<Told>, bool) {
 
 fn list(facade: &EntityFacade, connection: &Connection) -> Result<Json, ToolError> {
     let watches = quietly(|| outside::of_connection(facade, connection)).map_err(|error| unread(&error))?;
+    let asks = watches.iter().any(|watch| watch.wake);
+    let why = asks.then(|| not_woken(facade, connection)).flatten();
     let now = now_millis();
     let words: Vec<String> = watches
         .iter()
@@ -332,7 +356,11 @@ fn list(facade: &EntityFacade, connection: &Connection) -> Result<Json, ToolErro
                 watch.watch_id,
                 watch.target.plain(),
                 ((watch.expires - now).max(0) + HOUR - 1) / HOUR,
-                if watch.wake { ", wakes you" } else { "" },
+                match (watch.wake, why) {
+                    (false, _) => "",
+                    (true, None) => ", wakes you",
+                    (true, Some(_)) => ", asks to wake you",
+                },
                 Position::at(&watch.watch_id, watch.change_seq)
             )
         })
@@ -340,14 +368,17 @@ fn list(facade: &EntityFacade, connection: &Connection) -> Result<Json, ToolErro
     let words = match words.is_empty() {
         true => "Your connection watches nothing.".to_string(),
         false => format!(
-            "Watched over your connection, by you or by others who share it:\n{}",
-            words.join("\n")
+            "Watched over your connection, by you or by others who share it:\n{}{}",
+            words.join("\n"),
+            why.map(|why| format!("\nNo change wakes you now. {why}"))
+                .unwrap_or_default()
         ),
     };
     let rows: Vec<Json> = watches
         .iter()
         .map(|watch| {
-            json!({"watch": watch.watch_id, "what": watch.target.plain(), "expiresAt": watch.expires, "wake": watch.wake,
+            json!({"watch": watch.watch_id, "what": watch.target.plain(), "expiresAt": watch.expires,
+                "wake": watch.wake && why.is_none(),
                 "position": Position::at(&watch.watch_id, watch.change_seq).to_string()})
         })
         .collect();

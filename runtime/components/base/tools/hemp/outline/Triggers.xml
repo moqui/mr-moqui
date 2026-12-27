@@ -92,8 +92,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="swe4q" title="Wake endpoints">
         <element id="ewl7e" kind="table" label="Wake endpoints">
             <shows>for whom and over which connection an outside agent is woken, at which address, whether that is on,
-                paused after failures or its connection has ended, when it was last woken and why the last try failed;
-                never the token or the key of the connection</shows>
+                paused after failures, its connection has ended or waking is turned off for the whole server, when
+                it was last woken and why the last try failed; never the token or the key of the connection</shows>
             <interaction>Edit or Delete chosen on one</interaction>
             <response>with Delete the agent is woken no more; its watches go on</response>
             <link type="designs" ref="story/FollowAgents#aw9pf" pin="173d8796"/>

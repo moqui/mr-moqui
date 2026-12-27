@@ -354,19 +354,27 @@ endpoint** for its connection in System › LLM › Triggers › Wake Endpoints 
   that came after it. It is the position before the news, as a new session remembers none.
 - **The woken agent starts the watch itself**, with the credential that the endpoint names, as a position is of no use over
   another connection. A new login key or a new consent on the OAuth page is another connection, and needs an endpoint of its own.
+- **It is woken at work too.** The server does not know what a session does between its calls, so a change is posted also while one of
+  the connection's is at work, or waits with `wait` and is told of it there. A routine then has two sessions, which may work on the
+  same thing. Have it read again right before it writes, make small changes, and end when it is done: the next change wakes it.
 - `start` with `wake` is refused with `no_endpoint` where nothing would come: none is set, it is off or paused, or waking is turned
   off. With `own` it is refused too, as what the woken agent does would wake the next one. A later `start` of the same watch
-  that does not name `wake` leaves it on, as other sessions may share the connection; `"wake": false` turns it off.
+  that does not name `wake` leaves it on, as other sessions may share the connection; `"wake": false` turns it off. Where such a
+  watch has no endpoint that is on by now, `start` and `list` answer `"wake": false` and say why no change wakes the agent.
 - **A watch that ran out wakes once**, for its agent to start it again, as does one whose target the user may not see any more. One
   that was stopped, or whose connection ended, does not.
 - **A wake that fails loses nothing.** It goes through the outbox of the A2A push notifications ([A2A](A2A.md#push-notifications)):
   the same checks of the address, no redirect, and later tries. The next wake has the position of the last that got
-  through. A routine is not fired again when it may have begun (no answer, a 502 or a 504): that counts as told.
+  through. A watch that ran out meanwhile is kept for its last wake for 30 days, as long as its connection has an endpoint; after
+  a longer pause a routine must be run once by hand to start its watch again. A routine is not fired again when it may have
+  begun (no answer, a 502 or a 504): that counts as told.
 - **Limits**, for each endpoint: `wakes-per-hour` (6) and `wakes-per-day` (24) of `llm-facade/agent-watch`
   ([Run-Deploy](../Run-Deploy.md)); one wake of a watch waits at a time. What a limit held back is sent later, as one.
 - **A pause.** After three wakes in a row that failed for good, or at once when the answer is 401, 403, 404 or 410, nothing more is sent, and
-  the user's agent inbox says so. The screen shows why. Saving the endpoint ends the pause.
-- Before each try it is asked again whether the connection stands and may watch, the watch is on and the endpoint is as it was.
+  the user's agent inbox says so. The screen shows why. Saving the endpoint ends the pause. The screen says too when
+  waking is turned off for the whole server: `agent-watch` is off, or one of the two limits is 0.
+- Before each try it is asked again whether the connection stands and may watch, the watch is on and the endpoint is as it was, and that no other wake
+  has told of the same meanwhile.
 
 The rows are `moqui.agent.AgentWakeEndpoint`, the code `crates/moqui-llm/src/agent_watch/endpoint.rs`, tested in
 `mcp/wake_tests.rs`. A routine's setup is in [Connect-Claude](Connect-Claude.md#a-claude-code-routine-woken-by-a-watch).

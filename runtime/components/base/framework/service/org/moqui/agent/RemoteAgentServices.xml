@@ -154,8 +154,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="AgentWakeEndpoint" type="rust" location="moqui_llm::agent_watch::endpoint::find_wake_endpoint">
         <description>The wake endpoints, each with what find#WakeConnections says of its connection, tokenSet and its state: on,
-            paused, disabled, ended (its connection has) or refused (its connection may not watch now). Never the token, nor what
-            the connection signs in with.</description>
+            off (the conf wakes nobody), paused, disabled, ended (its connection has), refused (its connection may not watch now)
+            or unknown (its connection could not be read, which is logged). Never the token, nor what the connection signs in
+            with.</description>
         <out-parameters><parameter name="endpointList" type="List"/></out-parameters>
     </service>
     <service verb="store" noun="AgentWakeEndpoint" type="rust" location="moqui_llm::agent_watch::endpoint::store_wake_endpoint">
