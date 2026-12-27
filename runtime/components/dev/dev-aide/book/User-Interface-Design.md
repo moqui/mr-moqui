@@ -133,7 +133,7 @@ wireframes during the process, so the UI designer needs to be able to modify the
 
 **In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by role
 playing before it is finished. Create screen on an outline picks the component to make it in (the site component, or
-another you may write), the screen it goes under (one of that component, or of another component where it has none yet),
+another you may write), the screen it goes under (one of that component, or of another component),
 its name and, where one fits, an archetype of the style guide (a list, a detail, a task screen), and makes the subscreen
 with a box for each section and a form for each form or table element, below the archetype's example page when one was
 picked. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few

@@ -632,8 +632,8 @@ fn parent_of(asked: &str, target: &str) -> Result<Parent, LibError> {
 }
 
 /// The parents offered for `term`, as [`parent_of`] takes them: those of `own`, the screen files of the component the
-/// new screen is made in, whose path has it; with none, as in a new site component, those of the `others` (each
-/// component with its screen files) whose location has it. [`PARENTS_LIMIT`] at most.
+/// new screen is made in, whose path has it, and after them those of the `others` (each component with its screen files)
+/// whose location has it. [`PARENTS_LIMIT`] at most in all.
 fn parent_options(
     own: Vec<String>,
     others: impl Iterator<Item = (String, Vec<String>)>,
@@ -641,21 +641,15 @@ fn parent_options(
 ) -> Vec<(String, String)> {
     let term = term.trim().to_lowercase();
     let has = |path: &str| term.is_empty() || path.to_lowercase().contains(&term);
-    let found: Vec<(String, String)> = own
+    let own = own
         .into_iter()
         .filter(|path| has(path))
-        .take(PARENTS_LIMIT)
-        .map(|path| (path.clone(), path))
-        .collect();
-    if !found.is_empty() {
-        return found;
-    }
-    others
+        .map(|path| (path.clone(), path));
+    let others = others
         .flat_map(|(component, paths)| paths.into_iter().map(move |path| format!("{component}/{path}")))
         .filter(|path| has(path))
-        .take(PARENTS_LIMIT)
-        .map(|path| (format!("component://{path}"), path))
-        .collect()
+        .map(|path| (format!("component://{path}"), path));
+    own.chain(others).take(PARENTS_LIMIT).collect()
 }
 
 /// `get#HempScreenParents`: the screens a new screen may be made a subscreen of: [`parent_options`] of the component

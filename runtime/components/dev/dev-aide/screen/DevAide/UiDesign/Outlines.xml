@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the screens of the component a new screen is made in, or of the others when it has none, to make it a subscreen of -->
+    <!-- the screens of the component a new screen is made in, then those of the others, to make it a subscreen of -->
     <transition name="parentChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')

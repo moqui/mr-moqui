@@ -356,7 +356,7 @@ link registry validates.
 
 - **Create screen** (`create#HempOutlineScreen`) makes the outline's screen in the component picked among those the user
   may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
-  `screen/MySite/<Name>.xml`) or, where it has none that fits what is typed, of another component's
+  `screen/MySite/<Name>.xml`) or of another component's, which the field offers after them
   (`component://mr-boss/screen/Sales.xml` makes `screen/Sales/<Name>.xml`, which the component's `screen-extend` of the
   parent, in the same change set, mounts), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
   a box for each section and a form for each form or table element. One change set writes the screen with its tag
