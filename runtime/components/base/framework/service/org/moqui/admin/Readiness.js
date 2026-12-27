@@ -20,6 +20,7 @@ const lib = ec.resource.script("component://framework/service/org/moqui/admin/Co
 const calls = ec.resource.script("component://framework/service/org/moqui/admin/AdminCalls.js")
 const refusals = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
 const {find, one, rows, ms, text} = lib
+const {nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const PROVIDER = "moqui.server.ReadinessProvider"
 const REFRESH = "moqui.server.RefreshOperation"
@@ -34,7 +35,6 @@ const stateColors = {failed: "negative", unavailable: "grey-8", warning: "warnin
 const refusalCodes = ["PERMISSION_DENIED", "ORGANIZATION_DENIED", "ACCESS_DENIED", "RECORD_UNAVAILABLE", "STORE_UNAVAILABLE"]
 const refusalText = /authority is required|is not available|may not read|is not authorized|\b[A-Z][A-Z0-9_]{2,} is required/
 
-const nowMs = () => ms(ec.user.nowTimestamp)
 const timeText = value => (value == null ? "" : ec.l10n.format(value, "yyyy-MM-dd HH:mm"))
 const permitted = permission => !permission || ec.user.hasPermission(permission)
 // a caller without the right is refused with a 403, a refresh no row registers with a 400 (Refusals.js), never a fault

@@ -42,17 +42,10 @@ const MANAGE = "ADMIN_ACCESS_MANAGE"
 // a group a custom group may not be named: the framework's own and the automatic group
 const reservedGroups = ["ALL_USERS", "ADMIN", "ADMIN_ADV"]
 
-const {find, one, rows, map, text, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
-const ms = value =>
-    value == null || value === ""
-        ? null
-        : value instanceof Date
-          ? value.getTime()
-          : /^-?\d+$/.test(String(value))
-            ? Number(value)
-            : Date.parse(String(value))
+const {find, one, rows, map, text, refusal: refused, toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+// a date a caller gives: null for none, NaN for what is no date, which each check refuses
+const given = value => (value == null || value === "" ? null : (ms(value) ?? NaN))
 const iso = value => (value == null ? null : new Date(value).toISOString())
-const nowMs = () => ms(ec.user.nowTimestamp)
 const open = (row, at = nowMs()) => (ms(row.fromDate) ?? -Infinity) <= at && (ms(row.thruDate) ?? Infinity) > at
 const current = (row, at = nowMs()) => (ms(row.thruDate) ?? Infinity) > at
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
@@ -790,8 +783,8 @@ function storeMembership(p) {
     const existing = memberRow(group.userGroupId, account.userId, p.userGroupMemberId, p.fromDate)
     if (!existing && (p.userGroupMemberId || p.expectedRevision))
         return refused("MEMBERSHIP_UNAVAILABLE", ec.l10n.localize("The membership is not available"))
-    const fromDate = existing ? ms(existing.fromDate) : p.fromDate != null && p.fromDate !== "" ? ms(p.fromDate) : now
-    const thruDate = p.thruDate != null && p.thruDate !== "" ? ms(p.thruDate) : null
+    const fromDate = existing ? ms(existing.fromDate) : (given(p.fromDate) ?? now)
+    const thruDate = given(p.thruDate)
     if (!Number.isFinite(fromDate) || (thruDate != null && (!Number.isFinite(thruDate) || thruDate <= fromDate)))
         throw new Error(ec.l10n.localize("The membership must end after it starts"))
     if (existing) {
@@ -857,8 +850,7 @@ function endMembership(p) {
     if (!p.expectedRevision || p.expectedRevision !== stamp(existing))
         return refused("REVISION_CHANGED", "The membership changed since you read it; reload it", {revision: stamp(existing)})
     const now = nowMs()
-    const given = p.thruDate != null && p.thruDate !== ""
-    const thruDate = given ? ms(p.thruDate) : now
+    const thruDate = given(p.thruDate) ?? now
     if (!Number.isFinite(thruDate) || thruDate < now - 60000) throw new Error(ec.l10n.localize("A membership ends now or later"))
     if (existing.thruDate && ms(existing.thruDate) <= now) return refused("MEMBERSHIP_ENDED", ec.l10n.localize("The membership has already ended"))
     if (thruDate > (ms(existing.thruDate) ?? Infinity))
@@ -936,7 +928,7 @@ function evaluate(group, changes, registry, privileged) {
             result.sealed = sealed.has(change.id)
             result.label = one("moqui.security.UserPermission", {userPermissionId: change.id})?.description || change.id
             const periods = grants.filter(row => row.userPermissionId === change.id)
-            const thruDate = ms(change.thruDate)
+            const thruDate = given(change.thruDate)
             if (thruDate != null && !Number.isFinite(thruDate))
                 return refuse("INVALID_PERIOD", "The permission needs a valid end date")
             if (change.action === "add") {
@@ -946,7 +938,7 @@ function evaluate(group, changes, registry, privileged) {
                 result.capabilityKindEnumId = definition.capabilityKindEnumId || null
                 result.bundleGroupId = definition.userGroupId
                 // Fill only the gap at the requested start. A scheduled successor keeps its own dates and id.
-                const start = Math.max(ms(change.fromDate) ?? at, at)
+                const start = Math.max(given(change.fromDate) ?? at, at)
                 if (!Number.isFinite(start) || (thruDate != null && thruDate <= start))
                     return refuse("INVALID_PERIOD", "The permission must end after it starts")
                 const window = identity.grantWindow(periods, start, thruDate)
@@ -1389,7 +1381,7 @@ function applyGrantProposal(p) {
     const first = bundleList.find(row => !row.allowed)
     if (first) return refused(first.reasonCode, first.reason, {bundleList})
     const now = nowMs()
-    const fromDate = p.fromDate != null && p.fromDate !== "" ? ms(p.fromDate) : now
+    const fromDate = given(p.fromDate) ?? now
     if (!Number.isFinite(fromDate) || fromDate < now - 60000) throw new Error(ec.l10n.localize("A proposal's memberships start now or later"))
     const periodOf = groupId => identity.grantWindow(rows(MEMBER, {userGroupId: groupId, userId: account.userId}), fromDate)
     // an access administrator's own account: not a privileged bundle (SEC-ADM-90), nor, for the period it would add, one that
