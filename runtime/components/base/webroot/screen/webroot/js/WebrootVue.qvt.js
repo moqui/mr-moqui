@@ -3541,6 +3541,17 @@
     };
     moqui.focusBack = focusBack;
 
+    // Enter in a list row's text area of one line that grows with its text (rows="1" autogrow="true"), a text line that shows all of its
+    // words, saves the row as in a text line; Shift+Enter breaks the line.
+    function rowEnter(event) {
+        const area = event.target;
+        if (event.key !== "Enter" || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        if (area.tagName !== "TEXTAREA" || area.rows !== 1 || !area.closest(".q-textarea--autogrow") || !area.closest(".tr, tr") || !area.form) return;
+        event.preventDefault();
+        const button = Array.from(area.form.elements).find((el) => el.type === "submit");
+        if (button && !button.disabled) button.click();
+    }
+
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
     component("m-form", {
@@ -3814,6 +3825,7 @@
             const el = this.$refs.qForm.$el;
             // from now on it is the user who changes the fields, and not a control as it is drawn (WebrootWatch.js)
             if (moqui.watch) ["pointerdown", "keydown", "input"].forEach((name) => el.addEventListener(name, () => moqui.watch.touch(this), true));
+            el.addEventListener("keydown", rowEnter);
             // the focus-field is the dialog's default focus (m-dialog.focusFirst) and takes the cursor as formFocus says
             const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
             if (target) {
