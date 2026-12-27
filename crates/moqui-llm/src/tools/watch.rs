@@ -254,30 +254,22 @@ pub(crate) struct Begun {
     pub known: bool,
     /// Its last change when it was looked at.
     pub seq: i64,
+    /// A change wakes the asker: it asked for that now, or when the watch began.
+    pub wakes: bool,
 }
 
 fn start(place: &Place, args: &Json) -> ToolOutcome {
     let wakes = args.get("wake").and_then(Json::as_bool).unwrap_or(false);
     let hours = hours_of(args);
-    let begun = match begin(place, args, wakes, hours * HOUR) {
+    let begun = match begin(place, args, Some(wakes), hours * HOUR) {
         Ok(begun) => begun,
         Err(error) => return error.outcome(),
     };
     let again = if begun.known { "still watched" } else { "watched" };
-    let woken = match wakes.then(|| wake::may_wake(&place.facade, &place.conversation_id)) {
-        None => "",
-        Some(Ok(true)) => " A change starts a turn when you are not at work.",
-        Some(Ok(false)) => {
-            " No change starts a turn of this conversation, so do not say that one will: what changes when you are not at work is \
-             told to you at the next turn."
-        }
-        Some(Err(error)) => {
-            tracing::warn!(
-                "whether a change may start a turn of conversation {} was not read: {error}",
-                place.conversation_id
-            );
-            " It is not known now whether a change starts a turn when you are not at work."
-        }
+    let woken = match wakes.then(|| no_turn(place)) {
+        None => String::new(),
+        Some(None) => " A change starts a turn when you are not at work.".to_string(),
+        Some(Some(why)) => format!(" {why}"),
     };
     ToolOutcome::text(format!(
         "{} is {again} as {} for {hours} hours. A change is told to you before your next step.{woken} Read it now if you have \
@@ -285,6 +277,24 @@ fn start(place: &Place, args: &Json) -> ToolOutcome {
         begun.what, begun.watch_id
     ))
     .with_brief(begun.watch_id)
+}
+
+/// What an agent that asks for a turn at a change is told where none comes, or where that is not known; none where one may.
+fn no_turn(place: &Place) -> Option<&'static str> {
+    match wake::may_wake(&place.facade, &place.conversation_id) {
+        Ok(true) => None,
+        Ok(false) => Some(
+            "No change starts a turn of this conversation, so do not say that one will: what changes when you are not at work is \
+             told to you at the next turn.",
+        ),
+        Err(error) => {
+            tracing::warn!(
+                "whether a change may start a turn of conversation {} was not read: {error}",
+                place.conversation_id
+            );
+            Some("It is not known now whether a change starts a turn when you are not at work.")
+        }
+    }
 }
 
 /// The hours a watch is asked for.
@@ -295,11 +305,12 @@ pub(crate) fn hours_of(args: &Json) -> i64 {
 }
 
 /// Watch what `args` name (`page`, `sheet`, `path`, `entity` with `id`) for `lasts` milliseconds, as the asker of `place`.
+/// `wakes` says whether a change wakes the asker; none leaves that as it is, off for a new watch.
 ///
 /// # Errors
 ///
 /// Why it is not watched: [`ARGUMENTS`], [`TOO_MANY`], [`NOT_WATCHED`], or that it could not be read.
-pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Result<Begun, ToolError> {
+pub(crate) fn begin(place: &Place, args: &Json, wakes: Option<bool>, lasts: i64) -> Result<Begun, ToolError> {
     let failed = |error: Error| unread(&error);
     let target = target_of(&place.facade, args);
     if let Err(error) = &target {
@@ -374,7 +385,7 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Resu
         // another agent of the connection may have asked for longer
         expires = expires.max(known.expires);
     }
-    keep(place, &target, &watch_id, known.is_some(), &seen, (expires, wakes)).map_err(failed)?;
+    keep(place, &target, &watch_id, known.as_ref(), &seen, (expires, wakes)).map_err(failed)?;
     place
         .facade
         .watches()
@@ -383,6 +394,7 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Resu
         watch_id,
         what: target.plain(),
         known: known.is_some(),
+        wakes: wakes.unwrap_or(known.as_ref().is_some_and(|known| known.wake)),
         seq: known.map_or(0, |known| known.change_seq),
     })
 }
@@ -400,9 +412,9 @@ fn keep(
     place: &Place,
     target: &Target,
     watch_id: &str,
-    known: bool,
+    known: Option<&WatchRow>,
     seen: &Seen,
-    (expires, wakes): (i64, bool),
+    (expires, wakes): (i64, Option<bool>),
 ) -> Result<(), Error> {
     let facade = &place.facade;
     quietly(|| {
@@ -410,7 +422,9 @@ fn keep(
             let mut row = facade.make_value(WATCH)?;
             row.set("agentWatchId", Value::string(watch_id));
             row.set("expireDate", stamp(expires));
-            row.set("wake", Value::string(if wakes { "Y" } else { "N" }));
+            if known.is_none() || wakes.is_some() {
+                row.set("wake", Value::string(if wakes == Some(true) { "Y" } else { "N" }));
+            }
             match &place.asker {
                 // the run that asks now is the one whose rights it has
                 Asker::Run(run_id) => {
@@ -426,7 +440,11 @@ fn keep(
                     );
                 }
             }
-            if known {
+            if let Some(known) = known {
+                if wakes == Some(true) && !known.wake {
+                    // what came before it asked to be woken is no reason to wake it
+                    row.set("wakeSeq", Value::I64(known.change_seq));
+                }
                 return row.update(facade);
             }
             let now = now_millis();
@@ -443,6 +461,7 @@ fn keep(
             }
             row.set("changeSeq", Value::I64(0));
             row.set("toldSeq", Value::I64(0));
+            row.set("wakeSeq", Value::I64(0));
             row.create(facade)
         })
     })
@@ -467,7 +486,7 @@ fn wait(place: &Place, args: &Json) -> ToolOutcome {
     ToolOutcome::Pause(waits::for_watch(now_millis() + minutes * MINUTE))
 }
 
-fn list(place: &Place) -> ToolOutcome {
+pub(crate) fn list(place: &Place) -> ToolOutcome {
     let watches = match place.watches() {
         Ok(watches) => watches,
         Err(error) => return unread(&error).outcome(),
@@ -475,6 +494,9 @@ fn list(place: &Place) -> ToolOutcome {
     if watches.is_empty() {
         return ToolOutcome::text("You watch nothing.");
     }
+    // one that ended starts no turn
+    let asks = |watch: &WatchRow| watch.wake && watch.ended.is_none();
+    let why = watches.iter().any(asks).then(|| no_turn(place)).flatten();
     let now = now_millis();
     let lines = watches.iter().map(|watch| {
         let state = match (&watch.ended, watch.has_news()) {
@@ -483,7 +505,11 @@ fn list(place: &Place) -> ToolOutcome {
             (None, false) => "no change to tell".to_string(),
         };
         let left = ((watch.expires - now).max(0) + HOUR - 1) / HOUR;
-        let wakes = if watch.wake { ", wakes you" } else { "" };
+        let wakes = match (asks(watch), why) {
+            (false, _) => "",
+            (true, None) => ", wakes you",
+            (true, Some(_)) => ", asks to wake you",
+        };
         format!(
             "{}: {}, {state}, {left} h left{wakes}",
             watch.watch_id,
@@ -491,7 +517,8 @@ fn list(place: &Place) -> ToolOutcome {
         )
     });
     let lines: Vec<String> = lines.collect();
-    ToolOutcome::text(lines.join("\n")).with_brief(format!("{} watched", lines.len()))
+    let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
+    ToolOutcome::text(format!("{}{why}", lines.join("\n"))).with_brief(format!("{} watched", lines.len()))
 }
 
 fn stop(place: &Place, watch_id: &str) -> ToolOutcome {

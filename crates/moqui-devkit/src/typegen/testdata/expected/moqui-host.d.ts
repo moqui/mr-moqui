@@ -711,7 +711,8 @@ interface MoquiEntityFacade {
     /**
      * MR Moqui: the part of the page being made now shows this record, for Entity Watch: its tab is told when it changes.
      * With `focus` it is what the screen is about, so those who have it open see each other, unless `viewers` is false.
-     * `pk` is a map, or the one value of a one-key entity. False when nothing is watched here.
+     * Call it only after the screen's own check that the user may see the record. `pk` is a map, or the one value of a one-key
+     * entity. False when nothing is watched here.
      */
     watchRecord(entityName: string, pk: MoquiMap | string | number, options?: { focus?: boolean; viewers?: boolean } | null): boolean;
     /** MR Moqui: tell the tabs that show this record that it changed, after a write with SQL of your own. */

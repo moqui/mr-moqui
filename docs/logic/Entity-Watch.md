@@ -42,7 +42,9 @@ Apply shows the page as it is now and keeps what was typed:
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
-([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing.
+([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
+files of a record, the Calendar, the Team planner, the Timeline and the Backlog ask: their lists are offered a refresh, which
+leaves alone what is ticked, typed or open in an editor.
 
 ### Who else is here
 
@@ -118,6 +120,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
   - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
     common, and are not when each user changed most of theirs alone and then kept their own or saved it.
+  - Words are there once that two users each meant for themselves. What two type at one place at the same moment is taken for one
+    text when a third or more of it is the same: "Call Ada" and "Call Bob" become "Call Ada Bob".
   - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
     its way.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
@@ -133,6 +137,11 @@ Which forms:
 - One whose map a script makes names its entity, `co-edit="mantle.request.Request"`: its key fields are taken from the map or
   the context, and all its fields are shared. While a key field has no value (a form that adds a record) it is its user's
   alone.
+- Its user must have been given the record as the page was made, or see it by the app's rule: a find with their own authorization gave
+  it, or the screen's script named it with `ec.entity.watchRecord(entityName, pk)`, or `check#RecordVisible` says yes. An id in the address
+  of a page is not enough: the form of a record that a filter or a check kept from the user is that user's alone, also when
+  the page asks whether another user sees it, or a service signs another user in to read it. A page whose record a service reads with authorization disabled, by a rule of its own,
+  calls `watchRecord` once that gave it.
 - The entity must be watched, with those who have it open shown ([What is watched](#what-is-watched)). A form of a cached entity that
   does not say `watch="true"`, such as Mantle's `ProductStore`, is its user's alone, also when it names the entity.
 - Its page must say [what it is about](#what-a-screen-is-about), with a `<context>` that names a record: the window that offers
@@ -212,9 +221,11 @@ the text of a Knowledge page or a note.
   and Publish.
 - **A review is decided beside its change only.** The reviews that wait are above the page's text, and **Approve and publish**, **Request
   changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
-  another was published since the review was asked for, the dialog says that approving takes it away. A page opened from a review or a
-  notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
-  that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
+  another was published since the review was asked for, the dialog says that approving takes it away. In a
+  browser the page approves a review the same way: only in the dialog that compares it, which says that too. A page opened from a review or a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
+  that is gone) they are not offered. A browser shows a whiteboard's two versions by pictures drawn from what each version holds
+  (not the picture files kept beside it, whose names do not follow a copied or moved page), and approves it when the one asked
+  about could be drawn. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
   of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish nothing. **Approve
   selected** refuses a page review in a browser as well.
 - Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
@@ -276,7 +287,8 @@ together by those on one server. Where only some servers do, those are left out 
 ### Agents
 
 An agent can watch too: a record, a page, a sheet or what a screen shows, with the `watch` tool. It is told what changed and by whom, waits for it
-or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). Such a watch is no tab: it lasts for hours, counts
+or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). An agent of another program does so over MCP, and one in
+the cloud that is not at work is woken at an address that an administrator set ([MCP, Being woken](../ai/MCP.md#being-woken)). Such a watch is no tab: it lasts for hours, counts
 for none of the limits below, and shows nobody as being at a record.
 
 An agent that edits a page is at it, though: the window "Also here" and the line over the editor name it with the user it works for and the section it
@@ -298,7 +310,18 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
 the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
 or that wrote it before anyone had a page open, only that is known: every page with a record of that entity is told, and one
-that has only the record they belong to is not. A new row that a list's find would now match is not told.
+that has only the record they belong to is not. A new row that a list's find would now match is not told, but for these:
+
+- **A file or folder that comes into a folder of the resource database**, for those who list that folder: made, copied or moved
+  there. A folder of a git drive is told of every commit, push and fetch of its repository, and shows a change only where its
+  own list is another.
+- **A file that comes to a record** (Mantle's `RecordContent` and `OrderContent`; the content of the other records belongs to
+  them by its key or relationship), or is back from the trash.
+- **A work item that comes into a project**, made there or moved, for the Backlog, the Timeline and any page that read the
+  project.
+
+A page is told nothing of the files of a drive that is a folder on the server's disk, whoever writes them: they are no records, and
+no repository has them. Nor is it told of the first file of a drive nobody has put anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
 
@@ -307,7 +330,8 @@ A write with SQL of your own is told only when the code says so, with `ec.entity
 The record of a screen's `<context record-entity="..." record-id="..."/>` is what the screen is about: those who have it
 open may see each other. `viewers="false"` on it leaves them out (an HR case, a confidential issue). A script says the
 same with `ec.entity.watchRecord(entityName, pk, {focus: true, viewers: false})`, after the screen's own check that the
-user may see the record. The functions are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
+user may see the record. Without `focus` it says only that the page shows the record and the user was given it. The functions
+are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
 
 ## Settings
 

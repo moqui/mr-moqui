@@ -461,6 +461,41 @@ pub(crate) fn grant_stands(facade: &EntityFacade, grant_id: &str, user_id: &str)
     Ok(grant.is_some_and(|grant| millis(&grant, "refreshExpireDate").is_some_and(|end| now() <= end)))
 }
 
+/// The live grants of `user_id` ([`grant_stands`]), the newest first: the id, what the client is called and when it was let in.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn live_grants(facade: &EntityFacade, user_id: &str) -> Result<Vec<(String, String, Option<Value>)>, Error> {
+    let _authz = authz_off();
+    let grants = facade
+        .find(GRANT)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("revokedDate"))
+        .condition(Condition::greater("refreshExpireDate", stamp(now())))
+        .order_by("approvedDate", true)
+        .use_cache(false)
+        .list()?;
+    let mut live = Vec::new();
+    for grant in grants.values() {
+        let client = facade
+            .find(CLIENT)?
+            .eq(
+                "mcpOAuthClientId",
+                Value::string(text_of(grant, "mcpOAuthClientId").unwrap_or_default()),
+            )
+            .one()?;
+        live.push((
+            text_of(grant, "mcpOAuthGrantId").unwrap_or_default(),
+            client
+                .map(|row| Client::of_row(&row).display_name())
+                .unwrap_or_default(),
+            grant.get("approvedDate").cloned(),
+        ));
+    }
+    Ok(live)
+}
+
 // ---- upkeep and administration ----
 
 /// `clean#McpOAuth` (the job `clean_McpOAuth_hourly`): delete the grants that ended (revoked, past their hard end, or

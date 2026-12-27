@@ -1043,6 +1043,8 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentTriggerEvent",
         // written by the agent's own tool and the keeper of the watches; one that a preview asks for stays the sim's
         "moqui.agent.AgentWatch",
+        // where such a watch wakes an agent outside: its services and the push thread write it, never a run's sim
+        "moqui.agent.AgentWakeEndpoint",
         "moqui.agent.AgentTriggerState",
         "moqui.agent.AgentUserWithhold",
         "moqui.agent.BrowserWorker",

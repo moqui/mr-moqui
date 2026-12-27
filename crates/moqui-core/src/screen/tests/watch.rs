@@ -559,7 +559,7 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     .concat();
     let screen = format!(
         "<screen require-authentication=\"false\"><transition name=\"save\"><default-response type=\"none\"/></transition>\
-         <actions><script>context.point = ec.entity.find(\"{JOB}\").condition(\"printJobId\", ec.web.parameters.id).disableAuthz().one();\
+         <actions><script>context.point = ec.entity.find(\"{JOB}\").condition(\"printJobId\", ec.web.parameters.id).one();\
          context.made = {{ printJobId: \"P1\", jobName: \"x\" }}; context.adds = {{ printJobId: \"\" }};</script></actions>\
          <widgets>{widgets}</widgets></screen>"
     );
@@ -611,4 +611,117 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     assert_eq!(known(&there), known(&forms), "{body}");
     assert_eq!(body.matches("\"coEdit\"").count(), 2, "{body}");
     assert!(!page.get("/Forms.tui", "").body_text().contains("coEdit"));
+}
+
+/// A form whose map a script makes names its record by the id of the request. Its draft is not for a user who was not given that
+/// record: a filter kept it from them, or the screen's own check refused them after a read with authorization disabled. It is
+/// for one whose own find gave it, whom the screen's script says it was given to, or whom the app's rule lets see it; not for one
+/// whose page asks whether another user sees it.
+#[test]
+fn a_form_of_a_record_kept_from_its_user_is_shared_with_nobody() {
+    let page = Page::open("kept");
+    let find = |id: &str| format!("ec.entity.find(\"{JOB}\").condition(\"printJobId\", {id})");
+    let screen = format!(
+        "<screen require-authentication=\"false\"><transition name=\"save\"><default-response type=\"none\"/></transition>\
+         <actions><script>const {{id, how}} = ec.web.parameters; context.made = {{ printJobId: id }};\
+         if (how === \"hidden\") {hidden}.one(); if (how === \"checked\") {own}.disableAuthz().one();\
+         if (how === \"found\") {own}.one(); if (how === \"said\") ec.entity.watchRecord(\"{JOB}\", id);\
+         if (how === \"asked\") context.other = ec.service.sync().name(\"org.moqui.chat.ChatServices.check#RecordVisible\")\
+         .parameters({{ recordEntityName: \"{JOB}\", recordId: id, userId: \"bob\" }}).disableAuthz().call().recordVisible;\
+         if ([\"login\", \"system\"].includes(how)) context.other = ec.service.sync().name(\"test.Seen.find#As\")\
+         .parameters({{ printJobId: id, how }}).disableAuthz().call().seen;</script></actions>\
+         <widgets><context record-entity=\"{JOB}\" record-id=\"${{ec.web.parameters.id}}\"/>\
+         <form-single name=\"Made\" transition=\"save\" map=\"made\" co-edit=\"{JOB}\">\
+         <field name=\"jobName\"><default-field><text-line/></default-field></field></form-single>\
+         <label text=\"other: ${{other}}\" condition=\"other != null\"/></widgets></screen>",
+        hidden = find("\"GONE\""),
+        own = find("id"),
+    );
+    let root = std::path::Path::new(&page.root).with_file_name("Root");
+    std::fs::write(root.join("Kept.xml"), screen).unwrap();
+    let forms_of = |tab: &str, mode: &str, id: &str, how: &str| -> Vec<u64> {
+        let mut asked = request("GET", &format!("/Kept.{mode}"));
+        asked.query = [("id", id), ("how", how)]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let answer = page.send(asked, &format!("{tab};;page;1"));
+        assert_eq!(answer.status, 200, "{}", answer.body_text());
+        let forms = page.world.facade.watches().take_new_forms();
+        let named = ["co-edit=", "\"coEdit\""].map(|word| answer.body_text().matches(word).count());
+        assert_eq!(named.iter().sum::<usize>(), forms.len(), "{mode} {id} {how}");
+        page.news(tab, "page", 1);
+        forms.iter().map(|(_, form)| form.key).collect()
+    };
+    let shared = |mode: &str, id: &str, how: &str| forms_of("t1", mode, id, how).len();
+    for mode in ["qvt", "tui"] {
+        let of = |how: &str| shared(mode, "P1", how);
+        assert_eq!(["hidden", "checked", "found", "said"].map(of), [0, 0, 1, 1], "{mode}");
+    }
+    // so the one tab is no way into what another types there
+    let [key] = forms_of("t1", "qvt", "P1", "found")[..] else {
+        panic!("it is shared")
+    };
+    assert!(forms_of("t2", "qvt", "P1", "hidden").is_empty());
+    let there = page.world.facade.watches().tabs_with_form(key);
+    assert_eq!(there.iter().map(|(tab, _)| &*tab.tab).collect::<Vec<_>>(), ["t1"]);
+
+    let service = root.with_file_name("service").join("test/Seen.xml");
+    std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+    let rule = "<services><service verb=\"check\" noun=\"Seen\" authenticate=\"anonymous-all\"><in-parameters>\
+         <parameter name=\"recordEntityName\"/><parameter name=\"recordId\"/><parameter name=\"checkOnly\"/></in-parameters>\
+         <out-parameters><parameter name=\"recordVisible\" type=\"Boolean\"/></out-parameters>\
+         <actions><script>const job = ec.entity.find(recordEntityName).condition(\"printJobId\", recordId).one();\
+         recordVisible = !!job &amp;&amp; (ec.user.userId === \"bob\" || recordId === \"P1\")</script></actions></service>\
+         <service verb=\"find\" noun=\"As\" authenticate=\"anonymous-all\"><in-parameters><parameter name=\"printJobId\"/><parameter name=\"how\"/>\
+         </in-parameters><out-parameters><parameter name=\"seen\" type=\"Boolean\"/></out-parameters><actions><script>\
+         const find = () =&gt; { seen = !!ec.entity.find(\"moqui.basic.print.PrintJob\").condition(\"printJobId\", printJobId).one() };\
+         if (how === \"login\") ec.artifactExecution.runAsLogin(\"bob\", find);\
+         else ec.artifactExecution.runAsSystem(() =&gt; { ec.user.internalLoginUser(\"bob\");\
+         ec.artifactExecution.runAsUser(\"component://webroot/screen/webroot.xml\", find) })</script></actions></service></services>";
+    std::fs::write(&service, rule).unwrap();
+    let chat = crate::context::framework_dir().join("service/org/moqui/chat/ChatServices.xml");
+    let context = page.world.factory.new_context();
+    let failures = {
+        let _entered = context.enter();
+        crate::service::lint(&[chat, service]).unwrap()
+    };
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut hook = page
+        .world
+        .facade
+        .make_value("moqui.screen.ScreenThemeResource")
+        .unwrap();
+    for (name, value) in [
+        ("screenThemeId", Value::string("DEFAULT_QUASAR")),
+        ("sequenceNum", Value::I64(990)),
+        ("resourceTypeEnumId", Value::string("STRT_RECORD_VISIBLE_SERVICE")),
+        ("resourceValue", Value::string("test.Seen.check#Seen")),
+    ] {
+        hook.set(name, value);
+    }
+    hook.create(&page.world.facade).unwrap();
+    assert_eq!(["P1", "P2"].map(|id| shared("qvt", id, "checked")), [1, 0]);
+    // what is read to answer whether bob sees it, and by a service that signs bob in, ada was not given
+    page.world.user("bob", None);
+    assert_eq!(shared("qvt", "P1", "asked"), 1);
+    assert_eq!(
+        ["asked", "login", "system"].map(|how| shared("qvt", "P2", how)),
+        [0, 0, 0]
+    );
+    for how in ["asked", "login", "system"] {
+        let mut asked = request("GET", "/Kept.qvt");
+        asked.query = [("id", "P2"), ("how", how)]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let answer = page.send(asked, "t3;;page;1");
+        assert!(
+            answer.body_text().contains("other: true"),
+            "{how}: {}",
+            answer.body_text()
+        );
+    }
+    // a page that looks for changes may ask it too
+    let looked = page.check("/Kept.qvt", "t1;;page;2");
+    assert_eq!(header_value(&looked, WATCHED_HEADER).as_deref(), Some("1"));
+    assert!(looked.body_text().contains("co-edit="));
 }

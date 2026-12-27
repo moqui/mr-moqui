@@ -30,12 +30,16 @@ use crate::agent_watch::{WATCH, WATCH_ALL};
 use crate::run::quietly;
 use crate::text_of;
 
-const EMAIL: &str = "moqui.basic.email.EmailMessage";
+pub(super) const EMAIL: &str = "moqui.basic.email.EmailMessage";
 
 fn watching(settings: &str) -> Bed {
-    let bed = bed(&format!(
+    watched(bed(&format!(
         r#"/><agent-watch enabled="true" quiet-seconds="0" longest-quiet-seconds="0" {settings}"#
-    ));
+    )))
+}
+
+/// `bed` with a record that two users may watch, and its keeper at work.
+pub(super) fn watched(bed: Bed) -> Bed {
     {
         let _entered = bed.ctx.enter();
         for user in [USER, OTHER] {
@@ -50,7 +54,7 @@ fn watching(settings: &str) -> Bed {
 }
 
 /// What a call of `watch` with `key` answers: its text and its fields.
-fn watch(bed: &Bed, key: &str, arguments: Json) -> (String, Json) {
+pub(super) fn watch(bed: &Bed, key: &str, arguments: Json) -> (String, Json) {
     let params = json!({"name": "watch", "arguments": arguments, "_meta": meta(json!({}))});
     let (status, response) = rpc(bed, key, "tools/call", params);
     assert_eq!(status, 200, "{response}");
@@ -78,18 +82,18 @@ fn change(facade: &EntityFacade, subject: &str) {
 }
 
 /// Change the record as another user.
-fn other_changes(facade: &EntityFacade, subject: &str) {
+pub(super) fn other_changes(facade: &EntityFacade, subject: &str) {
     user::as_user(OTHER, || change(facade, subject)).unwrap();
 }
 
 /// Change the record in a request signed in with `key`.
-fn key_changes(bed: &Bed, key: &str, subject: &str) {
+pub(super) fn key_changes(bed: &Bed, key: &str, subject: &str) {
     user::login_user_key(key).unwrap();
     change(&bed.facade, subject);
     user::logout().unwrap();
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < deadline, "not in time: {what}");
@@ -108,7 +112,7 @@ fn kept(bed: &Bed, watch_id: &str) -> EntityValue {
     row.unwrap().unwrap()
 }
 
-fn stored(bed: &Bed, watch_id: &str, field: &str) -> String {
+pub(super) fn stored(bed: &Bed, watch_id: &str, field: &str) -> String {
     text_of(&kept(bed, watch_id), field).unwrap_or_default()
 }
 
@@ -116,7 +120,7 @@ fn millis(bed: &Bed, watch_id: &str, field: &str) -> i64 {
     crate::millis_of(kept(bed, watch_id).get(field).unwrap()).unwrap()
 }
 
-fn text<'a>(json: &'a Json, name: &str) -> &'a str {
+pub(super) fn text<'a>(json: &'a Json, name: &str) -> &'a str {
     json[name].as_str().unwrap_or_default()
 }
 

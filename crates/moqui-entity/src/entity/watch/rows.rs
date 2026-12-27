@@ -68,7 +68,7 @@ pub(crate) struct RowWatch {
     members: Option<HashSet<String>>,
     /// The rows still to note.
     left: usize,
-    /// The find is held to the user's authorization, which is not disabled.
+    /// The find is held to the authorization of the page's user ([`read::own`]).
     own: bool,
 }
 
@@ -102,7 +102,7 @@ impl RowWatch {
             of,
             members: None,
             left: read::find_rows(),
-            own: !(crate::hooks::get().authz_disabled)(),
+            own: read::own(),
         })
     }
 

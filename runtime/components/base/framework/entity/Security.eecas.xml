@@ -588,6 +588,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['url'], secrets: ['token']})</script></actions>
     </eeca>
+    <eeca id="AgentWakeEndpointSecretMoves" entity="moqui.agent.AgentWakeEndpoint" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
+            .moved(entityValue, originalValue, {endpoints: ['url'], secrets: ['token']})</script></actions>
+    </eeca>
     <eeca id="MapProviderSecretMoves" entity="moqui.maps.MapProvider" on-update="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['endpointUrl', 'providerKindEnumId'], secrets: ['apiKey']})</script></actions>
