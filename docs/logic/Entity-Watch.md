@@ -219,7 +219,8 @@ the text of a Knowledge page or a note.
   changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
   another was published since the review was asked for, the dialog says that approving takes it away. In a
   browser the page approves a review the same way: only in the dialog that compares it, which says that too. A page opened from a review or a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
-  that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
+  that is gone) they are not offered. A browser shows a whiteboard's two versions by their pictures, and approves it when the one asked
+  about has its picture there. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
   of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish nothing. **Approve
   selected** refuses a page review in a browser as well.
 - Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
