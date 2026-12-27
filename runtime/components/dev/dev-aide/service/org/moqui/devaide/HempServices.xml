@@ -1450,7 +1450,7 @@ along with this software (see the LICENSE.md file). If not, see
                 screen-extend of the parent, written too, mounts it.</description></parameter>
             <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default.</description></parameter>
             <parameter name="archetype"><description>Landing, List, Detail, Record360, Task, Board, Calendar, Split,
-                Settings, Wizard, Dialog, Report, Editor or Panel; empty for an empty screen.</description></parameter>
+                Settings, Wizard, Dialog, Report, Editor or Panel; None or nothing for an empty screen.</description></parameter>
             <parameter name="menuTitle"><description>The outline's title by default.</description></parameter>
         </in-parameters>
         <out-parameters>
