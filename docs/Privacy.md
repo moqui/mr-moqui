@@ -72,6 +72,10 @@ nothing of you.
   administrator who signs in as you, a holder of the Tools SQL runner, a holder of the permission to run server scripts
   (`GROOVY_SHELL_WEB`), any server script (which can read the location tables), the database's own tools and its backups
   can see what the server holds, and its audit history keeps who you shared with and until when, never where you were.
+- **Places where people see each other.** Where an app of your server has a place that you and others can be in at once, and
+  you are shown there, your browser or app sends where in it you stand, while that page is open, and the others there see it with
+  your name and what the app shows of you. It is a spot in the app's place, not where you are in the world. While you are not shown
+  you see nobody else there either, unless the app says otherwise. Your server passes it on and keeps none of it.
 - **Photos and videos.** Only those you take or pick to send, sent to your server; a photo or video taken in the app
   is kept in the app's cache, not in your gallery, and cleared at its next start.
 - **The release check.** Once a day while the app runs, and at a start after a day away, the app asks the project's

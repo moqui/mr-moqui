@@ -134,6 +134,7 @@ mod monitor_regressions;
 mod monitor_rum;
 mod monitor_tui;
 mod notws;
+mod notws_room;
 mod opensearch_start;
 mod pdf;
 mod pg_external;
