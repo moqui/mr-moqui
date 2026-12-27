@@ -129,6 +129,8 @@ pub struct SearchRequest {
     pub retrieval: Retrieval,
     /// Lexical keyset paging. Values correspond exactly to explicit sort fields.
     pub search_after: Option<Vec<Value>>,
+    /// Skip the exact `COUNT(*)` query when the caller only needs the page hits (for example boundary lookups).
+    pub skip_total: bool,
 }
 
 /// How a search finds its candidates.
@@ -168,6 +170,7 @@ impl SearchRequest {
             filter: None,
             retrieval: Retrieval::Lexical,
             search_after: None,
+            skip_total: false,
         }
     }
 }

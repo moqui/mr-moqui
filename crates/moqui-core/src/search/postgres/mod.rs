@@ -734,19 +734,29 @@ impl PostgresBackend {
             return Ok(None);
         }
         let mut sql = Sql::new(format!(
-            "SELECT signature FROM {}.document_index WHERE document_id = ",
+            "SELECT signature, to_regclass(format('%I.%I', {}, physical_name))::text AS existing \
+             FROM {}.document_index WHERE document_id = ",
+            literal(&self.schema),
             ident(&self.schema)
         ));
         sql.param(Value::string(document_id));
         let rows = self.tx.with_reserve(|conn| conn.query(&sql.text, &sql.params))?;
-        let found = rows.first().and_then(|row| row.get("signature")).map(to_plain_string);
+        let found = rows
+            .first()
+            .filter(|row| row.get("existing").is_some_and(|value| !value.is_null()))
+            .and_then(|row| row.get("signature"))
+            .map(to_plain_string);
         match &found {
             Some(signature) => {
                 lock(&self.absent).remove(document_id);
                 lock(&self.known).insert(document_id.to_string(), signature.clone());
             }
             None => {
-                lock(&self.absent).insert(document_id.to_string(), Instant::now());
+                if rows.is_empty() {
+                    lock(&self.absent).insert(document_id.to_string(), Instant::now());
+                } else {
+                    lock(&self.absent).remove(document_id);
+                }
             }
         }
         Ok(found)
@@ -1144,14 +1154,14 @@ impl PostgresBackend {
                     &[Value::string(&mapping.document_id)],
                 )?;
                 let have = rows.first().and_then(|row| row.get("signature")).map(to_plain_string);
-                if have.as_deref() == Some(signature.as_str()) {
-                    return Ok(true);
-                }
                 let exists = conn
                     .query("SELECT to_regclass(?)::text AS existing", &[Value::string(&table)])?
                     .first()
                     .and_then(|row| row.get("existing"))
                     .is_some_and(|value| !value.is_null());
+                if exists && have.as_deref() == Some(signature.as_str()) {
+                    return Ok(true);
+                }
                 let telemetry = super::telemetry::is_telemetry_index(&mapping.document_id)
                     || super::telemetry::is_telemetry_index(&mapping.physical_name);
                 // The old signature hashed the *previous* vector type. Recover that type from the database,
@@ -1192,11 +1202,18 @@ impl PostgresBackend {
                             return Ok(true);
                         }
                     }
-                    if !rows.is_empty() || exists {
+                    if exists {
                         return Err(Error::new(format!(
                             "telemetry index {} mapping changed; existing history is preserved. Apply an explicit non-destructive schema migration and update the search registry before retrying",
                             mapping.document_id
                         )));
+                    }
+                    if !rows.is_empty() {
+                        tracing::warn!(
+                            document = %mapping.document_id,
+                            table,
+                            "telemetry table missing for registered search index; recreating table"
+                        );
                     }
                 }
                 if current.is_some() {
@@ -1673,14 +1690,19 @@ impl SearchBackend for PostgresBackend {
     fn search(&self, mappings: &[Arc<DocumentMapping>], request: &SearchRequest) -> Result<SearchPage, Error> {
         let plan = search_sql(&self.schema, &self.text, mappings, request)?;
         let route = self.read_route(request.fresh_by);
-        let total = self
-            .query_on(route, &plan.count)?
-            .first()
-            .and_then(|row| row.get("total"))
-            .map(|value| to_plain_string(value).parse::<u64>().unwrap_or(0))
-            .unwrap_or(0);
+        let (counted_total, total_relation) = if request.skip_total {
+            (0, super::TotalRelation::Candidates)
+        } else {
+            let count = self
+                .query_on(route, &plan.count)?
+                .first()
+                .and_then(|row| row.get("total"))
+                .map(|value| to_plain_string(value).parse::<u64>().unwrap_or(0))
+                .unwrap_or(0);
+            (count, super::TotalRelation::Eq)
+        };
         let mut hits = Vec::new();
-        if request.limit > 0 && total > 0 {
+        if request.limit > 0 && (request.skip_total || counted_total > 0) {
             for row in self.query_on(route, &plan.select)? {
                 let mut body = parse_body(row.get("body"))?;
                 if request.sort.last().is_some_and(|s| s.field == "__cursor") {
@@ -1710,10 +1732,15 @@ impl SearchBackend for PostgresBackend {
                 });
             }
         }
+        let total = if request.skip_total {
+            u64::try_from(hits.len()).unwrap_or(u64::MAX)
+        } else {
+            counted_total
+        };
         Ok(SearchPage {
             hits,
             total,
-            total_relation: super::TotalRelation::Eq,
+            total_relation,
         })
     }
 
