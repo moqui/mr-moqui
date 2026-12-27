@@ -244,6 +244,13 @@ test("the key map runs a binding, a chord within its time, a screen's scope befo
     const described = keymap.describe();
     assert.deepEqual(described.find((entry) => entry.label === "Search"), { scope: "global", keys: keymap.isMac ? "⌘+K" : "Ctrl+K", label: "Search" });
     assert.equal(described.filter((entry) => entry.scope === "global").length, 5);
+    // but no chord whose first key another scope takes alone: it never starts
+    const hasContacts = () => keymap.describe().some((entry) => entry.label === "Contacts");
+    assert.equal(hasContacts(), true);
+    const offOwn = keymap.registerScope("app", [{ keys: "g", label: "Go in", run: () => {} }]);
+    assert.equal(hasContacts(), false);
+    offOwn();
+    assert.equal(hasContacts(), true);
     offGlobal();
     assert.deepEqual(keymap.scopes, []);
 });
