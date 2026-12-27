@@ -175,12 +175,15 @@ the text of a Knowledge page or a note.
   from the page by then.
 - **New page**, **Tags**, **Pin**, the page's files with **Download**, and **History** are there too. A link to a page nobody has written
   offers **Create this page**. The history lists the newest 100 versions; **See the change** shows what one changed against the version before,
-  with **Restore** and **Publish** under it. A note has the same but for files and Publish.
+  with **Restore** and **Publish** under it; Publish asks first, naming the version it takes the place of. A note has the same but for files
+  and Publish.
 - **A review is decided beside its change only.** The reviews that wait are above the page's text, and **Approve and publish**, **Request
-  changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that was published when the review was
-  asked for. When the change cannot be shown (a whiteboard, a version that is gone) they are not offered. The lists of the terminal that
-  approve other things (Notifications, its tab in the tray, the reviews of Knowledge) open the page for a page review; there
-  **Request changes** and **Refuse** stay, as they publish nothing. **Approve selected** refuses a page review in a browser as well.
+  changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
+  another was published since the review was asked for, the dialog says that approving takes it away. A page opened from a review or a
+  notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a version
+  that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the tray, the reviews
+  of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish nothing. **Approve
+  selected** refuses a page review in a browser as well.
 - Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
 - A page that is not edited together (a file that Knowledge keeps no record of, or one that is not Markdown) is saved whole. When it is
   not as the user read it any more nothing is written, whatever its version, and the choice is **Replace the whole page with mine**.
