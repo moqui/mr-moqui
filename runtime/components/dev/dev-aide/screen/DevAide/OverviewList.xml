@@ -16,9 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     dynamic container) and the browser diagram links to: the HEMP artifacts by the artifact diagram's groups in
     the process's order, a heading per group linking its page and a row per artifact type with its count and coverage
     line for the component picked (OverviewServices.get#HempOverview; for a site component its split by component), its
-    screen where Dev AIDE has one ("no screen yet" where not) and its section of the book, and the activities counted by
-    their derived state (plans/Dev-HEMP.md 3.6)
-    (service/org/moqui/devaide/Hemp.js). Its header has what Home had (H16): Publish of each root's unpublished site
+    screen and its section of the book, and the activities counted by their derived state (plans/Dev-HEMP.md 3.6;
+    service/org/moqui/devaide/Hemp.js). Its header has what Home had (H16): Publish of each root's unpublished site
     changes (its dialog, OverviewList/Publish.xml, with the activities the commit delivers, H21), the restart a change waits for with Rebuild and Restart, and the way to a site component when there is
     none. -->
 <!-- hemp: dev-aide:outline/Overview -->
@@ -51,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-row id="OverviewHeader"><row-col md="8">
-            <label type="p" text="The artifacts of HEMP, the process of the book, by group in the order the work goes: requirements, the existing system, the designs, what is built, and its review. Each opens its screen where Dev AIDE has one, and the menu follows the same order."/>
+            <label type="p" text="The artifacts of HEMP, the process of the book, by group in the order the work goes: requirements, the existing system, the designs, what is built, and its review. Each opens its screen, and the menu follows the same order."/>
             <link url="/qapps/dev/Book/The-Story-of-HEMP.md" url-type="plain" text="About HEMP" link-type="anchor" icon="sym_o_menu_book"/>
         </row-col><row-col md="4" style="text-right">
             <section-iterate name="OverviewPublish" list="publishRoots" entry="siteRoot"><widgets>
@@ -103,23 +102,25 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" text="Counted for the site component: its stories and those its high-level activities lead to in ${(hemp.reached || []).slice(1).join(', ')}." condition="hemp.site &amp;&amp; (hemp.reached || []).length > 1" style="m-muted" id="OverviewReached"/>
         <label type="p" text="The artifact index is being built: what is built from the designs is counted once it is." condition="!hemp.indexed" style="m-muted" id="OverviewIndexing"/>
         <label type="p" text="Activities by state: ${hemp.statesText}" condition="hemp.statesText" id="OverviewStates"/>
+        <!-- the links to activities reworded after they were made or last confirmed: a mark beside the states, not one -->
+        <status-chip text="${hemp.changedText}" color="warning" icon="sym_o_history" condition="hemp.changedText" id="OverviewChanged"/>
         <section-iterate name="OverviewGroups" list="groups" entry="group"><widgets>
             <container style="q-mt-md">
                 <link url="${group.url}" url-type="plain" text="${group.title}" link-type="anchor" style="text-h6" condition="group.url"/>
                 <label type="h6" text="${group.title}" condition="!group.url"/>
                 <form-list name="OverviewArtifacts" list="group.artifacts" skip-form="true" paginate="false">
-                    <field name="name"><conditional-field condition="url" title="Artifact">
-                        <link url="${url}" url-type="plain" text="${name}" link-type="anchor" tooltip="${text}"/></conditional-field>
-                        <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
+                    <field name="name"><default-field title="Artifact">
+                        <link url="${url}" url-type="plain" text="${name}" link-type="anchor" tooltip="${text}"/></default-field></field>
                     <field name="countText"><default-field title="Count"><display/></default-field></field>
                     <field name="coverageText"><default-field title="Coverage"><display/></default-field></field>
+                    <field name="changedText" hide="!hemp.changed"><default-field title="Changed"><status-chip text="${changedText}" color="warning" icon="sym_o_history"/></default-field></field>
                     <field name="splitText"><default-field title="By component"><display/></default-field></field>
                     <field name="role"><default-field title="Made by"><display/></default-field></field>
                     <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
                             tooltip="${name} in the HEMP book"/></default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="splitText"/></column>
-                        <column><field-ref name="coverageText"/><field-ref name="role"/><field-ref name="about"/></column>
+                        <column><field-ref name="coverageText"/><field-ref name="changedText"/><field-ref name="role"/><field-ref name="about"/></column>
                     </columns>
                 </form-list>
             </container>

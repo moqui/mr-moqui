@@ -13,6 +13,8 @@ OPT_EMBED_CHROMIUM=
 OPT_CONF=
 OPT_NOBUILD=
 OPT_LOCATION=
+# The last --https-port's number, empty for off or none: apply_run_env gives it as the port of the URLs too.
+OPT_HTTPS_PORT=
 OPT_PROPS=()
 OPT_REST=()
 
@@ -48,6 +50,7 @@ parse_run_opts() {
     OPT_CONF=
     OPT_NOBUILD=
     OPT_LOCATION=
+    OPT_HTTPS_PORT=
     OPT_PROPS=()
     OPT_REST=()
     while [ $# -gt 0 ]; do
@@ -99,9 +102,13 @@ parse_run_opts() {
                     https_port=${arg#--https-port=}
                 fi
                 case $https_port in
-                    off) OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false") ;;
+                    off)
+                        OPT_HTTPS_PORT=
+                        OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false")
+                        ;;
                     '' | *[!0-9]*) die "https port '$https_port' is not a number or off" ;;
                     *)
+                        OPT_HTTPS_PORT=$https_port
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port=$https_port")
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=true")
                         ;;
@@ -697,6 +704,10 @@ apply_run_env() {
     for prop in "${OPT_PROPS[@]}"; do
         export_var "${prop%%=*}" "${prop#*=}"
     done
+    # the port of the URLs and of the redirect to https, as a default of the start: over the conf files, while a -D, the
+    # environment and runtime/.env win in any spelling (a proxy's port kept there)
+    [ -z "$OPT_HTTPS_PORT" ] ||
+        export_var moqui_conf_default__webapp_list__webapp__WEBROOT__https_port "$OPT_HTTPS_PORT"
 }
 
 # A target directory of its own ($1) for a helper's cargo build, made with the cache directory tag cargo writes in one

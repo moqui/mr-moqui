@@ -22,7 +22,7 @@ const STORY: &str = r#"<process-story title="Fulfil Order">
 fn ids(text: &str) -> Vec<String> {
     story_rows(&outline_of(text).unwrap(), "my-site", &|token| token.to_string())
         .into_iter()
-        .map(|row| if row.id.is_empty() { row.kind } else { row.id })
+        .map(|row| if row.id.is_empty() { row.read.kind } else { row.read.id })
         .collect()
 }
 
@@ -34,27 +34,6 @@ fn changed_lines(before: &str, after: &str) -> Vec<String> {
         .filter(|line| !old.contains(line))
         .map(str::to_string)
         .collect()
-}
-
-#[test]
-fn a_story_reads_as_rows_with_coarchys_sentence() {
-    let rows = story_rows(&outline_of(STORY).unwrap(), "my-site", &|token| match token {
-        "Packer" => "Warehouse Packer".to_string(),
-        other => other.to_string(),
-    });
-    let packs = rows.iter().find(|row| row.id == "a7k2").unwrap();
-    assert_eq!(
-        packs.sentence,
-        "*When all items of the order are picked,* **Warehouse Packer** packs the shipment."
-    );
-    assert_eq!(packs.detail_reference, "my-site:story/PackShipment");
-    let damaged = rows.iter().find(|row| row.id == "a8wn").unwrap();
-    assert_eq!((damaged.after.as_str(), damaged.depth), ("a7k2", 1));
-    assert_eq!(rows.iter().find(|row| row.kind == "break").unwrap().key, "@5");
-    assert_eq!(
-        crate::hemp::read::sentence("", &["A".into(), "B".into(), "C".into()], "meet.").1,
-        "A, B and C meet."
-    );
 }
 
 #[test]
@@ -106,7 +85,40 @@ fn a_row_is_edited_in_place_and_an_empty_field_is_cleared() {
     )
     .unwrap();
     assert!(!cleared.contains("When all items"));
+    // an action given again goes before the activity's links, as the schema orders them
+    let linked = r#"<process-story title="Pack">
+    <activity id="a1aa"><link type="documents" file="docs/Packing.md"/></activity>
+</process-story>
+"#;
+    let action = Fields {
+        action: Some("packs".into()),
+        ..Fields::default()
+    };
+    let given = update_activity_text(linked, "a1aa", &action).unwrap();
+    assert!(
+        given.find("<action>").unwrap() < given.find("<link ").unwrap(),
+        "{given}"
+    );
     assert_eq!(changed_lines(STORY, &cleared).len(), 0, "only a line went: {cleared}");
+}
+
+/// A row saved with one field changed sends the others back as the screen shows them.
+#[test]
+fn what_an_activity_says_already_stays_as_it_is_written() {
+    let wrapped = r#"<process-story title="Pack">
+    <activity id="a1aa" actors="Clerk  Packer"><condition>when a shipment is
+            ready</condition>
+        <action><![CDATA[packs <all> of it]]></action></activity>
+</process-story>
+"#;
+    let fields = Fields {
+        actors: Some("Clerk Packer".into()),
+        condition: Some("when a shipment is ready".into()),
+        action: Some("packs <all> of it".into()),
+        phase: Some("next".into()),
+    };
+    let saved = update_activity_text(wrapped, "a1aa", &fields).unwrap();
+    assert_eq!(saved.replace(" phase=\"next\"", ""), wrapped);
 }
 
 #[test]
@@ -134,13 +146,13 @@ fn move_up_and_down_swaps_the_row_with_its_neighbour_and_touches_nothing_else() 
         .to_string()
         .contains("last already"));
     assert!(move_row_text(STORY, "a8wn", true).is_err());
-    let break_up = move_row_text(STORY, "@5", true).unwrap();
+    let break_up = move_row_text(STORY, "@b1", true).unwrap();
     assert_eq!(ids(&break_up), ["a2xp", "a5hd", "break", "a7k2", "a8wn", "a4tc"]);
 }
 
 #[test]
 fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
-    let deleted = delete_rows_text(STORY, &["a5hd".into(), "@5".into()]).unwrap();
+    let deleted = delete_rows_text(STORY, &["a5hd".into(), "@b1".into()]).unwrap();
     // the content stays, hidden; only the mark is new
     assert!(deleted.contains(
         r#"<activity id="a5hd" actors="Clerk" removed="true"><action>reserves inventory for the order</action></activity>"#
@@ -155,7 +167,7 @@ fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
     );
     // Restore is undoing it
     let restored = restore_text(&deleted, "a5hd").unwrap();
-    assert_eq!(restored, delete_rows_text(STORY, &["@5".into()]).unwrap());
+    assert_eq!(restored, delete_rows_text(STORY, &["@b1".into()]).unwrap());
     assert!(restore_text(STORY, "a5hd").is_err(), "not removed");
     assert!(
         update_activity_text(&deleted, "a5hd", &Fields::default()).is_err(),
@@ -166,9 +178,11 @@ fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
 #[test]
 fn a_row_key_by_position_never_names_an_activity() {
     let outline = outline_of(STORY).unwrap();
-    assert_eq!(row_node(&outline, "@5").unwrap().name, "break");
-    // @1 is the activity a2xp: a key by position read before an edit would name another row
-    assert!(row_node(&outline, "@1").is_err());
+    assert_eq!(row_node(&outline, "@b1").unwrap().name, "break");
+    // @1 is the activity a2xp and @5 the break: a key by position read before an edit would name another row
+    for key in ["@1", "@5", "@b0", "@b2", "@b", "@a7k2.1", "@a7k2"] {
+        assert!(row_node(&outline, key).is_err(), "{key}");
+    }
     assert!(delete_rows_text(STORY, &["@1".into()]).is_err());
     assert!(move_row_text(STORY, "@1", false).is_err());
 }

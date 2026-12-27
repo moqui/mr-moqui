@@ -662,7 +662,7 @@ own ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). How much i
   (`MOQUI_EMBED_RUNTIME`, set to `MOQUI_RUNTIME` or `runtime/`), so the components in `runtime/components` when it is built are the ones built in.
   Neither the binary nor `./moq archive` takes the names `crates/moqui-embedded/archive-excludes.txt` lists. Each file
   is deflated on its own; at the production level with mr-mantle, mr-boss and the other add-ons that is about 25 MB of
-  the binary for about 4,500 files. Cargo watches each component's top-level entries, not its `test/` or `.git`, and
+  the binary for about 4,500 files, and their `hemp/` sets about 1.5 MB more for 1,260 files. Cargo watches each component's top-level entries, not its `test/` or `.git`, and
   `./moq` passes the list of component directories (`MOQUI_EMBED_COMPONENTS`), so a new component packs again. The
   production and all levels pack the whole webroot, so they need the vault's browser module, which is built on demand
   ([Build](#build)): `./moq build` makes it before cargo, and a plain cargo build without it fails naming it.
@@ -782,8 +782,9 @@ A production archive carries no tests, plans or dev tools by default: it leaves 
 regression and acceptance suites, agent replays and load scripts), `plan/` and `plans/`, and the test set,
 `components/test/`, unless `--with-tests`, and the dev set, `components/dev/`, unless `--with-dev`. `--with-tests` is for a staging server that runs
 `moqui test` or client specs against itself; a demo server, whose conf loads the `demo` component from the dev set, needs
-`--with-dev`. `./moq component-zip` leaves out `test/` too, unless `--with-tests`, and the desktop app's runtime keeps
-the dev set (the tray's Developer tools) and leaves the tests out.
+`--with-dev`. Each component's `hemp/`, its requirements and designs, goes in: it documents what the component does, and
+applications may read it. `./moq component-zip` leaves out `test/` too, unless `--with-tests`, and the desktop app's runtime keeps
+the dev set (the tray's Developer tools) and each `hemp/`, and leaves the tests and plans out.
 
 `./moq archive --binary [file]` writes the binary alone instead, gzipped (`moqui-YYYYMMDD.gz`), built with the same
 file set in it (`--embed production`, or `--embed all` with `--with-tests` or `--with-dev`; `--embed-opensearch` and
@@ -1468,7 +1469,7 @@ there. The engine's GPU builds are linted where their toolkits are: candle's Vul
 `scripts/moq-test.sh` (the tests of `./moq`), `moqui test` for the components of `runtime/components/base` and
 `runtime/components/dev`, the demo component's specs (it is off by default, so the suite turns it on, with SSH off as on a demo server), the offline client
 specs of webroot and dev-aide, and the served client specs of those components. `./moq test-apps` runs `moqui test` and
-`moqui test-client --serve` over the application components. It runs no Rust tests. `./moq test-all` is both in turn.
+`moqui test-client --serve` over the application components, and `--offline` over those whose `test/client/suite.js` declares no server. It runs no Rust tests. `./moq test-all` is both in turn.
 `./moq help <task>` lists each one's suites.
 
 By default `./moq test-framework` builds the workspace tests, server and CPU ML helper together. The integration
@@ -1744,6 +1745,30 @@ run names each such file with its reason before the specs and again in the summa
 again), and exits 1 even when every spec passed. With `--serve` it still serves, and `moqui test-client --serve` names the
 files and does not pass either. With `--workers` each worker then loads its own database. Fix the file: a spec that
 fails in such a run may only be missing its rows. `moqui load` and a server's start log the file and go on.
+
+### The last results
+
+`moqui test` and `moqui test-client` keep the last result of each spec file in `runtime/tmp/spec-results/`, one small
+JSON file at the spec's own path (`mr-mantle/test/order/OrderToCashBasicFlow.spec.js.json`): when it ran, the SHA-256 of
+the spec file, the `moqui` that ran it, and each feature's name and outcome (`passed`, `failed` with the first line of
+its message, `ignored`, or `skipped` with the reason). Dev AIDE shows them on the steps of a test scenario
+([Dev-AIDE](tools/Dev-AIDE.md#the-results-of-the-specs)). A `where` row is a feature of its own name.
+
+- A spec's file is written as the spec ends, whole and then moved in place, so a run that dies leaves the results of the
+  specs before it. The workers of `--workers` and two runs at once take turns.
+- A run of some features (`--feature`) replaces only theirs, and forgets a `where` row that its name asked for and that is
+  gone. Each feature has the date, the spec's hash and the `moqui`
+  of its own run, so one that ran on an earlier text of the spec says so. A run of the whole file forgets a feature that is
+  renamed or gone, and marks the file `whole`: every `where` row is in it, which a run of some features alone cannot say.
+- A spec file that is gone takes its result with it at the next run of its component.
+- A client spec's result is kept when the run started the server (`--serve`) or needs none (`--offline`), also when that
+  server did not start: no feature has a result then, and the file says why. A run against another server is kept nowhere:
+  that server may have other files than these.
+- Only the specs of this runtime's components are kept, not those of a directory given by its path.
+- A result that cannot be written is one warning in the log, and the run goes on: the other specs' results are kept.
+
+Nothing deletes them by age. `./moq clean-dev`, `load-save` and `clean-all` remove `runtime/tmp` whole, and the results with
+it: until its next run a spec has none, and a scenario's step says "not run".
 
 ### Files and order
 

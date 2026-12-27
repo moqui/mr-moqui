@@ -809,7 +809,8 @@ task_archive() {
     # a copy of .env beside a conf or in a component is an instance's secrets too
     [ -z "$no_data" ] || excludes+=("$name/opensearch/data/*" "$name/*/.env" "$name/*/.env.*")
     # A production archive carries no tests, plans and dev set unless asked (plans/archive/Components-Dir.md 3.6): each
-    # component's test/ (its suites, agent replays and load scripts), plan/, plans/ and hemp/, the test set, and the dev set.
+    # component's test/ (its suites, agent replays and load scripts), plan/ and plans/, the test set, and the dev set. Its
+    # hemp/ goes in: the documentation of what is built, which applications may read.
     # Named one by one, since a wildcard would also take a directory of that name deeper in a component.
     local set component part
     ARCHIVE_LEFT_OUT=
@@ -827,15 +828,15 @@ task_archive() {
         excludes+=("$name/$TEST_SET" "$name/$TEST_SET/*")
         for set in "${COMPONENT_SETS[@]}"; do
             for component in "$RUNTIME_DIR/$set"/*/; do
-                for part in test plan plans hemp; do
+                for part in test plan plans; do
                     [ -d "$component$part" ] || continue
                     dir=$name/$set/$(basename "$component")/$part
                     excludes+=("$dir" "$dir/*")
                 done
             done
         done
-        ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the test set ($TEST_SET) and each component's test/, plan/, plans/
-  and hemp/ (--with-tests keeps them),"
+        ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the test set ($TEST_SET) and each component's test/, plan/ and plans/
+  (--with-tests keeps them),"
     fi
     # The seal goes with the database whose keys it keeps (plans/archive/Sealed-Secrets.md §3.3): an archive with no
     # database in it (an external one, none made yet, or --no-data) carries no seal of this runtime's, whatever its
@@ -1005,9 +1006,10 @@ The file goes in the current directory unless named elsewhere, with .zip (or .tg
 the name lacks it; a name ending in .tgz or .tar.gz means --tgz. A directory gets the default
 name inside it. The archive also leaves out .git, the target/ of component crates, OpenSearch
 logs, pid files, and any copy of the GPL helper in the runtime. A production archive carries no tests, plans or dev tools: it leaves out each
-component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/,
-plans/ and hemp/ (its requirements and designs), and the test set, components/test, unless --with-tests, and the dev set, components/dev,
-unless --with-dev. The database is copied as files, so the embedded Postgres must be stopped;
+component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/
+and plans/, and the test set, components/test, unless --with-tests, and the dev set, components/dev,
+unless --with-dev. Each component's hemp/ goes in: the requirements and designs of what it does, which
+document it and which applications may read. The database is copied as files, so the embedded Postgres must be stopped;
 an OpenSearch daemon with a pid file is stopped for the copy and started again after. Needs zip,
 or tar and gzip.
   ./moq archive
@@ -1045,7 +1047,7 @@ $EMBED_OPTIONS_HELP
                        conf/MoquiProductionConf.xml); relative to the runtime directory, or a path
       --tgz            A gzipped tar (.tgz) instead of a zip
       --with-save      Include runtime/save (the save-db copies)
-      --with-tests     Keep each component's test/, plan/, plans/ and hemp/, and the test set (an archive for a
+      --with-tests     Keep each component's test/, plan/ and plans/, and the test set (an archive for a
                        staging server that runs moqui test or client specs against itself)
       --with-dev       Keep the dev set (the dev tools still load only on a dev instance)
       --no-data        Leave out the instance data and secrets: of runtime/ only components/, conf/ and

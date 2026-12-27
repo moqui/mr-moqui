@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.basic.EnumerationType"/>
     </statement>
     <statement id="d6y7q">
-        <text>Status is of one type; a Status Flow says which can follow which.</text>
+        <text>Status is of one type; a Status Flow says which can follow which, and is kept by a component or is the
+            instance's own.</text>
         <link type="designs" ref="story/SystemMessages#a5p9h"/>
         <link type="implements" artifact="entity:moqui.basic.StatusItem"/>
         <link type="implements" artifact="entity:moqui.basic.StatusFlow"/>

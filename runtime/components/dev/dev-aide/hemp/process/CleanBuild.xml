@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="t7fbf"><text>Build the server from what would land, in a container with no network, in a volume no
         agent's command has had.</text></step>
     <step id="tvrku"><text>Run the specs the card names on that build.</text></step>
-    <step id="t39hs"><text>Keep each run with the hash of the tree it tested; keep none when a file changed
-        meanwhile.</text></step>
+    <step id="t39hs"><text>Keep each run with the hash of the tree it tested and what came of each feature; keep none when a
+        file changed meanwhile.</text></step>
     <step id="t484j"><text>Remove the volume, also after a failure or a stop.</text></step>
 </process-outline>

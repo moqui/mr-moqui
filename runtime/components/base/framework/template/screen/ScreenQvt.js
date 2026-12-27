@@ -39,7 +39,7 @@
 //  - The navigation bar sits above the table of a form-list and not in a table row.
 //  - The mask of a text-line is converted from the Inputmask patterns (9, a, *) to Quasar mask tokens.
 //  - In fields-initial a link does not replace the _display text of a display or display-entity before it in the same field.
-//  - A form-list with views (view-board, view-calendar, view-tree; not in Java) or a peek-url is in an m-list-views with its rows'
+//  - A form-list with views (view-board, view-calendar, view-tree, view-lanes; not in Java) or a peek-url is in an m-list-views with its rows'
 //    values, a card slot per row and, for a tree, a tree row slot per row.
 (function (T, S) {
     "use strict";
@@ -110,9 +110,9 @@
     };
 
     // The runtime. Its source is run once for each script engine, and every unit reads it as $v.
-    // parseOrder is ScreenSupport's, given to the runtime as source (the runtime is run from its own source), and so is $F,
-    // the form defaults in force (S.formDefaults).
-    const runtimeFunction = function (parseOrder, $F) {
+    // parseOrder and stepLinks are ScreenSupport's, given to the runtime as source (the runtime is run from its own source), and so is
+    // $F, the form defaults in force (S.formDefaults).
+    const runtimeFunction = function (parseOrder, $F, stepLinks) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -274,7 +274,7 @@
         const reset = () => {
             Object.assign(st, {
                 formName: "", fieldForm: "", owner: "", entry: "", multi: false, skipForm: false, inForm: false, inList: false, rowTexts: null,
-                accordion: "", accIndex: 0, accActive: "", disabled: false, selectedForm: false, textLinks: false
+                accordion: "", accIndex: 0, accActive: "", disabled: false, selectedForm: false, textLinks: false, menuItems: false, openDialog: null
             });
             saved.length = 0;
         };
@@ -286,6 +286,27 @@
         // its links are the list's in-cell links with the row's ids, and gives that state back when it ends, so the rows after it
         // render as before. The outermost unit ($depth 0) starts afresh.
         const units = [];
+        // A section, loop or include in a button-menu stands for its widgets: each link, label and dialog it writes is an
+        // item of the menu. st.menuItems holds in the units it renders, and not in the body of a dialog among them.
+        const menuSection = (render) => {
+            const outer = st.menuItems;
+            st.menuItems = true;
+            try { render(); } finally { st.menuItems = outer; }
+        };
+        const menuItem = (text) => (st.menuItems ? '<q-item class="m-button-menu-item"><q-item-section>' + text + "</q-item-section></q-item>" : text);
+        // Around the body of a container-dialog: its button is the menu's item, and what the body holds is not.
+        const dialogStart = () => {
+            st.openDialog = { menuItems: st.menuItems, outer: st.openDialog };
+            st.menuItems = false;
+            return st.openDialog.menuItems ? '<q-item class="m-button-menu-item"><q-item-section>' : "";
+        };
+        const containerDialogEnd = () => {
+            const dialog = st.openDialog;
+            st.openDialog = dialog.outer;
+            st.menuItems = dialog.menuItems;
+            w("</m-container-dialog>\n" + (st.menuItems ? "</q-item-section></q-item>" : ""));
+        };
+
         // the outermost unit of a render ($depth 0) starts afresh and gives back the state of a render it ran inside
         const enter = (depth) => {
             secText = null;
@@ -401,15 +422,15 @@
             const has = (name) => v.classes.indexOf(name) >= 0;
             return { required: has("required") || at(sub, "required") === "true", email: has("email"), url: has("url"), number: has("number"), digits: has("digits"), v };
         };
-        // The required prop of a widget: required by its validation, else bound to its require-when (while its visible-when,
-        // if any, also holds: a hidden field is not required).
+        // The required prop of a widget: required by its validation or its required attribute, else bound to its require-when;
+        // each while its visible-when, if any, holds: a hidden field is not required.
         const requiredAttrs = (n, check) => {
-            if (check.required) return { required: true };
             const sub = n.parent;
-            const requireWhen = sub ? first(sub, "require-when") : null;
-            if (!requireWhen) return {};
+            const requireWhen = sub && !check.required ? first(sub, "require-when") : null;
+            if (!check.required && !requireWhen) return {};
+            const shown = sub ? whenExpr(first(sub, "visible-when")) : "";
+            if (check.required) return shown ? { ":required": shown } : { required: true };
             const holds = whenExpr(requireWhen) || "true";
-            const shown = whenExpr(first(sub, "visible-when"));
             return { ":required": shown ? "(" + holds + ")&&(" + shown + ")" : holds };
         };
         // The rules of a field as the template array of functions, the messages localized here.
@@ -676,7 +697,9 @@
                 maxlength: at(n, "maxlength") || null, disable: disabled || null,
                 class: cls(check.v.classes || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null),
                 ...requiredAttrs(n, check), mask: mask ? quasarMask(mask) : null, "fill-mask": mask ? "_" : null,
-                "reverse-fill-mask": mask && check.number ? true : null, ":rules": rulesOf(n, check), form: owner(), tooltip: tip(n)
+                "reverse-fill-mask": mask && check.number ? true : null, ":rules": rulesOf(n, check), form: owner(), tooltip: tip(n),
+                // m-text-line hands it on to its input
+                inputmode: at(n, "input-mode") || null
             };
             Object.assign(attrs, defaultAttrs(n));
             w("<m-text-line" + A(Object.assign(attrs, bind(name, value))) + "></m-text-line>");
@@ -914,7 +937,7 @@
                 class: cls(dyn ? "dynamic-options" : null, xn(at(n, "style")) || null, check.v.classes || null),
                 multiple: multiple || null, "allow-empty": allowEmpty || null, combo: at(n, "combo-box") === "true" ? true : null,
                 "required-manual-select": at(n, "required-manual-select") === "true" ? true : null,
-                "submit-on-select": at(n, "submit-on-select") === "true" ? true : null, tooltip: tip(n), ":options": js_(list)
+                "submit-on-select": at(n, "submit-on-select") === "true" ? true : null, ...requiredAttrs(n, check), tooltip: tip(n), ":options": js_(list)
             };
             if (dyn) {
                 const remoteInfo = remote(dyn, at(dyn, "transition"));
@@ -1093,16 +1116,19 @@
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
             const type = labelTag(n);
             const map = at(n, "text-map") ? ec.resource.expression(at(n, "text-map"), "") : null;
-            let text = map ? ec.resource.expand(at(n, "text"), "", map) : ec.resource.expand(at(n, "text"), "");
+            // an attribute written over several lines is one line of words, as its translations have it: a line end before an indent is
+            // a space. A break that is meant (&#10;) stays, and so does a line end of a value.
+            const words = type === "pre" || type === "code" ? at(n, "text") : (at(n, "text") || "").replace(/\n(?=[ \t])/g, " ");
+            let text = map ? ec.resource.expand(words, "", map) : ec.resource.expand(words, "");
             if (!(String(text).trim() || at(n, "condition"))) return;
             if (!rawText(n)) {
                 text = t(text);
                 if (type !== "code" && type !== "pre") text = text.replace(/\n/g, "<br>");
             }
             // a space, not a newline: Vue drops whitespace with a newline between tags, and an inline label then touches its field
-            w("<" + type + A({
+            w(menuItem("<" + type + A({
                 id: nodeId(n) || null, class: cls("text-inline", xn(at(n, "style")) || null), title: at(n, "tooltip") ? x(at(n, "tooltip")) : null
-            }) + ">" + text + "</" + type + "> ");
+            }) + ">" + text + "</" + type + "> "));
         };
 
         // The attributes of a link element, read once for each element: a form-list row reads its links again on every row.
@@ -1138,6 +1164,16 @@
                     : "_" + l.url.replace(/\./g, "_");
             }
             return (st.fieldForm || xn(l.formName)) + "_" + l.fieldName + entry() + sec() + l.urlId;
+        };
+
+        // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
+        // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
+        const linkFormIds = new Map();
+        const linkFormId = (id) => {
+            const count = (linkFormIds.get(id) || 0) + 1;
+            linkFormIds.set(id, count);
+            return count === 1 ? id : id + "_" + count;
         };
 
         // The link text and URL of a link element, or null when the link shows nothing; whether the link is disabled is asked
@@ -1292,14 +1328,14 @@
             const open = labelWrapper ? "<m-field" + A({ label: label(n), "compact-text": st.textBox || null }) + ">" : "";
             const close = labelWrapper ? "</m-field>" : "";
             if (inField) {
-                const id = linkFieldId(n);
+                const id = linkFormId(linkFieldId(n));
                 const form = linkForm(n, parts, id);
                 if (form) sri.appendToAfterScreenWriter(form);
                 w(open + linkElement(n, parts, id) + close);
                 return;
             }
             const id = nodeId(n);
-            w(linkForm(n, parts, id) + open + linkElement(n, parts, id) + close + "\n");
+            w(menuItem(linkForm(n, parts, id) + open + linkElement(n, parts, id) + close + "\n"));
         };
 
         // Click to edit. An empty text writes nothing unless display-if-empty, which shows the placeholder to click; a select takes
@@ -1342,13 +1378,13 @@
             // disable-condition: the button shown disabled with its reason, and no dialog
             if (at(n, "disable-condition") && cond(at(n, "disable-condition"))) {
                 const reason = unavailableReason(x(at(n, "disable-message")) || null, buttonText);
-                w("<span" + A(reason.attrs) + "><q-btn" + A({
+                w(menuItem("<span" + A(reason.attrs) + "><q-btn" + A({
                     id: id + "_button", disabled: true, dense: inCell || null, flat: inCell || null, unelevated: inCell ? null : true,
                     "no-caps": true, icon: buttonIcon, label: buttonText || null, class: cls(inCell ? "m-link" : null, buttonStyle)
-                }) + "></q-btn>" + reason.tip + "</span>\n");
+                }) + "></q-btn>" + reason.tip + "</span>\n"));
                 return false;
             }
-            w("<m-container-dialog" + A({
+            w(dialogStart() + "<m-container-dialog" + A({
                 id, color: quasarColor(xn(at(n, "type") || "primary")) || null, width: at(n, "width") || null, "button-text": buttonText,
                 "button-icon": inCell ? null : buttonIcon, "button-class": inCell ? null : buttonStyle, title: x(at(n, "title")) || buttonText,
                 tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null,
@@ -1367,15 +1403,15 @@
             const buttonIcon = xn(at(n, "icon")) || null;
             const buttonStyle = xn(at(n, "button-style")) || null;
             if (url.getDisableLink()) {
-                w("<q-btn" + A({ disabled: true, dense: true, flat: true, "no-caps": true, icon: buttonIcon || "open_in_new", label: buttonText, class: buttonStyle }) + "></q-btn>");
+                w(menuItem("<q-btn" + A({ disabled: true, dense: true, flat: true, "no-caps": true, icon: buttonIcon || "open_in_new", label: buttonText, class: buttonStyle }) + "></q-btn>"));
                 return;
             }
-            w("<m-dynamic-dialog" + A({
+            w(menuItem("<m-dynamic-dialog" + A({
                 id, url: url.getUrlWithParams(), color, width: at(n, "width") || null, "button-text": buttonText, "button-icon": buttonIcon,
                 "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText,
                 tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
                 "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
-            }) + "></m-dynamic-dialog>");
+            }) + "></m-dynamic-dialog>"));
         };
 
         const dynamicContainer = (n) => {
@@ -1935,7 +1971,7 @@
             const checkboxAttrs = rowSel ? {
                 "checkbox-parameter": rowSel.parameter || rowSel.idField, ":checkbox-list-mode": rowSel.listMode || "false", ":checkbox-values": arr(ids)
             } : {};
-            // the board, calendar and tree views and the peek pane around the list (a list split in parts with skip-start or skip-end has none)
+            // the board, calendar, tree and lanes views and the peek pane around the list (a list split in parts with skip-start or skip-end has none)
             const views = cfg.views && !skipStart && !skipEnd ? Object.assign({ valueDescs: cfg.valueDescs.r }, cfg.views) : null;
             // a request for the rows of one of the views: they are the answer, and there is no list to write (viewsOpen)
             const rowsAsked = sri.getListRows();
@@ -2235,8 +2271,10 @@
         // card fields written as the list writes their cells (outside the row's form), so a card reads as its row does and its title link
         // opens the record. A column of a status board is each status of its type in sequence order (get#ListViewColumns), and the flow's
         // transitions tell the board where a card may go. A view-tree (style-guide §3.15) has a tree_{index} slot per row: the row's cells in
-        // a form of the row, as the list writes them, the first with the tree's indent; a peek-url is the detail the peek pane loads.
-        // The list is always written; the cards (of the board and the calendar) and the tree rows only for the view shown. For another
+        // a form of the row, as the list writes them, the first with the tree's indent; a view-lanes has a lane_{index} slot per row, a card
+        // as the board's with its own title, badge and fields, and the steps each row leads to as a list; a peek-url is the detail the peek
+        // pane loads.
+        // The list is always written; the cards (of the board and the calendar, or of the lanes) and the tree rows only for the view shown. For another
         // view the client asks for its rows when it is chosen (sri.getListRows): the same rows as an m-list-view-rows, and nothing else.
         // the key of the user's choice of view (the LIST_VIEW_ preference): the screen's path and the form's name
         const viewsKey = (n) => String(sri.getScreenUrlInstance().path || "").replace(/^\/(apps|qapps)(?=\/|$)/, "") + "#" + at(n, "name");
@@ -2269,7 +2307,7 @@
         // {form id}_view (the client's, on a page with more lists), else the view parameter (a view of the list; a screen may have a
         // parameter of that name for a choice of its own), else the user's last choice, else the first
         const viewNames = (n, v) => {
-            const has = { list: true, board: !!v.board, calendar: !!v.calendar, tree: !!v.tree };
+            const has = { list: true, board: !!v.board, calendar: !!v.calendar, tree: !!v.tree, lanes: !!v.lanes };
             const named = listOf(at(n, "views")).filter((name, index, all) => has[name] === true && all.indexOf(name) === index);
             return named.length ? named : Object.keys(has).filter((name) => has[name]);
         };
@@ -2286,9 +2324,11 @@
             const board = v.board;
             const calendar = v.calendar;
             const tree = v.tree;
+            const lanes = v.lanes;
             const ab = (name) => (board ? at(board, name) : "");
             const ac = (name) => (calendar ? at(calendar, name) : "");
             const atr = (name) => (tree ? at(tree, name) : "");
+            const al = (name) => (lanes ? at(lanes, name) : "");
             const rollupNames = v.rollups.map((part) => part.name);
             const groupNames = v.groups.map((part) => part.name);
             const needed = [];
@@ -2302,6 +2342,10 @@
             ["start-field", "end-field", "title-field", "color-field", "all-day-field", "resource-field"].forEach((name) => need(ac(name)));
             ["parent-field", "child-count-field"].forEach((name) => need(atr(name)));
             rollupNames.forEach(need);
+            if (lanes) {
+                v.keys.lanes.concat(v.step.title.name, v.step.badge ? v.step.badge.name : "", v.step.fields.map((f) => f.name), al("lane-field"), al("divider-field"), al("number-field")).forEach(need);
+            }
+            const linkNames = [al("next-field"), al("previous-field")].filter((name) => name);
             const plain = (value) => (value === null || value === undefined ? null : typeof value === "object" ? String(value) : value);
             const rows = [];
             for (let i = 0; i < info.count; i++) {
@@ -2315,6 +2359,7 @@
                         const display = shown[name + "_display"];
                         if (display !== undefined && display !== null && display !== "" && String(display) !== String(row[name] === null ? "" : row[name])) row[name + "_display"] = String(display);
                     });
+                    linkNames.forEach((name) => { row[name] = stepLinks(ec.context.get(name)); });
                     rows.push(row);
                 } finally {
                     sri.endFormListRow();
@@ -2408,6 +2453,39 @@
                     transition: url ? url.path : null, parameters: url ? Object.assign({}, url.getParameterMap(), hidden) : null
                 };
                 if (atr("confirm-move") === "true") treeCfg.confirmMove = true;
+                if (Number(atr("max-level")) > 0) treeCfg.maxLevel = Number(atr("max-level"));
+            }
+            // the lanes: the known ones in order as a board's columns, and what a move, an arrow and a new step post (none when
+            // move-condition is false)
+            let lanesCfg = null;
+            if (lanes) {
+                const changes = !v.moves.lanes || v.moves.lanes();
+                const use = (name) => (changes ? viewTransition(al(name)) : null);
+                const move = use("transition");
+                const link = use("link-transition");
+                const create = use("create-transition");
+                const screenOf = (name) => {
+                    const screen = changes && al(name) ? sri.makeUrlByType(al(name), "transition", null, "false") : null;
+                    return screen && !screen.getDisableLink() ? screen.getUrlWithParams() : null;
+                };
+                const createScreen = screenOf("create-screen");
+                const linkScreen = screenOf("link-screen");
+                const posts = (url) => (url ? Object.assign({}, url.getParameterMap(), hidden) : null);
+                const laneField = al("lane-field");
+                const order = listOf(al("lane-order"));
+                const isStatus = /^statusId$|StatusId$/.test(laneField);
+                lanesCfg = {
+                    laneField: laneField || null, titleField: v.step.title.name, keyFields: v.keys.lanes, nextField: al("next-field") || null, previousField: al("previous-field") || null,
+                    dividerField: al("divider-field") || null, numberField: al("number-field") || null, laneOrder: order, parameterName: al("parameter-name") || null,
+                    columns: laneField && (isStatus || order.length) ? listViewColumns(distinct(order.concat(rows.map((row) => row[laneField]))), null, isStatus, null).columns : [],
+                    transition: move ? move.path : null, parameters: posts(move),
+                    linkTransition: link ? link.path : null, linkParameters: posts(link), linkParameterName: al("link-parameter-name") || null, linkLabelName: al("link-label-name") || null,
+                    linkScreen, linkScreenParameters: linkScreen ? hidden : null,
+                    createTransition: create ? create.path : null, createScreen, createParameters: create ? posts(create) : createScreen ? hidden : null,
+                    createTitle: al("create-title") ? x(al("create-title")) : null
+                };
+                const labels = v.laneLabels ? v.laneLabels() : {};
+                if (Object.keys(labels).length) lanesCfg.laneLabels = labels;
             }
             // peek-url: a row's detail, with its key and peek=true, in a pane beside the list
             let peekCfg = null;
@@ -2415,7 +2493,7 @@
             if (peek && v.keys.peek.length) peekCfg = { url: peek.path, parameters: peek.getParameterMap(), keyField: v.keys.peek[0] };
             const settings = {
                 ":rows": js_(rows), ":board": boardCfg ? js_(boardCfg) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null,
-                ":tree": treeCfg ? js_(treeCfg) : null
+                ":tree": treeCfg ? js_(treeCfg) : null, ":lanes": lanesCfg ? js_(lanesCfg) : null
             };
             if (rowsAsked) {
                 sri.startListRows();
@@ -2427,24 +2505,30 @@
                     ":peek": peekCfg ? js_(peekCfg) : null, shown, chosen, "rows-url": names.length > 1 ? sri.getCurrentScreenUrl().path : null, "rows-form": formId
                 })) + ">\n");
             }
+            const text = (value) => (value === null || value === undefined ? "" : String(value));
             // a card per row, outside the row's form: its cells show their text, links and dialogs as in the list
             push();
             Object.assign(st, { inForm: false, skipForm: true, multi: false, owner: "" });
             const cell = (part) => {
                 if (part && part.cell) part.cell();
             };
-            for (let i = 0; i < info.count && (shown === "board" || shown === "calendar"); i++) {
+            // the slot's name and the card's parts: the board's and the calendar's card, or the lanes' step
+            const cards = shown === "board" || shown === "calendar" ? { slot: "card_", title: v.title, badge: v.badge, fields: v.fields }
+                : shown === "lanes" ? Object.assign({ slot: "lane_" }, v.step) : null;
+            for (let i = 0; i < info.count && cards; i++) {
                 if (rows[i] && rows[i]._moquiRowType) continue;
+                // a row with no key, or a line across the lanes, is no step
+                if (lanes && shown === "lanes" && (!text(rows[i][v.keys.lanes[0]]) || text(rows[i][al("divider-field")]))) continue;
                 sri.startFormListRow(info, i);
                 try {
                     st.entry = "c" + i;
-                    w('<template v-slot:card_' + i + '><div class="m-card-head row no-wrap"><div class="m-card-title">');
-                    if (v.title.cell) cell(v.title);
-                    else w(t(rows[i][v.title.name + "_display"] || rows[i][v.title.name] || ""));
+                    w("<template v-slot:" + cards.slot + i + '><div class="m-card-head row no-wrap"><div class="m-card-title">');
+                    if (cards.title.cell) cell(cards.title);
+                    else w(t(rows[i][cards.title.name + "_display"] || rows[i][cards.title.name] || ""));
                     w("</div>");
-                    if (v.badge) { w('<div class="m-card-badge">'); cell(v.badge); w("</div>"); }
+                    if (cards.badge) { w('<div class="m-card-badge">'); cell(cards.badge); w("</div>"); }
                     w("</div>");
-                    v.fields.forEach((f) => {
+                    cards.fields.forEach((f) => {
                         w('<div class="m-card-field"><span class="m-card-label m-muted">' + t(f.label()) + '</span><span class="m-card-value">');
                         cell(f);
                         w("</span></div>");
@@ -2684,7 +2768,7 @@
             reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st, screenKey,
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
-            image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
+            image, label: labelWidget, link, editable, containerDialog, containerDialogEnd, menuSection, dynamicDialog, dynamicContainer, tree,
             subscreensTabs, subscreensPanel, formOpen, formClose, fieldBox, fieldBoxClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
             formList, rowCellOpen, rowCellClose, valueText, sectionPaginate, headerCell, stamp,
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
@@ -2696,7 +2780,7 @@
         Object.defineProperty(globalThis, "$mqQvt", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")(" + S.parseOrder.toString() + ", " + S.formDefaultsSource() + ");";
+    const runtime = "(" + runtimeFunction.toString() + ")(" + S.parseOrder.toString() + ", " + S.formDefaultsSource() + ", " + S.stepLinks.toString() + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends (enter and leave above)
     const prelude = "const $v = globalThis.$mqQvt;\n$v.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$v.leave($depth);\n}\n";
@@ -2999,15 +3083,16 @@
         `.replace(/\n$/, "");
     };
 
-    // The views of a form-list for the runtime (viewsOpen): the view-board, view-calendar and view-tree elements, the key fields of each
+    // The views of a form-list for the runtime (viewsOpen): the view-board, view-calendar, view-tree and view-lanes elements, the key fields of each
     // (key-fields, else the fields whose widget is hidden, else the row-selection id-field) and of the peek-url, the cards' title, badge
     // and fields with the code of their cells, as the list writes them, and the titles of the board's group fields and the tree's roll-up
-    // fields; null without a view element or a peek-url.
+    // fields; the lanes' own title, badge and fields as step, the board's when it names none; null without a view element or a peek-url.
     const viewsConfig = (node, fields) => {
         const board = child(node, "view-board");
         const calendar = child(node, "view-calendar");
         const tree = child(node, "view-tree");
-        if (!board && !calendar && !tree && !attr(node, "peek-url")) return "null";
+        const lanes = child(node, "view-lanes");
+        if (!board && !calendar && !tree && !lanes && !attr(node, "peek-url")) return "null";
         const of = (el, name) => (el ? attr(el, name) : "");
         const names = (text) => String(text || "").split(",").map((name) => name.trim()).filter((name) => name);
         const byName = {};
@@ -3030,19 +3115,25 @@
         const part = (name) => `{"name": ${lit(name)}, "label": ${labelOf(name)}, "cell": ${cellOf(name)}}`;
         const label = (name) => `{"name": ${lit(name)}, "label": ${labelOf(name)}}`;
         const badge = of(board, "badge-field");
+        const stepBadge = of(lanes, "badge-field") || badge;
+        const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;
+        const parts = (list) => list.filter((name) => byName[name]).map(part).join(",\n");
+        const labelsCode = (el, what, name, kept) => (el && attr(el, name) ? `() => (${S.columnLabelsCode(attr(el, name), `${what} of form-list ${attr(node, "name")}`, name, kept)})` : "null");
         const groupNames = [of(board, "group-field")].concat(names(of(board, "group-fields"))).filter((name, index, all) => name && all.indexOf(name) === index);
         // move-condition: whether the view's transition is offered for this render; null when the view has none. column-labels: the
         // board's titles by column value (labels), null when not given
         const moveCode = (el, what) => (el && attr(el, "move-condition") ? `() => ${S.heldCode(attr(el, "move-condition"), `moves of the ${what} of form-list ${attr(node, "name")}`)}` : "null");
         return `{"board": ${board ? bareLit(board) : "null"}, "calendar": ${calendar ? bareLit(calendar) : "null"}, "tree": ${tree ? bareLit(tree) : "null"},
+            "lanes": ${lanes ? bareLit(lanes) : "null"},
             "keys": {"board": ${JSON.stringify(keyFields(board))}, "calendar": ${JSON.stringify(keyFields(calendar))}, "tree": ${JSON.stringify(keyFields(tree))},
-                "peek": ${JSON.stringify(keyFields(tree || board || calendar || node))}},
+                "lanes": ${JSON.stringify(keyFields(lanes))}, "peek": ${JSON.stringify(keyFields(tree || board || calendar || lanes || node))}},
             "title": ${part(titleName)}, "badge": ${badge ? part(badge) : "null"},
-            "fields": [${cardNames.filter((name) => byName[name]).map(part).join(",\n")}],
+            "fields": [${parts(cardNames)}],
+            "step": ${lanes ? `{"title": ${part(of(lanes, "card-title-field") || titleName)}, "badge": ${stepBadge ? part(stepBadge) : "null"}, "fields": [${parts(stepNames)}]}` : "null"},
             "groups": [${groupNames.length > 1 ? groupNames.map(label).join(", ") : ""}],
             "rollups": [${names(of(tree, "rollup-fields")).map(label).join(", ")}],
-            "moves": {"board": ${moveCode(board, "view-board")}, "tree": ${moveCode(tree, "view-tree")}},
-            "labels": ${board && attr(board, "column-labels") ? `() => (${S.columnLabelsCode(attr(board, "column-labels"), `view-board of form-list ${attr(node, "name")}`)})` : "null"}}`;
+            "moves": {"board": ${moveCode(board, "view-board")}, "tree": ${moveCode(tree, "view-tree")}, "lanes": ${moveCode(lanes, "view-lanes")}},
+            "labels": ${labelsCode(board, "view-board", "column-labels", "columns")}, "laneLabels": ${labelsCode(lanes, "view-lanes", "lane-labels", "lanes")}}`;
     };
 
     // A form-list for the runtime: its attributes and its hidden-parameters, which every form of the list posts
@@ -3256,14 +3347,15 @@
     const containerDialogMacro = stmt((node, children) => js`
         if ($v.containerDialog(${bareLit(node)})) {
             ${children}
-            sri.write("</m-container-dialog>\\n");
+            $v.containerDialogEnd();
         }
     `);
 
     // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu. An item is a plain
     // row around its own button or link, the one entry of the action (ACC-UI-041): a clickable row was a second button of
     // the same name that Enter did nothing on. The menu's content class, m-button-menu, gives it the keyboard of a menu
-    // (qvt.onButtonMenuKeydown: ArrowDown and ArrowUp move between the items' controls).
+    // (qvt.onButtonMenuKeydown: ArrowDown and ArrowUp move between the items' controls). A section, loop or include among
+    // them has no row of its own: each widget it writes has one (menuSection), so one that writes nothing leaves none.
     const buttonMenuMacro = stmt((node) => {
         const condition = attr(node, "condition");
         const image = child(node, "image");
@@ -3286,7 +3378,7 @@
                     // as Java: the image child in the place of the text
                     ${image ? image.source : "sri.write($text);"}
                     sri.write(($badge ? "<q-badge class=\\"on-right\\" transparent>" + $v.t($badge) + "</q-badge>" : "") + "</template><q-list>");
-                    ${linkItems.map((kid) => condGuard(attr(kid, "condition"), `sri.write("<q-item class=\\"m-button-menu-item\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
+                    ${linkItems.map((kid) => S.menuSectionNames.includes(kid.name) ? `$v.menuSection(() => {\n${kid.source}});\n` : condGuard(attr(kid, "condition"), `sri.write("<q-item class=\\"m-button-menu-item\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
                     sri.write("</q-list></q-btn-dropdown>\\n");
                 }
             }

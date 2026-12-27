@@ -31,6 +31,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use moqui_core::resource::malware::stand_in::StandIn;
+use moqui_devkit::testkit::results::Keeper;
 use moqui_devkit::testkit::{spec_offline, suite_server, Failure, SpecResult, SuiteServer};
 use moqui_lib::error::Error;
 
@@ -412,13 +413,15 @@ fn tail(path: &Path) -> String {
         .join("\n")
 }
 
-/// Each spec of `components` failed in setup with `message`, as when its server does not start.
+/// Each spec of `components` failed in setup with `message`, as when its server does not start, which is kept as its last result:
+/// it did not run, and why.
 fn failed_specs(
     components: &[TestComponent],
     message: &str,
     print: &mut dyn FnMut(&str),
 ) -> Vec<report::ComponentSpec> {
     let mut results = Vec::new();
+    let keeper = Keeper::of(&crate::runtime_framework_dirs().0);
     for component in components {
         for spec in &component.specs {
             print(&format!(
@@ -426,24 +429,26 @@ fn failed_specs(
                 spec.name,
                 message.lines().next().unwrap_or("")
             ));
+            let result = SpecResult {
+                name: spec.name.clone(),
+                display: spec.display.clone(),
+                cases: Vec::new(),
+                setup_failure: Some(Failure {
+                    kind: "error".to_string(),
+                    block: "server".to_string(),
+                    message: message.to_string(),
+                    location: None,
+                    stack: String::new(),
+                    details: Vec::new(),
+                    attachments: Vec::new(),
+                }),
+                cleanup_failure: None,
+                duration: Duration::ZERO,
+            };
+            keeper.keep(&component.dir, spec, &result, None);
             results.push(report::ComponentSpec {
                 component: component.name.clone(),
-                result: SpecResult {
-                    name: spec.name.clone(),
-                    display: spec.display.clone(),
-                    cases: Vec::new(),
-                    setup_failure: Some(Failure {
-                        kind: "error".to_string(),
-                        block: "server".to_string(),
-                        message: message.to_string(),
-                        location: None,
-                        stack: String::new(),
-                        details: Vec::new(),
-                        attachments: Vec::new(),
-                    }),
-                    cleanup_failure: None,
-                    duration: Duration::ZERO,
-                },
+                result,
             });
         }
     }

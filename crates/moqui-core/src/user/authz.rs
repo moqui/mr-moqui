@@ -515,6 +515,20 @@ pub(crate) fn permitted_own_grant(
     Ok(permitted && grant.is_none_or(|id| info.aacv.as_ref().is_some_and(|row| row.artifact_authz_id == id)))
 }
 
+/// Whether an authorization service has a say in the screens the current user may open or the services behind a
+/// transition: another user in the same groups may then be answered otherwise, which without one they never are.
+pub(crate) fn authz_service_decides_screens() -> Result<bool, Error> {
+    let _guard = disable_authz_guard()?;
+    let checks = user_checks(&entity_facade()?)?;
+    Ok(checks.iter().any(|check| {
+        !check.authz_service_name.is_empty()
+            && matches!(
+                check.artifact_type.as_str(),
+                "AT_XML_SCREEN" | "AT_XML_SCREEN_TRANS" | "AT_SERVICE"
+            )
+    }))
+}
+
 /// What a push asks of [`is_permitted`].
 pub(crate) struct Permit<'a> {
     pub(crate) requires_authz: bool,

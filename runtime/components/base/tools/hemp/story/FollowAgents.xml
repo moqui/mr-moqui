@@ -48,6 +48,10 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If agents present in calls</condition>
         <action>reviews who presents now and ends it</action>
     </activity>
+    <activity id="aw7tc" actors="framework:Administrator">
+        <condition>If agents watch for changes</condition>
+        <action>reviews what kinds they watch, for whom and until when, and ends a watch</action>
+    </activity>
     <break/>
     <activity id="ab6cw" actors="framework:Administrator">
         <action>approves a lesson an agent learned for everyone, or rejects it</action>

@@ -1583,9 +1583,18 @@ fn project(row: &Row, columns: &[String]) -> DbRow {
     DbRow {
         columns: columns
             .iter()
-            .map(|name| (name.as_str().into(), row.get(name).cloned().unwrap_or(Value::Null)))
+            .map(|name| (name.as_str().into(), column_value(row, name)))
             .collect(),
         origins: None,
+    }
+}
+
+/// The value of a selected column: a `COALESCE` one's is the first of its fields that is not null.
+fn column_value(row: &Row, column: &str) -> Value {
+    let value = |field: &str| row.get(field).filter(|value| !value.is_null()).cloned();
+    match column.strip_prefix("COALESCE ") {
+        Some(fields) => fields.split(' ').find_map(value).unwrap_or(Value::Null),
+        None => value(column).unwrap_or(Value::Null),
     }
 }
 
@@ -2093,6 +2102,17 @@ fn parse_columns(cur: &mut Cur) -> Result<Vec<(String, String)>, Error> {
                 let field = cur.quoted()?;
                 cur.expect_symbol(b')')?;
                 format!("{function} {field}")
+            }
+            None if cur.eat_keyword("COALESCE") => {
+                // kept as the word and its fields, with a space before each
+                cur.expect_symbol(b'(')?;
+                let mut column = format!("COALESCE {}", cur.quoted()?);
+                while cur.eat_symbol(b',') {
+                    column.push(' ');
+                    column.push_str(&cur.quoted()?);
+                }
+                cur.expect_symbol(b')')?;
+                column
             }
             None => cur.quoted()?,
         };

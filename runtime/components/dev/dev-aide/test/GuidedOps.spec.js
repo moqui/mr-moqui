@@ -242,6 +242,9 @@ feature("an entity's element, Add field's naming and kinds, and a data file's ta
             .seed.some(xml => xml.includes('enumTypeId="ExampleContactChannel"') && xml.includes('description="Contact channel"'))
         ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Status", words: "", name: "reviewStatusId", statusTypeId: "ExampleReviewStatus", values: "Open, Done"})
             .seed[0].includes('description="Review Status"')
+        // the flow names the component it goes to
+        ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Status", words: "", values: "Open, Done", component: "my-site"})
+            .seed.some(xml => xml.includes("moqui.basic.StatusFlow ") && xml.includes('managedBy="my-site"'))
         // an upstream entity's extension takes no primary key; a related entity or values only where the kind takes them
         ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Text", words: "code", isPk: true, extension: true}).refused.includes("primary key")
         !ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Text", words: "code", isPk: true, extension: false}).refused

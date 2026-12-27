@@ -15,7 +15,8 @@ Tools › Load. Building, the two suites, the regression budget and the commands
 
 It is a pure client. It opens no database, starts no execution context, reads no conf and no `runtime/.env`, opens no
 `runtime/log/moqui.log`, and binds no listener of its own; the only port is the one Chromium opens on loopback for
-DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`. So it runs
+DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`, and keeps
+[the last results](../Build-Test.md#the-last-results) of the specs in `runtime/tmp/spec-results/`. So it runs
 beside `./moq run` in the same runtime directory, or on another machine against any server. `ec`, `call`, `checkData`,
 `screenTest` and `uploadedFile` are not there: each throws an error that names the client equivalent.
 
@@ -456,6 +457,9 @@ and `settle`'s wait for that client are not there. A page opened in a feature cl
 On the first page of a headless offline spec, `browser.newPage({ captureThisTab: true })` starts Chromium with consent
 for capture of its own tab. Its synthetic microphone and camera remain available. This lets a spec call the real
 `getDisplayMedia` from a button click and check the tab's rendered pixels and audio.
+
+WebGL and WebGL 2 work in the page, drawn in software (SwiftShader), so a spec can check what a 3D page draws but not how
+fast: no graphics card is used.
 
 The spec has one Chromium, started on its first `newPage`, with a temporary profile removed after the spec. When no
 Chromium is found (or `--chromium` names a file that is not there), `newPage` skips the feature, or in `setupSpec` the

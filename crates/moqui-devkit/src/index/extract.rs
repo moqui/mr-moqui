@@ -67,7 +67,8 @@ pub struct ArtifactRow {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// What a service, form or transition declares to be filled in from elsewhere, for the index's expansions
-    /// ([`super::resolve::Resolver::expand`]; [`join_marks`], [`split_marks`]), empty for any other artifact: a
+    /// ([`super::resolve::Resolver::expand`]; [`join_marks`], [`split_marks`]), or what a HEMP item is besides
+    /// ([`super::hemp`]: a tombstone, its earlier references, an activity's pin); empty for any other artifact: a
     /// service's `auto-parameters` and `implements`, a form's `auto-fields-entity`,
     /// `auto-fields-service`, `extends` and transition, a transition's calls. Each mark is words separated by spaces, the
     /// marks by `; `:
@@ -302,6 +303,10 @@ pub struct RefRow {
     pub origin: String,
     /// The hash of the file it was read from ([`super::hash_of`]).
     pub origin_hash: String,
+    /// The pin of a HEMP link as written ([`crate::hemp::pin`]), of a type that carries one; of a link that is a record,
+    /// [`crate::hemp::pin::RECORD`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// One value that flows into (`in`) or out of (`out`) a parameter or field at a call site: a `field-map` of a
@@ -402,7 +407,8 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
 }
 
 /// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
-/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript).
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript and
+/// CSS, a documentation page).
 #[must_use]
 pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
     if super::hemp::is_tag_scanned(kind, location) {
@@ -553,6 +559,7 @@ impl Reader<'_> {
             operation: default_operation(to_kind, ref_type, to_name).to_string(),
             origin: self.origin.to_string(),
             origin_hash: self.hash.clone(),
+            pin: None,
         });
     }
 
@@ -1658,7 +1665,7 @@ impl Reader<'_> {
         self.artifact(id.clone(), "script", &location, None, String::new(), None);
         self.script_refs(&id, text, 1, self.origin, true);
         // a spec's tags above its features name the scenario steps they cover (plans/Dev-HEMP.md §3.4)
-        for (line, refs) in super::hemp::tag_lines(text) {
+        for (line, refs) in super::hemp::tag_lines(self.info.location, text) {
             for reference in &refs {
                 self.tag(&id, reference, line, 1);
             }

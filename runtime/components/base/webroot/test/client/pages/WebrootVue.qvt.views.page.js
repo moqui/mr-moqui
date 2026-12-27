@@ -360,6 +360,34 @@ test("a tree's moves are a new parent and a new previous sibling: indent, outden
     assert.deepEqual(lt.drop(known, children, "P2", "X", "after", false), { parent: "GONE", previous: "X" });
 });
 
+test("a tree shows the moves made in it, and each posts its parent and the row before it as they are by its turn", () => {
+    const lt = moqui.listTree;
+    const known = treeKnown();
+    const order = (rows) => lt.visible(rows, lt.childrenOf(rows), () => true).map((entry) => entry.key + entry.level).join(" ");
+    const change = (key, target, rows) => Object.assign({ view: "tree", key, parent: target.parent, above: lt.above(rows, lt.childrenOf(rows), key, target) });
+    const first = change("P5", { parent: "P4", previous: "P11" }, known);
+    assert.deepEqual(first.above, ["P11", "P9"]);
+    const once = lt.changed(known, [first]);
+    const second = change("P2", { parent: "P4", previous: "P5" }, once);
+    const twice = lt.changed(known, [first, second]);
+    assert.deepEqual([order(known), order(once), order(twice)], ["P11 P42 P93 P113 P52 P21 X1", "P11 P42 P93 P113 P53 P21 X1", "P11 P42 P93 P113 P53 P23 X1"]);
+    // nothing of the tree's, a row that is gone, and a move into its own branch
+    assert.equal(lt.changed(known, [{ key: "P5", lane: "x", above: [] }]), known);
+    assert.equal(order(lt.changed(known, [{ view: "tree", key: "P7", parent: "", above: [] }, { view: "tree", key: "P1", parent: "P9", above: [] }])), order(known));
+    const cfg = { transition: "move", parameters: { hash: "h2" }, keyFields: ["id"], parentField: "parentId" };
+    assert.deepEqual(lt.posts(second, once, cfg), { action: "move", params: { hash: "h2", id: "P2", parentId: "P4", previousSiblingId: "P5" } });
+    assert.equal(lt.posts(second, known, cfg).params.previousSiblingId, "P11", "the row before it is not there");
+    const bare = Object.assign({}, second, { above: ["P7"] });
+    assert.deepEqual([lt.posts(bare, once, cfg).params.previousSiblingId, lt.posts(bare, once, cfg, true)], ["", null], "with rows of the parent that are not known it is not put first");
+    // two rows named by their place have passed each other
+    const named = (...keys) => Object.fromEntries(keys.map((key, order) => [key, { key, parent: "", order }]));
+    const passed = lt.changed(named("P1", "@b1", "P2", "@b2"), [{ view: "tree", key: "@b1", parent: "", above: ["@b2"] }]);
+    assert.deepEqual(lt.renamed(lt.placeKeys(passed), lt.placeKeys(named("P1", "P2", "@b1", "@b2"))), { "@b2": "@b1", "@b1": "@b2" });
+    assert.deepEqual([lt.renamed(["@b1"], ["@b1"]), lt.renamed(["@b1"], [])], [{}, null]);
+    const { P4, P2, ...others } = known;
+    assert.deepEqual([lt.posts(second, Object.assign({ P2 }, others), cfg), lt.posts(second, Object.assign({ P4 }, others), cfg), lt.posts(second, once, { keyFields: ["id"] })], [null, null, null]);
+});
+
 test("the time since a moment is h:mm, past 24 hours as it is, 0:00 for one to come", () => {
     const start = Date.UTC(2026, 9, 21, 9, 0);
     assert.equal(moqui.elapsedText(start, start + 59 * 1000), "0:00");
@@ -383,7 +411,33 @@ test("the tree, its lead and the elapsed time are components, and the list views
     assert.ok(tree.template.indexOf('role="treegrid"') >= 0 && tree.template.indexOf(":aria-level") >= 0);
 });
 
-test("Tab goes through a tree to the rest of the page, and moves a row only once it is clicked or reached with the arrows", async () => {
+test("a branch is as the user left it, open or closed; one the tree has not shown before is open when its rows are there, and asks for none", () => {
+    const { methods } = moqui.qvt.components["m-list-tree"];
+    const asked = [];
+    const treeOf = (branches, openState) => {
+        const known = {};
+        const children = { "": Object.keys(branches) };
+        Object.keys(branches).forEach((key) => { known[key] = { row: { kids: 1 } }; children[key] = branches[key]; branches[key].forEach((kid) => { known[kid] = { row: {} }; }); });
+        const vm = { openState, level: "", prefKey: "T", known, placed: known, children, readChildren: children, loaded: {}, loading: {}, failed: {}, tree: { childCountField: "kids", childrenUrl: "/kids" }, fetchLevel(key) { asked.push(key); } };
+        ["isOpen", "saveOpen", "setOpen", "fetchOpen", "short", "applyLevel", "hasChildren"].forEach((name) => { vm[name] = methods[name]; });
+        return vm;
+    };
+    const open = (vm) => { vm.fetchOpen(); return Object.keys(vm.children).filter((key) => key && vm.isOpen(key)).join(); };
+    const first = treeOf({ a: ["a1"], b: ["b1"], late: [] }, {});
+    assert.deepEqual([open(first), asked], ["a,b", []]);
+    first.setOpen("a", false);
+    assert.deepEqual([open(first), asked], ["b", []]);
+    first.setOpen("late", true);
+    assert.deepEqual([asked.splice(0)[0], sessionStorage.getItem("moqui.T_tree")], ["late", '{"a":false,"late":true}']);
+    // another record in the same list, with a branch of the first
+    const second = treeOf({ a: ["a1"], x: ["x1"], more: [] }, first.openState);
+    assert.deepEqual([open(second), asked], ["x", []]);
+    // a level closes what is under it
+    Object.assign(second, { level: "1" }).applyLevel();
+    assert.deepEqual([open(second), open(treeOf({ b: ["b1"], x: ["x1"] }, second.openState))], ["", "b"]);
+});
+
+test("Tab goes through a tree to the rest of the page, and moves a row only once it is clicked or reached with the arrows", () => {
     const tree = moqui.qvt.components["m-list-tree"];
     const box = document.createElement("div");
     box.innerHTML = '<button>before</button><div class="tree"><div data-tree-key="A" tabindex="0"></div><div data-tree-key="B" tabindex="-1"><button>in</button></div></div>';
@@ -392,9 +446,9 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     const [rowA, rowB] = at.querySelectorAll("[data-tree-key]");
     const moves = [];
     const rows = ["A", "B"].map((key) => ({ kind: "row", key, level: 1, row: { key } }));
-    const vm = { rows, canMove: true, inTree: false, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
-        moveBy: (entry, how) => moves.push(entry.key + " " + how) };
-    ["focusRow", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
+    const vm = { rows, canMove: true, inTree: false, moving: [], walk: 0, cursor: {}, $el: at, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
+        moveBy: (key, how) => moves.push(key + " " + how) };
+    ["focusRow", "focusEl", "rowOf", "useKey", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
     at.addEventListener("focusin", vm.onFocusIn);
     // whether the key was left to the browser
     const press = (el, key, shiftKey) => {
@@ -421,14 +475,22 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     rowB.focus();
     assert.ok(press(rowB, "Tab"));
     assert.equal(moves.length, 3);
-    // moved with a key: the tree that the page loads after it has the row in focus, once it shows it; with a drag it has not
-    const draw = (shown) => { const made = Object.assign({}, vm, { rows: shown, $el: at, prefKey: "T", itemsKey: "1", inTree: false, known: { B: rows[1] }, children: { "": ["A", "B"] },
-        tree: { transition: "move", parentField: "up", keyFields: "key" }, post: async () => true, setOpen() {} }); made.focusRow = tree.methods.focusRow.bind(made); return made };
-    const move = async (byKey) => { await tree.methods.postMove.call(draw(rows), "B", { parent: "A", previous: "" }, byKey); document.activeElement.blur(); };
-    await move(false);
+    // Enter that waited for a move opens its row where the user still is
+    const { walk } = vm;
+    let opened = 0;
+    rowB.insertAdjacentHTML("beforeend", '<a href="#B">B</a>');
+    rowB.querySelector("a").addEventListener("click", (event) => { event.preventDefault(); opened++; });
+    vm.useKey("Enter", "B", walk);
+    box.querySelector("button").focus();
+    vm.useKey("Enter", "B", walk);
+    assert.equal(opened, 1);
+    // after a move with a key: the tree made anew has the row in focus that had it, once it shows it; after a drag it has not
+    const draw = (shown, byKey) => { const made = Object.assign({}, vm, { rows: shown, $el: at, prefKey: "T", inTree: false, byKey, waits: [] }); made.focusRow = tree.methods.focusRow.bind(made); return made };
+    const goes = (byKey) => { rowB.focus(); tree.beforeUnmount.call(draw(rows, byKey)); rowB.blur(); };
+    goes(false);
     tree.methods.focusMoved.call(draw(rows));
     assert.equal(document.activeElement, document.body);
-    await move(true);
+    goes(true);
     tree.methods.focusMoved.call(draw([rows[0]]));
     assert.equal(document.activeElement, document.body);
     const later = draw(rows);
@@ -439,7 +501,7 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
 
 // A taxonomy node may occur under several parents. The first key is the path occurrence; the record and original
 // dated edge remain separate move parameters. This uses the existing view-tree protocol, without a second node model.
-test('tree occurrence keys keep a shared record under two parents and move just the selected dated edge', async () => {
+test('tree occurrence keys keep a shared record under two parents and move just the selected dated edge', () => {
     const lt = moqui.listTree;
     const rows = [
         {occurrenceId: 'A', parentOccurrenceId: '', categoryId: 'A'},
@@ -458,11 +520,10 @@ test('tree occurrence keys keep a shared record under two parents and move just 
     assert.equal(known['A/C'].row.categoryId, known['B/C'].row.categoryId);
     let posted = null;
     const tree = moqui.qvt.components['m-list-tree'];
-    const vm = {known, children, tree: {keyFields: fields, parentField: 'parentOccurrenceId', transition: 'move'},
-        setOpen() {}, post(path, parameters) {posted = {path, parameters}; return Promise.resolve(true)}, $emit() {}};
-    tree.methods.postMove.call(vm, 'A/C', {parent: 'B', previous: 'B/C'});
-    await Promise.resolve();
-    assert.deepEqual(posted, {path: 'move', parameters: {occurrenceId: 'A/C', categoryId: 'C', originalParentId: 'A',
+    const vm = {placed: known, children, tree: {keyFields: fields, parentField: 'parentOccurrenceId', transition: 'move'},
+        setOpen() {}, change(change) {posted = lt.posts(change, known, this.tree)}};
+    tree.methods.place.call(vm, 'A/C', {parent: 'B', previous: 'B/C'});
+    assert.deepEqual(posted, {action: 'move', params: {occurrenceId: 'A/C', categoryId: 'C', originalParentId: 'A',
         fromDate: '1000', parentOccurrenceId: 'B', previousSiblingId: 'B/C'}});
     assert.equal(known['B/C'].row.originalParentId, 'B');
 });
@@ -473,15 +534,15 @@ test('a tree move confirmation names the row and both parents, and cancellation 
         X:{row:{name:'Services',id:'X'},parent:'A',order:2}};
     let message='',posted=0,opened=0;
     const saved=moqui.confirmAction;
-    const vm={known,children:moqui.listTree.childrenOf(known),tree:{confirmMove:true,columns:[{fields:['name']}],keyFields:['id'],parentField:'parent',transition:'move'},
-        setOpen(){opened++},post(){posted++;return Promise.resolve(true)},$emit(){}};
+    const vm={placed:known,children:moqui.listTree.childrenOf(known),tree:{confirmMove:true,columns:[{fields:['name']}],keyFields:['id'],parentField:'parent',transition:'move'},
+        setOpen(){opened++},change(){posted++}};
     try {
         moqui.confirmAction=text=>{message=text;return Promise.resolve(false)};
-        await tree.methods.postMove.call(vm,'X',{parent:'B',previous:''});
+        await tree.methods.place.call(vm,'X',{parent:'B',previous:''});
         assert.equal(message,'Move "Services" from "Applications" to "Industries"?');
         assert.equal(posted,0);assert.equal(opened,0);
         moqui.confirmAction=()=>Promise.resolve(true);
-        await tree.methods.postMove.call(vm,'X',{parent:'B',previous:''});
+        await tree.methods.place.call(vm,'X',{parent:'B',previous:''});
         assert.equal(posted,1);assert.equal(opened,1);
     }finally{moqui.confirmAction=saved}
 });

@@ -319,13 +319,13 @@
     const inside = (rect, area) => Math.min(rect.right, area.right) - Math.max(rect.left, area.left) > 1 && Math.min(rect.bottom, area.bottom) - Math.max(rect.top, area.top) > 1;
     const meet = (one, other) => ({ left: Math.max(one.left, other.left), top: Math.max(one.top, other.top), right: Math.min(one.right, other.right), bottom: Math.min(one.bottom, other.bottom) });
     const windowArea = () => ({ left: 0, top: 0, right: root.document.documentElement.clientWidth || root.innerWidth, bottom: root.innerHeight });
-    // the window without the shell's header and reserved space, which the page scrolls under
+    // the window without the shell's header and reserved space, which the page scrolls under, or the page's frame
     const pageArea = () => {
         const area = windowArea();
         const bar = (selector) => { const el = root.document.querySelector(selector); return el && page.shown(el) ? el.getBoundingClientRect() : null; };
         const header = bar(".q-header");
         if (header) area.top = Math.max(area.top, header.bottom);
-        const reserved = bar(".m-layout-open .m-layout-page");
+        const reserved = bar(moqui.scrollingPage);
         if (reserved) return meet(area, reserved);
         return area;
     };

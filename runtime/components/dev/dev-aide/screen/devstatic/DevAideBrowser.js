@@ -73,7 +73,7 @@
             section.rows.push({ id, kind, shortName: other.shortName || entry.toName || id, name: other.name || entry.toName || id,
                 component: other.component || "", how: entry.refType || "", calls: entry.calls || 0, observedOnly: !!entry.observedOnly,
                 resolved: !!other.id, url: entry.url || other.url || "", summary: other.summary || "", removed: !!other.removed,
-                state: entry.state || "" });
+                changed: !!other.changed, state: entry.state || "" });
         }
         // rows of one name (orderId of three entities) are told apart by their owner: the full name's last two parts
         for (const section of Object.values(sections)) {
@@ -365,6 +365,8 @@
             <a class="ellipsis col cursor-pointer" :title="row.name + ' · ' + row.how + (row.summary ? ' · ' + row.summary : '')" @click="row.resolved && go(row.id)">{{row.shortName}}</a>
             <span v-if="row.calls" class="text-caption m-muted q-ml-xs">{{row.calls}}</span>
             <span v-if="row.removed || row.state" class="text-caption text-negative q-ml-xs" :data-mark="row.id">{{row.removed ? 'removed' : row.state}}</span>
+            <span v-if="row.changed" class="text-caption text-weight-medium q-ml-xs no-wrap" :data-changed="row.id"
+                title="The activity was reworded after the link was made or last confirmed"><q-icon name="sym_o_history" size="xs" color="warning"></q-icon> Changed since</span>
             <q-icon v-if="row.observedOnly" name="sym_o_visibility" size="xs" class="q-ml-xs"><q-tooltip>Only observed</q-tooltip></q-icon>
             <q-btn v-if="card.direction === 'out'" dense flat round size="xs" :icon="childOf(card, row) ? 'chevron_left' : 'chevron_right'"
                 :disable="!row.resolved || cycle(card, row)" @click="toggle(card, row, index)" :data-expand="row.id"><q-tooltip>{{cycle(card, row) ? 'A cycle: on the path already' : 'Expand'}}</q-tooltip></q-btn>

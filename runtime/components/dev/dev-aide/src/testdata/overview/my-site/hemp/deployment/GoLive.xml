@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A plan with a migration item whose service the index has and one with none, and a step whose activity changed. -->
+<deployment-plan title="Go live" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <environment id="e1aaa" title="Production"/>
+    <migration id="m1aaa" title="Open orders"><link type="implements" artifact="service:my.site.OrderServices.import#Orders"/></migration>
+    <migration id="m2aaa" title="Stock"/>
+    <step id="c1aaa" actors="Customer"><text>places the first order</text><link type="serves" ref="story/Summary#a1aaa" pin="00000000"/></step>
+    <step id="c2aaa"><text>turn the old system off</text></step>
+</deployment-plan>

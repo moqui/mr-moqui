@@ -51,6 +51,7 @@ two files of a chapter have the same blocks, the same code, and links that open.
 | lane | 泳道 | 画板上的流程为每个参与者分一道 |
 | graphic design | 图形设计 | 配色、字体、版式；书中的 visual design 也指它 |
 | style guide | 风格指南 | 颜色、字体、标志等的规定 |
+| style rule | 风格规则 | 图形设计里的一条规定及其理由 |
 | mockup | 效果图 | 风格指南落到界面上的样张 |
 | design review | 设计评审 | |
 | data statement | 数据陈述 | 用业务语言说数据 |
@@ -62,13 +63,17 @@ two files of a chapter have the same blocks, the same code, and links that open.
 | implementation / implementation review | 实现 / 实现评审 | |
 | quality assurance | 质量保证 | |
 | test scenario | 测试场景 | 高层（high level）与低层（task）两级 |
+| feature (of a spec) | 特性 | 测试文件里的一项测试 |
 | business implementation | 业务实施 | 上线、培训、迁移 |
 | packaged software | 套装软件 | 对外销售的产品形态 |
 | ongoing development | 持续开发 | |
 | deployment and migration plan | 部署与迁移计划 | |
+| environment / migration item / cut-over step | 环境 / 迁移项 / 切换步骤 | 部署与迁移计划的三个部分 |
 | end user documentation | 最终用户文档 | |
+| reword | 改写 | 界面标签 Changed since 与 Still fits 不译 |
 | trace / tag | 追踪 / 标签 | Dev AIDE 的 `hemp:` 标签把代码连回设计 |
 | board / layout sketch | 画板 / 布局草图 | |
+| note (on a board) | 便签 | Make activity 把它做成活动 |
 | workspace / component / upstream | 工作区 / 组件 / 上游 | 上游即站点组件所基于的组件 |
 | worktree / commit / branch | 工作树 / 提交 / 分支 | |
 | stakeholder | 利益相关者 | |
@@ -85,7 +90,7 @@ two files of a chapter have the same blocks, the same code, and links that open.
 
 - 产品与人名：HEMP、Dev AIDE、Moqui、OFBiz、Mantle、HiveMind PM、Apache、Bill Cosby、David E. Jones。
 - 技术与工具：git、GitHub、Markdown、XML、ERP、CRM、MRP、ISBN、CC0。
-- Dev AIDE 的界面标签：Overview、Requirements、Business Case、Process Story、Actor Definition、Requirement Statement、Experience Story、Existing System、Overlaps and Gaps、User Interface Design、Screen Outline、Screen Flow Diagram、Technical Design、Data Statement、Data Model、Data Mapping、Initial Data、Process Outline、System Interface、Implementation、Review、Implementation Review、Test Scenario、Boards、Workspace、Repositories、Artifacts、Tasks、Settings、Book。正文里首次出现写成"业务案例（Business Case）"这样，之后只用中文；表格的"Dev AIDE 屏幕"一列直接保留英文标签，因为那就是菜单上的名字。
+- Dev AIDE 的界面标签：Overview、Requirements、Business Case、Process Story、Actor Definition、Requirement Statement、Experience Story、Existing System、Overlaps and Gaps、User Interface Design、Screen Outline、Screen Flow Diagram、Graphic Design、Technical Design、Data Statement、Data Model、Data Mapping、Initial Data、Process Outline、System Interface、Implementation、End User Documentation、Deployment and Migration Plan、Review、Implementation Review、Test Scenario、Boards、Workspace、Repositories、Artifacts、Tasks、Settings、Book。正文里首次出现写成"业务案例（Business Case）"这样，之后只用中文；表格的"Dev AIDE 屏幕"一列直接保留英文标签，因为那就是菜单上的名字。
 
 ## 改稿流程
 

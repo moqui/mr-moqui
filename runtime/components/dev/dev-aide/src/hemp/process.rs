@@ -32,8 +32,10 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use serde_json::{json, Value as Json};
 
+use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::items::{add_item, live_item, new_file_text, opt, set_attribute, Edit};
+use super::place::text::{put, Spot, Unit};
 use super::read::{header, item_text, Catalog};
 use super::statements::file_path;
 use super::{apply, attr, child, child_text, esc, outline_of, qualified, set_of, Set};
@@ -322,13 +324,14 @@ pub(crate) fn move_item_text(kind: &Kind, text: &str, id: &str, direction: &str)
     let Some(other) = other.and_then(|other| items.get(other)) else {
         return Ok(text.to_string());
     };
-    apply(
+    let to = other.path.clone();
+    put(
         text,
-        &[Op::Move {
-            at: Locator::Path(items[at].path.clone()),
-            to: Locator::Path(other.path.clone()),
-            position: if up { Position::Before } else { Position::After },
-        }],
+        &Unit {
+            parent: Vec::new(),
+            run: items[at].path.clone(),
+        },
+        &if up { Spot::Before(to) } else { Spot::After(to) },
     )
 }
 
@@ -364,8 +367,10 @@ fn activities(catalog: &Catalog<'_>, references: &[String]) -> Vec<Json> {
         .collect()
 }
 
-/// A file of `kind` as a row of a list: its name, title, heads, item count, activities and built-for links.
+/// A file of `kind` as a row of a list: its name, title, heads, item count, activities (and how many of those links are
+/// changed since) and built-for links.
 fn file_row(kind: &Kind, catalog: &Catalog<'_>, set: &Set, name: &str, outline: &OutlineNode, hash: &str) -> Json {
+    let changed = Changed::of(&Now::default(), catalog, outline, &set.component);
     let designs = links_of(outline, "designs", &set.component);
     let implements = links_of(outline, "implements", &set.component);
     let code = links_of(outline, "code", &set.component);
@@ -382,6 +387,7 @@ fn file_row(kind: &Kind, catalog: &Catalog<'_>, set: &Set, name: &str, outline: 
         "implements": implements, "code": code,
         "implementsText": links_of(outline, "implements", &set.component).into_iter()
             .chain(links_of(outline, "code", &set.component)).collect::<Vec<_>>().join(", "),
+        "changed": changed.all(),
     });
     for head in kind.heads {
         row[*head] = json!(child_text(outline, head));
@@ -479,7 +485,7 @@ fn get_files(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Res
 }
 
 /// The file of the kind's parameter, read, with its hash checked (`hash`).
-fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<Edit, LibError> {
+pub(crate) fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<Edit, LibError> {
     let path = file_path(kind.dir, &text(parameters, kind.param), kind.what)?;
     let edit = Edit::of(context, parameters, &path)?;
     edit.require()?;
@@ -487,7 +493,7 @@ fn file_edit(kind: &Kind, context: &Context, parameters: &Parameters) -> Result<
 }
 
 /// A new file of `kind`, named from its `title` when no `name` is given, with its heads, description and activities.
-fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let set = set_of(&context, parameters)?;
@@ -532,7 +538,7 @@ fn create_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> R
 }
 
 /// A file's title, description and heads, those given.
-fn update_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn update_file(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = file_edit(kind, &context, parameters)?;
@@ -603,7 +609,7 @@ fn update_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> R
 }
 
 /// An item one place up or down.
-fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
+pub(crate) fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = file_edit(kind, &context, parameters)?;
@@ -619,7 +625,7 @@ fn move_item(kind: &Kind, ec: &ExecutionContext, parameters: &Parameters) -> Res
         out.insert("problems".into(), Value::List(Vec::new()));
         return Ok(out);
     }
-    edit.save(&context, new)
+    edit.save_moved(&context, new)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

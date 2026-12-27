@@ -13,7 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The Artifact Browser's Trace (plans/Dev-HEMP.md §3.5, §6, H9): the whole trace of an artifact both ways as one list by
-    step (get#ArtifactTrace), the farthest requirement first and the farthest implementation last, a removed item marked;
+    step (get#ArtifactTrace), the farthest requirement first and the farthest implementation last, a removed item marked,
+    and one reached by a link that is changed since (its activity was reworded after the link was made or last confirmed);
     then the links that name nothing (broken, not verifiable) and the files with no tag. A row's name opens the Browser on
     it. Plain lists, the same in the browser and the terminal. -->
 <!-- hemp: dev-aide:outline/ArtifactBrowser -->
@@ -59,7 +60,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="../Browse" text="${label}" parameter-map="{artifactId: id}" link-type="anchor"/></default-field></field>
                 <field name="how"><default-field title="How"><display/></default-field></field>
                 <field name="component"><default-field title="Component"><display/></default-field></field>
-                <field name="mark"><default-field title=""><display style="text-negative"/></default-field></field>
+                <field name="mark">
+                    <conditional-field condition="changed" title=""><status-chip text="Changed since" color="warning" icon="sym_o_history"
+                            tooltip="Its activity was reworded after this link was made or last confirmed"/></conditional-field>
+                    <default-field title=""><display style="text-negative"/></default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="label"/><field-ref name="kind"/></column>
                     <column><field-ref name="stepText"/><field-ref name="mark"/></column>

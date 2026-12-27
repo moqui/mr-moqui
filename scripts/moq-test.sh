@@ -345,6 +345,11 @@ check "run -p turns HTTP on" 0 'export moqui_conf__webapp_list__webapp__WEBROOT_
 check "run -p off is the switch" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=false' -- dry "$M" run -p off lint --screens
 lacks "run -p off keeps the port" 'http_listen_port=' -- dry "$M" run -p off lint --screens
 check "run --https-port turns HTTPS on" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=true' -- dry "$M" run --https-port 9443 lint --screens
+check "run --https-port is the port of the redirect too" 0 'export moqui_conf_default__webapp_list__webapp__WEBROOT__https_port=9443' -- dry "$M" run --https-port 9443 lint --screens
+lacks "run --https-port leaves the port a -D names" 'moqui_conf__webapp_list__webapp__WEBROOT__https_port=9443' -- dry "$M" run -D moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 --https-port 9443 lint --screens
+check "run --https-port twice listens on the last" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port=9444' -- dry "$M" run --https-port 9443 --https-port 9444 lint
+check "run --https-port twice redirects to the last" 0 'export moqui_conf_default__webapp_list__webapp__WEBROOT__https_port=9444' -- dry "$M" run --https-port 9443 --https-port 9444 lint
+lacks "run --https-port twice redirects to one" '__https_port=9443' -- dry "$M" run --https-port 9443 --https-port 9444 lint
 check "run --https-port off is the switch" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false' -- dry "$M" run --https-port off lint --screens
 check "run -D" 0 'export moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres' -- dry "$M" run -D moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
 check "run -Dname=value" 0 'export a_b=c' -- dry "$M" run -Da_b=c
@@ -1643,6 +1648,7 @@ check "the suite removes its own database directory" 1 '' -- test -d "$(dirname 
 lacks "test-apps reuses the framework server without Cargo" 'cargo ' -- dry "$M" test-apps
 check "test-apps runs the app specs" 0 'moq test --debug --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
 check "test-apps serves the app client specs" 0 'moq test-client --debug --nobuild -- --serve app-x$' -- dry "$M" test-apps
+check "test-apps runs the client specs that need no server" 0 'moq test-client --debug --nobuild -- --offline app-y$' -- dry "$M" test-apps
 check "single build reuses the integration test server" 0 'moq test --debug --nobuild -- fw-x --workers 4$' -- \
     dry "$M" test-framework
 check "single build uses the same server for app specs" 0 'moq test --debug --nobuild.* -- app-x --workers 4$' -- \
@@ -2358,9 +2364,10 @@ if have zip && have unzip && have tar && have gzip; then
         done
         check "$kind keeps a deeper test directory" 0 '' -- grep -qF " $top/components/base/fw-z/service/z/test/Keep.xml" <<<"$list"
         check "$kind keeps a deeper plan directory" 0 '' -- grep -qF " $top/components/base/fw-z/screen/plan/Keep.xml" <<<"$list"
+        check "$kind has the component's hemp/" 0 '' -- grep -qF " $top/components/base/fw-z/hemp/actors.xml" <<<"$list"
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
-            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ fw-z/hemp/ components/test/ components/dev/ \
+            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
             fw-z/target/ __pycache__ 'Edit\.xml~' fw-z/moqui-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
@@ -2388,7 +2395,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme has the steps of a first start, with no database in it" 0 'initial_admin_enabled=true' -- \
             cat "$O/x/$top/README.txt"
-        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/, plans/' -- \
+        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
             cat "$O/x/$top/README.txt"
         check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"

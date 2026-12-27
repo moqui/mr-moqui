@@ -31,7 +31,7 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::read::{activities_naming, actors_of, Catalog};
-use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, set_of, Set};
+use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, says_already, set_of, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -91,7 +91,7 @@ pub(crate) fn new_file_text(root: &str, attributes: &[(&str, &str)]) -> String {
 }
 
 /// `text` with the element at `path`'s child `name` set to `value`: its text set, added (first, or last with
-/// `first` false) or removed for an empty value.
+/// `first` false) or removed for an empty value. What it says already is left as it is written ([`says_already`]).
 pub(crate) fn set_child_text(
     text: &str,
     path: &[usize],
@@ -107,6 +107,7 @@ pub(crate) fn set_child_text(
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
         (Some(element), false) => Op::SetText {
             at: Locator::Path(element.path.clone()),
             text: value.to_string(),
@@ -474,6 +475,18 @@ impl Edit {
         changes::commit(context, vec![change])
     }
 
+    /// [`Self::save`] of a text in which only the place of an item changed: each line keeps its line end.
+    pub(crate) fn save_moved(&self, context: &Context, text: String) -> Result<Parameters, LibError> {
+        let Some(loaded) = &self.loaded else {
+            return self.save(context, text);
+        };
+        let relative = self.set.relative(&self.path);
+        changes::commit(
+            context,
+            vec![FileChange::moved_in(&self.set.root_id, &relative, &loaded.hash, text)],
+        )
+    }
+
     /// A new id of the letter `prefix`, free in the file.
     pub(crate) fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
         let taken = match self.text() {
@@ -541,13 +554,19 @@ fn delete_actor(
     let edit = Edit::of(&context, parameters, "actors.xml")?;
     let id = text(parameters, "actorId");
     let catalog = Catalog::new(&context, &edit.set);
-    let naming = activities_naming(&catalog, &edit.set.component, &id);
-    refuse_used(&id, &naming)?;
+    refuse_used(&id, &naming(&catalog, &edit.set.component, &id))?;
     let new = tombstone_text(edit.require()?, &id)?;
     edit.save(&context, new)
 }
 
-/// The refusal of deleting the actor `id` while `naming` (the activities naming it) is not empty.
+/// The activities and the steps of deployment plans in scope that name the actor `id` of `component`.
+fn naming(catalog: &Catalog<'_>, component: &str, id: &str) -> Vec<serde_json::Value> {
+    let mut found = activities_naming(catalog, component, id);
+    found.extend(super::deployment::steps_naming(catalog, component, id));
+    found
+}
+
+/// The refusal of deleting the actor `id` while `naming` (the activities and steps naming it) is not empty.
 pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), LibError> {
     if naming.is_empty() {
         return Ok(());
@@ -559,9 +578,15 @@ pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), 
         .collect();
     stories.dedup();
     Err(LibError::new(format!(
-        "actor {id} is not deleted: {} {} name it, in {}",
+        "actor {id} is not deleted: {} {} it, in {}",
         naming.len(),
-        if naming.len() == 1 { "activity" } else { "activities" },
+        match naming.iter().filter(|row| row["step"].as_bool() == Some(true)).count() {
+            0 if naming.len() == 1 => "activity names",
+            0 => "activities name",
+            1 if naming.len() == 1 => "step of a deployment plan names",
+            steps if steps == naming.len() => "steps of a deployment plan name",
+            _ => "activities and steps of a deployment plan name",
+        },
         stories.join(", ")
     )))
 }
@@ -990,7 +1015,7 @@ fn delete_item(
     let id = id.ok_or_else(|| LibError::new("name the item by its reference with its id"))?;
     if path == "actors.xml" {
         let catalog = Catalog::new(&context, &set);
-        refuse_used(&id, &activities_naming(&catalog, &set.component, &id))?;
+        refuse_used(&id, &naming(&catalog, &set.component, &id))?;
     }
     let loaded = item_file(&context, parameters, &set, &path)?;
     let new = tombstone_text(&loaded.text, &id)?;

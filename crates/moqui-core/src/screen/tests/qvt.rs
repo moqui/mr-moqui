@@ -2187,6 +2187,60 @@ fn form_list_views_and_the_markdown_view() {
     assert!(text.contains("See [the spec](spec/One)"), "{text}");
 }
 
+/// The lanes of a form-list (`view-lanes`): its settings, the arrows of a row as one list of `{id, label, style}` however they
+/// are given, and a `lane_{index}` slot for each row that is a step (it has a key and is no divider). With a false
+/// `move-condition` nothing changes there. `view-tree max-level` is the tree's deepest level.
+#[test]
+fn form_list_lanes_are_the_rows_as_steps_with_their_arrows() {
+    let out = check("lanes", &[]);
+    let story = part_of(&out, r#"<m-list-views id="Story_views""#, ">\n");
+    for expected in [
+        r#":views="['lanes','list']""#,
+        "'laneField':'actor','titleField':'name','keyFields':['stepId'],'nextField':'next','previousField':'before','dividerField':'period','numberField':'stepId'",
+        "'laneOrder':['Buyer','Seller','Bank']",
+        "'parameterName':'toActor'",
+        "'transition':'/move','parameters':{'storyId':'ST'}",
+        "'linkTransition':'/link'",
+        "'linkLabelName':'linkName'",
+        "'linkScreen':'/add','linkScreenParameters':{'storyId':'ST'}",
+        "'createTransition':'/add'",
+        "'createTitle':'Add a status'",
+        "'laneLabels':{'Bank':'The bank'}",
+        "'next':[{'id':'S2'},{'id':'S3','label':'Or','style':'dotted'}]",
+        "'next':[{'id':'S3'},{'id':'S1'}]",
+        "'before':[{'id':'S1'}]",
+        r#"shown="lanes""#,
+    ] {
+        assert!(story.contains(expected), "{expected} in {story}");
+    }
+    let steps = part_of(
+        &out,
+        r#"<m-list-views id="Story_views""#,
+        r#"<m-list-views id="Fixed_views""#,
+    );
+    let slots: Vec<usize> = (0..5)
+        .filter(|index| steps.contains(&format!("<template v-slot:lane_{index}>")))
+        .collect();
+    assert_eq!(slots, [0, 3, 4], "{out}");
+    let fixed = part_of(&out, r#"<m-list-views id="Fixed_views""#, ">\n");
+    for gone in ["/move", "/link", "/add"] {
+        assert!(!fixed.contains(gone), "{gone} in {fixed}");
+    }
+    let flat = part_of(&out, r#"<m-list-views id="Flat_views""#, ">\n");
+    assert!(flat.contains("'maxLevel':1"), "{flat}");
+    // a view's rows alone, and html, which shows the list
+    let rows = render_path("lanes", "", &[("moquiListRows", "Fixed.lanes")]);
+    assert!(
+        rows.starts_with(r#"<m-list-view-rows view="lanes""#) && rows.matches("<template v-slot:lane_").count() == 4,
+        "{rows}"
+    );
+    let html = render_mode("lanes", "", "html", &[]);
+    assert!(
+        html.contains("a row that adds one") && !html.contains("m-list-views"),
+        "{html}"
+    );
+}
+
 /// A request for the rows of one view of a list answers those alone: its values and settings and a slot for each row, with the
 /// forms of the rows' links, and nothing else of the page. A view the list does not have, or a form the page does not, is an error.
 #[test]
@@ -2498,6 +2552,35 @@ fn an_action_disabled_for_a_reason_shows_it_and_does_nothing() {
         "{text}"
     );
     assert!(!text.contains(r#""reason":"Not yours""#), "{text}");
+}
+
+/// Two links of a list cell that post to one transition (Up and Down) are each the button of a form of its own, in the qvt and
+/// html modes: a button finds its form by the id. A first one that is shown disabled has no form, and leaves the second its own.
+#[test]
+fn two_links_of_a_cell_to_one_transition_post_what_each_says() {
+    for mode in ["qvt", "html"] {
+        let out = render_mode("cell-links", "", mode, &[]);
+        let tags = |attribute: &str| -> Vec<&str> { out.split('<').filter(|tag| tag.contains(attribute)).collect() };
+        for (id, text, to) in [
+            ("Order_actions_0_move_2", "Down", "down"),
+            ("Order_actions_1_move", "Up", "up"),
+            ("Order_actions_1_move_2", "Down", "down"),
+        ] {
+            let button = tags(&format!(r#" form="{id}""#));
+            assert_eq!(button.len(), 1, "{mode}: the button of {id} in {out}");
+            assert!(button[0].ends_with(&format!(">{text}")), "{mode} {id}: {}", button[0]);
+            let named = tags(&format!(r#" id="{id}""#));
+            assert_eq!(named.len(), 1, "{mode}: one element is {id} in {out}");
+            let form = part_of(&out, named[0], "</");
+            assert!(
+                form.contains(&format!(r#"name="to" value="{to}""#)),
+                "{mode} {id}: {form}"
+            );
+        }
+        let disabled = tags(r#" id="Order_actions_0_move""#);
+        assert_eq!(disabled.len(), 1, "{mode}: {out}");
+        assert!(disabled[0].contains("disabled"), "{mode}: {}", disabled[0]);
+    }
 }
 
 /// `link` `recent-auth`: the browser asks for a recent sign-in before it follows a download, or sends the form of a link that

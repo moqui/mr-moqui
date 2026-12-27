@@ -40,6 +40,7 @@ use std::time::Duration;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::string::token_shaped;
 use moqui_lib::sync::lock;
 use rust_decimal::Decimal;
 
@@ -459,31 +460,7 @@ fn redact_value(value: &mut serde_json::Value, extra: &[String]) -> bool {
     }
 }
 
-fn token_shaped(word: &str, after_bearer: bool) -> bool {
-    let long = |min: usize| word.len() >= min;
-    (after_bearer && long(16))
-        || (word.starts_with("sk-") && long(20))
-        || (word.starts_with("sk_live_") && long(20))
-        || [
-            "ghp_",
-            "gho_",
-            "ghs_",
-            "ghu_",
-            "github_pat_",
-            "xoxb-",
-            "xoxp-",
-            "xoxa-",
-            "glpat-",
-        ]
-        .iter()
-        .any(|prefix| word.starts_with(prefix) && long(prefix.len() + 12))
-        || (word.len() == 20
-            && word.starts_with("AKIA")
-            && word.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()))
-        || (word.starts_with("eyJ") && word.matches('.').count() == 2 && long(30))
-}
-
-/// Replace the token-shaped words of `text`; a word is a run of letters, digits and `-_.`.
+/// Replace the token-shaped words of `text` ([`token_shaped`]); a word is a run of letters, digits and `-_.`.
 fn redact_words(text: &str) -> String {
     let is_word = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.');
     let mut out = String::with_capacity(text.len());

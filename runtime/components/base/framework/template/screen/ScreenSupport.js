@@ -51,7 +51,8 @@
         "field-row", "field-row-big", "field-col-row", "field-col", "field-ref", "fields-not-referenced",
         "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom", "auto-widget-entity",
         "auto-widget-service", "exclude", "entity-find", "set", "hidden-parameters", "row-selection",
-        "visible-when", "require-when", "editable-load", "action", "first-row", "second-row", "last-row", "entity-find-one", "view-board", "view-calendar", "view-tree"
+        "visible-when", "require-when", "editable-load", "action", "first-row", "second-row", "last-row", "entity-find-one", "view-board", "view-calendar", "view-tree",
+        "view-lanes"
     ];
     const allElements = widgetElements.concat(formElements);
 
@@ -63,6 +64,9 @@
         "auto-widget-entity", "auto-widget-service", "visible-when", "require-when", "editable-load", "action", "tree",
         "dynamic-container", "dynamic-dialog", "button-menu", "include-content", "parameter"
     ];
+
+    // The children of a button-menu that are no item of it: they stand for the widgets they write, each an item of its own.
+    const menuSectionNames = ["section", "section-iterate", "section-include"];
 
     // The text of an html-view for the text and print modes, as an expression of (text, html): the text, else the HTML's
     // text (tags out, line breaks at blocks, the common entities read).
@@ -952,6 +956,26 @@ return $out;
 })(${value}, ${whole ? "false" : "true"})`;
     };
 
+    // The steps a row of a view-lanes leads to (its next-field's value) or comes after (its previous-field's): a comma list of keys, a
+    // list of keys, or a list of maps with the other step's key as id and, when they have one, a label and the style dotted. Always a
+    // list of {id, label, style}, each step once. The qvt runtime takes it as source, so it uses nothing outside itself.
+    const stepLinks = (value) => {
+        const text = (part) => (part === null || part === undefined ? "" : String(part).trim());
+        const entries = value === null || value === undefined ? [] : typeof value === "string" ? value.split(",")
+            : typeof value === "object" && typeof value[Symbol.iterator] === "function" ? Array.from(value) : [value];
+        const out = [];
+        entries.forEach((entry) => {
+            const map = entry !== null && typeof entry === "object";
+            const id = text(map ? entry.id : entry);
+            if (!id || out.some((link) => link.id === id)) return;
+            const link = { id };
+            if (map && text(entry.label)) link.label = text(entry.label);
+            if (map && text(entry.style) === "dotted") link.style = "dotted";
+            out.push(link);
+        });
+        return out;
+    };
+
     // The code of a status-bar's labels, its stages' titles by status id as columnLabelsCode gives a board's (the same text and
     // values), or null without labels.
     const statusLabelsCode = (node) => (attr(node, "labels") ?
@@ -1004,8 +1028,8 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
+        beginLits, endLits, hoist, allElements, opaqueElements, menuSectionNames, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, actionForm, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, actionForm, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, stepLinks, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

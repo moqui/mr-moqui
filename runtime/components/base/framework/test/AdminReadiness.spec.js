@@ -253,6 +253,7 @@ feature(
                 // the instance's own: a provider whose registration names a scope is left out
                 instance: own(readiness(users.reader, {instanceOnly: true})).sort(),
                 narrowed: keysOf(readiness(users.reader, {providerKey: key("failing"), state: "unavailable"})),
+                notReady: keysOf(readiness(users.reader, {state: "notReady"})),
                 ready: keysOf(readiness(users.reader, {providerKey: key("failing"), state: "ready"}))
             }
         },
@@ -268,6 +269,7 @@ feature(
             scoped,
             instance,
             narrowed,
+            notReady,
             ready
         }) {
             reader.error == ""
@@ -299,6 +301,9 @@ feature(
             scoped == [key("scoped")]
             instance == [key("failing"), key("refusing")]
             narrowed == [key("failing")]
+            // every state but ready
+            notReady == Array.from(reader.checks).filter(row => row.state !== "ready").map(row => row.providerKey)
+            notReady.length < Array.from(reader.checks).length
             ready.length == 0
         }
     }
@@ -435,6 +440,8 @@ feature("the overview and the support summary are a reader's; the summary's JSON
         refusedCards.error.includes("ADMIN_OVERVIEW_VIEW")
         attention.length > 0 && attention.length <= 10
         attention.every(row => row.state != "ready")
+        // all of them are counted, not only the ten shown
+        overview.notReadyCount == redacted.readiness.checks.filter(row => row.state !== "ready").length
         overview.failedProviders.includes("Spec failing check")
         refusedOverview.error.includes("ADMIN_OVERVIEW_VIEW")
         redacted.redacted == true

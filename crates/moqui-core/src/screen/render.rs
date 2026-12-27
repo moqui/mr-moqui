@@ -2139,6 +2139,8 @@ fn run_transition(
     job: &Job<'_>,
     info: Arc<ScreenUrlInfo>,
 ) -> Result<(), Error> {
+    // a person reads what a page's transition says; a program (REST, an agent) reads the refusals with their codes
+    web::note_page_transition(!info.target_screen.location.ends_with(dispatch::REST_SCREEN) && !gate::agent_render());
     let Some(transition) = info.transition(Some(job.method)).cloned() else {
         let name = info.target_transition_name.clone().unwrap_or_default();
         let allow: Vec<String> = info
@@ -2329,7 +2331,7 @@ fn run_gated_transition(
     // transition runs the always-actions of its path, its actions and its responses' conditions in one, as Java's
     // ScreenRenderImpl does, so a write in an always-action rolls back with the transition.
     let own_transaction =
-        transition.implicit == super::Implicit::Actions || transition.screen_location.ends_with("/webroot/rest.xml");
+        transition.implicit == super::Implicit::Actions || transition.screen_location.ends_with(dispatch::REST_SCREEN);
     let begin = transition.begin_transaction && !own_transaction;
     let step = in_transaction(begin, None, || run_transition_steps(job, info, &state, transition))?;
     match step {
@@ -3117,19 +3119,28 @@ fn path_parameters(info: &ScreenUrlInfo, names: &[String]) -> Result<BTreeMap<St
 }
 
 /// Messages ride the session to the next screen, which shows them, as Java's `saveMessagesToSession`: each message
-/// with its type, the errors, and the validation errors for the fields of the form that was submitted.
+/// with its type, the errors, and the validation errors for the fields of the form that was submitted. Those of a
+/// page's transition go in words, without their refusal codes ([`web::told`]).
 fn save_messages() {
-    let (messages, errors, validation) = ExecutionContext::with_current(|ec| {
+    let (messages, errors, mut validation) = ExecutionContext::with_current(|ec| {
         let facade = ec.message();
         let messages: Vec<(String, String)> = facade
             .messages()
             .iter()
             .enumerate()
-            .map(|(index, text)| (text.clone(), facade.message_type(index).to_string()))
+            .map(|(index, text)| {
+                let kind = facade.message_type(index).to_string();
+                let refused = web::refusal_codes::is_refusal_type(&kind);
+                (if refused { web::told(text.clone()) } else { text.clone() }, kind)
+            })
             .collect();
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
+    let errors = web::told_errors(errors);
+    for error in &mut validation {
+        error.message = web::told(std::mem::take(&mut error.message));
+    }
     // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
     let errors: Vec<String> = errors

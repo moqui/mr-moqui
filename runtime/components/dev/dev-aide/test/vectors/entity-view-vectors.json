@@ -16,6 +16,7 @@
       ]
     },
     "status": {
+      "component": "my-site",
       "items": [
         {
           "description": "Open",
@@ -1341,7 +1342,7 @@
           "builder": "insertRecords"
         }
       ],
-      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<entity-facade-xml type=\"seed\">\n    <!-- kept -->\n    <moqui.basic.EnumerationType enumTypeId=\"Old\" description=\"Old\"/>\n    <moqui.basic.StatusType statusTypeId=\"ExampleStatus\" description=\"ExampleStatus\"/>\n    <moqui.basic.StatusItem statusId=\"ExsOpen\" statusTypeId=\"ExampleStatus\" sequenceNum=\"10\" description=\"Open\"/>\n    <moqui.basic.StatusItem statusId=\"ExsDone\" statusTypeId=\"ExampleStatus\" sequenceNum=\"20\" description=\"Done\"/>\n    <moqui.basic.StatusFlow statusFlowId=\"ExampleStatus\" statusTypeId=\"ExampleStatus\" description=\"ExampleStatus flow\"/>\n    <moqui.basic.StatusFlowTransition statusFlowId=\"ExampleStatus\" statusId=\"ExsOpen\" toStatusId=\"ExsDone\" transitionName=\"Done\"/>\n</entity-facade-xml>\n",
+      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<entity-facade-xml type=\"seed\">\n    <!-- kept -->\n    <moqui.basic.EnumerationType enumTypeId=\"Old\" description=\"Old\"/>\n    <moqui.basic.StatusType statusTypeId=\"ExampleStatus\" description=\"ExampleStatus\"/>\n    <moqui.basic.StatusItem statusId=\"ExsOpen\" statusTypeId=\"ExampleStatus\" sequenceNum=\"10\" description=\"Open\"/>\n    <moqui.basic.StatusItem statusId=\"ExsDone\" statusTypeId=\"ExampleStatus\" sequenceNum=\"20\" description=\"Done\"/>\n    <moqui.basic.StatusFlow statusFlowId=\"ExampleStatus\" statusTypeId=\"ExampleStatus\" description=\"ExampleStatus flow\" managedBy=\"my-site\"/>\n    <moqui.basic.StatusFlowTransition statusFlowId=\"ExampleStatus\" statusId=\"ExsOpen\" toStatusId=\"ExsDone\" transitionName=\"Done\"/>\n</entity-facade-xml>\n",
       "input": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<entity-facade-xml type=\"seed\">\n    <!-- kept -->\n    <moqui.basic.EnumerationType enumTypeId=\"Old\" description=\"Old\"/>\n</entity-facade-xml>\n",
       "name": "a status field's seed records with its flow",
       "ops": [
@@ -1367,7 +1368,7 @@
           "at": [],
           "op": "insert",
           "position": "last",
-          "xml": "<moqui.basic.StatusFlow statusFlowId=\"ExampleStatus\" statusTypeId=\"ExampleStatus\" description=\"ExampleStatus flow\"/>"
+          "xml": "<moqui.basic.StatusFlow statusFlowId=\"ExampleStatus\" statusTypeId=\"ExampleStatus\" description=\"ExampleStatus flow\" managedBy=\"my-site\"/>"
         },
         {
           "at": [],

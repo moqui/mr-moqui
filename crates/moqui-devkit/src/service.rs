@@ -50,6 +50,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_hemp_trace)?;
     rust_service!(map, rebuild_artifact_index)?;
     crate::deploy::register(map)?;
+    crate::hemp::story::services::register(map)?;
     Ok(())
 }
 

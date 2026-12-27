@@ -31,7 +31,7 @@ Group Manager 和 Contributor 审查未与里程碑关联的未完成任务，�
 </process-story>
 ```
 
-详细故事 `story/GroupManagerReviewsGroupTasks.xml` 把故事的每句话放在一个 `activity` 里：它的参与者用 `actors.xml` 里的 id 表示，此外是它的条件（如果有）和动作。一个 `break` 表示一个段落分隔。每项活动都有 id，由一个字母加四个随机字符组成，指向它的每条链接都用这个 id（`example:story/GroupManagerReviewsGroupTasks#agxzp`）：
+详细故事 `story/GroupManagerReviewsGroupTasks.xml` 把故事的每句话放在一个 `activity` 里：它的参与者用 `actors.xml` 里的 id 表示，此外是它的条件（如果有）和动作。一个 `break` 表示一个段落分隔。`documents` 链接写明告诉这个组的用户怎么做的页面。每项活动都有 id，由一个字母加四个随机字符组成，指向它的每条链接都用这个 id（`example:story/GroupManagerReviewsGroupTasks#agxzp`）：
 
 ```xml
 <process-story title="Group Manager reviews group tasks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -39,6 +39,7 @@ Group Manager 和 Contributor 审查未与里程碑关联的未完成任务，�
     <description>The business process story of the HEMP book's appendix, a sentence an activity and a paragraph between
         breaks (dev-aide/book/Examples.md#business-process-story). The Group Tasks by Milestone Screen designs the third
         paragraph.</description>
+    <link type="documents" file="docs/Group-Tasks.md"/>
     <activity id="amn0l" actors="GroupManager"><action>reviews tasks assigned to a group they manage including information
         such as task name, task type, description, priority, estimated work time, actual work time (work time so far),
         status, and due date</action></activity>
@@ -199,15 +200,15 @@ Task 有一个或多个子任务。（Sub-task WorkEffort.parentWorkEffortId = T
         entities are Mantle's; nothing was made for these statements, so they have no implements links.</description>
     <statement id="dj43d">
         <text>Project is a high-level work effort. (WorkEffort with workEffortTypeEnumId = Project)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dsjkv">
         <text>Project has one or more Milestones. (WorkEffortAssoc with workEffortAssocTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
     <statement id="dltqi">
         <text>Milestone is a work effort. (WorkEffort with workEffortTypeEnumId = Milestone)</text>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </statement>
 </data-concept>
 ```
@@ -337,7 +338,7 @@ Task 有一个或多个子任务。（Sub-task WorkEffort.parentWorkEffortId = T
 ```xml
 <section id="s96zc" title="Top Section">
     <element id="e14wi" kind="form" label="Milestone and Group Form">
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
         <field id="f7m3k" label="Project drop-down">
             <description>includes all projects associated with current user; order by project start date; defaults to
                 first project in the list. Options: join of WorkEffort and WorkEffortParty on workEffortId where
@@ -360,7 +361,7 @@ Task 有一个或多个子任务。（Sub-task WorkEffort.parentWorkEffortId = T
     <element id="e73by" kind="button" label="Select">
         <interaction>submits the Milestone and Group Form</interaction>
         <response>the Main Section displays</response>
-        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn" pin="211aae95"/>
     </element>
 </section>
 ```
@@ -409,9 +410,9 @@ Task 有一个或多个子任务。（Sub-task WorkEffort.parentWorkEffortId = T
         default to the currently assigned Contributor or Contributor Group</shows>
     <interaction>change of selection</interaction>
     <response>submit automatically in background</response>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn"/>
-    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q" pin="8687fca3"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn" pin="e97df25e"/>
+    <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc" pin="bae18fd1"/>
     <field id="ftt5o" label="Assigned to drop-down options">
         <description>Groups: join of WorkEffortParty and Organization on partyId where WEP.workEffortId = project
             workEffortId (inner join so will only get Organizations back); show ORG.organizationName, key on

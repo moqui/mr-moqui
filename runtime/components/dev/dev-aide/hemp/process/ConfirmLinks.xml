@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Confirm changed links" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Still fits: the pin of each link that a user confirms made the pin of what its activity says
+        now.</description>
+    <link type="designs" ref="story/GatherRequirements#ajdfr"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.confirm#HempLinks"/>
+    <link type="code" file="src/hemp/changed.rs"/>
+    <link type="code" file="template/HempTransitions.xml"/>
+    <trigger>Still fits or All still fit is clicked in the Changed since dialog.</trigger>
+    <step id="t9hox"><text>Take the links shown, each with the pin of the sentence the dialog showed.</text></step>
+    <step id="tb3kq"><text>Leave the links in a component the user may not write, named in the answer; refuse when it is the only
+        one.</text></step>
+    <step id="t918p"><text>Refuse, with nothing written, when an activity says something else than what was shown.</text></step>
+    <step id="tejmq"><text>Write the pin of each link that is there and still changed since; one that is gone, or that someone
+        confirmed meanwhile, is left.</text></step>
+    <step id="tgo2h"><text>Save the files in one change set (process/ChangeSetCommit) and answer how many links were
+        confirmed.</text></step>
+</process-outline>

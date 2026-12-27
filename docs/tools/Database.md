@@ -177,7 +177,7 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   `crates/moqui-calc/src/scope.rs`) share one, and the others get their own, filled as themselves. A workbook not saved
   yet (a new one, a file) is a room of the one person who opened it; saved, it becomes the document's room for their
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
-  twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
+  twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE` (in `reasonCodes`)
   and the screen opens the document again, on whichever server it reached. A saved document's room in which an edit or
   a calculation failed inside the engine is closed in the same way, with an error in the log, and opened anew from the
   document and its edits; a workbook not saved yet is loaded again from the room as it is and goes on.

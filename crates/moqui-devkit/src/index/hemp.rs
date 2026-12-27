@@ -24,6 +24,9 @@
 //! - A tombstone (`removed="true"`) is an artifact with the mark [`REMOVED_MARK`]; a moved or renamed item's earlier
 //!   references are its mark `was <reference> ...` ([`WAS_MARK`], [`aliases_of`]), each with its component. A renamed
 //!   or moved file's are its root's `was`, and each of its items was at each of them with its id.
+//! - A live activity's pin ([`crate::hemp::pin`], the hash of what it says) is its mark `says <pin>` ([`SAYS_MARK`],
+//!   [`pin_of`]), and the pin a link to it has, as written, is on its reference ([`RefRow::pin`]): both are in the
+//!   memory index and in a server's rows, so what is changed since is told without reading a file.
 //! - A link is a reference of type `hemp-<type>` from the item it is under ([`ToKind::Hemp`] for a `ref`, `actors` and
 //!   `detail`, its name the qualified reference; [`ToKind::Id`] for an `artifact`, its name the index id as written, and
 //!   for a `file`, `file:component://<component>/<path>` or `file:crate://<crate>/src/<path>`, which resolves to the
@@ -37,6 +40,7 @@ use std::collections::{BTreeMap, HashMap};
 use moqui_lib::node::MNode;
 
 use super::extract::{join_marks, split_marks, ArtifactRow, FileIndex, FileInfo, RefRow, ToKind};
+use crate::hemp::pin::{written_pin, Said, PIN, RECORD};
 use crate::hemp::{self, registry, Reference};
 use crate::ArtifactKind;
 
@@ -45,6 +49,13 @@ pub const REMOVED_MARK: &str = "removed";
 
 /// The word that starts the mark of an item's earlier references, `was <reference> <reference>`, the oldest first.
 pub const WAS_MARK: &str = "was";
+
+/// The word that starts the mark of what a live activity says, `says <pin>` ([`crate::hemp::pin::Said::pin`]).
+pub const SAYS_MARK: &str = "says";
+
+/// The most characters of a link's pin that are kept: a pin has [`crate::hemp::pin::PIN_LENGTH`], and one written by
+/// hand that is longer matches nothing, cut or whole.
+const PIN_KEPT: usize = 32;
 
 /// The reference type of a tag in code (§3.4).
 pub const TAG_REF_TYPE: &str = "hemp-tag";
@@ -74,6 +85,53 @@ pub fn code_location(component: &str, file: &str) -> Option<String> {
     (whole(path) && !path.contains("://")).then(|| format!("component://{component}/{path}"))
 }
 
+/// The scheme of a component's file.
+const COMPONENT_SCHEME: &str = "component://";
+
+/// The directory of a component's documentation.
+pub const DOCS_DIR: &str = "docs";
+
+/// Whether the file at `relative` in a component is a documentation page (plans/Dev-HEMP.md §3.3, H38): a Markdown file
+/// of its `docs/`, at any depth, but one of plans (`plan/`, `plans/`) or of a directory the index does not walk.
+#[must_use]
+pub fn is_doc_page(relative: &str) -> bool {
+    let Some(inside) = relative.strip_prefix(DOCS_DIR).and_then(|rest| rest.strip_prefix('/')) else {
+        return false;
+    };
+    let mut parts = inside.split('/').rev();
+    parts.next().is_some_and(|name| {
+        name.strip_suffix(".md")
+            .is_some_and(|stem| !stem.is_empty() && !stem.starts_with('.'))
+    }) && !parts.any(|part| {
+        matches!(part, "" | "." | ".." | "plan" | "plans")
+            || part.starts_with('.')
+            || super::SKIPPED_DIRS.contains(&part)
+    })
+}
+
+/// The location a `documents` link's `file` names, in a HEMP file of `component`: a page ([`is_doc_page`]) of the
+/// component by its path there, or of another component by its whole location (`component://my-site/docs/Packing.md`).
+#[must_use]
+pub fn page_location(component: &str, file: &str) -> Option<String> {
+    let file = file.trim();
+    let (owner, path) = match file.strip_prefix(COMPONENT_SCHEME) {
+        Some(rest) => rest.split_once('/').filter(|(owner, _)| !owner.is_empty())?,
+        None => (component, file.trim_start_matches('/')),
+    };
+    is_doc_page(path).then(|| format!("{COMPONENT_SCHEME}{owner}/{path}"))
+}
+
+/// A page's location as a `documents` link in a HEMP file of `component` writes it: the path alone for the component's
+/// own ([`page_location`] reads it back).
+#[must_use]
+pub fn written_page(component: &str, location: &str) -> String {
+    location
+        .strip_prefix(COMPONENT_SCHEME)
+        .and_then(|rest| rest.strip_prefix(component)?.strip_prefix('/'))
+        .unwrap_or(location)
+        .to_string()
+}
+
 /// The longest summary: `DevArtifact.summary` is `text-medium`.
 pub const SUMMARY_LENGTH: usize = 255;
 
@@ -99,6 +157,14 @@ pub fn aliases_of(artifact: &ArtifactRow) -> Vec<&str> {
         .collect()
 }
 
+/// The pin of what an activity says now ([`crate::hemp::pin`]), `None` for a tombstone and for any other artifact.
+#[must_use]
+pub fn pin_of(artifact: &ArtifactRow) -> Option<&str> {
+    split_marks(&artifact.marks)
+        .into_iter()
+        .find_map(|mark| mark.strip_prefix(SAYS_MARK)?.strip_prefix(' '))
+}
+
 /// Whether an artifact of `kind` is one a link names by its index id (§3.1): an implementation kind a link type of the
 /// registry may point to, or a tagged file. A reference waiting for one resolves when it is added
 /// ([`super::resolve::Resolver::names_of`]).
@@ -112,24 +178,30 @@ pub fn is_link_target_kind(kind: &str) -> bool {
 }
 
 /// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's or a crate's
-/// `src/`, a `.qvue`, a `.fancy` template, and client JavaScript (webroot's, and a screen directory's static files). A
-/// template directory's XML that has no widget templates is read so too, which only its text tells. Generated bundles
-/// (`*.qvt.*`, `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
+/// `src/`, a `.qvue`, a `.fancy` template, client JavaScript and CSS (webroot's, and a screen directory's static files),
+/// and a documentation page ([`is_doc_page`]). A template directory's XML that has no widget templates is read so too,
+/// which only its text tells. Generated bundles (`*.qvt.*`, `*.render.js`, `*.min.js`, `*.min.css`) and webroot's
+/// `test/` scripts are not read.
 #[must_use]
 pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     let relative = location
-        .strip_prefix("component://")
+        .strip_prefix(COMPONENT_SCHEME)
         .or_else(|| location.strip_prefix(CRATE_SCHEME))
         .and_then(|rest| rest.split_once('/'))
         .map_or(location, |(_, relative)| relative);
     let name = relative.rsplit('/').next().unwrap_or(relative);
-    let client_js = || {
-        name.ends_with(".js") && !name.contains(".qvt.") && !name.ends_with(".render.js") && !name.ends_with(".min.js")
+    let client = || {
+        (name.ends_with(".js")
+            && !name.contains(".qvt.")
+            && !name.ends_with(".render.js")
+            && !name.ends_with(".min.js"))
+            || (name.ends_with(".css") && !name.ends_with(".min.css"))
     };
     match kind {
         ArtifactKind::Rust => relative.starts_with("src/") && relative.ends_with(".rs"),
-        ArtifactKind::ScreenText => name.ends_with(".qvue") || name.ends_with(".fancy") || client_js(),
-        ArtifactKind::Client => !relative.starts_with("test/") && client_js(),
+        ArtifactKind::ScreenText => name.ends_with(".qvue") || name.ends_with(".fancy") || client(),
+        ArtifactKind::Client => !relative.starts_with("test/") && client(),
+        ArtifactKind::Doc => true,
         _ => false,
     }
 }
@@ -216,6 +288,7 @@ impl<'a> Rows<'a> {
             operation: String::new(),
             origin: self.origin.to_string(),
             origin_hash: self.hash.to_string(),
+            pin: None,
         });
     }
 }
@@ -231,7 +304,7 @@ pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<Fi
 #[derive(Debug, Default)]
 pub struct CheckedXml {
     pub index: FileIndex,
-    /// The links that are no reference, with why.
+    /// The links that are no reference, and the pins that are no pin, with why.
     pub dropped: Vec<DroppedLink>,
     /// Each id written more than once, with the line and column of each item that has it.
     pub duplicates: Vec<(String, Vec<(u32, u32)>)>,
@@ -246,9 +319,11 @@ pub enum Dropped {
     Attribute,
     /// Its target does not read as a reference or a path in the component.
     Target,
+    /// The link is a reference, but its `pin` is not: its type carries none ([`registry::LinkType::pinned`]).
+    Pin,
 }
 
-/// A link of a HEMP file the extractor leaves out (§3.3), for the check to report.
+/// A link of a HEMP file the extractor leaves out, or a part of one (§3.3), for the check to report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DroppedLink {
     pub line: u32,
@@ -332,6 +407,7 @@ fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool
         root: file.root,
         reference,
         file_aliases,
+        record: false,
         dropped: Vec::new(),
     };
     walk.children(&root, &file_id, file.kind, true);
@@ -388,6 +464,8 @@ struct Walk<'a> {
     reference: Reference,
     /// The file's earlier references (its root's `was`), each with its component.
     file_aliases: Vec<String>,
+    /// In a review's round before its last: its links are records, whose pins are compared with nothing ([`RECORD`]).
+    record: bool,
     /// The links left out, for the check ([`checked_xml`]).
     dropped: Vec<DroppedLink>,
 }
@@ -395,6 +473,11 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// The items among `node`'s children, and with `links` its links, made in the item `from` of the kind `from_kind`.
     fn children(&mut self, node: &MNode, from: &str, from_kind: &str, links: bool) {
+        // the rounds of a review yet to come: a round with one after it is a record
+        let mut rounds = node
+            .child_iter()
+            .filter(|child| child.has_name(registry::ROUND))
+            .count();
         for child in node.child_iter() {
             let element = child.name();
             if element == "link" {
@@ -409,6 +492,12 @@ impl Walk<'_> {
                     // an item with no id cannot be named: its own links are left out, the items in it kept
                     None => self.children(&child, from, from_kind, false),
                 },
+                None if element == registry::ROUND => {
+                    rounds -= 1;
+                    self.record = rounds > 0;
+                    self.children(&child, from, from_kind, links);
+                    self.record = false;
+                }
                 None => self.children(&child, from, from_kind, links),
             }
         }
@@ -441,10 +530,14 @@ impl Walk<'_> {
         if !was.is_empty() {
             marks.push(format!("{WAS_MARK} {}", was.join(" ")));
         }
+        let said = (item.kind == "activity" && !removed).then(|| Said::of(node));
+        if let Some(said) = &said {
+            marks.push(format!("{SAYS_MARK} {}", said.pin()));
+        }
         let summary = if removed {
             REMOVED_MARK.to_string()
         } else {
-            item_summary(node, item)
+            said.map_or_else(|| item_summary(node, item), |said| said.sentence())
         };
         self.rows.artifact(
             item_id.clone(),
@@ -459,9 +552,7 @@ impl Walk<'_> {
         if removed {
             return;
         }
-        if item.kind == "activity" {
-            self.activity_links(node, &item_id);
-        }
+        self.attribute_links(node, &item_id, item.kind);
         self.children(node, &item_id, item.kind, true);
     }
 
@@ -481,11 +572,11 @@ impl Walk<'_> {
         Some(reference.to_string())
     }
 
-    /// An activity's `actors` and `detail`, written as attributes.
-    fn activity_links(&mut self, node: &MNode, from: &str) {
+    /// The links written as attributes: the `actors` of an activity and of a deployment's step, an activity's `detail`.
+    fn attribute_links(&mut self, node: &MNode, from: &str, from_kind: &str) {
         let component = self.rows.info.component;
         let at = (node.line(), node.column());
-        if let Some(link) = registry::link_type("actors", "activity") {
+        if let Some(link) = registry::link_type("actors", from_kind) {
             for actor in node.attribute("actors").unwrap_or_default().split_whitespace() {
                 let (owner, name) = actor.split_once(':').unwrap_or((component, actor));
                 if owner.is_empty() || name.is_empty() {
@@ -501,7 +592,7 @@ impl Walk<'_> {
             }
         }
         let detail = node.attribute("detail").filter(|detail| !detail.trim().is_empty());
-        if let (Some(link), Some(written)) = (registry::link_type("detail", "activity"), detail) {
+        if let (Some(link), Some(written)) = (registry::link_type("detail", from_kind), detail) {
             match Reference::parse(&written) {
                 Some(detail) => self.rows.reference(
                     from,
@@ -519,7 +610,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Keep that the link at `node` is left out, and why, for the check.
+    /// Keep that the link at `node` (or its pin) is left out, and why, for the check.
     fn drop(&mut self, node: &MNode, dropped: Dropped, message: String) {
         self.dropped.push(DroppedLink {
             line: node.line(),
@@ -575,11 +666,19 @@ impl Walk<'_> {
                         format!("file \"{file}\" is not a path in the component, nor crate://<crate>/src/<path>.rs"),
                     )
                 }),
+            (registry::Target::Page, None, None, Some(file)) => page_location(component, &file)
+                .map(|location| (ToKind::Id, format!("{FILE_KIND}:{location}")))
+                .ok_or_else(|| {
+                    (
+                        Dropped::Target,
+                        format!("file \"{file}\" is not a page: a Markdown file of a component's docs/, but plans"),
+                    )
+                }),
             (to, ..) => {
                 let takes = match to {
                     registry::Target::Hemp(_) => "ref",
                     registry::Target::Artifact(_) => "artifact",
-                    registry::Target::File => "file",
+                    registry::Target::File | registry::Target::Page => "file",
                     registry::Target::Any => "ref or artifact",
                 };
                 Err((
@@ -592,6 +691,18 @@ impl Walk<'_> {
             Ok((to_kind, to_name)) => {
                 self.rows
                     .reference(from, to_kind, to_name, link.ref_type, (node.line(), node.column()));
+                let pin = node.attribute(PIN);
+                let pin = written_pin(pin.as_deref());
+                match (pin, self.rows.index.refs.last_mut()) {
+                    (_, Some(row)) if link.pinned && self.record => row.pin = Some(RECORD.to_string()),
+                    (Some(pin), Some(row)) if link.pinned => row.pin = Some(pin.chars().take(PIN_KEPT).collect()),
+                    (Some(_), _) => self.drop(
+                        node,
+                        Dropped::Pin,
+                        format!("a {name} link takes no pin: only a link made from an activity has one"),
+                    ),
+                    (None, _) => {}
+                }
             }
             Err((dropped, message)) => self.drop(node, dropped, message),
         }
@@ -614,49 +725,20 @@ fn child_text(node: &MNode, name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// An item's summary: an activity's sentence, an actor's name, else its text, label or title.
+/// An item's summary: an actor's name, the title of an item that has both a title and a text (a style rule), else its
+/// text, label or title (an activity's is its sentence, [`Said`]).
 fn item_summary(node: &MNode, item: &registry::ItemKind) -> String {
+    let title = || node.attribute("title").filter(|title| !title.is_empty());
     match item.kind {
-        "activity" => sentence(node),
         "actor" => node.attribute("name").unwrap_or_default(),
+        "style-rule" | "environment" | "migration-item" => {
+            title().or_else(|| child_text(node, "text")).unwrap_or_default()
+        }
         _ => child_text(node, "text")
             .or_else(|| node.attribute("label").filter(|label| !label.is_empty()))
-            .or_else(|| node.attribute("title").filter(|title| !title.is_empty()))
+            .or_else(title)
             .or_else(|| child_text(node, "description"))
             .unwrap_or_default(),
-    }
-}
-
-/// An activity as Coarchy reads it: "When all items are picked, Packer packs the shipment." (§3).
-fn sentence(node: &MNode) -> String {
-    let actors: Vec<String> = node
-        .attribute("actors")
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(|actor| actor.rsplit(':').next().unwrap_or(actor).to_string())
-        .collect();
-    let actors = match actors.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    let mut sentence = String::new();
-    if let Some(condition) = child_text(node, "condition") {
-        sentence.push_str(condition.trim_end_matches([',', '.']));
-        sentence.push_str(", ");
-    }
-    sentence.push_str(&actors);
-    if let Some(action) = child_text(node, "action") {
-        if !actors.is_empty() {
-            sentence.push(' ');
-        }
-        sentence.push_str(action.trim_end_matches('.'));
-    }
-    let sentence = sentence.trim().to_string();
-    if sentence.is_empty() {
-        sentence
-    } else {
-        format!("{sentence}.")
     }
 }
 
@@ -792,32 +874,72 @@ pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
     tags
 }
 
-/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`,
-/// `<#-- hemp: ... -->`), with their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
-/// a tag here. Empty unless the text has `hemp:`.
-pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
+/// The text of a line that is a comment on its own (`// ...`, `<!-- ... -->`, `<#-- ... -->`, a style sheet's
+/// `/* ... */`), or `None`. Only a comment that opens and closes on its line: a tag is on one line.
+#[must_use]
+pub fn line_comment(line: &str) -> Option<&str> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix("//") {
+        return Some(rest.trim_start_matches(['/', '!']));
+    }
+    let enclosed = |open: &str, close: &str| line.strip_prefix(open)?.strip_suffix(close);
+    enclosed("<!--", "-->")
+        .or_else(|| enclosed("<#--", "-->"))
+        .or_else(|| enclosed("/*", "*/"))
+}
+
+/// The tags on lines of their own in the text of `file` (its name or location) that the index does not read as XML
+/// ([`line_comment`]), with their lines. A page's code samples, which show how a tag is written, are not its tags
+/// ([`in_code`]). Empty unless the text has `hemp:`.
+#[must_use]
+pub fn tag_lines(file: &str, text: &str) -> Vec<(u32, Vec<Reference>)> {
     if !text.contains("hemp:") {
         return Vec::new();
     }
+    let code = if file.ends_with(".md") {
+        in_code(text)
+    } else {
+        Vec::new()
+    };
     let mut found = Vec::new();
     for (at, line) in text.lines().enumerate() {
-        let line = line.trim();
-        let comment = if let Some(rest) = line.strip_prefix("//") {
-            rest.trim_start_matches(['/', '!'])
-        } else if let Some(rest) = line
-            .strip_prefix("<!--")
-            .or_else(|| line.strip_prefix("<#--"))
-            .and_then(|rest| rest.strip_suffix("-->"))
-        {
-            rest
-        } else {
+        if code.get(at).copied().unwrap_or_default() {
             continue;
-        };
-        if let Some(refs) = hemp::tag_references(comment).filter(|refs| !refs.is_empty()) {
+        }
+        let refs = line_comment(line).and_then(hemp::tag_references);
+        if let Some(refs) = refs.filter(|refs| !refs.is_empty()) {
             found.push((u32::try_from(at + 1).unwrap_or(u32::MAX), refs));
         }
     }
     found
+}
+
+/// Which lines of a Markdown text are code: in a fenced block (its fences too), or indented by four spaces or a tab.
+#[must_use]
+pub fn in_code(text: &str) -> Vec<bool> {
+    let mut fence: Option<(char, usize)> = None;
+    text.lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            let mark = trimmed.chars().next().filter(|ch| matches!(ch, '`' | '~'));
+            let run = mark.map_or(0, |mark| trimmed.chars().take_while(|ch| *ch == mark).count());
+            match fence {
+                Some((open, length)) => {
+                    // a fence closes on a run of its mark at least as long, with nothing after it
+                    if mark == Some(open) && run >= length && trimmed[run..].trim().is_empty() {
+                        fence = None;
+                    }
+                    true
+                }
+                // a backtick after a run of them on its line makes it inline code (```npm run x```), no fence
+                None if run >= 3 && !(mark == Some('`') && trimmed[run..].contains('`')) => {
+                    fence = mark.map(|mark| (mark, run));
+                    true
+                }
+                None => line.starts_with("    ") || line.starts_with('\t'),
+            }
+        })
+        .collect()
 }
 
 /// A `hemp-tag` reference from `from` to `reference`.
@@ -835,13 +957,14 @@ pub(super) fn tag_ref(from: &str, reference: &Reference, at: (u32, u32), origin:
         operation: String::new(),
         origin: origin.to_string(),
         origin_hash: hash.to_string(),
+        pin: None,
     }
 }
 
 /// A file the index reads only for its tags: with at least one, the artifact `file:<location>` and its tags by line;
 /// without, nothing (and no hash: most such files have none).
 pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
-    let tags = tag_lines(text);
+    let tags = tag_lines(info.location, text);
     if tags.is_empty() {
         return FileIndex::default();
     }
@@ -851,6 +974,8 @@ pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
         Some("qvue") => "qvue",
         Some("fancy") => "fancy",
         Some("xml") => "xml",
+        Some("md") => "markdown",
+        Some("css") => "css",
         _ => "js",
     };
     let mut rows = Rows::new(info, hash, origin);

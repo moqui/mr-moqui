@@ -56,6 +56,7 @@ the reference the dev agent's skills cite (`skill/hemp-*.md` of Dev AIDE, which 
   screens of the technical designs, each activity's state on its story row, References and Designed by showing the
   HEMP links both ways, the trace on the command line, the tags and their check, and the prototype as the functional
   wireframe.
+- Chapter 7 says how a test scenario's steps show the last results of their specs, which change no activity's state.
 - Chapter 7's quality assurance has three sections the diagram named and the 2013 text did not write out: the
   implementation review, the high level test scenario and the low level (task) test scenario, each with how it is done
   in Dev AIDE's Review screens: the review file's rounds, marks and acceptance and the state they give each activity,
@@ -92,9 +93,7 @@ the reference the dev agent's skills cite (`skill/hemp-*.md` of Dev AIDE, which 
 
 ![The HEMP artifacts, by group, with the roles that produce them and which feeds which](figures/HempArtifactDiagram.svg)
 
-Each artifact, the section of the book about it, and its screen in Dev AIDE, under the menu item of its phase. A
-screen named without a link is one Dev AIDE does not have yet (its phase's page lists the artifact); the repository's
-plan, `plans/Dev-HEMP.md` §4, describes it.
+Each artifact, the section of the book about it, and its screen in Dev AIDE, under the menu item of its phase.
 
 | Artifact | In the book | Dev AIDE screen | |
 | --- | --- | --- | --- |
@@ -109,7 +108,7 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
 | Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
 | Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) | |
-| Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | none | later |
+| Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | [User Interface Design](/qapps/dev/UiDesign) › [Graphic Design](/qapps/dev/UiDesign/GraphicDesign) | |
 | Data Statement | [Data statement](Technical-Design.md#data-statement) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Statement](/qapps/dev/TechnicalDesign/DataStatements) | |
 | Data Model | [Data model](Technical-Design.md#data-model) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Model](/qapps/dev/TechnicalDesign/DataModel) | |
 | Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Mapping](/qapps/dev/TechnicalDesign/DataMapping) | |
@@ -121,6 +120,7 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | High Level Test Scenario | [High level test scenario](Implementation.md#high-level-test-scenario) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios) | |
 | Low Level (Task) Test Scenario | [Low level (task) test scenario](Implementation.md#low-level-task-test-scenario) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios?at=specs) | |
 | Implementation Review (Dev AIDE's: the record of the sixth activity) | [Implementation review](Implementation.md#implementation-review), [2. The Story of HEMP](The-Story-of-HEMP.md) | [Review](/qapps/dev/Review) › [Implementation Review](/qapps/dev/Review/Implementation) | |
-| End User Documentation, Deployment and Migration Plan | [Business implementation](Implementation.md#business-implementation) | none | later |
+| End User Documentation | [Business implementation](Implementation.md#business-implementation) | [Implementation](/qapps/dev/Implementation) › [End User Documentation](/qapps/dev/Implementation/Documentation) | |
+| Deployment and Migration Plan | [Business implementation](Implementation.md#business-implementation) | [Implementation](/qapps/dev/Implementation) › [Deployment and Migration Plan](/qapps/dev/Implementation/Deployment) | |
 | Board (Dev AIDE's: a drawing kept with the designs), layout sketch | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [Boards](/qapps/dev/Boards) › [Boards](/qapps/dev/Boards/List) | |
 | The tools | [8. Tools and Systems](Tools-and-Systems.md) | [Workspace](/qapps/dev/Workspace), [Repositories](/qapps/dev/Repositories), [Artifacts](/qapps/dev/Artifacts), [Tasks](/qapps/dev/Tasks), [Settings](/qapps/dev/Settings) | |

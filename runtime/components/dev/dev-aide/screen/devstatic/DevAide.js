@@ -243,7 +243,8 @@
         // the dashed line between the user interface and the technical designs
         separator: [[612, 862], [1200, 862]],
         // a card is wide enough for its name on one line: Screen Flow Diagram, Functional Wireframe and the Low Level (Task)
-        // Test Scenario are wider than the rest (Graphic Design narrower to make room), or their names were cut
+        // Test Scenario are wider than the rest (Graphic Design and Screen Outline narrower to make room), or their names
+        // were cut
         cards: [
             { name: "Requirement Statement", role: "BA", x: 139, y: 49, width: 392, height: 84 },
             { name: "Business Case", role: "EU", x: 235, y: 163, width: 200, height: 92 },
@@ -253,9 +254,9 @@
             { name: "Gap Description", role: "BA", x: 752, y: 348, width: 200, height: 92 },
             { name: "Overlap Description", role: "BA", x: 752, y: 466, width: 200, height: 92 },
             { name: "Screen Flow Diagram", role: "UI", x: 775, y: 595, width: 240, height: 92 },
-            { name: "Functional Wireframe", role: "UI", x: 778, y: 735, width: 229, height: 92 },
-            { name: "Screen Outline", role: "UI", x: 1017, y: 735, width: 200, height: 92 },
-            { name: "Graphic Design", role: "UI", x: 612, y: 767, width: 156, height: 84 },
+            { name: "Functional Wireframe", role: "UI", x: 800, y: 735, width: 229, height: 92 },
+            { name: "Screen Outline", role: "UI", x: 1039, y: 735, width: 178, height: 92 },
+            { name: "Graphic Design", role: "UI", x: 612, y: 759, width: 178, height: 92 },
             { name: "System Interface", role: "SA", x: 826, y: 878, width: 200, height: 92 },
             { name: "Data Mapping", role: "SA", x: 827, y: 1004, width: 200, height: 92 },
             { name: "Data Model", role: "SA", x: 620, y: 1104, width: 200, height: 92 },
@@ -264,8 +265,8 @@
             { name: "Initial Data", role: "SA", x: 630, y: 1272, width: 200, height: 92 },
             { name: "Screen", role: "SD", x: 174, y: 731, width: 200, height: 92 },
             { name: "Service & API", role: "SD", x: 174, y: 895, width: 200, height: 92 },
-            { name: "End User Documentation", role: "UI", x: 151, y: 1108, width: 260, height: 84 },
-            { name: "Deployment and Migration Plan", role: "SA", x: 151, y: 1226, width: 260, height: 84 },
+            { name: "End User Documentation", role: "UI", x: 125, y: 1108, width: 300, height: 92 },
+            { name: "Deployment and Migration Plan", role: "SA", x: 125, y: 1226, width: 300, height: 92 },
             { name: "Low Level (Task) Test Scenario", role: "SA", x: 470, y: 1472, width: 300, height: 92 },
             { name: "High Level Test Scenario", role: "BA", x: 877, y: 1472, width: 260, height: 92 }
         ],
@@ -287,8 +288,8 @@
             { from: "and", to: "System Interface", points: [[1148, 398], [1252, 398], [1252, 924], [1026, 924]] },
             { from: "and", to: "Screen Outline", points: [[1148, 416], [1236, 416], [1236, 781], [1217, 781]] },
             { from: "Screen Outline", to: "Screen Flow Diagram", dashed: true, points: [[1117, 735], [1117, 641], [1015, 641]] },
-            { from: "Screen Outline", to: "Functional Wireframe", points: [[1017, 781], [1007, 781]] },
-            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[778, 797], [768, 797]] },
+            { from: "Screen Outline", to: "Functional Wireframe", points: [[1039, 781], [1029, 781]] },
+            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[800, 797], [790, 797]] },
             { from: "System Interface", to: "Data Mapping", points: [[926, 970], [926, 1004]] },
             { from: "Data Statement", to: "Data Model", points: [[984, 1269], [940, 1269], [940, 1160], [820, 1160]] },
             { from: "Data Model", to: "Data Mapping", points: [[820, 1130], [900, 1130], [900, 1096]] },
@@ -298,7 +299,7 @@
             { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [770, 1518]] },
             { from: "Initial Data", to: "Low Level (Task) Test Scenario", points: [[700, 1364], [700, 1472]] },
             { from: "Data Mapping", to: "Low Level (Task) Test Scenario", points: [[827, 1076], [560, 1076], [560, 1472]] },
-            { from: "Functional Wireframe", to: "Screen", points: [[778, 755], [374, 755]] },
+            { from: "Functional Wireframe", to: "Screen", points: [[800, 755], [374, 755]] },
             { from: "System Interface", to: "Service & API", points: [[826, 924], [374, 924]] },
             { from: "Screen", to: "Service & API", points: [[274, 823], [274, 895]] },
             { from: "Graphic Design", to: "Screen", points: [[612, 797], [374, 797]] },
@@ -361,7 +362,7 @@
     };
 
     // The map's cards with the Overview's counts (get#HempOverview's cards by name, as Hemp.js's overview rows carry
-    // them): each with its role, its count and coverage lines, and where it goes: its screen, else its book section.
+    // them): each with its role, its count and coverage lines, its screen and its section of the book.
     pure.hempCards = (map, rows) => {
         const byName = {};
         for (const row of rows || []) byName[row.name] = row;
@@ -372,8 +373,8 @@
             return Object.assign({}, card, {
                 roleName: roles[card.role] ? roles[card.role].name : "",
                 fill: roles[card.role] ? roles[card.role].fill : "", ink: roles[card.role] ? roles[card.role].ink : "",
-                countText: row.countText || "", coverageText: row.coverageText || "", splitText: row.splitText || "",
-                dimmed: !!row.dimmed, url: row.url || row.bookUrl || "", bookUrl: row.bookUrl || "", hasScreen: !!row.url
+                countText: row.countText || "", coverageText: row.coverageText || "", changedText: row.changedText || "", splitText: row.splitText || "",
+                url: row.url || "", bookUrl: row.bookUrl || ""
             });
         });
     };

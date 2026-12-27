@@ -288,6 +288,67 @@ fn a_scenarios_spec_link_covers_the_tags_of_its_steps() {
     );
 }
 
+/// A link whose activity says something else than its pin is changed since, one with no pin is not reported, and one to
+/// a tombstone is broken and nothing else. A pin on a type that takes none is a problem of the link's type.
+#[test]
+fn a_link_is_changed_since_when_its_activity_no_longer_says_what_its_pin_has() {
+    let packs = crate::hemp::pin::Said::new("Packer", "", "packs the shipment").pin();
+    let outline = format!(
+        r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <link type="designs" ref="story/FulfilOrder#a7k2" pin="{packs}"/>
+    <link type="designs" ref="story/FulfilOrder#a6al" pin="{packs}"/>
+    <link type="designs" ref="story/FulfilOrder#a9m4" pin="{packs}"/>
+    <link type="target" ref="outline/Pack" pin="{packs}"/>
+</element><element id="e4aa">
+    <link type="designs" ref="story/FulfilOrder#a6al"/>
+</element></section></screen-outline>"#
+    );
+    // of a review only the last round's: the one before is a record of what was reviewed then
+    let round = |id: &str| {
+        format!(
+            r#"<round><item id="{id}"><link type="reviews" ref="story/FulfilOrder#a6al" pin="{packs}"/></item></round>"#
+        )
+    };
+    let review = format!(
+        "<implementation-review story=\"story/FulfilOrder\">\n{}\n{}\n</implementation-review>",
+        round("v1aa"),
+        round("v2aa")
+    );
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (ArtifactKind::Hemp, "my-site", "hemp/outline/Pack.xml", &outline),
+        (ArtifactKind::Hemp, "my-site", "hemp/review/FulfilOrder.xml", &review),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.broken", "Pack.xml", 4),
+            ("hemp.changed", "FulfilOrder.xml", 3),
+            ("hemp.changed", "Pack.xml", 3),
+        ],
+        "{problems:#?}"
+    );
+    let changed = problems
+        .iter()
+        .find(|problem| problem.rule == CHANGED && problem.message.contains("outline/Pack"))
+        .map_or("", |problem| problem.message.as_str());
+    assert!(
+        changed.starts_with("my-site:story/FulfilOrder#a6al was changed since my-site:outline/Pack#e3m9 ")
+            && changed.contains("--repin my-site:outline/Pack#e3m9"),
+        "{changed}"
+    );
+    let text = file_problems(
+        "Pack.xml",
+        "component://my-site/hemp/outline/Pack.xml",
+        "my-site",
+        &outline,
+    );
+    assert_eq!(rules(&text), [("hemp.type", "Pack.xml", 5)]);
+    assert!(message(&text, TYPE).ends_with("remove the pin"), "{text:?}");
+}
+
 /// Only `spec` covers its file's items (`covers_items`): a process step's tag on the service its outline implements, and
 /// an outline element's tag on its outline's prototype screen, each stay unlinked, the element's tag on a form it links
 /// not.
@@ -671,6 +732,64 @@ fn a_crates_file_is_linked_and_tagged_both_ways() {
         without.iter().all(|problem| problem.path.ends_with("Mail.xml")),
         "{without:#?}"
     );
+}
+
+/// A page of the documentation and the story it documents name each other: a link with no tag in the page is untagged, a tag
+/// with no link unlinked, and a page that is not there broken.
+#[test]
+fn a_page_is_linked_and_tagged_both_ways() {
+    let story = |link: &str| {
+        format!(
+            r#"<process-story title="Fulfil Order">{link}
+    <activity id="a7k2" actors="Packer"><action>packs the shipment</action></activity></process-story>"#
+        )
+    };
+    let page = |text: &'static str| (ArtifactKind::Doc, "my-site", "docs/Packing.md", text);
+    let tagged = page("# Packing\n<!-- hemp: my-site:story/FulfilOrder -->\n");
+    let found = |link: &str, page: (ArtifactKind, &str, &str, &str)| {
+        let text = story(link);
+        let index = index_of(&[
+            ACTORS,
+            (ArtifactKind::Hemp, "my-site", "hemp/story/FulfilOrder.xml", &text),
+            page,
+        ]);
+        let problems = problems_of(&index);
+        rules(&problems)
+            .into_iter()
+            .map(|(rule, file, _)| (rule.to_string(), file.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let link = r#"<link type="documents" file="docs/Packing.md"/>"#;
+    let of = |rule: &str, file: &str| vec![(rule.to_string(), file.to_string())];
+    assert_eq!(found(link, tagged), []);
+    assert_eq!(found("", tagged), of(UNLINKED, "Packing.md"));
+    // a page with no tag is no artifact, so the test's index does not know it is there
+    assert_eq!(found(link, page("# Packing\n")), of(BROKEN, "FulfilOrder.xml"));
+    // a page tagged for another design only
+    let other = page("# Packing\n<!-- hemp: my-site:story/FulfilOrder#a7k2 -->\n");
+    assert_eq!(
+        found(link, other),
+        [
+            (UNLINKED.to_string(), "Packing.md".to_string()),
+            (UNTAGGED.to_string(), "FulfilOrder.xml".to_string())
+        ]
+    );
+    let text = story(r#"<link type="documents" file="docs/plans/Next.md"/>"#);
+    let problems = file_problems("s.xml", "component://my-site/hemp/story/S.xml", "my-site", &text);
+    assert!(message(&problems, BROKEN).contains("is not a page"), "{problems:?}");
+}
+
+#[test]
+fn what_looks_like_a_secret_in_a_deployment_plan_is_told_without_its_text() {
+    let text = r#"<deployment-plan title="Go live">
+    <environment id="e1aa" title="Production"><text>the shop's work</text>
+        <notes>https://deploy:example1@erp.example.com</notes></environment>
+    <environment id="e2aa" removed="true"><notes>password=example1</notes></environment>
+    <step id="c1aa" actors="Packer"><text>signs in with the password the administrator gives them</text></step>
+</deployment-plan>"#;
+    let problems = file_problems("p.xml", "component://my-site/hemp/deployment/P.xml", "my-site", text);
+    assert_eq!(rules(&problems), [(SECRET, "p.xml", 3)]);
+    assert!(!problems[0].message.contains("example1"), "{}", problems[0].message);
 }
 
 /// Without the crates' source, as in a package, a link to one of its files is not verifiable, and said once for a crate.

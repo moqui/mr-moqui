@@ -84,6 +84,13 @@ fn every_kind_a_link_names_is_known_and_ids_are_unique_in_a_file() {
             "{}",
             link.ref_type
         );
+        // so does whether it carries a pin, which is of what an activity says
+        assert_eq!(is_pinned(link.ref_type), link.pinned, "{}", link.ref_type);
+        assert!(
+            !link.pinned || link.to == Target::Hemp(&["activity"]),
+            "{}",
+            link.ref_type
+        );
     }
     for file in FILES {
         let letters: Vec<char> = ITEMS
@@ -114,6 +121,8 @@ fn a_path_under_hemp_has_its_file_kind() {
     assert_eq!(kind("data-statement/Party.xml"), Some("data-concept"));
     assert_eq!(kind("board/Interview.excalidraw"), Some("board"));
     assert_eq!(kind("outline/Pack.excalidraw"), Some("board"));
+    assert_eq!(kind("graphic-design/Look.xml"), Some("graphic-design"));
+    assert_eq!(kind("deployment/GoLive.xml"), Some("deployment-plan"));
     assert_eq!(kind("outline/Pack.png"), None);
     assert_eq!(kind("outline/Pack/image.png"), None);
     assert_eq!(kind("supporting/PackSlip.pdf"), None);

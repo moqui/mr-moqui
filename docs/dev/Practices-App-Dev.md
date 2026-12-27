@@ -46,7 +46,7 @@ Each component is its own git repository. Commit in each repository that a chang
 | `test/*.spec.js` | Server specs, run by `moqui test` inside the server's script engine. |
 | `test/client/*.spec.js`, `test/client/suite.js` | Client specs (HTTP, WebSocket, headless Chromium), run by `moqui test-client`; `suite.js` orders them and names the server specs that load their fixtures. |
 | `plan/`, `docs/` | In mr-boss: research, design and implementation plans per app, the style guide; reference notes for built apps. |
-| `hemp/` | The component's HEMP set (plans/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, data statements and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
+| `hemp/` | The component's HEMP set (plans/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, graphic designs, data statements, deployment plans and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript, `/* hemp: ... */` in a style sheet, below the title of a page of the component's `docs/`), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
 
 ### Entity lifecycle
 
@@ -211,7 +211,8 @@ database's locale, and a find by a prefix uses their index. Text fields sort as 
 - **Compare reason codes, not message text.** A policy that refuses returns a code (`denied(reason, message)` in
   `mantle/product/PricePolicy.js`), and callers test the code. Matching on an error's wording breaks when the wording
   changes. A new policy module starts with codes, as Accounting's `AccountingPolicy.js` does through
-  `mantle/ledger/EntityLib.js` (`denied`, `reasonCode`).
+  `mantle/ledger/EntityLib.js` (`denied`, `reasonCode`). A page's client reads the code in the answer's `reasonCodes`; its
+  texts have none ([Services](../logic/Services.md#a-refusals-code-in-an-answer)).
 - **Shared screens** (`screen/Shared/*.xml`) take `appRoot` and compute capabilities on the server through the app's
   shared-context service; the mounting app's context adds tabs and filters, never authority (design-crosscut §1.1).
   `sharedLinks` gives the paths to other shared screens under the current app.
@@ -529,7 +530,7 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **Element order** follows the XSD: `parameter`, `always-actions`, `transition`/`transition-include` (and
   `agent-skill`, `agent-tool`, `agent-tool-include`), `subscreens`,
   `pre-actions`, `condition`, `actions`, `widgets`, `fail-widgets`. In a form-list: the fields, then `columns`
-  (including `columns type="mobile"`), then `view-board`.
+  (including `columns type="mobile"`), then `view-board` and the other views.
 - **`always-actions` stay small:** the shared-context check and what every subscreen needs. A subscreen rendered on
   its own (a standalone tab render, a TUI tab) runs its parents' `always-actions` but not their `actions`, so data a
   tab needs from its parent goes in `always-actions`; everything else goes in the tab's own `actions`. A screen path
@@ -591,7 +592,10 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
 - **Links:** `target-window="_blank"`, not `target`. Other screens of the app through `sharedLinks`, not literal
-  paths.
+  paths. A link, form or drop-down that names a transition its screen does not have is drawn disabled or
+  without choices, and no error says so: a screen that takes in a section of another file (`section-include`, a form's
+  `extends`) needs the section's transitions too. mr-boss's and mr-marble's `LinkTargets` spec finds one, with the
+  framework's reader (`component://framework/test/LinkReader.js`).
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
   (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
   names the tab (`Customer360/ServiceOverview`) or carries the parameter.
@@ -818,7 +822,7 @@ loads reads alone: put what writes in a transition, not in the actions of a scre
 ## 6. Vue single-file screens (`.qvue`)
 
 - Use one only when the XML widgets cannot express the screen (the variant builder's matrix, a board or calendar
-  beyond `view-board`/`view-calendar`). Prefer extending a widget (style-guide §8.1) when several screens need it.
+  beyond `view-board`/`view-calendar`, a flow beyond `view-lanes`). Prefer extending a widget (style-guide §8.1) when several screens need it.
 - A `.qvue` sits beside an XML screen that declares `render-modes` and `server-static`, and keeps its transitions,
   parameters and authorization in that XML. It has a `tui` twin: a `<Name>.tui.json` beside it (usually one `component` node
   registered by name, as the gallery's `Board.tui.json`), or a separate XML screen (`VariantBuilderTui.xml`).

@@ -169,7 +169,7 @@ pub struct PageAction {
 /// The provider hooks an app root's `shell-providers` may declare (plans/archive/Comms-Framework.md §3.3): services the framework
 /// calls through [`crate::service`]'s `call#Providers` and combines, so several apps answer one hook. Each is declared
 /// with a provider-qualified `name`, a `service` and a `sequence`, and merged by `name` in a screen-extend.
-pub const PROVIDER_HOOKS: [&str; 19] = [
+pub const PROVIDER_HOOKS: [&str; 20] = [
     "inbox-source",
     "recipient-source",
     "record-lookup",
@@ -199,7 +199,15 @@ pub const PROVIDER_HOOKS: [&str; 19] = [
     "custom-field-screens",
     // which users are of the current user's organization, so their full names are shown (WatchServices get#People)
     "same-organization",
+    // a reading of the app's data, or an act on it, for a place outside the app's own screens (mr-three's village)
+    "world-source",
 ];
+
+/// The hooks whose providers name the screen that guards them (`screen`, a path under the apps root, in the app that
+/// declares the provider): one that names none is refused, one whose screen the user may not view is left out, and the
+/// others run in that screen's frame ([`run_in_provider`]). They are asked for from outside the app, by a caller whose own
+/// grant says nothing of it.
+pub const GUARDED_HOOKS: [&str; 1] = ["world-source"];
 
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root
 /// (`screen-facade/shell-providers`, [`conf_providers`]): checks the framework makes for whoever acts, the system with
@@ -219,6 +227,8 @@ pub struct ProviderDecl {
     /// Provider-qualified (`boss.internal`): the `sourceId` of what it answers, and its key in a screen-extend.
     pub name: String,
     pub service: String,
+    /// The screen that guards it, for one of the [`GUARDED_HOOKS`]; empty for another hook's.
+    pub screen: String,
     pub sequence: Option<i64>,
 }
 
@@ -380,14 +390,21 @@ impl ShellProviders {
                     }
                 }
                 hook if PROVIDER_HOOKS.contains(&hook) => {
+                    let guarded = GUARDED_HOOKS.contains(&hook);
                     let provider = ProviderDecl {
                         hook: hook.to_string(),
                         name: attr(&child, "name"),
                         service: attr(&child, "service"),
+                        screen: if guarded { attr(&child, "screen") } else { String::new() },
                         sequence: sequence_of(&child),
                     };
                     if provider.name.is_empty() || provider.service.is_empty() {
                         tracing::error!("{location}: a {hook} needs a name and a service; skipped");
+                    } else if guarded && provider.screen.is_empty() {
+                        tracing::error!(
+                            "{location}: {hook} {} names no screen that guards it; skipped",
+                            provider.name
+                        );
                     } else {
                         out.providers.push(provider);
                     }
@@ -423,6 +440,7 @@ pub(super) fn conf_providers_of(facade: &MNode) -> Vec<ProviderDecl> {
                 hook: hook.to_string(),
                 name: attr(&child, "name"),
                 service: attr(&child, "service"),
+                screen: String::new(),
                 sequence: sequence_of(&child),
             };
             if provider.name.is_empty() || provider.service.is_empty() {
@@ -582,7 +600,61 @@ pub struct DeclaredProvider {
     pub app: String,
     pub app_location: String,
     pub app_requires_authentication: bool,
+    /// The screens below the app root down to the one that guards the provider, each its location and whether it requires
+    /// authentication. Empty when the app root itself guards it, and for a hook that is not one of the [`GUARDED_HOOKS`].
+    pub guards: Vec<(String, bool)>,
     pub provider: ProviderDecl,
+}
+
+/// The screens below the root of `app` down to `screen`, a path under the apps root: [`DeclaredProvider::guards`]. None when
+/// the user may not view that screen, decided as a link to it is ([`Shell::link`]).
+///
+/// # Errors
+///
+/// Returns an error when the path is not a screen of the app, or a screen of it does not load.
+fn guards_of(
+    factory: &Arc<crate::context::ExecutionContextFactory>,
+    root: &str,
+    app: &App,
+    screen: &str,
+) -> Result<Option<Vec<(String, bool)>>, Error> {
+    let segments: Vec<String> = screen
+        .split('/')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    if segments.first() != Some(&app.item.name) {
+        return Err(Error::new("it is not a screen of the app that declares the provider"));
+    }
+    let mut names = app.names[..app.names.len() - 1].to_vec();
+    names.extend(segments);
+    let info = ScreenUrlInfo::resolve(factory, root, &names, 0)?;
+    // path_defs has the root, then a screen for each name of the walked path, then the default subscreens
+    let at = info.minimal_path.len();
+    let root_at = app.defs.len() - 1;
+    if info.file_resource.is_some()
+        || !info.extra_path.is_empty()
+        || info.path_defs.len() <= at
+        || at < root_at
+        || info.path_defs[root_at].location != app.def.location
+    {
+        return Err(Error::new("the path names no screen of the app"));
+    }
+    if !menu::permitted_under(&info.path_defs[..at], &info.path_defs[at]) {
+        return Ok(None);
+    }
+    Ok(Some(
+        info.path_defs[root_at + 1..=at]
+            .iter()
+            .map(|def| {
+                (
+                    def.location.clone(),
+                    def.authentication == crate::screen::definition::Authentication::Required,
+                )
+            })
+            .collect(),
+    ))
 }
 
 /// The providers of `hook` that the app roots the current user may open declare, in a render or outside one: from the
@@ -615,11 +687,29 @@ pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>
             if out.iter().any(|known| known.provider.name == provider.name) {
                 continue;
             }
+            let guards = if provider.screen.is_empty() {
+                Vec::new()
+            } else {
+                match guards_of(factory, &root, &app, &provider.screen) {
+                    Ok(Some(guards)) => guards,
+                    Ok(None) => continue,
+                    Err(err) => {
+                        tracing::error!(
+                            "Leaving out {hook} {} of {}: its screen {}: {err}",
+                            provider.name,
+                            app.item.name,
+                            provider.screen
+                        );
+                        continue;
+                    }
+                }
+            };
             out.push(DeclaredProvider {
                 app: app.item.name.clone(),
                 app_location: app.def.location.clone(),
                 app_requires_authentication: app.def.authentication
                     == crate::screen::definition::Authentication::Required,
+                guards,
                 provider: provider.clone(),
             });
         }
@@ -1548,6 +1638,41 @@ pub fn run_in_app<T>(
     let answer = body();
     frame.pop()?;
     answer
+}
+
+/// [`run_in_app`] for a provider: under its app root and then the screens down to the one that guards it, each pushed as a
+/// render of that screen pushes them, so a section's own record decides and gives the entity filters, as the app root's does
+/// where the section has none.
+///
+/// # Errors
+///
+/// Returns an error when the user may not view one of the screens, or the body's error.
+pub fn run_in_provider<T>(declared: &DeclaredProvider, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    run_in_app(&declared.app_location, declared.app_requires_authentication, || {
+        let mut frames = Vec::with_capacity(declared.guards.len());
+        for (at, (location, requires_authentication)) in declared.guards.iter().enumerate() {
+            let required = *requires_authentication && at + 1 == declared.guards.len();
+            ExecutionContext::with_current(|ec| {
+                ec.push_checked(
+                    "AT_XML_SCREEN",
+                    location,
+                    "view",
+                    Authz::required_if(required),
+                    Tarpit::Skip,
+                    None,
+                )?;
+                ec.untrack_hit();
+                Ok::<(), crate::context::Error>(())
+            })
+            .unwrap_or(Ok(()))?;
+            frames.push(AppFrame { pushed: true });
+        }
+        let answer = body();
+        while let Some(frame) = frames.pop() {
+            frame.pop()?;
+        }
+        answer
+    })
 }
 
 /// The app's frame of [`run_in_app`]: popped by [`AppFrame::pop`] after the body, or when a panic unwinds through it.

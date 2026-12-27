@@ -8,10 +8,10 @@ function readModule(file) {
     return runInContext(ec.resource.getLocationText(location), {});
 }
 
-// The ScreenSupport helpers a runtime takes as source (parseOrder, formDefaultsSource); the macro tables are not compiled here.
+// The ScreenSupport helpers a runtime takes as source (parseOrder, stepLinks, formDefaultsSource); the macro tables are not compiled here.
 function support() {
     const S = readModule('ScreenSupport.js')({});
-    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: S.parseOrder, formDefaultsSource: S.formDefaultsSource };
+    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: S.parseOrder, stepLinks: S.stepLinks, formDefaultsSource: S.formDefaultsSource };
 }
 
 function renderList({ saved = true, header = true, denied = false, hideNav = false, noSearch = false, finds = [], active = null, scheduled = null, fields = [], hidden = {}, headerColumns = null, headerFields = [] } = {}) {
@@ -363,6 +363,28 @@ feature('dependent remote dropdowns load initial options with one dependency', {
     assert.match(html, /options-load-init/);
     assert.match(html, /countryGeoId/);
     assert.match(html, /value-field="geoId"/);
+})(); } });
+
+feature('a drop-down of a required field is required, while the field shows', { expect() { (function () {
+    const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
+    const draw = (attrs, whens = []) => {
+        let html = '';
+        const context = {
+            sri: { write: text => { html += text; }, getFieldOptions: () => new Map([['A', 'Alpha']]), getFieldValuePlainString: () => '' },
+            ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }
+        };
+        runInContext(module.runtime, context);
+        const sub = { attrs, parent: { attrs: { name: 'unit' }, parent: { attrs: { name: 'Edit' } } }, children: [] };
+        const widget = { name: 'drop-down', attrs: { 'allow-empty': 'true' }, parent: sub, children: [] };
+        sub.children = [widget, ...whens.map(name => ({ name, attrs: { field: 'kind', value: 'A' }, children: [], parent: sub }))];
+        context.$mqQvt.dropDown(widget);
+        return html;
+    };
+    assert.doesNotMatch(draw({}), /required/);
+    assert.match(draw({ required: 'true' }), / required[ >]/);
+    // hidden by its visible-when it asks for nothing, and a require-when is the rule while it holds
+    assert.match(draw({ required: 'true' }, ['visible-when']), / :required="/);
+    assert.match(draw({}, ['require-when']), / :required="/);
 })(); } });
 
 feature('a visible-when or require-when after a widget leaves the value the widget starts with', { expect() { (function () {

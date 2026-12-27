@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <process-story title="UI Designer designs screens and reports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The third high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the screen
-        outline, wireframe, screen flow and design review of chapter 5 (book/User-Interface-Design.md). Graphic design,
-        which that chapter also describes, has no activity here, as Dev AIDE has no screen for it.</description>
+        outline, wireframe, screen flow, graphic design and design review of chapter 5
+        (book/User-Interface-Design.md).</description>
     <activity id="a7h09" actors="UIDesigner"><action>reviews the activities of the business process story</action></activity>
     <activity id="abwbk" actors="UIDesigner">
         <condition>If gap descriptions are available</condition>
@@ -40,6 +40,13 @@ along with this software (see the LICENSE.md file). If not, see
         accompany the outlines, in the states the story's activities pass through</action></activity>
     <activity id="ajtkz" actors="UIDesigner"><action>optionally creates a screen flow diagram of the transitions between the
         screens of each application</action></activity>
+    <activity id="amh5x" actors="UIDesigner">
+        <condition>If the look of the screens is not settled by the theme they use</condition>
+        <action>makes a graphic design: the style rules every screen keeps, each with why, and mockups of a few of the
+            screens</action>
+    </activity>
+    <activity id="a3eqg" actors="UIDesigner"><action>links the graphic design to the outlines it is for, and to the theme and
+        the style sheets made from it</action></activity>
     <break/>
     <activity id="amkwp" actors="BusinessAnalyst"><action>reviews outlines and wireframes against the
         requirements</action></activity>

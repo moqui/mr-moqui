@@ -64,7 +64,7 @@ const SCREEN: &str = r##"<screen require-authentication="false">
             <field name="weight"><default-field><text-line input-type="number"/></default-field></field>
             <field name="count"><default-field><text-line input-type="number" default-value="${60000 + 5000}"/></default-field></field>
             <field name="shown"><default-field><text-line input-type="number" format="#,##0.00"/></default-field></field>
-            <field name="total"><default-field><text-line/></default-field></field>
+            <field name="total"><default-field><text-line input-mode="tel"/></default-field></field>
         </form-single>
     </widgets>
 </screen>"##;
@@ -133,6 +133,8 @@ fn a_number_input_is_written_and_read_back_as_the_same_number_in_every_locale() 
                 ["65000", "65000.5", "1.234", "65000", "1234.567", total],
                 "{locale} {mode}: {shown}"
             );
+            // the keys a phone shows for it, which leave it a text field
+            assert!(shown.contains(r#"inputmode="tel""#), "{mode}: {shown}");
             if mode == "qvt" {
                 // the browser's checks of a number input read the plain number too
                 assert!(shown.contains("Number(value) &lt; 100000"), "{shown}");

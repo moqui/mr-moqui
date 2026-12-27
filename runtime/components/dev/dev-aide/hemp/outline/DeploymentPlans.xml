@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Deployment and Migration Plans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Implementation › Deployment and Migration Plan: how the system goes into use: the environments it
+        runs in, the data that comes from the systems it replaces, and the steps of the cut-over in order. A plan holds
+        no password, key or token.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Deployment.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Deployment/Maps.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Deployment/Built.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Deployment/Links.xml"/>
+    <link type="code" file="src/hemp/deployment.rs"/>
+    <link type="code" file="src/hemp/sections.rs"/>
+    <section id="sd16v" title="Deployment and Migration Plans">
+        <element id="e9ck8" kind="table" label="Plans">
+            <shows>each plan with its environments and steps counted, how many of its migration items something was
+                built for, and changed since where the activity of a step was reworded</shows>
+            <interaction>a plan opened; New plan</interaction>
+            <response>the plan; deployment/(Name).xml made</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#FileRows"/>
+            <link type="target" ref="outline/ChangedLinks"/>
+            <link type="designs" ref="story/Implement#a6a4g"/>
+        </element>
+    </section>
+    <section id="sgz02" title="A plan">
+        <element id="ewt6w" kind="table" label="Environments">
+            <shows>each environment's name, what it is for and notes</shows>
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added</interaction>
+            <response>the plan's file saved, given its hash as read; a warning for what looks like a secret</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#EnvironmentRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateEnvironment:post"/>
+            <link type="designs" ref="story/Implement#a6a4g"/>
+        </element>
+        <element id="ejrxf" kind="table" label="Migration items">
+            <shows>what comes from the old source, how, how it is checked, the entities and fields it goes to and
+                what it was built as</shows>
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added; Maps to; Built
+                as</interaction>
+            <response>the plan's file saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#MigrationRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateMigrationItem:post"/>
+            <link type="designs" ref="story/Implement#aemf9"/>
+        </element>
+        <element id="eb1aq" kind="form" label="Maps to">
+            <shows>the entities and fields a migration item's data goes to</shows>
+            <interaction>one picked from the artifact index; Remove</interaction>
+            <response>the maps link written in the plan, or taken out</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment/Maps.xml#AddMap"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment/Maps.xml#addMap:post"/>
+            <link type="designs" ref="story/Implement#aemf9"/>
+        </element>
+        <element id="e2j9p" kind="form" label="Built as">
+            <shows>the service or the data file that moves a migration item's data</shows>
+            <interaction>one picked from the artifact index; Remove</interaction>
+            <response>the implements link and its tag written together, or taken out together</response>
+            <link type="designs" ref="story/Implement#aemf9"/>
+        </element>
+        <element id="exgy0" kind="table" label="Cut-over steps">
+            <shows>each step in order: what is done, who does it, the activity it serves, and changed since where
+                that was reworded</shows>
+            <interaction>one changed and Save clicked; a row dragged; Move up, Move down, Delete; a new one added;
+                Activity</interaction>
+            <response>the plan's file saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#StepRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Implementation/Deployment.xml#updateCutoverStep:post"/>
+            <link type="target" ref="outline/ChangedLinks"/>
+            <link type="designs" ref="story/Implement#a6a4g"/>
+        </element>
+    </section>
+</screen-outline>

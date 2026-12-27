@@ -390,10 +390,19 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
             }
         }
     };
-    let chain = |text: &str| -> Option<String> {
+    let in_locale = |text: &str| -> Option<String> {
         find(text, locale)
             .or_else(|| locale.split_once('_').and_then(|(language, _)| find(text, language)))
             .or_else(|| find(text, "default"))
+    };
+    // an attribute of a screen written over several lines has its line ends here, and spaces for them in a message made
+    // with an XML parser, which reads them so (XML 1.0 3.3.3)
+    let chain = |text: &str| -> Option<String> {
+        in_locale(text).or_else(|| {
+            text.contains('\n')
+                .then(|| in_locale(&text.replace('\n', " ")))
+                .flatten()
+        })
     };
     if let Some(found) = chain(original) {
         return (kept_placeholders(original, found), true);

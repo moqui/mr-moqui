@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ehptq" kind="table" label="Fields">
             <shows>the format and transport, and the fields in order, each with its description and the entity fields it
                 carries</shows>
-            <interaction>a field's label or description changed and Save clicked; Maps to; Move up, Move down, Delete; a new
+            <interaction>a field's label or description changed and Save clicked; Maps to; a row dragged; Move up, Move down, Delete; a new
                 field added below</interaction>
             <response>the interface's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>

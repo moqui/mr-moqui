@@ -29,6 +29,7 @@ already does it (a component built from scratch needs none: each of its activiti
      text: a gap has no `existing` link (only an overlap does; the write leaves one out, `hemp.type`);
    - `kind="no-system-interaction"` on a gap for an activity that involves no system, the text saying why.
    Each names its activities with links `type="analysed"`; a run of activities with one answer shares a description.
+   Write no `pin` on a link you add, the server does, and leave those that are there.
 4. One change set: `component://<component>/hemp/analysis/<Story>.xml` (root `<analysis story="story/<Story>">`) as a
    new file, or `insert` ops in it. An id is `n` and four random lowercase letters or digits, unique in the file. An
    `existing` link is usage: no tag, and an upstream file is never edited.

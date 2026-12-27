@@ -12,9 +12,9 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The parts the Technical Design screens share (plans/Dev-HEMP.md 7.3, 7.4; screen/DevAide/TechnicalDesign/**): the
-    Built dialog of a design item, each one a transition a screen takes in by transition-include (one include a
-    transition) and the section HempBuilt.
+<!-- The parts the Technical Design screens share (plans/Dev-HEMP.md 7.3, 7.4; screen/DevAide/TechnicalDesign/**), and the
+    Graphic Design and Deployment and Migration Plan screens with them (H38): the Built dialog of a design item, each one a
+    transition a screen takes in by transition-include (one include a transition) and the section HempBuilt.
 
     The Built dialog lists what was built for the design item `reference` (its implements and code links, from
     get#HempLinks), each with Open (the entity modeler for an entity, a field or a relationship, the Workspace else) and
@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
     from the artifact index's search (the components this user may write, since what was built carries the item's tag),
     or a code file of the component with the line its tag goes above (link#HempBuilt: the link and the tag in one change
     set). `builtHash` is the design file's hash as the screen read it; `builtTitle` names the item. The dialog's screen
-    sets builtKinds and builtCarry (the parameters of the screen it is of) in its actions. -->
+    sets builtKinds and builtCarry (the parameters of the screen it is of) in its actions; an item with code links only
+    leaves builtKinds empty, and one with none sets builtNoFile. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <!-- the artifacts a design may name as built for it: the index's search over builtKinds, the upstream components'
         left out (an upstream file is never tagged; link#HempBuilt refuses one) -->
@@ -103,11 +104,14 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="concept" from="builtParams.concept"><default-field><hidden/></default-field></field>
                     <field name="outline" from="builtParams.outline"><default-field><hidden/></default-field></field>
                     <field name="interface" from="builtParams.interface"><default-field><hidden/></default-field></field>
-                    <field name="artifact"><default-field title="Link what was built" tooltip="${builtKindsText}"><drop-down allow-empty="true">
+                    <!-- UiDesign › Graphic Design's and Implementation › Deployment's own -->
+                    <field name="design" from="builtParams.design"><default-field><hidden/></default-field></field>
+                    <field name="plan" from="builtParams.plan"><default-field><hidden/></default-field></field>
+                    <field name="artifact" hide="!builtKinds"><default-field title="Link what was built" tooltip="${builtKindsText}"><drop-down allow-empty="true">
                         <dynamic-options transition="builtChoices" server-search="true" min-length="2"
                             parameter-map="{builtKinds: builtKinds}"/></drop-down></default-field></field>
-                    <field name="file"><default-field title="or a code file" tooltip="A Rust, .qvue or JavaScript file of the component, by its path there (src/pack.rs), or of a framework crate (crate://moqui-host/src/smtp.rs)"><text-line size="40"/></default-field></field>
-                    <field name="line"><default-field title="Above line" tooltip="The line of the function it is for; after the file's head when empty"><text-line size="6"/></default-field></field>
+                    <field name="file" hide="builtNoFile"><default-field title="${ec.l10n.localize(builtKinds ? 'or a code file' : 'Code file')}" tooltip="A Rust, .qvue, JavaScript or style file of the component, by its path there (src/pack.rs), or of a framework crate (crate://moqui-host/src/smtp.rs)"><text-line size="40"/></default-field></field>
+                    <field name="line" hide="builtNoFile"><default-field title="Above line" tooltip="The line of the function it is for; after the file's head when empty"><text-line size="6"/></default-field></field>
                     <field name="submitButton"><default-field title="Link with its tag"><submit/></default-field></field>
                 </form-single>
             </widgets></section>

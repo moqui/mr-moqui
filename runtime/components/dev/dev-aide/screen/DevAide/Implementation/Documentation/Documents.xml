@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Documents dialog of a page (file, its path in the component): the stories, activities and outlines it documents, each
+    with Open and Remove, which takes the tag out of the page too, and one of the component's picked to link. -->
+<!-- hemp: dev-aide:outline/Documentation -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="file" required="true"/>
+
+    <transition name="documentChoices" method="get" read-only="true">
+        <actions><script><![CDATA[
+            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .documentChoices(String(component || ''), String(rootId || ''), String(term || '')))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Documentation#evpr2 -->
+    <transition name="linkDocument" method="post">
+        <actions><script><![CDATA[
+            if (!reference) ec.message.addError('Pick what the page documents')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .writeDocument('link#HempBuilt', {component, rootId, reference, file})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <transition name="unlinkDocument" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .writeDocument('unlink#HempBuilt', {component, rootId, reference, file})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const found = lib.read('org.moqui.devaide.HempArtifactServices.get#HempDocumentation', {component, rootId})
+            const page = (found.pages || []).find(row => row.file == file) || {}
+            documentError = found.error || (page.file ? '' : 'The page ' + file + ' is not in ' + component)
+            documentTitle = page.title || file
+            const kinds = {story: 'Story', activity: 'Activity', outline: 'Outline'}
+            documentRows = (page.documents || []).map(row => Object.assign({}, row, {kindText: kinds[row.kind] || row.kind, summary: row.summary || row.reference,
+                noteText: !row.linked ? 'the page has the tag, but nothing links to it' : !row.tagged ? 'the page has no tag for it' : '',
+                openUrl: lib.referenceUrl(row.reference, component, rootId)}))
+            anyDocumentNote = documentRows.some(row => row.noteText)
+            documentMayWrite = !documentError && !found.readOnly
+            documentParams = {component, rootId, file}
+            ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" text="${documentTitle}" style="text-subtitle1"/>
+        <label type="p" text="${documentError}" style="text-negative" condition="documentError"/>
+        <label type="p" text="It documents nothing yet." style="m-muted" condition="!documentError &amp;&amp; !documentRows.length"/>
+        <form-list name="DocumentRows" list="documentRows" skip-form="true" paginate="false">
+            <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+            <field name="summary">
+                <conditional-field condition="openUrl" title="Documents"><link url="${openUrl}" url-type="plain" text="${summary}" link-type="anchor"/></conditional-field>
+                <default-field title="Documents"><display/></default-field></field>
+            <field name="noteText" hide="!anyDocumentNote"><default-field title="Note"><display style="text-warning"/></default-field></field>
+            <field name="remove" align="right"><default-field title="">
+                <link url="unlinkDocument" text="Remove" link-type="hidden-form" condition="documentMayWrite"
+                        confirmation="Take out the link to the page, and its tag there?"
+                        parameter-map="Object.assign({reference: reference}, documentParams)"/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="summary"/><field-ref name="kindText"/></column>
+                <column><field-ref name="noteText"/><field-ref name="remove"/></column>
+            </columns>
+        </form-list>
+        <section name="LinkDocument" condition="documentMayWrite"><widgets>
+            <!-- hemp: dev-aide:outline/Documentation#evpr2 -->
+            <form-single name="LinkDocument" transition="linkDocument">
+                <field name="component"><default-field><hidden/></default-field></field>
+                <field name="rootId"><default-field><hidden/></default-field></field>
+                <field name="file"><default-field><hidden/></default-field></field>
+                <field name="reference"><default-field title="Link a story, an outline or an activity"><drop-down allow-empty="true">
+                    <dynamic-options transition="documentChoices" server-search="true" min-length="0"
+                        parameter-map="{component: component, rootId: rootId}"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Link with its tag"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::{Base, InTree, Kind};
 use super::folder::{self, Left, Met, Size};
+use super::seen;
 use super::slots::{Stamp, Stamps};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
@@ -81,6 +82,9 @@ const MOST_CHANGES_BYTES: usize = 64 * 1024 * 1024;
 /// How long the server looks through what a run left.
 const CHANGES: Duration = Duration::from_secs(30);
 
+/// What hears each file that is put in a copy: its path in its tree, what it is, and what is in it.
+type Told<'t> = &'t mut dyn FnMut(&str, Kind, &[u8]);
+
 /// A folder of copied files, deleted when it is dropped: a run's, from before its start to after its end.
 #[derive(Debug)]
 pub struct TreeCopy {
@@ -96,6 +100,8 @@ pub struct TreeCopy {
     held: AtomicBool,
     /// Nothing is written: only what would be there is known ([`Self::unwritten`]).
     unwritten: bool,
+    /// The hash of a file that is as it was when it was last read is not made again ([`Self::recalling`]).
+    recalls: bool,
 }
 
 impl Drop for TreeCopy {
@@ -191,7 +197,15 @@ impl TreeCopy {
             left: BTreeMap::new(),
             held: AtomicBool::new(false),
             unwritten: true,
+            recalls: false,
         }
+    }
+
+    /// The same, for a page that shows whether a tree is another now ([`super::seen`]).
+    #[must_use]
+    pub(crate) fn recalling(mut self) -> Self {
+        self.recalls = self.unwritten;
+        self
     }
 
     /// A container writes it, or may: it is not deleted with this, and the sweep deletes it once the container is gone.
@@ -221,7 +235,6 @@ impl TreeCopy {
     }
 
     /// The files and links put in it, by path.
-    #[cfg(all(test, unix))]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }
@@ -251,7 +264,7 @@ impl TreeCopy {
         listed: impl IntoIterator<Item = &'a str>,
         into: &str,
     ) -> Result<(), String> {
-        self.add_told(tree, listed, into, &mut |_, _, _| {})
+        self.add_told(tree, listed, into, None)
     }
 
     /// [`Self::add`], with `told` hearing each file it has put there: its path in `tree` and what is in it.
@@ -260,7 +273,7 @@ impl TreeCopy {
         tree: &Path,
         listed: impl IntoIterator<Item = &'a str>,
         into: &str,
-        told: &mut dyn FnMut(&str, Kind, &[u8]),
+        mut told: Option<Told<'_>>,
     ) -> Result<(), String> {
         let tree = std::fs::canonicalize(tree).map_err(|err| format!("{}: {err}", tree.display()))?;
         // the directories of the tree seen to be its own, not links out of it
@@ -285,19 +298,37 @@ impl TreeCopy {
             }
             if meta.file_type().is_symlink() {
                 let link = std::fs::read_link(&source).map_err(|err| format!("{relative}: {err}"))?;
-                told(relative, Kind::Link, link.as_os_str().as_encoded_bytes());
+                if let Some(told) = &mut told {
+                    told(relative, Kind::Link, link.as_os_str().as_encoded_bytes());
+                }
                 self.link(&target, link)?;
             } else if meta.is_file() {
                 self.count(meta.len())?;
-                let bytes = std::fs::read(&source).map_err(|err| format!("{relative}: {err}"))?;
                 let mode = mode_of(&meta);
+                let recalls = self.recalls && told.is_none();
+                if let Some(sha256) = recalls.then(|| seen::recall(&source, &meta)).flatten() {
+                    let entry = Entry::File {
+                        size: meta.len(),
+                        modified: meta.modified().ok(),
+                        mode,
+                        sha256,
+                    };
+                    self.entries.insert(target, entry);
+                    continue;
+                }
+                let bytes = std::fs::read(&source).map_err(|err| format!("{relative}: {err}"))?;
                 let kind = if mode & 0o100 == 0 {
                     Kind::File
                 } else {
                     Kind::Executable
                 };
-                told(relative, kind, &bytes);
+                if let Some(told) = &mut told {
+                    told(relative, kind, &bytes);
+                }
                 self.write(&target, &bytes, mode, meta.modified().ok())?;
+                if let (true, Some(Entry::File { sha256, .. })) = (recalls, self.entries.get(&target)) {
+                    seen::remember(&source, &meta, *sha256);
+                }
             }
         }
         Ok(())
@@ -461,11 +492,12 @@ impl TreeCopy {
 
     /// What tells the tree that a run of the specs of the component at `own` in it (`runtime/components/dev/example`) is given
     /// from another: [`Self::hash`] without the spec files (`*.spec.js`) in the `test` folders of the other components, which such
-    /// a run never runs. Their libraries, fixtures and data stay in it, as a spec may load them. So a run counts for a landing
-    /// whose only other change is a spec of another component.
+    /// a run never runs, and without the `hemp/review` files of any, which hold only the marks and notes of a review. The other
+    /// components' libraries, fixtures and data stay in it, as a spec may load them, and so do the other `hemp/` files. So a run
+    /// counts for a landing whose only other change is a spec of another component, or a mark made since.
     #[must_use]
     pub fn spec_hash(&self, own: &str) -> String {
-        self.hash_where(|path| !others_spec(path, own))
+        self.hash_where(|path| !others_spec(path, own) && !review_file(path))
     }
 
     /// [`Self::hash`] of the files `listed` alone, which came from one tree to `place`.
@@ -975,17 +1007,24 @@ pub struct Made {
     pub worktrees: Vec<InTree>,
 }
 
+/// The path in its component of the file at `path` in a tree, when that is one of the runtime's sets.
+fn in_component(path: &str) -> Option<&str> {
+    let mut parts = path.strip_prefix("runtime/components/")?.splitn(3, '/');
+    parts.nth(2)
+}
+
 /// Whether `path` is a spec file (`*.spec.js`, of the server or the client, acceptance too) in the `test` folder of a component
 /// of the runtime's sets other than the one at `own`.
 pub(crate) fn others_spec(path: &str, own: &str) -> bool {
-    let mut parts = path.split('/');
-    let top = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next());
-    let in_test = matches!(
-        top,
-        (Some("runtime"), Some("components"), Some(_), Some(_), Some("test"))
-    );
+    let in_test = in_component(path).is_some_and(|path| path.starts_with("test/"));
     let own = own.trim_end_matches('/');
     !own.is_empty() && in_test && path.ends_with(".spec.js") && !path.starts_with(&format!("{own}/"))
+}
+
+/// Whether `path` is a component's record of a review (`hemp/review/<Story>.xml`): no spec reads one, and the pages that show
+/// the results of the specs write there.
+fn review_file(path: &str) -> bool {
+    in_component(path).is_some_and(|path| path.starts_with("hemp/review/"))
 }
 
 /// Put the files `listed` of `dir`, which is in one of the worktrees of `swaps`, in `copy` at `place`, held against the
@@ -1007,11 +1046,11 @@ fn add_worktree(
         &dir,
         listed.iter().map(String::as_str),
         place,
-        &mut |path, kind, bytes| {
+        Some(&mut |path, kind, bytes| {
             if let Ok(base) = &mut base {
                 base.met(path, kind, bytes);
             }
-        },
+        }),
     )?;
     Ok(InTree {
         hash: copy.part_hash(listed, place),

@@ -27,6 +27,7 @@ spec({
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#ctcz7
 feature("the entity view reads an entity with its fields' origin and its table", {
     expect() {
         const view = svc("get#EntityView", { artifactId: "entity:moqui.example.Example" }).view
@@ -62,6 +63,7 @@ feature("the full tier plans a change the table check never makes", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#cz5o9
 feature("a run needs the table's name typed back", {
     expect() {
         const refused = errorsOf("run#EntityDdl", { entityName: "moqui.example.Example", action: "drop-column", columnName: "old_column", confirmTable: "wrong" })
@@ -69,6 +71,7 @@ feature("a run needs the table's name typed back", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#cz5o9
 feature("the extend tier never sees a destructive change", {
     when() {
         const extender = ec.user.internalLoginUser("dev.extender")
@@ -86,6 +89,7 @@ feature("the extend tier never sees a destructive change", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#czxut
 feature("a view entity's Run shows its SQL", {
     expect() {
         const sql = svc("get#ViewSql", { entityName: "moqui.basic.EnumerationAndType" }).sql
@@ -94,6 +98,7 @@ feature("a view entity's Run shows its SQL", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#czpt4
 feature("Export writes an entity's records as a data file's elements, and Check compares them with the database", {
     when() {
         login("john.doe")

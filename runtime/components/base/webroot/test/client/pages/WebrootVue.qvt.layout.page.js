@@ -141,6 +141,10 @@ test("full-height screens end at their own boundary, including a scrolled float 
     box.closest = () => ({ matches: (selector) => selector.includes(".m-layout-open .m-layout-page"),
         scrollTop: 0, getBoundingClientRect: () => ({ bottom: 660 }) });
     assert.equal(moqui.contentHeight(box, 480, 800), 589.75);
+    // a page framed over what a component draws behind the shell is its own scroller too
+    box.closest = () => ({ matches: (selector) => selector.split(", ").includes(".m-page-framed .m-layout-page"),
+        scrollTop: 0, getBoundingClientRect: () => ({ bottom: 640 }) });
+    assert.equal(moqui.contentHeight(box, 480, 800), 569.75);
 });
 
 test("a split side by side fills the viewport below its top, so each pane scrolls in itself; stacked the page scrolls", () => {

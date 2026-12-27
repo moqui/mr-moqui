@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="framework:story/Operate#aei8g"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#EnvironmentList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#StoreEnvironment"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#StoreApprovers"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#EnvironmentChangeList"/>
         </element>
         <element id="eji4d" kind="form" label="Deploy">

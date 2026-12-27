@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Gallery: the form of an arrow of the status flow of the Lanes screen (view-lanes link-screen): the status it starts from, the one
+    it leads to (nextId) and the version of the list come as parameters. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Edit a move" default-menu-include="false">
+    <parameter name="stepId"/>
+    <parameter name="nextId"/>
+    <parameter name="linkAction"/>
+    <parameter name="expectedVersion"/>
+    <transition name="storeMove" method="post">
+        <service-call name="example.ExampleServices.change#GalleryLanes"
+                in-map="{listName: 'statuses', changeName: 'link', linkAction: linkAction, stepId: stepId, nextId: nextId, linkName: linkName,
+                    whoMay: whoMay || '', expectedVersion: expectedVersion}"/>
+        <default-response url="../Lanes"/>
+    </transition>
+    <actions>
+        <service-call name="example.ExampleServices.get#GalleryLanes" out-map="lists"/>
+        <script><![CDATA[
+            const move = lists.statuses.find((row) => row.stepId === stepId)?.next.find((link) => link.id === nextId)
+            linkName = move?.label
+            whoMay = move?.whoMay
+        ]]></script>
+    </actions>
+    <widgets>
+        <form-single name="StoreMove" transition="storeMove">
+            <field name="stepId"><default-field><hidden/></default-field></field>
+            <field name="nextId"><default-field><hidden/></default-field></field>
+            <field name="linkAction"><default-field><hidden/></default-field></field>
+            <field name="expectedVersion"><default-field><hidden/></default-field></field>
+            <field name="linkName"><default-field title="Name"><text-line size="40"/></default-field></field>
+            <field name="whoMay"><default-field title="Who may"><drop-down allow-empty="true"><option key="Sales"/><option key="Manager"/><option key="Warehouse"/></drop-down></default-field></field>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

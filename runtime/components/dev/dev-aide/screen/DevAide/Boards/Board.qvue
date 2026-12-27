@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     is the whiteboard's: it posts the scene and a small SVG preview (no fonts inlined, no images) to saveBoard with the
     hash the board was read at, and a conflict (someone saved first) is shown with Download yours and Open theirs. A
     linked element selected (the whiteboard's link-selected) shows what its link names with Open; Link to sets the
-    selected shape's link from the artifact index's search. A new layout sketch starts from its outline's skeleton
+    selected shape's link from the artifact index's search, and Make activity turns the selected notes into activities of
+    a story and links them (makeActivities). A new layout sketch starts from its outline's skeleton
     (draw=sketch), an existing one adds only the elements it lacks (addElements); a story's flow (frame=story:...) is a
     Mermaid frame whose nodes are linked to their activities by node id (placeFrame), and Regenerate replaces that frame,
     leaving the marks outside it. On a read-only set the actions show disabled with why. Board.xml has its transitions;
@@ -43,6 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
             <span v-bind="disabledNote('Link to')">
                 <q-btn flat dense no-caps icon="sym_o_link" :label="t('Link to')" :disable="!canEdit || !api" @click="openLinkTo" id="DevBoardLinkTo"></q-btn>
                 <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></span>
+            <span v-bind="disabledNote('Make activity')">
+                <q-btn flat dense no-caps icon="sym_o_playlist_add" :label="t('Make activity')" :disable="!canEdit || !api"
+                    :loading="busy === 'notes'" @click="openMake" id="DevBoardMakeActivity"><q-tooltip v-if="canEdit">{{ t('The selected notes as activities of a story') }}</q-tooltip></q-btn>
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></span>
             <q-btn v-if="board.textUrl" flat dense no-caps icon="sym_o_code" :label="t('Text')" @click="go(board.textUrl)"></q-btn>
         </template>
         <q-btn flat dense no-caps icon="sym_o_menu_book" :label="t('About Boards')" @click="go(aboutUrl)" id="DevBoardAbout"></q-btn>
@@ -68,6 +73,10 @@ along with this software (see the LICENSE.md file). If not, see
         <span v-if="selected.missing" class="text-negative">{{ t('not there: a broken link') }}</span>
         <q-btn v-if="selected.url" dense flat no-caps color="primary" icon="sym_o_open_in_new" :label="t('Open')" @click="go(selected.url)"></q-btn>
     </div>
+    <div v-if="made" class="row items-center q-gutter-sm q-mb-xs" id="DevBoardMade" role="status">
+        <span class="text-caption">{{ made.text }}</span>
+        <q-btn v-if="made.url" dense flat no-caps color="primary" icon="sym_o_open_in_new" :label="t('Open the story')" @click="go(made.url)"></q-btn>
+    </div>
     <div v-if="notice" class="text-caption m-muted q-mb-xs" id="DevBoardNotice">{{ notice }}</div>
     <p v-if="error" role="alert" class="text-negative q-my-xs">{{ error }}</p>
     <p v-if="!ready && !error" class="m-muted" role="status">{{ t('Opening the board…') }}</p>
@@ -88,6 +97,39 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn color="primary" no-caps :disable="!linkChoice" :label="t('Link')" @click="applyLink(linkChoice)"></q-btn>
         </q-card-actions>
     </q-card></q-dialog>
+    <!-- Make activity: the story, the place, and each selected note's words as an activity -->
+    <q-dialog v-model="makeDialog"><q-card style="width:56rem;max-width:94vw" id="DevBoardMakeDialog">
+        <q-card-section>
+            <h2 class="text-h6 q-my-none">{{ t('Make activities of the notes') }}</h2>
+            <p class="text-caption m-muted">{{ t('Each note becomes an activity of the story, in the order of the board, and is linked to it. The board and the story are saved together.') }}</p>
+            <div class="row q-col-gutter-sm">
+                <m-drop-down class="col-12 col-sm-6" v-model="make.story" name="makeStory" :label="t('Story')" :options-url="url('storyChoices')"
+                    :options-parameters="{component: board && board.component, rootId: board && board.rootId}" options-method="get" server-search
+                    :server-min-length="0" allow-empty></m-drop-down>
+                <m-drop-down v-if="make.read" class="col-12 col-sm-6" v-model="make.after" name="makeAfter" :label="t('Below')" :options="make.rows"></m-drop-down>
+            </div>
+        </q-card-section>
+        <q-card-section v-if="make.linked.length" class="q-pt-none" id="DevBoardMakeLinked">
+            <p class="text-caption m-muted q-mb-none">{{ linkedText() }}</p>
+        </q-card-section>
+        <q-card-section class="q-pt-none scroll" style="max-height:52vh">
+            <fieldset v-for="(note, index) in make.notes" :key="note.id" class="q-mb-md" style="border:none;padding:0;margin-inline:0;min-width:0">
+                <legend class="text-weight-medium">{{ index + 1 }}. {{ note.text }}</legend>
+                <div class="row q-col-gutter-sm">
+                    <m-drop-down class="col-12 col-sm-4" v-model="note.actors" :name="'makeActors' + index" :label="t('Actors')" :options="make.actors" multiple allow-empty></m-drop-down>
+                    <q-input class="col-12 col-sm-3" dense outlined autogrow v-model="note.condition" :label="t('Condition')" @update:model-value="note.edited = true"></q-input>
+                    <q-input class="col-12 col-sm-5" dense outlined autogrow v-model="note.action" :label="t('Action')" @update:model-value="note.edited = true"
+                        hide-bottom-space :error="!!make.read && !note.action.trim()" :error-message="t('Write what the actor does')"></q-input>
+                </div>
+            </fieldset>
+        </q-card-section>
+        <p v-if="make.error" role="alert" class="text-negative q-px-md q-mb-none">{{ make.error }}</p>
+        <q-card-actions align="right">
+            <q-btn flat no-caps v-close-popup :label="t('Cancel')"></q-btn>
+            <q-btn color="primary" no-caps :disable="!make.read || !make.notes.length || make.notes.some(note => !note.action.trim())" :loading="busy === 'make'"
+                :label="t('Make')" @click="makeActivities" id="DevBoardMake"></q-btn>
+        </q-card-actions>
+    </q-card></q-dialog>
 </div></template>
 
 <script>
@@ -97,6 +139,7 @@ module.exports = {
     data() {
         return { board: null, scene: null, hash: '', ready: false, api: false, skeleton: null, error: '', notice: '', conflict: false,
             busy: '', selected: null, linkDialog: false, linkChoice: '', linkTargets: [], linkHad: false, offerLacking: false,
+            makeDialog: false, make: { story: '', after: '', notes: [], linked: [], actors: [], rows: [], read: null, error: '', again: false }, made: null,
             editorKey: 0, requestNumber: 0, infos: {} };
     },
     computed: {
@@ -132,7 +175,7 @@ module.exports = {
                 this.t('A board is one person\'s at a time: a Save after someone else\'s is refused, never written over.');
         }
     },
-    watch: { query() { this.load(); } },
+    watch: { query() { this.load(); }, 'make.story'() { if (this.makeDialog) this.readNotes(); } },
     mounted() { this.load(); },
     methods: {
         t(text) { return moqui.t(text); },
@@ -153,7 +196,7 @@ module.exports = {
         async load() {
             const serial = ++this.requestNumber;
             Object.assign(this, { ready: false, api: false, error: '', notice: '', conflict: false, selected: null, skeleton: null,
-                offerLacking: false });
+                offerLacking: false, made: null, makeDialog: false });
             try {
                 const data = await this.get('board', { path: this.params.path || '' });
                 if (serial !== this.requestNumber) return;
@@ -259,9 +302,96 @@ module.exports = {
             this.linkDialog = false;
             this.showLink(link);
         },
+        // Make activity: the notes selected, with what the server makes of their words (Boards.js noteActivities)
+        async openMake() {
+            const api = this.editorApi();
+            if (!api) return;
+            const ids = api.getAppState().selectedElementIds || {};
+            const picked = api.getSceneElements().filter((e) => ids[e.id]).map((e) => e.id);
+            if (!picked.length) { this.fail(this.t('Select the notes to make activities of first')); return; }
+            this.busy = 'notes';
+            // the words typed for a board that someone else saved meanwhile are there again, on theirs
+            Object.assign(this.make, { ids: picked, notes: this.make.again ? this.make.notes : [], linked: [], error: '', read: null });
+            try {
+                if (!await this.readNotes()) return;
+                if (this.make.notes.length) this.makeDialog = true;
+                else if (this.make.linked.length) this.fail(this.linkedText());
+                else this.fail(this.t('Select notes with a text: a shape with words in it, or a text'));
+            } finally { this.busy = ''; }
+        },
+        linkedText() { return this.t('Linked already, so left as they are: {notes}').replace('{notes}', () => this.make.linked.map((note) => note.text).join('; ')); },
+        // the notes' words, read again when a story is picked: its actors are known then. What was typed stays. For the same
+        // story read again (keep), the actors and the place chosen stay too, the place while its row is there.
+        async readNotes(keep) {
+            const make = this.make;
+            const story = make.story || '';
+            const place = make.rows.find((row) => row.value === make.after);
+            make.read = null;
+            make.error = '';
+            try {
+                const data = await this.post('noteActivities', { component: this.board.component, rootId: this.board.rootId, story,
+                    scene: this.$refs.editor.sceneText(), ids: make.ids });
+                if (story !== (make.story || '')) return false;
+                if (data.error) throw new Error(data.error);
+                const had = new Map(make.notes.map((note) => [note.id, note]));
+                make.notes = data.notes.map((note) => {
+                    const typed = had.get(note.id);
+                    if (typed && keep) return Object.assign(note, { actors: typed.actors, condition: typed.condition, action: typed.action, edited: typed.edited });
+                    return typed && typed.edited ? Object.assign(note, { condition: typed.condition, action: typed.action, edited: true }) : note;
+                });
+                Object.assign(make, { linked: data.linked, actors: data.actors, read: data.story,
+                    rows: [{ value: '|start', label: this.t('(at the start)') }].concat(data.rows) });
+                // a break or a period is named by its place, so it is the same row only with the same text
+                const still = keep && place && make.rows.some((row) => row.value === place.value && (place.value[0] !== '@' || row.label === place.label));
+                make.after = still ? place.value : make.rows[make.rows.length - 1].value;
+                return true;
+            } catch (err) {
+                if (this.makeDialog) make.error = err.message || String(err); else this.fail(err);
+                return false;
+            }
+        },
+        // The notes made activities, with the board as it is here: as the whiteboard's Save, over the board read at its hash
+        async makeActivities() {
+            const editor = this.$refs.editor;
+            const make = this.make;
+            if (!editor || !make.read || this.busy) return;
+            this.busy = 'make';
+            make.error = '';
+            try {
+                await Promise.all(editor.fileJobs.values());
+                editor.flushChanges();
+                const scene = editor.sceneText();
+                const preview = new XMLSerializer().serializeToString(await window.MoquiBoardEditor.exportToSvg(
+                    Object.assign(editor.exportArgs(), this.previewOptions)));
+                const data = await this.post('makeActivities/' + this.boardSegments + '/' + encodeURIComponent(this.hash || '-'), { scene, preview,
+                    story: make.story, storyHash: make.read.hash, previousSiblingId: make.after === '|start' ? '' : make.after || '',
+                    notes: make.notes.map((note) => ({ id: note.id, text: note.text, actors: note.actors || [], condition: note.condition, action: note.action })) });
+                if (data.conflict) this.conflict = make.again = true;
+                if (data.storyChanged) {
+                    if (await this.readNotes(true)) make.error = this.t('The story was changed by someone else: look at the place and make them again');
+                    return;
+                }
+                if (data.error) throw new Error(data.error);
+                const changed = new Map(data.elements.map((e) => [e.id, e]));
+                editor.api.updateScene({ elements: editor.api.getSceneElementsIncludingDeleted().map((e) => (changed.has(e.id) ? Object.assign({}, e, changed.get(e.id)) : e)),
+                    captureUpdate: 'NEVER' });
+                this.makeDialog = make.again = false;
+                await this.saved(data);
+                this.made = { url: data.storyUrl, text: this.t(data.ids.length === 1 ? '1 activity added to {story}' : '{count} activities added to {story}').replace('{count}', () => String(data.ids.length))
+                    .replace('{story}', () => make.read.title || make.read.reference) + (data.skipped.length ? '. ' + this.t('Left out: {notes}').replace('{notes}', () => data.skipped.join('; ')) : '') };
+            } catch (err) { make.error = err.message || String(err); } finally { this.busy = ''; }
+        },
+        async post(name, values) {
+            const response = await moqui.fetchHere(this.url(name), { method: 'POST', body: JSON.stringify(values),
+                headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json' }, moqui.tabHeaders(), this.$refs.editor.token()) });
+            const data = await response.json().catch(() => null);
+            if (!data) throw new Error(this.t('The server gave no answer') + ' (' + response.status + ')');
+            return data;
+        },
         async saved(data) {
             this.hash = data.hash || this.hash;
             this.conflict = false;
+            this.made = null;
             this.skeleton = null;
             const problems = data.problems || [];
             this.notice = [this.t('Saved') + (problems.length ? ', ' + this.t('with problems:') + ' ' +

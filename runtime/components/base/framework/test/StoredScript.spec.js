@@ -122,6 +122,8 @@ feature("a topic's templates and a default subscreen's condition are DATABASE_AD
             plainTopic: writeAs("spec.ss.admin", topic, { topic: "SpecStoredPlain", titleTemplate: "Spec is done", linkTemplate: "/spec" }),
             dbaTopic: writeAs("spec.ss.dba", topic, { topic: "SpecStoredTemplate", titleTemplate: "Spec ${count} done",
                 approveServiceName: "org.moqui.impl.BasicServices.noop" }),
+            plainLink: writeAs("spec.ss.admin", topic + "Link", { topic: "SpecStoredPlain", topicLinkId: "PLAIN", linkTemplate: "/spec/2" }),
+            dbaLink: writeAs("spec.ss.dba", topic + "Link", { topic: "SpecStoredPlain", topicLinkId: "DBA", linkTemplate: "/spec/${id}" }),
             plainDefault: writeAs("spec.ss.admin", "moqui.screen.SubscreensDefault",
                 { screenLocation: "component://spec/StoredScript.xml", defaultSeqId: "1", subscreenName: "one" }),
             dbaDefault: writeAs("spec.ss.dba", "moqui.screen.SubscreensDefault", { screenLocation: "component://spec/StoredScript.xml",

@@ -40,4 +40,5 @@ along with this software (see the LICENSE.md file). If not, see
         is there.</text></step>
     <step id="t0bxk"><text>Commit both files in one change set; Finish turns the prototype link into implements and
         leaves the tag as it is.</text></step>
+    <step id="tq6rv"><text>Take a link out with its tag; take out alone a tag whose link or whose design is gone.</text></step>
 </process-outline>

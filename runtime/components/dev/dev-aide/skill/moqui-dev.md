@@ -61,13 +61,21 @@ names it in a trailer, one a line with the component: `Activity: my-site:story/F
 extender, Publish with the `vcs` tool's `push` and its `activities` to put those trailers in the commit.
 
 The requirements and designs are XML files under `hemp/` (`story/`, `actors.xml`, `requirements.xml`, `analysis/`,
-`outline/`, `data-statement/`, `process/`, `interface/`), changed with `propose_edit` as any file; the `hemp-*` skills
-say how for each role and which section of the book (`component://dev-aide/book/`, read with `source`) has the rules.
+`outline/`, `graphic-design/`, `data-statement/`, `process/`, `interface/`, `deployment/`), changed with `propose_edit` as
+any file; the `hemp-*` skills say how for each role and which section of the book (`component://dev-aide/book/`, read with `source`) has the rules.
 A new file's root names `xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd"`. An item a link can name has
 an id: its kind's letter (`a` activity, `o` objective, `r` requirement, `i` idea, `p` paragraph, `n` overlap or gap,
-`s` section, `e` element, `f` field, `d` data statement, `t` process step, `c` scenario step, `v` review item) and four random lowercase letters or digits, unique in its file, never a
-counter and never one already used. In a `hemp/` file a link to an item of the same component leaves the component out
+`s` section, `e` element or environment, `f` field, `d` data statement, `t` process step, `c` scenario or cut-over step,
+`v` review item, `g` style rule, `m` migration item) and four random lowercase letters or digits, unique in its file,
+never a counter and never one already used. In a `hemp/` file a link to an item of the same component leaves the component out
 (`ref="story/FulfilOrder#a7k2"`). An item is never removed: a delete marks it `removed="true"` and keeps its content.
+
+A page of end user documentation is a Markdown file of the component's `docs/`. The story or outline names it
+(`<link type="documents" file="docs/Packing.md"/>`), and the page names them in a tag on the line below its title
+(`<!-- hemp: my-site:story/FulfilOrder -->`): one change set, as for code. When you change what a screen or a story
+does, `trace` shows the page to change with it.
+A deployment plan (`hemp/deployment/<Name>.xml`: `<environment>`, `<migration>`, `<step>`) says where a password, key or
+token is kept, never what it is, even when the user gives it to you.
 
 To see what a service change does before or after you propose it, `try_service` it on the proposed text: `files`
 takes the same list as `propose_edit` (nothing is proposed), and `changeSet` takes the approval id of a change set you

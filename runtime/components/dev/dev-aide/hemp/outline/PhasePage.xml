@@ -42,8 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the artifact's screen opens, or the Book at the artifact's section</response>
             <link type="designs" ref="story/DevelopSite#ap6cv"/>
             <field id="fphdg" label="Artifact">
-                <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet"
-                    beside it where not</description>
+                <description>the artifact's name, a link to its screen</description>
             </field>
             <field id="fq3cn" label="Count">
                 <description>how many of the artifact the component picked has, the Overview's count</description>

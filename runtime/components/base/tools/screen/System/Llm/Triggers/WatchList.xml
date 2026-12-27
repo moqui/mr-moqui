@@ -19,10 +19,12 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Watches" default-menu-index="2">
 
+    <!-- hemp: tools:outline/Triggers#ew3hq -->
     <transition name="stopWatch" method="post"><service-call name="org.moqui.agent.AgentAdminServices.stop#AgentWatch"/>
         <default-response url="."/></transition>
 
     <widgets>
+        <!-- hemp: tools:outline/Triggers#ew3hq -->
         <form-list name="WatchList" list="watchList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentWatch" list="watchList">
                 <search-form-inputs default-order-by="-fromDate"

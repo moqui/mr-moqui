@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<graphic-design title="Group tasks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The look of the screens a group plans its work in. The mockup beside this file, GroupTasks.svg, is the
+        Group Tasks by Milestone Screen as it should look when it is finished; the image beside its outline is the
+        wireframe, which shows only what is where.</description>
+    <link type="styles" ref="outline/GroupTasksByMilestone"/>
+    <rule id="g4k2m" title="Color">
+        <text>A task past its due date has a red bar at its left edge and the word late. No other color says something
+            about a task.</text>
+        <reason>A group reviews the screen together, some of them from across the room, and not everyone tells red from
+            green.</reason>
+    </rule>
+    <rule id="g7w9c" title="Type">
+        <text>A task's name is the largest text of its card. Its type, priority and times are smaller, in the muted
+            color.</text>
+        <reason>The name is what people say when they talk about a task.</reason>
+    </rule>
+    <rule id="g1x5t" title="Spacing">
+        <text>The three columns have the same width, and a card the same height in each.</text>
+        <reason>A task that moves between milestones looks the same where it goes.</reason>
+    </rule>
+</graphic-design>

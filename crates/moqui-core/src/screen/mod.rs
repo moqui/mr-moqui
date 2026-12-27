@@ -919,7 +919,7 @@ fn dispatch_request(
         // Only a kind names a client error. A script or load failure is a 500 whatever it says, unless the database
         // was unavailable under it (a 503).
         let status = web::status_for(&err);
-        let message = web::error_text(status, &err);
+        let message = web::told(web::error_text(status, &err));
         if web::stream::committed() {
             // the client has part of the page: say where it stops and why, then end the body abnormally, so the part
             // is not taken for the whole (a render error, or a commit that failed)
@@ -1483,6 +1483,25 @@ pub fn allows_render_mode(
 pub fn path_permitted(factory: &ExecutionContextFactory, root: &str, path: &str) -> Result<bool, Error> {
     let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
     Ok(urls::path_permitted(info))
+}
+
+/// Whether the current user may open `link`, a path of this site as a notification or an email has it, with its query: the
+/// screens of the default root it names, as its link on a page is checked ([`path_permitted`]), and as the page is, no
+/// item on the way that is for another user group. A `/qapps` path is the page the shell shows, the same path under `/apps`.
+///
+/// # Errors
+///
+/// Returns `ErrorKind::NotFound` when the path matches no screen or transition.
+pub fn page_permitted(factory: &ExecutionContextFactory, link: &str) -> Result<bool, Error> {
+    let root = info::root_screen_for_host(factory, "", "webroot")?;
+    let path = link.split(['?', '#']).next().unwrap_or_default();
+    let info = match path.strip_prefix("/qapps") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            ScreenUrlInfo::parse(factory, &root, &format!("/apps{rest}"), 0)?
+        }
+        _ => ScreenUrlInfo::parse(factory, &root, path, 0)?,
+    };
+    Ok(render::path_items_available(&info, info.path_defs.len()).is_ok() && urls::path_permitted(info))
 }
 
 /// [`path_permitted`], with the first artifact frame that refuses: the screen, the transition's single service or the

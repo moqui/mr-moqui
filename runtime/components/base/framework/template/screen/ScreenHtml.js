@@ -198,6 +198,28 @@
             });
         };
         reset();
+        // The button-menu and the container-dialog a widget is in: a form, which starts afresh (reset), leaves them.
+        const resetMenu = () => { Object.assign(st, { menuItems: false, openDialog: null }); };
+        resetMenu();
+        // As ScreenQvt.js: a section, loop or include in a button-menu stands for its widgets, each an item of the menu.
+        const menuSection = (render) => {
+            const outer = st.menuItems;
+            st.menuItems = true;
+            try { render(); } finally { st.menuItems = outer; }
+        };
+        const menuItem = (text) => (st.menuItems ? "<li>" + text + "</li>" : text);
+        const dialogStart = () => {
+            st.openDialog = { menuItems: st.menuItems, outer: st.openDialog };
+            st.menuItems = false;
+            return st.openDialog.menuItems ? "<li>" : "";
+        };
+        const containerDialogEnd = () => {
+            const dialog = st.openDialog;
+            st.openDialog = dialog.outer;
+            st.menuItems = dialog.menuItems;
+            w("</div></dialog>\n" + (st.menuItems ? "</li>" : ""));
+        };
+
         // A unit inside another (a section in a form-list cell) starts from the state of the one around it and gives it back
         // when it ends, as ScreenQvt.js; the outermost unit of a render ($depth 0) starts afresh, and gives back the state
         // of a render it ran inside (a screen rendered by a service a unit called, in the thread's one script engine).
@@ -207,6 +229,7 @@
             units.push({ st: Object.assign({}, st), renderTexts, renderIcons });
             if (!depth) {
                 reset();
+                resetMenu();
                 renderTexts = new Map();
                 renderIcons = new Map();
             }
@@ -333,7 +356,7 @@
                 size: at(n, "size") || null, maxlength: at(n, "maxlength") || null,
                 disabled: disabled || null, required: check.required || null, "data-align": align && align !== "left" ? align : null,
                 "data-wide": at(n, "size") ? null : true, "data-mask": xn(at(n, "mask")) || null,
-                inputmode: check.number ? "decimal" : check.digits ? "numeric" : null, title: tip(n), form: owner()
+                inputmode: at(n, "input-mode") || (check.number ? "decimal" : check.digits ? "numeric" : null), title: tip(n), form: owner()
             }, pattern);
             if (at(n, "default-transition")) {
                 const remoteAttrs = remote(n, at(n, "default-transition"));
@@ -739,13 +762,16 @@
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
             const type = labelTag(n);
             const map = at(n, "text-map") ? ec.resource.expression(at(n, "text-map"), "") : null;
-            let text = map ? ec.resource.expand(at(n, "text"), "", map) : ec.resource.expand(at(n, "text"), "");
+            // an attribute written over several lines is one line of words, as its translations have it: a line end before an indent is
+            // a space. A break that is meant (&#10;) stays, and so does a line end of a value.
+            const words = type === "pre" || type === "code" ? at(n, "text") : (at(n, "text") || "").replace(/\n(?=[ \t])/g, " ");
+            let text = map ? ec.resource.expand(words, "", map) : ec.resource.expand(words, "");
             if (!(String(text).trim() || at(n, "condition"))) return;
             if (!rawText(n)) {
                 text = e(text);
                 if (type !== "code" && type !== "pre") text = text.replace(/\n/g, "<br>");
             }
-            w("<" + type + A({ id: nodeId(n) || null, class: xn(at(n, "style")) || null, title: at(n, "tooltip") ? x(at(n, "tooltip")) : null }) + ">" + text + "</" + type + ">\n");
+            w(menuItem("<" + type + A({ id: nodeId(n) || null, class: xn(at(n, "style")) || null, title: at(n, "tooltip") ? x(at(n, "tooltip")) : null }) + ">" + text + "</" + type + ">\n"));
         };
 
         // The attributes of a link element, read once for each element, as displayOf does: a form-list row reads its links
@@ -784,6 +810,16 @@
                     : "_" + l.url.replace(/\./g, "_");
             }
             return (st.fieldForm || xn(l.formName)) + "_" + l.fieldName + entry() + sec() + l.urlId;
+        };
+
+        // The id of one link of a field: the second link of a cell to one transition (Up and Down, Approve and Reject) has a number.
+        // A button finds the form it posts by the id, so with one id for both the second would post what the first one does. A
+        // disabled link and an anchor have the id too and count: Down's form is not looked for in a disabled Up.
+        const linkFormIds = new Map();
+        const linkFormId = (id) => {
+            const count = (linkFormIds.get(id) || 0) + 1;
+            linkFormIds.set(id, count);
+            return count === 1 ? id : id + "_" + count;
         };
 
         // The link text and URL of a link element, or null when the link shows nothing; whether the link is disabled is asked
@@ -887,7 +923,7 @@
                 return;
             }
             if (inField) {
-                const id = linkFieldId(n);
+                const id = linkFormId(linkFieldId(n));
                 const form = linkForm(n, parts, id);
                 if (form) sri.appendToAfterScreenWriter(form);
                 w(linkElement(n, parts, id));
@@ -895,7 +931,7 @@
             }
             const id = nodeId(n);
             const form = linkForm(n, parts, id);
-            w(form + linkElement(n, parts, id) + "\n");
+            w(menuItem(form + linkElement(n, parts, id) + "\n"));
         };
 
         // As ScreenQvt.js: display-if-empty shows the placeholder to click, a select has its options in data-options (or from
@@ -943,13 +979,13 @@
             // disable-condition: the button shown disabled with its reason as its title, and no dialog
             if (at(n, "disable-condition") && cond(at(n, "disable-condition"))) {
                 const reason = x(at(n, "disable-message"));
-                w("<button" + A({
+                w(menuItem("<button" + A({
                     type: "button", id: id + "-button", disabled: true, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
                     title: reason || text, "aria-label": reason ? text + ": " + reason : text
-                }) + ">" + icon(at(n, "icon") || "fa fa-share") + e(text) + "</button>\n");
+                }) + ">" + icon(at(n, "icon") || "fa fa-share") + e(text) + "</button>\n"));
                 return false;
             }
-            w(dialogOpen(n, id, text));
+            w(dialogStart() + dialogOpen(n, id, text));
             w(dialogShell(n, id, text, { dialog: { "data-open": ec.context.get("_openDialog") === id ? true : null } }, "", "container-dialog") + "\n");
             return true;
         };
@@ -959,7 +995,7 @@
             const text = x(at(n, "button-text"));
             const id = nodeId(n);
             const url = sri.makeUrlByType(at(n, "transition"), "transition", n, "true");
-            w(dialogOpen(n, id, text));
+            w(menuItem(dialogOpen(n, id, text)));
             sri.appendToAfterScreenWriter(dialogShell(n, id, text, {
                 dialog: { "data-load": url.getUrlWithParams(), "data-open": ec.context.get("_openDialog") === id ? true : null }
             }, '<span class="loading">' + e(L("Loading")) + "...</span>", "dynamic-dialog") + "</div></dialog>\n");
@@ -1979,7 +2015,7 @@
             reset, enter, leave, e, lib, fid, fnm,
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display, displayEntity,
-            image, label, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
+            image, label, link, editable, containerDialog, containerDialogEnd, menuSection, dynamicDialog, dynamicContainer, tree,
             subscreensMenu, subscreensPanel, formOpen, formClose, fieldOpen, fieldClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
             formList, st, x, xn, nodeId, cond, token, A, cls, at,
             valueText, rowCellOpen, rowCellClose,
@@ -2290,9 +2326,9 @@
         const treeCfg = (() => {
             if (!viewTree) return "null";
             const names = (text) => String(text || "").split(",").map((name) => name.trim()).filter((name) => name);
-            const known = { list: true, board: !!child(node, "view-board"), calendar: !!child(node, "view-calendar"), tree: true };
+            const known = { list: true, board: !!child(node, "view-board"), calendar: !!child(node, "view-calendar"), tree: true, lanes: !!child(node, "view-lanes") };
             const named = names(attr(node, "views")).filter((kind, index, all) => known[kind] && all.indexOf(kind) === index);
-            const views = named.length ? named : ["list"].concat(known.board ? ["board"] : [], known.calendar ? ["calendar"] : [], ["tree"]);
+            const views = named.length ? named : ["list"].concat(known.board ? ["board"] : [], known.calendar ? ["calendar"] : [], ["tree"], known.lanes ? ["lanes"] : []);
             const hiddenKey = fields.find((field) => { const dflt = child(field, "default-field"); return dflt && child(dflt, "hidden"); });
             const selection = child(node, "row-selection");
             const firstShown = fields.find((field) => !S.listFieldHiddenWidget(field));
@@ -2456,7 +2492,7 @@
     const containerDialogMacro = stmt((node, children) => condGuard("", js`
         if ($h.containerDialog(${bareLit(node)})) {
             ${children}
-            sri.write("</div></dialog>\\n");
+            $h.containerDialogEnd();
         }
     `));
 
@@ -2476,7 +2512,7 @@
                     const $badge = ec.resource.expand(${lit(attr(node, "badge"))}, "");
                     sri.write("<details class=\\"menu\\"" + $h.A({id: ${attr(node, "id") ? lit(attr(node, "id")) : "null"}}) + "><summary" + $h.A({"data-btn": ${(attr(node, "btn-type") || "").includes("${") ? `(${S.attrText(node, "btn-type")} || "primary")` : lit(attr(node, "btn-type") || "primary")}, class: ${attr(node, "style") ? noL10n(attr(node, "style")) : "null"}}) + ">" +
                         ($icon ? "<i class=\\"" + $h.e($icon) + "\\"></i> " : "") + $text + ($badge ? " <span class=\\"badge\\">" + $h.e($badge) + "</span>" : "") + "</summary><ul>");
-                    ${linkItems.map((kid) => `sri.write("<li>");\n${kid.source}sri.write("</li>");\n`).join("")}
+                    ${linkItems.map((kid) => S.menuSectionNames.includes(kid.name) ? `$h.menuSection(() => {\n${kid.source}});\n` : `sri.write("<li>");\n${kid.source}sri.write("</li>");\n`).join("")}
                     sri.write("</ul></details>\\n");
                 }
             }

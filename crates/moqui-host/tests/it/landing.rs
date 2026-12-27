@@ -569,7 +569,10 @@ impl dev_aide::agent::clean_build::StandIn for NoContainer {
     fn run(&self, argv: &[String]) -> (i64, String) {
         let words = ["/workspace/target/debug/moqui", "test", "my-site", "--spec", "Site"];
         assert_eq!(argv, words.map(str::to_string), "the clean moqui, by its path");
-        (0, "Site > works  PASSED\n1 features: 1 passed, 0 failed\n".to_string())
+        (
+            0,
+            "Site > works  PASSED (0.01s)\n1 features: 1 passed, 0 failed\n".to_string(),
+        )
     }
 }
 
@@ -754,6 +757,17 @@ fn a_clean_build_counts_on_the_landing_card() {
     assert!(
         built.is_some_and(|built| built.len() > 20),
         "the hash of what it was built from"
+    );
+    // what came of each feature, with the text of the spec in the tree that was tested
+    let came = kept.values()[0]
+        .get("featureResults")
+        .map(moqui_lib::object::to_plain_string);
+    let came: Json = serde_json::from_str(&came.unwrap()).unwrap();
+    let text = std::fs::read(worktree.join("test/Site.spec.js")).unwrap();
+    assert_eq!(
+        came["specs"],
+        json!([{"spec": "test/Site.spec.js", "hash": moqui_devkit::testkit::results::spec_hash(&text),
+            "features": [{"name": "works", "outcome": "passed"}]}])
     );
 
     // what moqui is built from is another now, in a component that the spec's tree does not hold (as a run of another

@@ -54,9 +54,10 @@ use std::time::Instant;
 
 use moqui_core::context::layout;
 use moqui_core::context::ExecutionContextFactory;
+use moqui_devkit::testkit::results::Keeper;
 use moqui_devkit::testkit::{
     run_spec, spec_database_free, spec_depends_on, spec_missing_features, suite_order, CaseResult, Outcome, RunOptions,
-    SpecFile, SpecResult,
+    SpecFile, SpecResult, EVERY_FEATURE,
 };
 use moqui_lib::error::Error;
 
@@ -1077,7 +1078,7 @@ fn run_without_database(
     }
     order_by_load(components, &factory);
     let mut results = Vec::new();
-    run_component_specs(&factory, components, args, &mut results)?;
+    run_component_specs(&factory, runtime, components, args, &mut results)?;
     finish_report(args, log_dir, &results, &[], started, false)
 }
 
@@ -1131,7 +1132,7 @@ fn run_with_database(
     if args.coverage {
         moqui_core::service::coverage::enable();
     }
-    run_component_specs(&fixture.factory, components, args, &mut results)?;
+    run_component_specs(&fixture.factory, runtime, components, args, &mut results)?;
     if args.coverage {
         print_coverage(components, args, &moqui_core::service::coverage::finish())?;
     }
@@ -1266,8 +1267,11 @@ pub(crate) fn run_order_in(components: &[TestComponent], trees: &[&str]) -> Resu
     Ok(order)
 }
 
+/// Run the specs of `components`, each one's result kept in `runtime` as it ends
+/// ([`moqui_devkit::testkit::results`]): a run that dies leaves those of the specs before.
 fn run_component_specs(
     factory: &Arc<ExecutionContextFactory>,
+    runtime: &Path,
     components: &[TestComponent],
     args: &TestArgs,
     results: &mut Vec<report::ComponentSpec>,
@@ -1276,6 +1280,10 @@ fn run_component_specs(
         feature_filter: args.feature.clone(),
         ..RunOptions::default()
     };
+    let keeper = Keeper::of(runtime);
+    for component in components {
+        keeper.sweep(&component.name, &component.dir);
+    }
     for (c, s) in run_order(components, args.acceptance, false)? {
         let component = &components[c];
         let spec = &component.specs[s];
@@ -1285,6 +1293,7 @@ fn run_component_specs(
             for case in &result.cases {
                 println!("{}", report::case_line(&spec.name, case));
             }
+            keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
             results.push(report::ComponentSpec {
                 component: component.name.clone(),
                 result,
@@ -1305,6 +1314,7 @@ fn run_component_specs(
                 failure.message.lines().next().unwrap_or("")
             );
         }
+        keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
         results.push(report::ComponentSpec {
             component: component.name.clone(),
             result,
@@ -1376,7 +1386,7 @@ fn spec_not_run(spec: &SpecFile, outcome: Outcome) -> SpecResult {
         name: spec.name.clone(),
         display: spec.display.clone(),
         cases: vec![CaseResult {
-            name: "(every feature)".to_string(),
+            name: EVERY_FEATURE.to_string(),
             outcome,
             duration: std::time::Duration::ZERO,
             output: String::new(),

@@ -67,6 +67,7 @@ pub(crate) fn incoming_links(
     skip: &dyn Fn(&str, &str) -> bool,
 ) -> Result<Vec<Json>, LibError> {
     let mut incoming: Vec<Json> = Vec::new();
+    let now = crate::hemp::changed::Now::default();
     for other in &catalog.sets {
         for file in crate::hemp::hemp_files(other) {
             if skip(&other.component, &file) {
@@ -100,7 +101,7 @@ pub(crate) fn incoming_links(
                         node.attr("type").unwrap_or_default(),
                         node.attr("ref").and_then(|value| qualified(value, &other.component)),
                     ));
-                } else if node.name == "activity" {
+                } else if node.name == "activity" || node.attr("actors").is_some() {
                     named.push((
                         "detail",
                         node.attr("detail").and_then(|value| qualified(value, &other.component)),
@@ -118,9 +119,9 @@ pub(crate) fn incoming_links(
                     }
                 }
                 for (kind, reference) in named {
-                    if !reference.as_ref().is_some_and(matches) {
+                    let Some(reference) = reference.filter(|reference| matches(reference)) else {
                         continue;
-                    }
+                    };
                     let from = Reference {
                         component: Some(other.component.clone()),
                         path: crate::hemp::file_ref(&file).to_string(),
@@ -129,6 +130,7 @@ pub(crate) fn incoming_links(
                     incoming.push(json!({
                         "type": kind, "from": from.to_string(), "summary": catalog.summary(&from),
                         "component": other.component, "path": other.relative(&file), "line": node.line,
+                        "changed": now.differs(catalog, node.attr(PIN), &reference),
                     }));
                 }
             }
@@ -169,6 +171,23 @@ pub(crate) fn tagged_references(text: &str) -> Vec<(usize, String)> {
     found
 }
 
+/// The references of the tags in `text`, the text of the implementation file `file`, each with its 1-based line: a page's
+/// as the index reads them, without its code samples, any other file's by [`tagged_references`].
+pub(crate) fn file_tags(file: &str, text: &str) -> Vec<(usize, String)> {
+    if !file.ends_with(".md") {
+        return tagged_references(text);
+    }
+    moqui_devkit::index::hemp::tag_lines(file, text)
+        .into_iter()
+        .flat_map(|(line, references)| {
+            let line = usize::try_from(line).unwrap_or(usize::MAX);
+            references
+                .into_iter()
+                .map(move |reference| (line, reference.to_string()))
+        })
+        .collect()
+}
+
 /// The implementation files whose tags name one of the HEMP items `index_ids` (their index ids, `kind:` and the
 /// reference), as `path:line`: from the index for an indexed set when it is built, else (a worktree's set, an index
 /// not built) from a scan of the set's component, bounded as the rename's scan is.
@@ -186,7 +205,7 @@ pub(crate) fn tags_naming(context: &Context, set: &Set, index_ids: &[String]) ->
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            for (line, reference) in tagged_references(&text) {
+            for (line, reference) in file_tags(&path.to_string_lossy(), &text) {
                 if wanted.contains(reference.as_str()) {
                     found.push(format!("{}:{line}", path.display()));
                 }
@@ -232,7 +251,7 @@ fn get_links(
             None => Some(&*outline),
         };
         if let Some(node) = node {
-            if node.name == "activity" {
+            if node.name == "activity" || node.attr("actors").is_some() {
                 for token in node.attr("actors").unwrap_or_default().split_whitespace() {
                     let (owner, name) = token.split_once(':').unwrap_or((&set.component, token));
                     outgoing.push(json!({

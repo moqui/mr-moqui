@@ -14,14 +14,19 @@
 
 //! `org.moqui.devaide.HempServices`: the requirements work of plans/Dev-HEMP.md (P2, §5) over a component's `hemp/`
 //! set. Reading a set ([`read`]), ids ([`ids`], §3.2), the story editor's operations ([`story`], H4, H34), the other
-//! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
+//! files' ([`items`]), a drag's place in an ordered list ([`place`], H41), a board's notes as activities ([`notes`], H35),
+//! links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
 //! the derived state of an activity ([`state`], §3.6, P3), the Existing System's overlaps and gaps ([`analysis`],
 //! §7.1, P3), User Interface Design's Screen Outlines with Create screen and the Screen Flow ([`outline`], §7.2, P4),
 //! and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data Statements
 //! with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines and System
 //! Interfaces ([`process`], §7.4); the design items that name an implementation artifact, "Designed by" ([`designed`],
 //! §6, P4); and Review (P5, §7.5): the Implementation Review's rounds and marks ([`review`]) and the High Level Test
-//! Scenarios with Save as spec ([`scenario`]).
+//! Scenarios with Save as spec ([`scenario`]). A link to an activity keeps what the activity said ([`pins`]), and one
+//! whose activity says something else now is marked, shown beside what it said, and confirmed ([`changed`]). And in
+//! `org.moqui.devaide.HempArtifactServices` the last artifacts of the book's diagram (H38): the Graphic Design
+//! ([`graphic`]), the Deployment and Migration Plan ([`deployment`]), both files of items under heads ([`sections`]),
+//! and the End User Documentation ([`documentation`]), the pages of a component's `docs/`.
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -33,19 +38,30 @@
 
 mod analysis;
 pub(crate) mod built;
-mod changes;
+pub(crate) mod changed;
+pub(crate) mod changes;
 mod clipboard;
+mod deployment;
 pub(crate) mod designed;
+mod documentation;
+mod earlier;
+mod graphic;
 mod ids;
 mod items;
 mod links;
 mod mapping;
+mod notes;
 pub(crate) mod outline;
+pub(crate) mod pins;
+mod place;
+pub(crate) mod present;
 mod process;
 mod read;
 mod rename;
+pub(crate) mod results;
 mod review;
 mod scenario;
+mod sections;
 pub(crate) mod state;
 mod statements;
 mod story;
@@ -55,6 +71,7 @@ use std::path::{Path, PathBuf};
 
 use moqui_core::context::Error;
 use moqui_core::native::{NativeRegistry, Parameters};
+pub(crate) use moqui_devkit::hemp::story::{child_text, find_id, valid_name};
 use moqui_devkit::hemp::{registry, Reference, HEMP_DIR};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -68,6 +85,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     read::register(registry)?;
     story::register(registry)?;
     items::register(registry)?;
+    place::register(registry)?;
+    notes::register(registry)?;
     links::register(registry)?;
     clipboard::register(registry)?;
     rename::register(registry)?;
@@ -79,7 +98,11 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     review::register(registry)?;
     scenario::register(registry)?;
     outline::register(registry)?;
-    designed::register(registry)
+    designed::register(registry)?;
+    changed::register(registry)?;
+    graphic::register(registry)?;
+    deployment::register(registry)?;
+    documentation::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.
@@ -398,22 +421,19 @@ pub(crate) fn story_path(name: &str) -> Result<String, LibError> {
     Ok(format!("story/{name}.xml"))
 }
 
-/// Whether `name` may be a HEMP file's name: letters, digits, `-` and `_`, starting with a letter or digit.
-pub(crate) fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 120
-        && name.chars().next().is_some_and(char::is_alphanumeric)
-        && name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_')
-}
-
 /// Why `name` may not be a Screen Outline's name, or `None`: one ending in `-` and digits (`Pack-2`) would be read as a
 /// numbered state of the outline before it, whose images and layout sketches are named so (`Pack-2.png` beside
 /// `Pack.xml`, H20, H25).
 pub(crate) fn outline_name_refusal(name: &str) -> Option<String> {
+    image_name_refusal(name, "outline")
+}
+
+/// [`outline_name_refusal`] for a file that is a `what` (`graphic design`), with images beside it.
+pub(crate) fn image_name_refusal(name: &str, what: &str) -> Option<String> {
     let (stem, number) = name.rsplit_once('-')?;
     (!stem.is_empty() && !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit())).then(|| {
         format!(
-            "{name} is no outline name: one ending in - and a number is read as another state of {stem}, \
+            "{name} is no {what} name: one ending in - and a number is read as another state of {stem}, \
              as its images are named ({stem}-{number}.png)"
         )
     })
@@ -448,14 +468,6 @@ pub(crate) fn apply(text: &str, ops: &[Op]) -> Result<String, LibError> {
     Ok(xml_edit::apply(text, ops)?.text)
 }
 
-/// The element of `id` (an `id` attribute) anywhere under `node`, depth first.
-pub(crate) fn find_id<'a>(node: &'a OutlineNode, id: &str) -> Option<&'a OutlineNode> {
-    if node.attr("id") == Some(id) {
-        return Some(node);
-    }
-    node.children.iter().find_map(|child| find_id(child, id))
-}
-
 /// The element at `path` under `root`.
 pub(crate) fn at_path<'a>(root: &'a OutlineNode, path: &[usize]) -> Option<&'a OutlineNode> {
     let mut at = root;
@@ -465,14 +477,12 @@ pub(crate) fn at_path<'a>(root: &'a OutlineNode, path: &[usize]) -> Option<&'a O
     Some(at)
 }
 
-/// The text of `node`'s first child named `name`, its whitespace made single spaces; empty when it has none.
-pub(crate) fn child_text(node: &OutlineNode, name: &str) -> String {
-    node.children
-        .iter()
-        .find(|child| child.name == name)
-        .and_then(|child| child.text.as_deref())
-        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .unwrap_or_default()
+/// Whether `node`'s child `name` says `value` already, as the file has it or as a screen shows it ([`child_text`]): a save
+/// that sends it back leaves the file's own line breaks and its CDATA as they are. A value with other line breaks than
+/// the file's is a change.
+pub(crate) fn says_already(node: &OutlineNode, name: &str, value: &str) -> bool {
+    let value = value.trim();
+    child(node, name).is_some_and(|child| child.text.as_deref() == Some(value)) || child_text(node, name) == value
 }
 
 /// Sentences joined into one line, as `joinSentences` in `HempScreens.js` does: a sentence that ends with its own stop

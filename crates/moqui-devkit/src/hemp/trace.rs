@@ -32,18 +32,20 @@
 //! Never through an actor or a board, never along a Screen Flow link (their flow is [`Flow::None`]), never on from a
 //! tombstone (a removed item is shown, marked, and not walked), each artifact once (a loop of `detail` links can
 //! arrive by a merge), and an unresolved link into a component that is not loaded is not verifiable rather than
-//! broken. A link that resolved through an item's earlier reference (its `was`) says so on its edge.
+//! broken. A link that resolved through an item's earlier reference (its `was`) says so on its edge, as does one whose
+//! activity changed since the link was made or last confirmed (its pin, [`super::pin`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use moqui_lib::error::Error;
 use serde::{Deserialize, Serialize};
 
+use super::pin::is_changed;
 use super::registry::{self, Flow};
 use super::{Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::DocIndex;
 use crate::index::extract::ToKind;
-use crate::index::hemp::is_removed;
+use crate::index::hemp::{is_removed, pin_of};
 use crate::index::{exact_ids, ArtifactRow, Direction, RefEntry};
 
 /// Which way a trace goes.
@@ -133,6 +135,9 @@ pub struct TraceEdge {
     /// The reference the link names when it resolved through the target's earlier one (its `was`): the link is stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+    /// The activity the link names says something else than when the link was made or last confirmed ([`super::pin`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
 }
 
 fn is_zero(line: &u32) -> bool {
@@ -635,6 +640,7 @@ impl Walk<'_> {
                 path: String::new(),
                 line: 0,
                 was: None,
+                changed: false,
             });
         }
         Ok(true)
@@ -649,6 +655,7 @@ impl Walk<'_> {
                 path: String::new(),
                 line: 0,
                 was: None,
+                changed: false,
             });
         }
         Ok(())
@@ -670,15 +677,19 @@ impl Walk<'_> {
     }
 
     /// The edge of the link `entry` from `from` to `to`, with the reference it names when that is the target's earlier
-    /// one (a HEMP link that resolved through the item's `was`).
+    /// one (a HEMP link that resolved through the item's `was`), and whether the target says something else than its pin.
     fn edge(&mut self, from: &str, to: &str, entry: &RefEntry) -> Result<(), Error> {
-        let was = if entry.to_kind == ToKind::Hemp.as_str() {
+        let target = if entry.to_kind == ToKind::Hemp.as_str() {
             self.describe(to)?
-                .filter(|target| target.name != entry.to_name)
-                .map(|_| entry.to_name.clone())
         } else {
             None
         };
+        let changed = target
+            .as_ref()
+            .is_some_and(|target| is_changed(entry.pin.as_deref(), pin_of(target)));
+        let was = target
+            .filter(|target| target.name != entry.to_name)
+            .map(|_| entry.to_name.clone());
         self.push_edge(TraceEdge {
             from: from.to_string(),
             to: to.to_string(),
@@ -686,6 +697,7 @@ impl Walk<'_> {
             path: entry.path.clone(),
             line: entry.line,
             was,
+            changed,
         });
         Ok(())
     }

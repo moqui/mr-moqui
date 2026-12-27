@@ -1584,4 +1584,4 @@ fn text(row: &EntityValue, field: &str) -> String {
 
 #[cfg(test)]
 #[path = "filter_tests.rs"]
-mod tests;
+pub(super) mod tests;

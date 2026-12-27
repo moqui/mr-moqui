@@ -5,7 +5,8 @@
 // saved through the editor's save transition with its preview in the runtime's cache (never in the root), a preview with
 // active content not kept, a Save at a stale hash answered as a conflict and a scene that may not be saved (an element
 // type, a link off the allowlist) refused; the list's one render with the preview and the board editor's, in the
-// terminal's mode (its own tui template), with the board's texts and links.
+// terminal's mode (its own tui template), with the board's texts and links; and Make activity (H35): the order and the words
+// of the notes, and the activities, the notes' links and the board written together or not at all.
 // Run: ./moq test dev-aide --spec HempBoards
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const boards = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
@@ -28,7 +29,7 @@ const FILES = {
 </screen-outline>
 `
 }
-const MADE = [SITE + "board/Talk.excalidraw"]
+const MADE = [SITE + "board/Talk.excalidraw", SITE + "board/Notes.excalidraw"]
 // the preview's place in the runtime's cache, and its key
 const CACHED = "runtime://tmp/dev-aide/board-previews/hbrd-site/" + ROOT + "/board/Talk"
 const dropCache = () => [".svg", ".key"].forEach(ext => ec.resource.getLocationReference(CACHED + ext).delete())
@@ -277,7 +278,7 @@ feature(
             twin.status == 200 && twin.errorMessages.length == 0 && !out.includes("Error rendering")
             out.includes('"text":"Talk"') && out.includes("Who packs?")
             out.includes("Packer packs the shipment.") &&
-                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&story=Pack")
+                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&rootId=" + ROOT + "&story=Pack")
             out.includes("entity:moqui.basic.Enumeration")
             out.includes(
                 "Draw it in the browser: /qapps/dev/Boards/Board?component=hbrd-site&rootId=" +
@@ -333,5 +334,102 @@ feature("what an agent draws on a board file is made by the server, beside what 
         make({text: "", board: {items: [{text: "First"}]}}).text.includes('"First"')
         make({text: SCENE, board: {items: [{text: "x", link: "javascript:alert(1)"}]}}).error.includes("a web address, hemp:, artifact:, mailto:")
         make({text: SCENE, board: {items: [{shape: "iframe"}]}}).error.includes("iframe is no shape")
+    }
+})
+
+feature("a note's words are its condition, the actors it names and what they do", {
+    expect() {
+        const actors = [
+            {id: "Packer", name: "Packer"},
+            {id: "PackLead", name: "Packer Lead"},
+            {id: "other:Shipper", name: "Shipper"}
+        ]
+        const words = text => boards().wordsOf(text, actors)
+        words("When all items are picked,\n Packer  packs the shipment.") ==
+            {condition: "When all items are picked", actors: ["Packer"], action: "packs the shipment"}
+        words("packer lead and Shipper: load the truck") ==
+            {condition: "", actors: ["PackLead", "other:Shipper"], action: "load the truck"}
+        words("Packers meet, then pack") == {condition: "", actors: [], action: "Packers meet, then pack"}
+        words("Packer and the driver talk") == {condition: "", actors: ["Packer"], action: "and the driver talk"}
+        words("Who packs?") == {condition: "", actors: [], action: "Who packs?"}
+        // a name is a whole word, and an arrow after one is no dash
+        words("Packer's list is checked") == {condition: "", actors: [], action: "Packer's list is checked"}
+        words("Shipper-facing team calls back") == {condition: "", actors: [], action: "Shipper-facing team calls back"}
+        words("Packer - weighs it") == {condition: "", actors: ["Packer"], action: "weighs it"}
+        words("Packer -> Shipper") == {condition: "", actors: ["Packer"], action: "-> Shipper"}
+        // the condition ends where an actor's name follows, else at the first comma
+        words("When A, B and C are ready, Packer packs") ==
+            {condition: "When A, B and C are ready", actors: ["Packer"], action: "packs"}
+        words("If it is late, call, then wait") == {condition: "If it is late", actors: [], action: "call, then wait"}
+    }
+})
+
+// The editor's Make activity, by its two transitions: what it asks about the notes, and the notes made activities.
+feature("notes become activities in the order of the board, each linked to its own, with the board and the story in one change set", {
+    expect() {
+        const shape = (id, x, y, extra) =>
+            Object.assign({id, type: "rectangle", x, y, width: 100, height: 60, version: 1, versionNonce: 1, link: null}, extra)
+        const words = (id, of, text) => ({id, type: "text", containerId: of, text, x: 0, y: 0, width: 80, height: 20, version: 1})
+        const scene =
+            JSON.stringify({
+                type: "excalidraw",
+                version: 2,
+                elements: [
+                    shape("n3", 0, 200),
+                    words("w3", "n3", "Clerk files the slip"),
+                    shape("n2", 300, 10),
+                    words("w2", "n2", "If it is late, Packer calls the customer"),
+                    shape("n1", 0, 0),
+                    words("w1", "n1", "Packer weighs the box"),
+                    shape("old", 500, 0, {link: "hemp:hbrd-site:story/Pack#a1pck"}),
+                    words("w0", "old", "Packs it")
+                ],
+                appState: {},
+                files: {}
+            }) + "\n"
+        const post = (name, parameters) => JSON.parse(String(dev().render("Boards/Board/" + name, parameters, "post").output))
+        const asked = post("noteActivities", {
+            component: "hbrd-site",
+            rootId: ROOT,
+            story: "Pack",
+            scene,
+            ids: ["n3", "w2", "n2", "n1", "old"]
+        })
+        asked.notes.map(note => note.id) == ["n1", "n2", "n3"]
+        asked.notes[1].condition == "If it is late" && asked.notes[1].actors == ["Packer"]
+        asked.linked.map(note => note.text) == ["Packs it"]
+        asked.rows.map(row => row.value) == ["a1pck"]
+        const board = () => fixture().read(ROOT, SITE + "board/Notes.excalidraw")
+        const story = () => fixture().read(ROOT, SITE + "story/Pack.xml")
+        const before = story()
+        const make = (hash, extra) =>
+            post(
+                "makeActivities/hbrd-site/" + ROOT + "/board/Notes/" + (hash || "-"),
+                Object.assign(
+                    {
+                        scene,
+                        story: "Pack",
+                        storyHash: asked.story.hash,
+                        previousSiblingId: "a1pck",
+                        notes: asked.notes.concat([{id: "old", text: "Packs it", action: "packs"}])
+                    },
+                    extra
+                )
+            )
+        // a story that changed since it was read, and a board that did, are left as they are, both of them
+        const refused = make("", {storyHash: "0"})
+        refused.error.includes("changed since it was read") && refused.storyChanged == true
+        make("0").conflict == true && make("", {previousSiblingId: "nosuch"}).storyChanged == false
+        story() == before && board() == null
+        const made = make("")
+        !made.error && made.ids.length == 3 && made.skipped == ["Packs it"]
+        made.storyUrl.includes("component=hbrd-site&rootId=" + ROOT + "&story=Pack")
+        const rows = call("org.moqui.devaide.HempServices.get#HempStory", {component: "hbrd-site", rootId: ROOT, story: "Pack"}).rows
+        rows.map(row => row.id) == ["a1pck"].concat(made.ids)
+        rows.map(row => row.action).slice(1) == ["weighs the box", "calls the customer", "Clerk files the slip"]
+        const drawn = new Map(JSON.parse(board()).elements.map(e => [e.id, e]))
+        ;["n1", "n2", "n3"].map(id => drawn.get(id).link) == made.ids.map(id => "hemp:hbrd-site:story/Pack#" + id)
+        drawn.get("old").link == "hemp:hbrd-site:story/Pack#a1pck" && drawn.get("n1").version == 2
+        made.elements.length == 3 && made.elements.every(e => drawn.get(e.id).versionNonce == e.versionNonce)
     }
 })

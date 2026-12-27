@@ -38,8 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>for a HEMP item, or an artifact a design names or a board draws</shows>
             <interaction>clicked</interaction>
             <response>the whole trace both ways as one list by step, the farthest requirement first and the farthest
-                implementation last, each row opening the Browser on it; a removed item marked, and the links that name
-                nothing (broken, not verifiable) and the files with no tag listed after it</response>
+                implementation last, each row opening the Browser on it; a removed item marked, and one reached by a link
+                that is changed since; the links that name nothing (broken, not verifiable) and the files with no tag
+                listed after it</response>
             <link type="designs" ref="story/Implement#aq7zv"/>
             <link type="designs" ref="story/Implement#afj9h"/>
             <link type="designs" ref="story/ReviewImplementation#atmsy"/>

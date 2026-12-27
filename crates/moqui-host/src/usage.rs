@@ -75,8 +75,12 @@ Server options
                      HTTPS 8443 and SSH 2222 and nothing else. (For moqui test-client and test-load, -p is
                      the HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
   --https-port N     HTTPS port to listen on, or off: N sets https-listen-port (default 8443) and turns
-                     https-listen-enabled on; off sets it false. Certificates are looked up by domain in
-                     runtime/cert (<domain>.crt and <domain>.key). Also: https-port=N.
+                     https-listen-enabled on; off sets it false. N is also the port of generated URLs and
+                     of the redirect to https (https-port), over the conf files, unless a -D, the
+                     environment or runtime/.env names the one clients use
+                     (moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 behind a proxy).
+                     Certificates are looked up by domain in runtime/cert (<domain>.crt and <domain>.key).
+                     Also: https-port=N, -https-port=N, --https-port=N.
   -c, --conf FILE    Runtime conf, relative to the runtime directory or absolute.
                      Also: conf=FILE, -conf=FILE, --conf=FILE. Same as MOQUI_CONF for this run.
   --no-run-es        Do not start OpenSearch (search-facade/cluster@run false). Also: no-run-es, -no-run-es.
@@ -401,6 +405,7 @@ on (llm-facade/mcp@server-enabled) and its user has the permissions McpServerUse
 const CHECK: &str = "\
 moqui check [paths] [--extensions] [--json] [--server URL] [--project DIR | --java DIR]
 moqui check --hemp [paths] [--json] [--project DIR | --java DIR]
+moqui check --hemp --pin [paths] [--json] | --repin REF [--repin REF ...] [--json]
 moqui check --agreement
     Check Moqui XML files: schema, references, expressions; a HEMP set's links; or the contributor agreement.
 
@@ -433,15 +438,26 @@ to ...?\" when an artifact of the kind and short name is there; an actor actors.
 detailed story that does not exist), hemp.unverifiable (into a component or package not loaded, once a
 file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
 target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
-target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
+target in the wrong attribute, or a pin on a type that takes none), hemp.changed (the activity of a
+designs, analysed, tests, reviews or serves link says something else than its pin, what it said when the
+link was made or last confirmed; a link with no pin is not reported), hemp.untagged (a built-for link whose target, in a writable component,
 has no tag naming the item; writable is every component, and under the upstream lock, which is
 dev-aide@developed-default=false or a shared server without dev-aide@allow-upstream-edits, the conf's
 dev-aide@site-component, or with none every one but the framework's base set),
 hemp.unlinked (a tag
 naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
-actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
+actor, a replaced verb), hemp.secret (a deployment plan has what looks like a password, a key or a token;
+the text is never repeated), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
 In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too
 (not the tests).
+
+--hemp --pin checks nothing: it writes a pin on every link of those components that takes one and has
+none, and never changes one that is there. --hemp --repin REF confirms links that hemp.changed reports,
+once someone read the activities again: REF a design, a deployment plan, an analysis, a scenario or a
+review, or an item of one (my-site:outline/Pack#e3m9), its own changed links; REF an activity (my-site:story/FulfilOrder#a7k2),
+every changed link to it in the components loaded; REF an actor that was renamed (my-site:actors#Packer),
+the links that its rename alone changed, for a rename that came by a pull or a merge. Both write the pin attribute alone, print what they
+wrote by file, and leave a component the upstream lock keeps read only as it is.
 
 --agreement asks the repository's group server whether the next commit's author (git's user.email) has
 signed its contributor agreement (AUTHORS.md; /rest/s1/moqui/hosting/agreement): the server is
@@ -454,6 +470,8 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
   moqui check
   moqui check runtime/components/addon/my-site/service/my/MyServices.xml
   moqui check --extensions --json
+  moqui check --hemp --pin runtime/components/addon/my-site
+  moqui check --hemp --repin my-site:outline/Pack#e3m9
   moqui check --agreement
 ";
 
@@ -704,8 +722,9 @@ browser, load, parallel, server, params, files, skip, waitUntil and sleep instea
 the runtime that has test/client/*.spec.js (in test/client or a subdirectory of it other than
 process); a path is a test/client directory or one .spec.js file,
 for a machine with the test files and no runtime. This opens no database, binds no port, reads no
-conf or runtime/.env, and writes only under --out and --junit, so it runs beside a server in the same
-runtime directory. It first checks that the server answers. Any failed feature exits 1.
+conf or runtime/.env, and writes only under --out and --junit and the last results in
+runtime/tmp/spec-results, so it runs beside a server in the same runtime directory. It first checks
+that the server answers. Any failed feature exits 1.
 
 A spec that opens a browser page gets one Chromium for the spec file, with a temporary profile that is
 removed after it; with no Chromium to start, its features are skipped. A page's problems (uncaught
@@ -1341,9 +1360,12 @@ impl ServerOptions {
 pub const HTTP_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port";
 pub const HTTP_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled";
 pub const HTTP_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_port";
-/// The webroot webapp's HTTPS listener's port and switch by their environment names, which `--https-port` sets.
+/// The webroot webapp's HTTPS listener's port and switch by their environment names, and `https-port` (the port of the
+/// URLs it writes and of its redirect to https) as a default of the start, which `--https-port` sets: over the conf files
+/// (the dev conf's 8443) and under any other name of it, so a public port kept in `runtime/.env` holds.
 pub const HTTPS_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port";
 pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled";
+pub const HTTPS_PORT_DEFAULT: &str = "moqui_conf_default__webapp_list__webapp__WEBROOT__https_port";
 
 /// Parse server options. This does not start the server or set properties.
 ///
@@ -1354,6 +1376,7 @@ pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT
 pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Error> {
     let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
     let mut opts = ServerOptions::default();
+    let mut https_port = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index];
@@ -1364,10 +1387,10 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             set_http_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "https-port") {
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
         } else if arg == "--https-port" {
             let value = next_value(&args, index, arg, "a port number or off")?;
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "conf") {
             require_conf(value)?;
@@ -1393,6 +1416,10 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             )));
         }
         index += 1;
+    }
+    // the redirect to https and the URLs go to the listener, unless the deployment names another port (a proxy's)
+    if let Some(port) = https_port {
+        opts.push(HTTPS_PORT_DEFAULT, port.to_string());
     }
     Ok(opts)
 }
@@ -1437,16 +1464,17 @@ fn set_http_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// `--https-port N`: the HTTPS listener on, at N; `--https-port off`: off, its port kept.
-fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
-    match parse_https_port(raw)? {
+/// `--https-port N`: the HTTPS listener on, at N, which is answered; `--https-port off`: off, its port kept.
+fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<Option<u16>, Error> {
+    let port = parse_https_port(raw)?;
+    match port {
         Some(port) => {
             opts.push(HTTPS_LISTEN_PORT, port.to_string());
             opts.push(HTTPS_LISTEN_ENABLED, "true");
         }
         None => opts.push(HTTPS_LISTEN_ENABLED, "false"),
     }
-    Ok(())
+    Ok(port)
 }
 
 fn parse_port(raw: &str) -> Result<u16, Error> {

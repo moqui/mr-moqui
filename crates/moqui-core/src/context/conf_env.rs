@@ -36,17 +36,18 @@ pub enum Source {
     Environment,
     /// `runtime/.env`.
     DotEnv,
-    /// A default of the app that hosts this node ([`HOST_DEFAULT`]), over the conf files and under all of the others.
+    /// A default given at the start ([`HOST_DEFAULT`]), by the app that hosts this node or by a server option, over the
+    /// conf files and under all of the others.
     HostDefault,
 }
 
-/// The first segment of a process property that gives an attribute a default of the app that hosts this node (the
-/// desktop app), in place of `moqui_conf`: `moqui_conf_default__ssh_server__enabled`. It sets the attribute over the conf
-/// files, as they are a server's, and any other name of it wins, so what a person sets on Services and ports, kept in
-/// `runtime/.env`, holds at the next start.
+/// The first segment of a process property or an environment variable that gives an attribute a default at the start, in
+/// place of `moqui_conf`: `moqui_conf_default__ssh_server__enabled`. The app that hosts this node (the desktop app) sets
+/// its own so, and `--https-port` the port of the URLs. It sets the attribute over the conf files and any other name of
+/// it wins, so what a person sets on Services and ports, kept in `runtime/.env`, holds at the next start.
 pub const HOST_DEFAULT: &str = "moqui_conf_default";
 
-/// The property that gives the attribute of the environment name `name` (`moqui_conf__...`) a host app's default.
+/// The name that gives the attribute of the environment name `name` (`moqui_conf__...`) a default at the start.
 #[must_use]
 pub fn host_default_name(name: &str) -> String {
     name.split_once("__")
@@ -61,7 +62,7 @@ impl Source {
             Self::Property => "-D",
             Self::Environment => "the environment",
             Self::DotEnv => "runtime/.env",
-            Self::HostDefault => "the app's default",
+            Self::HostDefault => "a default given at the start",
         }
     }
 }
@@ -103,8 +104,8 @@ impl Override {
 }
 
 /// The environment names of the conf with their values, highest source first and in name order within a source, each
-/// with a value that is not empty (an empty value is not applied); a host app's defaults come last, each under the
-/// attribute's environment name. The `.env` ones are read from `env_file`, the
+/// with a value that is not empty (an empty value is not applied); the start's defaults ([`HOST_DEFAULT`]) come last, a
+/// property's before the environment's, each under the attribute's environment name. The `.env` ones are read from `env_file`, the
 /// runtime's own `runtime/.env`, at each call, so what a server wrote there since it was loaded is seen and another
 /// runtime's (a test's factories in one process share the loaded table) is not; `None` takes the loaded table.
 #[must_use]
@@ -150,14 +151,18 @@ pub fn candidates(env_file: Option<&Path>) -> Vec<(String, String, Source)> {
         .collect();
     dotenv.sort();
     found.extend(dotenv.into_iter().map(|(name, value)| (name, value, Source::DotEnv)));
-    let mut defaults: Vec<(String, String)> = env::property_entries()
-        .into_iter()
-        .filter_map(|(name, value)| {
-            let (first, path) = name.split_once("__")?;
-            (first == HOST_DEFAULT && !value.is_empty()).then(|| (format!("{}__{path}", path::ENV_PREFIX), value))
-        })
-        .collect();
+    let default = |(name, value): (String, String)| {
+        let (first, path) = name.split_once("__")?;
+        (first == HOST_DEFAULT && !value.is_empty()).then(|| (format!("{}__{path}", path::ENV_PREFIX), value))
+    };
+    let mut defaults: Vec<(String, String)> = env::property_entries().into_iter().filter_map(default).collect();
     defaults.sort();
+    let mut from_environment: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| default((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| !defaults.iter().any(|(given, _)| given == name))
+        .collect();
+    from_environment.sort();
+    defaults.append(&mut from_environment);
     found.extend(
         defaults
             .into_iter()
@@ -368,7 +373,12 @@ pub fn setting(selector: &str) -> String {
         return of(&factory);
     }
     name.map(|name| match env::get_prop_or_env(&name) {
-        none if none.is_empty() => env::get_property(&host_default_name(&name)).unwrap_or_default(),
+        none if none.is_empty() => {
+            let default = host_default_name(&name);
+            env::get_property(&default)
+                .or_else(|| std::env::var(default).ok())
+                .unwrap_or_default()
+        }
         value => value,
     })
     .map(|value| value.trim().to_string())

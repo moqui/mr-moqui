@@ -781,7 +781,7 @@ test("the shell's hooks: the palette's Ask row and record rows, the form answers
     const off = moqui.onFormAnswer((answer) => told.push([answer.form.me, answer.ok, answer.json]));
     const comp = qvt.components["m-form"];
     const make = (me) => ({ me, $root: { setUrl() {}, hideContainer() {}, reloadContainer() {} }, submitHideId: null, submitReloadId: null, submitMessage: "Saved",
-        mSubmitHide: null, fields: {}, $emit() {} });
+        mSubmitHide: null, fields: {}, focusRefused() {}, $emit() {} });
     const saved = make(1);
     comp.methods.handleResponse.call(saved, { messageInfos: ["ok"] });
     comp.methods.handleResponse.call(saved, { messageInfos: ["again"] });

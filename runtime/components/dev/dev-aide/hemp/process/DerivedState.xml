@@ -28,7 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/state.rs"/>
     <link type="code" file="src/overview.rs"/>
     <trigger>A story's rows, the Existing System's activities or the Overview are read.</trigger>
-    <step id="tk2wd"><text>Read the analysis items of every loaded set that name the activity; of several, take the partial
+    <step id="tk2wd"><text>Read the analysis items of every loaded set that name the activity, by its reference or an earlier
+        one (was), as every link below; of several, take the partial
         overlap, then the gap, then the overlap, then no system interaction. None is not analysed, and for a component
         built from scratch every activity counts as a gap.</text></step>
     <step id="t5pyb"><text>An overlap, full or partial, that names a screen or service the index does not have is overlap,

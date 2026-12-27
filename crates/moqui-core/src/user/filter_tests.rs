@@ -1306,7 +1306,7 @@ fn product_facade() -> (EntityFacade, TempDir) {
 }
 
 /// An in-memory database of the framework's entities and those of `entities`, an entity file.
-pub(super) fn facade_with(entities: &str) -> (EntityFacade, TempDir) {
+pub(crate) fn facade_with(entities: &str) -> (EntityFacade, TempDir) {
     let root = temp_dir("product-fw");
     let entity_dir = root.path().join("entity");
     let conf_dir = root.path().join("conf");
@@ -1334,7 +1334,7 @@ fn open_mem(framework_dir: &Path) -> EntityFacade {
     crate::testing::open_at(framework_dir)
 }
 
-pub(super) struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
     pub(super) fn path(&self) -> &Path {

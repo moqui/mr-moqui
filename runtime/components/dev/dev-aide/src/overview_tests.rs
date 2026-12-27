@@ -50,6 +50,20 @@ fn card<'a>(overview: &'a Overview, name: &str) -> &'a Card {
         .unwrap_or_else(|| panic!("no card {name}"))
 }
 
+#[test]
+fn what_is_in_a_deleted_item_is_not_there() {
+    let outline = r#"<screen-outline title="Pack">
+        <section id="s1aaa"><element id="e1aaa" label="Kept"/><element id="e2aaa" removed="true"/></section>
+        <section id="s2aaa" removed="true"><element id="e3aaa" label="In a deleted section"/></section>
+    </screen-outline>"#;
+    let root = MNode::parse_text("Pack.xml", outline).unwrap();
+    let found: Vec<Option<String>> = items(&root, "element")
+        .iter()
+        .map(|node| node.attribute("id"))
+        .collect();
+    assert_eq!(found, [Some("e1aaa".to_string())]);
+}
+
 fn site_overview(joins: &FakeJoins) -> Overview {
     let load = |component: &str| match component {
         "upstream-co" => Some(read_set(component, &fixture(component))),
@@ -71,6 +85,7 @@ fn indexed() -> FakeJoins {
             [
                 "screen:component://my-site/screen/MySite/Order.xml",
                 "script:component://my-site/test/Order.spec.js",
+                "service:my.site.OrderServices.import#Orders",
             ]
             .into_iter()
             .map(str::to_string)
@@ -135,6 +150,15 @@ fn the_site_counts_follow_its_detail_links_into_upstream_components() {
     assert_eq!(statements.split_text, "upstream-co 1");
     // every card names its upstream part, not only the stories'
     assert_eq!(statements.count_text, "1 statement, 1 upstream");
+    // the Order outline was made from what its activity said before; the Track outline's link has no pin
+    let outlines = card(&overview, "Screen Outline");
+    assert_eq!(
+        (outlines.changed, outlines.changed_text.as_str()),
+        (1, "1 link changed since")
+    );
+    assert_eq!(stories.changed_text, "1 activity changed since");
+    assert_eq!((statements.changed, statements.changed_text.as_str()), (0, ""));
+    assert_eq!(overview.changed_text, "2 links changed since");
     assert!(overview.site && overview.has_hemp && !overview.start_story && overview.indexed);
 }
 
@@ -189,7 +213,18 @@ fn the_joins_to_what_is_built_count_only_what_the_index_has() {
         card(&overview, "High Level Test Scenario").coverage_text,
         "1 of 3 stories with one"
     );
-    assert!(card(&overview, "Graphic Design").dimmed);
+    // the outline the design is for is one of the two; the page of the story and of the outline is one, and the page
+    // that is not there is none
+    let design = card(&overview, "Graphic Design");
+    assert_eq!(design.count_text, "1 design, 1 style rule");
+    assert_eq!(design.coverage_text, "1 of 2 outlines with one");
+    let pages = card(&overview, "End User Documentation");
+    assert_eq!(pages.count_text, "1 page linked");
+    assert_eq!(pages.coverage_text, "1 of 3 stories and 1 of 2 outlines with a page");
+    let plan = card(&overview, "Deployment and Migration Plan");
+    assert_eq!(plan.count_text, "1 plan, 2 steps");
+    assert_eq!(plan.coverage_text, "1 of 2 migration items with a service or data file");
+    assert_eq!(plan.changed_text, "1 link changed since");
 
     // before the index is built a link is counted as written, and the index's own counts wait for it
     let waiting = site_overview(&FakeJoins { ids: None, built: None });

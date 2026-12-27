@@ -45,6 +45,8 @@ use super::card_parts::{self, Change, Part};
 use super::check::{problems_of, upstream_problem};
 use super::{act_place, plan_files};
 use super::{file, owned, session_context, NamedFile};
+use crate::hemp::changes::FileChange as HempChange;
+use crate::hemp::pins::{self, LinkPin, Roots};
 use crate::tier::Tier;
 use crate::workspace::{remove_path, save_text, sha256, Context};
 
@@ -92,6 +94,10 @@ pub struct FileChange {
     /// What that does, in words, for the card: the server's, whatever the call gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn: Option<String>,
+    /// The pins of the links to activities that it adds to a HEMP file (`crate::hemp::pins`), made before the approval is
+    /// asked for, so that what is approved is what is written: the server's, whatever the call gives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<LinkPin>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -151,8 +157,37 @@ impl FileChange {
                 }
             }
         }
+        if !self.pins.is_empty() {
+            text = pins::with_pins(&text, &self.pins).map_err(|err| format!("{}: {err}", self.file))?;
+        }
         Ok(text)
     }
+}
+
+/// Give each file of `set` the pins of the links to activities that it adds; `prepared` is the set as read, which says
+/// whether it must be read again for them.
+fn pin_links(context: &Context, set: &mut ChangeSet, prepared: &[Prepared<'_>]) -> Result<bool, ToolError> {
+    let changes: Vec<HempChange> = prepared
+        .iter()
+        .map(|file| {
+            let (root, relative) = (&file.named.root.id, &file.named.relative);
+            match &file.current {
+                _ if file.deleted => HempChange::remove(root, relative, &file.deleted_hash, None),
+                Some(current) => HempChange::update(root, relative, &sha256(current.as_bytes()), file.new_text.clone()),
+                None => HempChange::create(root, relative, file.new_text.clone()),
+            }
+        })
+        .collect();
+    let found = pins::added(&Roots::new(context), &changes);
+    for (at, pins) in &found {
+        // `prepared` is in the order of the writes: a file of the set is found by its path
+        for change in &mut set.files {
+            if file(context, &change.file)?.path == prepared[*at].named.path {
+                change.pins.clone_from(pins);
+            }
+        }
+    }
+    Ok(!found.is_empty())
 }
 
 fn first_line(text: &str) -> &str {
@@ -478,9 +513,15 @@ pub(super) fn offer(
     if set.files.is_empty() {
         return Err(ToolError::new("no_files", "A change set names at least one file."));
     }
-    let prepared = prepare(context, &set)?;
+    for change in &mut set.files {
+        change.pins.clear();
+    }
+    let mut prepared = prepare(context, &set)?;
     for file in &prepared {
         owned(context, file.named.root)?;
+    }
+    if pin_links(context, &mut set, &prepared)? {
+        prepared = prepare(context, &set)?;
     }
     let plan_allows = mode::planning(ctx)
         .then(|| plan_files::allowed(ctx, context, &prepared))

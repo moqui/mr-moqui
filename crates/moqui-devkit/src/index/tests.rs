@@ -741,7 +741,7 @@ const HEMP_OUTLINE: &str = r#"<screen-outline title="Pack">
     <section id="s1aa"><element id="e1aa">
         <link type="designs" ref="story/F#a1aa"/>
         <link type="designs" ref="story/G#a2bb"/>
-        <link type="designs" ref="story/Old#a9zz"/>
+        <link type="designs" ref="story/Old#a9zz" pin="1a2b3c4d"/>
         <link type="designs" ref="story/F#a4dd"/>
         <link type="designs" ref="story/Gone#a5ee"/>
     </element></section>
@@ -779,7 +779,18 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     );
     assert_eq!(
         bed.ids(ARTIFACT, "devArtifactId", "activity:rows:story/F#a3cc", "marks"),
-        ["was rows:story/Old#a9zz"]
+        [format!(
+            "was rows:story/Old#a9zz; says {}",
+            crate::hemp::pin::Said::new("", "", "moved here").pin()
+        )]
+    );
+    // each link's pin as written is on its row
+    assert_eq!(
+        bed.ids(REF, "fromArtifactId", element, "pin")
+            .into_iter()
+            .filter(|pin| !pin.is_empty())
+            .collect::<Vec<_>>(),
+        ["1a2b3c4d"]
     );
     // the actor's file is not there: the link waits
     assert_eq!(targets("activity:rows:story/F#a1aa"), [""]);

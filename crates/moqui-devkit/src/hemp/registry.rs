@@ -14,8 +14,8 @@
 
 //! The HEMP registry (plans/Dev-HEMP.md §3.2, §3.3, H28, H29): the file kinds of a `hemp/` set, the kinds of item a
 //! link can name with their id letters, and the link types with what each is from and to, the file it is written in,
-//! its flow, whether a tag mirrors it and what state it counts for. The extractor, the check, the trace and the
-//! coverage lines are made from these tables, so a link type is added here and nowhere else.
+//! its flow, whether a tag mirrors it, what state it counts for and whether it carries a pin. The extractor, the check,
+//! the trace, the pins and the coverage lines are made from these tables, so a link type is added here and nowhere else.
 
 /// Where the files of a kind are under `hemp/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +59,9 @@ pub const FILES: &[FileKind] = &[
     file("interface", "system-interface", Place::Dir("interface"), None),
     file("scenario", "test-scenario", Place::Dir("scenario"), Some("story")),
     file("review", "implementation-review", Place::Dir("review"), Some("story")),
+    file("graphic-design", "graphic-design", Place::Dir("graphic-design"), None),
+    file("deployment-plan", "deployment-plan", Place::Dir("deployment"), None),
+    // the board is last: [`file_of_path`] takes the last row for an `.excalidraw`
     FileKind {
         kind: "board",
         root: "",
@@ -112,6 +115,10 @@ pub const ITEMS: &[ItemKind] = &[
     item("interface-field", "system-interface", "field", Some('f')),
     item("scenario-step", "test-scenario", "step", Some('c')),
     item("review-item", "implementation-review", "item", Some('v')),
+    item("style-rule", "graphic-design", "rule", Some('g')),
+    item("environment", "deployment-plan", "environment", Some('e')),
+    item("migration-item", "deployment-plan", "migration", Some('m')),
+    item("cutover-step", "deployment-plan", "step", Some('c')),
 ];
 
 const fn item(kind: &'static str, root: &'static str, element: &'static str, prefix: Option<char>) -> ItemKind {
@@ -143,8 +150,11 @@ pub enum Target {
     Hemp(&'static [&'static str]),
     /// Implementation artifacts of these index kinds, by their index id (`artifact`).
     Artifact(&'static [&'static str]),
-    /// A file of the component that the index does not otherwise read (`file`): Rust, `.qvue`, client JavaScript.
+    /// A file of the component that the index does not otherwise read (`file`): Rust, `.qvue`, client JavaScript, CSS.
     File,
+    /// A documentation page (`file`): a Markdown file of a component's `docs/`, the design's own component's by its path
+    /// there (`docs/screen/Packing.md`), another's with it (`component://my-site/docs/Packing.md`).
+    Page,
     /// Anything: a HEMP item or an implementation artifact (a board's element).
     Any,
 }
@@ -183,6 +193,10 @@ pub struct LinkType {
     /// (`hemp.unlinked`): a scenario's `spec` link covers the tag of each step above the feature made for it (§3.4). Only
     /// `spec` does.
     pub covers_items: bool,
+    /// The link carries a pin (`pin="1a2b3c4d"`, [`super::pin`]): what its activity said when it was made or last
+    /// confirmed. The links that something was made or judged by: a design, an analysis, a test, a review and a step of
+    /// a deployment. What feeds a story (an objective, a requirement, an experience) takes none.
+    pub pinned: bool,
 }
 
 /// The index kinds of a screen a design may be built as.
@@ -194,7 +208,7 @@ pub const LINKS: &[LinkType] = &[
     link(
         "actors",
         "hemp-actor",
-        &["activity"],
+        &["activity", "cutover-step"],
         Target::Hemp(&["actor"]),
         Flow::None,
         Tag::NotApplicable,
@@ -245,15 +259,18 @@ pub const LINKS: &[LinkType] = &[
         Tag::NotApplicable,
         "",
     ),
-    link(
-        "analysed",
-        "hemp-analysed",
-        &["overlap", "gap"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "analysed",
-    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "analysed",
+            "hemp-analysed",
+            &["overlap", "gap"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "analysed",
+        )
+    },
     link(
         "existing",
         "hemp-existing",
@@ -263,15 +280,39 @@ pub const LINKS: &[LinkType] = &[
         Tag::No,
         "overlap",
     ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "designs",
+            "hemp-designs",
+            &["outline-element", "process-outline", "interface", "data-statement"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "designed, but not by a data statement alone",
+        )
+    },
     link(
-        "designs",
-        "hemp-designs",
-        &["outline-element", "process-outline", "interface", "data-statement"],
-        Target::Hemp(&["activity"]),
+        "styles",
+        "hemp-styles",
+        &["graphic-design"],
+        Target::Hemp(&["outline"]),
         Flow::Requirements,
         Tag::NotApplicable,
-        "designed, but not by a data statement alone",
+        "the outline's graphic design",
     ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "serves",
+            "hemp-serves",
+            &["cutover-step"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "",
+        )
+    },
     link(
         "target",
         "hemp-target",
@@ -286,6 +327,15 @@ pub const LINKS: &[LinkType] = &[
         "hemp-maps",
         &["outline-field", "interface-field"],
         Target::Artifact(&["field"]),
+        Flow::Implementation,
+        Tag::No,
+        "",
+    ),
+    link(
+        "maps",
+        "hemp-maps",
+        &["migration-item"],
+        Target::Artifact(&["entity", "field"]),
         Flow::Implementation,
         Tag::No,
         "",
@@ -335,6 +385,24 @@ pub const LINKS: &[LinkType] = &[
         Tag::Yes,
         "the statement's coverage",
     ),
+    link(
+        "implements",
+        "hemp-implements",
+        &["graphic-design"],
+        Target::Artifact(&["data"]),
+        Flow::Implementation,
+        Tag::Yes,
+        "",
+    ),
+    link(
+        "implements",
+        "hemp-implements",
+        &["migration-item"],
+        Target::Artifact(&["service", "data"]),
+        Flow::Implementation,
+        Tag::Yes,
+        "the migration item's coverage",
+    ),
     LinkType {
         optional: true,
         ..link(
@@ -362,6 +430,8 @@ pub const LINKS: &[LinkType] = &[
                 "interface",
                 "scenario",
                 "scenario-step",
+                "graphic-design",
+                "style-rule",
             ],
             Target::File,
             Flow::Implementation,
@@ -369,6 +439,15 @@ pub const LINKS: &[LinkType] = &[
             "",
         )
     },
+    link(
+        "documents",
+        "hemp-documents",
+        &["story", "activity", "outline"],
+        Target::Page,
+        Flow::Implementation,
+        Tag::Yes,
+        "the story's and the outline's documentation",
+    ),
     LinkType {
         covers_items: true,
         ..link(
@@ -381,24 +460,30 @@ pub const LINKS: &[LinkType] = &[
             "",
         )
     },
-    link(
-        "tests",
-        "hemp-tests",
-        &["scenario-step"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "",
-    ),
-    link(
-        "reviews",
-        "hemp-reviews",
-        &["review-item"],
-        Target::Hemp(&["activity"]),
-        Flow::Requirements,
-        Tag::NotApplicable,
-        "supported, accepted",
-    ),
+    LinkType {
+        pinned: true,
+        ..link(
+            "tests",
+            "hemp-tests",
+            &["scenario-step"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "",
+        )
+    },
+    LinkType {
+        pinned: true,
+        ..link(
+            "reviews",
+            "hemp-reviews",
+            &["review-item"],
+            Target::Hemp(&["activity"]),
+            Flow::Requirements,
+            Tag::NotApplicable,
+            "supported, accepted",
+        )
+    },
     link(
         "drawn",
         "hemp-drawn",
@@ -430,6 +515,7 @@ const fn link(
         optional: false,
         state,
         covers_items: false,
+        pinned: false,
     }
 }
 
@@ -483,6 +569,15 @@ pub fn link_type(name: &str, from: &str) -> Option<&'static LinkType> {
 /// The registry rows of a reference type (`hemp-implements` has several).
 pub fn rows_of_ref_type(ref_type: &str) -> impl Iterator<Item = &'static LinkType> + '_ {
     LINKS.iter().filter(move |link| link.ref_type == ref_type)
+}
+
+/// The element of a round of an implementation review. The links of a round before the last are a record of what was
+/// reviewed then: they keep their pins, which are compared with nothing.
+pub const ROUND: &str = "round";
+
+/// Whether the links of a reference type carry a pin ([`LinkType::pinned`]); every row of a type agrees.
+pub fn is_pinned(ref_type: &str) -> bool {
+    rows_of_ref_type(ref_type).any(|link| link.pinned)
 }
 
 /// The flow of a reference type, or `None` when it is not a HEMP type. Every row of a type shares its flow.

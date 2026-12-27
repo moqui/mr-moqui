@@ -244,8 +244,8 @@ feature("every Dev AIDE screen the book links to exists", {
 })
 
 // The menu's phase pages and the Overview (service/org/moqui/devaide/Hemp.js): each About, a phase's or an artifact's, opens
-// a chapter or a heading of one, each artifact's link is a Dev AIDE screen, and one with no screen says so
-feature("each About opens the book, each artifact linked is a screen, and one with none says so", {
+// a chapter or a heading of one, and each artifact's link is a Dev AIDE screen
+feature("each About opens the book, and each artifact links its screen", {
     when() {
         const hemp = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Hemp.js")
         const groups = hemp.groups()
@@ -255,19 +255,14 @@ feature("each About opens the book, each artifact linked is a screen, and one wi
         bookProblems = abouts
             .map(url => relativeProblem("Hemp.js", url.slice("/qapps/dev/Book/".length)))
             .filter(problem => problem)
-        noScreenNotes = phases
-            .concat(groups)
-            .flatMap(group => group.artifacts)
-            .filter(row => !row.url != !!row.screenNote)
-            .map(row => row.name)
-        const urls = phases.concat(groups).flatMap(group => [group.url].concat(group.artifacts.map(row => row.url)))
-        missingScreens = urls.filter(url => url && !screenOf(url.slice("/qapps/dev".length).split(/[?#]/)[0]))
-        linked = urls.filter(url => url).length
+        // the Business Implementation group has no page of its own, only its artifacts' screens
+        const urls = phases.concat(groups).flatMap(group => (group.url ? [group.url] : []).concat(group.artifacts.map(row => row.url)))
+        missingScreens = urls.filter(url => !screenOf(url.slice("/qapps/dev".length).split(/[?#]/)[0]))
+        linked = urls.length
         unknown = hemp.phase("NoSuchPhase")
     },
     then() {
         bookProblems.join("; ") == ""
-        noScreenNotes.join(", ") == ""
         missingScreens.join("; ") == ""
         linked > 10
         unknown == null

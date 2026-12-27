@@ -948,8 +948,7 @@ stage_desktop_runtime() {
     need_tool rsync
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     # components/dev: the Dev AIDE and the example, which load only on a dev instance (the tray's Developer tools). No
-    # tests or plans, as in ./moq archive: the test set and each component's test/, plan/, plans/ and
-    # hemp/.
+    # tests or plans, as in ./moq archive: the test set and each component's test/, plan/ and plans/.
     local -a excludes no_tests
     # what no archive takes, the GPL helper (docs/Build-Test.md, The GPL helper) among it, nor an instance's secrets
     excludes=(--exclude .env --exclude '.env.*')
@@ -957,7 +956,7 @@ stage_desktop_runtime() {
     for name in components conf; do
         no_tests=()
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
-            --exclude '/*/*/plan/' --exclude '/*/*/plans/' --exclude '/*/*/hemp/')
+            --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
             run_cmd rsync -a --delete --delete-excluded "${excludes[@]}" ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"

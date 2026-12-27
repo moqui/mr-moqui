@@ -482,9 +482,10 @@ framework_specs() {
 apps_suites() {
     local name step
     local -x MOQUI_TEST_SNAPSHOT_DIR=${SUITE_SNAPSHOTS:-}
-    local -a server client proofs
+    local -a server client offline proofs
     server=()
     client=()
+    offline=()
     proofs=()
     while IFS= read -r name; do
         server+=("$name")
@@ -493,9 +494,12 @@ apps_suites() {
         client+=("$name")
     done < <(served_components test/client "$ADDON_SET" "$TEST_SET")
     while IFS= read -r name; do
+        offline+=("$name")
+    done < <(offline_components test/client "$ADDON_SET" "$TEST_SET")
+    while IFS= read -r name; do
         proofs+=("$name")
     done < <(served_components test/proofs "$ADDON_SET" "$TEST_SET")
-    if [ ${#server[@]} -eq 0 ] && [ ${#client[@]} -eq 0 ] && [ ${#proofs[@]} -eq 0 ]; then
+    if [ ${#server[@]} -eq 0 ] && [ ${#client[@]} -eq 0 ] && [ ${#offline[@]} -eq 0 ] && [ ${#proofs[@]} -eq 0 ]; then
         info "No application component under runtime/components/addon has specs."
         return 0
     fi
@@ -520,6 +524,12 @@ apps_suites() {
         step="moqui test-client --serve --proofs (apps)"
         suite_report_args "$step" client
         suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
+    if [ ${#offline[@]} -gt 0 ]; then
+        step="moqui test-client --offline (apps)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --offline "${offline[@]}" \
             ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
 }
@@ -1242,6 +1252,9 @@ COMPONENT --spec ...). It runs:
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server
                                     its test/proofs/suite.js declares
+  moqui test-client --offline <components>
+                                    the client specs of those whose test/client/suite.js declares
+                                    no server
 Reuses the test-framework server by default, or an existing release server if there is no shared
 build. With neither, builds just the targets needed for the server and helper. Runs no Rust tests,
 moq-test.sh or framework specs.

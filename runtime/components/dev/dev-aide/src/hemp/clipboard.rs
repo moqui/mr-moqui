@@ -37,7 +37,7 @@ use serde_json::json;
 
 use super::changes::{self, FileChange};
 use super::ids::new_id;
-use super::links::Remap;
+use super::links::{moved_page, Remap};
 use super::read::Catalog;
 use super::story::{insert_rows, new_story_text, Fields};
 use super::{apply, attr, find_id, ids_of, outline_of, require_file, set_of, story_path, written, Set};
@@ -258,6 +258,12 @@ pub(crate) fn prepare(
                                 });
                             }
                         }
+                        // its pages document the activity copied, not the copy: the last first, so no path moves
+                        for link in node.children.iter().rev().filter(|child| child.name == "link") {
+                            ops.push(Op::Remove {
+                                at: Locator::Path(link.path.clone()),
+                            });
+                        }
                     }
                     Mode::Move if !same_file => {
                         let old = from.reference(Some(id));
@@ -287,6 +293,15 @@ pub(crate) fn prepare(
                                         value: moved,
                                     });
                                 }
+                            }
+                        }
+                        for link in &node.children {
+                            if let Some(value) = moved_page(link, from.component, to.component) {
+                                ops.push(Op::SetAttribute {
+                                    at: Locator::Path(link.path.clone()),
+                                    name: "file".into(),
+                                    value,
+                                });
                             }
                         }
                         prepared.remap.add(old, to.reference(Some(&target)));
@@ -694,15 +709,8 @@ fn transfer(
             }
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = super::links::rewrite_everywhere(context, from_set, &prepared.remap, &prepared.index_ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(context, changes)?;
+    let mut out = changes::commit_moved(context, from_set, changes, &prepared.remap, &prepared.index_ids)?;
     out.insert("ids".into(), json_value(&prepared.ids));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 

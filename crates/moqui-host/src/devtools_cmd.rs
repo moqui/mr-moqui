@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{layout, ExecutionContextFactory};
 use moqui_devkit::autodoc::source::MemorySource;
+use moqui_devkit::hemp::pin_files::{self, PinPlan};
 use moqui_devkit::hemp::trace::{trace_from, Toward, Trace, DEFAULT_LIMIT};
 use moqui_devkit::index::{Direction, MemoryIndex};
 use moqui_devkit::{check, Problem, Severity};
@@ -80,6 +81,10 @@ struct CheckArgs {
     json: bool,
     extensions: bool,
     hemp: bool,
+    /// `--hemp --pin`: write the pins that are missing in place of checking.
+    pin: bool,
+    /// `--hemp --repin REF`: confirm the changed links of each reference in place of checking.
+    repin: Vec<String>,
     agreement: bool,
     server: Option<String>,
     project: Option<ProjectArg>,
@@ -91,6 +96,8 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         json: false,
         extensions: false,
         hemp: false,
+        pin: false,
+        repin: Vec::new(),
         agreement: false,
         server: None,
         project: None,
@@ -101,6 +108,14 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
             "--json" => parsed.json = true,
             "--extensions" => parsed.extensions = true,
             "--hemp" => parsed.hemp = true,
+            "--pin" => parsed.pin = true,
+            "--repin" => parsed.repin.push(
+                rest.next()
+                    .filter(|reference| !reference.starts_with('-'))
+                    .cloned()
+                    .ok_or_else(|| crate::usage::command_usage("check"))?,
+            ),
+            other if let Some(reference) = other.strip_prefix("--repin=") => parsed.repin.push(reference.to_string()),
             "--agreement" => parsed.agreement = true,
             "--server" => {
                 parsed.server = Some(
@@ -116,6 +131,17 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
             other if other.starts_with('-') => return Err(crate::usage::command_usage("check")),
             other => parsed.paths.push(PathBuf::from(other)),
         }
+    }
+    let pins = parsed.pin || !parsed.repin.is_empty();
+    if pins && (!parsed.hemp || parsed.extensions || (parsed.pin && !parsed.repin.is_empty())) {
+        return Err(Error::new(
+            "moqui check: --pin and --repin REF are for --hemp, one of them at a time and without --extensions",
+        ));
+    }
+    if !parsed.repin.is_empty() && !parsed.paths.is_empty() {
+        return Err(Error::new(
+            "moqui check --hemp --repin: give each item after a --repin of its own, and no path",
+        ));
     }
     Ok(parsed)
 }
@@ -134,7 +160,11 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         if args.server.is_some() {
             return Err(Error::new("moqui check --hemp runs here, not with --server"));
         }
-        return check_hemp(&args);
+        return if args.repin.is_empty() {
+            check_hemp(&args)
+        } else {
+            repin_hemp(&args)
+        };
     }
     let paths = if args.paths.is_empty() && !args.extensions {
         changed_files(&["xml"])?
@@ -234,7 +264,8 @@ const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
 /// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
 /// the tags in the framework's Rust too. The writable components (a built-for link's target there needs its tag) are
 /// Dev AIDE's as the conf sets them (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or
-/// is in no loaded component is an error. With `--extensions`, the extension checks too.
+/// is in no loaded component is an error. With `--extensions`, the extension checks too. With `--pin`, no check: the
+/// pins that the components' links lack are written ([`moqui_devkit::hemp::pin_files::missing`]).
 fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
     if let Some(missing) = args.paths.iter().find(|path| !path.exists()) {
         return Err(Error::new(format!(
@@ -289,6 +320,10 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
             stray.display()
         )));
     }
+    if args.pin {
+        let plan = pin_files::missing(&MemoryIndex::build(&factory), &components);
+        return write_pins(&factory, &plan, args.json, "pinned");
+    }
     let files: Vec<PathBuf> = moqui_devkit::index::component_files(&factory)
         .into_iter()
         .filter(|file| file.kind == moqui_devkit::ArtifactKind::Hemp && components.contains(&file.component))
@@ -310,6 +345,89 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
         if crates.is_some() { " and crates/" } else { "" }
     );
     report_problems(&problems, args.json, &what)
+}
+
+/// `moqui check --hemp --repin REF`: the links that changed since and that each reference confirms
+/// ([`pin_files::changed_of`]) get the pin of what their activity says now.
+fn repin_hemp(args: &CheckArgs) -> Result<(), Error> {
+    let factory = model_only(args.project.as_ref())?;
+    let index = MemoryIndex::build(&factory);
+    let mut plan = PinPlan::default();
+    for reference in &args.repin {
+        plan.merge(pin_files::changed_of(&index, reference)?);
+    }
+    write_pins(&factory, &plan, args.json, "confirmed")
+}
+
+/// Write `plan` where the conf does not lock the upstream components, and print what was written by file: its path, its
+/// links that were `done` ("pinned", "confirmed") and each of them when they were confirmed; as JSON one object a file.
+/// An error when a file was not written.
+fn write_pins(factory: &ExecutionContextFactory, plan: &PinPlan, json: bool, done: &str) -> Result<(), Error> {
+    let writable = moqui_devkit::hemp::check::unlocked_components(factory);
+    let report = pin_files::write_plan(plan, &|component| writable.contains(component));
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let shown = |path: &str| {
+        let path = Path::new(path);
+        path.strip_prefix(&cwd).unwrap_or(path).display().to_string()
+    };
+    let links = |count: usize| format!("{count} link{}", if count == 1 { "" } else { "s" });
+    let mut count = 0;
+    for (path, file) in &report.written {
+        count += file.pins.len();
+        if json {
+            let pins: Vec<serde_json::Value> = file
+                .pins
+                .iter()
+                .map(|pin| serde_json::json!({"line": pin.line, "from": pin.from, "to": pin.to, "pin": pin.pin}))
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({"path": path, "component": file.component, "pins": pins})
+            );
+            continue;
+        }
+        println!("{}: {} {done}", shown(path), links(file.pins.len()));
+        if done == "confirmed" {
+            for pin in &file.pins {
+                println!("  {}: {} to {}", pin.line, pin.from, pin.to);
+            }
+        }
+    }
+    for (component, count) in &report.read_only {
+        eprintln!(
+            "moqui check --hemp: {component} is read only (the upstream lock): {} not {done}",
+            links(*count)
+        );
+    }
+    for (path, why) in &report.failed {
+        eprintln!("moqui check --hemp: {} was not written: {why}", shown(path));
+    }
+    if !json {
+        let files = report.written.len();
+        let no_activity = if plan.no_activity == 0 {
+            String::new()
+        } else {
+            format!(
+                "; {} that name{} no activity got no pin (see moqui check --hemp)",
+                links(plan.no_activity),
+                if plan.no_activity == 1 { "s" } else { "" }
+            )
+        };
+        eprintln!(
+            "moqui check --hemp: {} {done} in {files} file{}{no_activity}",
+            links(count),
+            if files == 1 { "" } else { "s" }
+        );
+    }
+    if report.failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "moqui check --hemp: {} file{} not written",
+            report.failed.len(),
+            if report.failed.len() == 1 { " was" } else { "s were" }
+        )))
+    }
 }
 
 /// `path` made canonical, or as it is when it cannot be (a path gone).

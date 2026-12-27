@@ -17,8 +17,10 @@
 //! (in the HEMP files and boards of every set in scope, and the implementation files' tags) in one change set, and
 //! leaves an alias: the file's root records where it was (`was`), and the index reads each item as having been there
 //! with its id. A file named for another artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`,
-//! `experience/<Actor>`) is renamed with it. Renaming an actor rewrites every `actors` attribute and every link and tag
-//! that names it, and records its earlier id.
+//! `experience/<Actor>`) is renamed with it, and the images beside an outline or a graphic design and an outline's
+//! layout sketches, which are found by its name, go with it. Renaming an actor rewrites every `actors` attribute and
+//! every link and tag that names it, and records its earlier id. The pin of each link that matched its activity is
+//! renewed with it ([`super::changes::commit_moved`]), so a rename leaves no link "changed since" that was not.
 
 use std::collections::BTreeSet;
 
@@ -30,7 +32,8 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode};
 
 use super::changes::{self, FileChange};
-use super::links::{rewrite_everywhere, rewrite_xml, Remap};
+use super::links::{moved_page, rewrite_xml, Remap};
+use super::outline::images::{beside, move_beside, moves, KEPT};
 use super::{apply, outline_of, qualified, read_file, set_of, written};
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
@@ -127,6 +130,13 @@ pub(crate) fn moved_text(text: &str, from: &Reference, to: &Reference) -> Result
         stack.extend(node.children.iter());
         let at = || Locator::Path(node.path.clone());
         if from_component != to_component {
+            if let Some(value) = moved_page(node, &from_component, &to_component) {
+                ops.push(Op::SetAttribute {
+                    at: at(),
+                    name: "file".into(),
+                    value,
+                });
+            }
             for name in ["ref", "detail"] {
                 let applies = (name == "ref" && node.name == "link") || (name == "detail" && node.name == "activity");
                 if let Some(value) = node.attr(name).filter(|_| applies).and_then(requalify) {
@@ -156,7 +166,7 @@ pub(crate) fn moved_text(text: &str, from: &Reference, to: &Reference) -> Result
                 }
             }
         }
-        if node.name == "activity" {
+        if matches!(node.name.as_str(), "activity" | "step") {
             if let Some(tokens) = node.attr("actors") {
                 let moved: Vec<String> = tokens
                     .split_whitespace()
@@ -234,10 +244,9 @@ fn move_file(
             "{new_name} is no file name: letters, digits, - and _"
         )));
     }
-    if dir == "outline" && extension == "xml" {
-        if let Some(why) = super::outline_name_refusal(&new_name) {
-            return Err(LibError::new(why));
-        }
+    let kept = KEPT.iter().find(|kept| kept.dir == dir && extension == "xml");
+    if let Some(why) = kept.and_then(|kept| super::image_name_refusal(&new_name, kept.what)) {
+        return Err(LibError::new(why));
     }
     let to_set = match text(parameters, "toComponent") {
         component if component.is_empty() => from_set.clone(),
@@ -269,6 +278,37 @@ fn move_file(
                     loaded,
                 });
             }
+        }
+    }
+    // and the layout sketches of an outline, which are found beside it by its name
+    if kind.kind == "outline" {
+        for sketch in super::hemp_files(&from_set) {
+            let name = sketch.strip_prefix("outline/").unwrap_or_default();
+            if !beside(&old_name, name, &["excalidraw"]) {
+                continue;
+            }
+            if let Some(loaded) = read_file(&context, &from_set, &sketch)? {
+                moving.push(Moving {
+                    to_path: format!(
+                        "outline/{new_name}{}",
+                        name.strip_prefix(old_name.as_str()).unwrap_or(name)
+                    ),
+                    from_path: sketch,
+                    loaded,
+                });
+            }
+        }
+    }
+    // the images beside the file move once it has: none may take the place of another
+    let images = kept.map_or_else(Vec::new, |kept| {
+        moves(&from_set.hemp_dir().join(kept.dir), &old_name, &new_name)
+    });
+    for (_, image) in &images {
+        if to_set.hemp_dir().join(dir).join(image).exists() {
+            return Err(LibError::new(format!(
+                "{}:{dir}/{image} is there already",
+                to_set.component
+            )));
         }
     }
     let reference = |component: &str, path: &str| Reference {
@@ -324,19 +364,18 @@ fn move_file(
             changes.push(change);
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = rewrite_everywhere(&context, &from_set, &remap, &ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    let mut out = changes::commit_moved(&context, &from_set, changes, &remap, &ids)?;
+    let left = move_beside(&context, &from_set, &to_set, dir, &images);
+    if !left.is_empty() {
+        let mut skipped = super::list(&out, "skipped");
+        skipped.extend(left);
+        out.insert("skipped".into(), json_value(&skipped));
+    }
     out.insert(
         "reference".into(),
         Value::string(reference(&to_set.component, &moving[0].to_path).to_string()),
     );
     out.insert("rootPath".into(), Value::string(to_set.relative(&moving[0].to_path)));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 
@@ -428,19 +467,9 @@ fn rename_actor(
             ));
         }
     }
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = if new_id == id {
-        super::links::Rewrites::default()
-    } else {
-        rewrite_everywhere(&context, &set, &remap, &ids, &own)?
-    };
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    // the remap has nothing when the id stays
+    let mut out = changes::commit_moved(&context, &set, changes, &remap, &ids)?;
     out.insert("actorId".into(), Value::string(new_id));
-    out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
 

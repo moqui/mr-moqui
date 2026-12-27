@@ -70,6 +70,15 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- a row dragged to another place in its list: the item goes after previousSiblingId, first when that is empty -->
+    <transition name="placeItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('process', outline, {component, rootId, hash, itemId: stepId, parentId: '', previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
@@ -98,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
             outlineRows = (found.files || []).map(row => Object.assign({}, row, {
                 activitiesText: row.activitiesText || 'none yet', implementsText: row.implementsText || 'not built yet',
                 stepsText: row.itemCount == 1 ? '1 step' : (row.itemCount || 0) + ' steps'}))
+            anyChanged = outlineRows.some(row => row.changed)
             outlineHash = shown.hash || ''
             stepRows = (found.items || []).map(item => Object.assign({}, item, {stepId: item.id, briefText: lib.brief(item.text),
                 domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
@@ -135,9 +145,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="trigger"><default-field title="Trigger"><display/></default-field></field>
                 <field name="stepsText"><default-field title="Steps"><display/></default-field></field>
                 <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="implementsText"><default-field title="Built as"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="trigger"/></column>
+                    <column><field-ref name="title"/><field-ref name="trigger"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stepsText"/><field-ref name="implementsText"/></column>
                 </columns>
             </form-list>
@@ -151,6 +166,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
                 <dynamic-dialog id="OutlineLinks" button-text="Activities" title="The activities this process designs" transition="Links"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, linkType: 'designs'}"/>
+                <dynamic-dialog id="OutlineChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
+                        title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
                 <dynamic-dialog id="OutlineBuilt" button-text="Built as" title="The service or ECA rule this process became" transition="Built"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, builtHash: outlineHash}"/>
                 <container-dialog id="EditOutlineDialog" button-text="Edit" type="default" disable-condition="!mayWrite"
@@ -173,9 +191,11 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Activities: ${shown.activitiesText || 'none yet'}" style="text-caption"/>
             <label type="p" text="Built as: ${shown.implementsText || 'not built yet'}" style="text-caption"/>
             <!-- hemp: dev-aide:outline/ProcessOutlines#ebub1 -->
-            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false">
+            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                     <parameter name="outline" from="outlineName"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
+                <!-- the rows in the look of a list, dragged to another place -->
+                <view-tree key-fields="stepId" parent-field="parentKey" max-level="1" transition="placeItem" move-condition="mayWrite"/>
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="text">

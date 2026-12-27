@@ -28,6 +28,14 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="a1v0p" actors="framework:User">
         <action>starts a new record from wherever they are</action>
     </activity>
+    <activity id="aq7mv" actors="framework:User">
+        <condition>If the records of a list are the steps of a process</condition>
+        <action>sees who does each step and what it leads to, and changes them there</action>
+    </activity>
+    <activity id="ak3wd" actors="framework:User">
+        <condition>If the order of a list is theirs to decide</condition>
+        <action>puts its rows in order</action>
+    </activity>
     <activity id="arl96" actors="framework:User">
         <action>looks at what is due today, chats and notifications without leaving the page</action>
     </activity>

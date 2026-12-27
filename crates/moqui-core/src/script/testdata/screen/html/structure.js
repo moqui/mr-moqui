@@ -46,7 +46,7 @@ sri.write("</footer>");
 sri.write("</div>\n");
 if ($h.containerDialog({"name":"container-dialog","attrs":{"id":"D1","button-text":"Open ${name}"}})) {
     $h.label({"name":"label","attrs":{"text":"in dialog"}});
-    sri.write("</div></dialog>\n");
+    $h.containerDialogEnd();
 }
 sri.renderSection("First");
 sri.renderSection("Each");

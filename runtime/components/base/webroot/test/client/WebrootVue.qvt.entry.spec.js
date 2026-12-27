@@ -300,6 +300,51 @@ feature("an add row comes back to its field after its save, and the screen's key
     },
 })
 
+// A refused save of a form with a focus-field (m-form focusRefused): the cursor is in the field to be corrected, with its text
+// selected, so what is typed or scanned next takes its place; a user who has gone elsewhere stays there.
+feature("after a refusal the cursor is in the field with the error, else in the focus-field, and what is typed takes its place", {
+    expect() {
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
+        page.allowProblems(/warning (No|request failed)/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body>
+            <div id="app"><button id="Elsewhere">Elsewhere</button>
+              <m-form id="Count" action="/count" focus-field="quantity" :fields-initial="{quantity:'',reason:'r'}" v-slot="form">
+                <m-text-line id="Count_quantity" name="quantity" label="Counted" v-model="form.fields.quantity"></m-text-line>
+                <m-text-line id="Count_reason" name="reason" label="Reason" v-model="form.fields.reason"></m-text-line>
+                <q-btn id="Count_enter" type="submit" label="Enter"></q-btn></m-form></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.refusal={status:400,body:{errors:['No']}};
+            window.fetch=async()=>{await new Promise(done=>setTimeout(done,150));
+                return new Response(JSON.stringify(refusal.body),{status:refusal.status,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,currentLinkUrl:'/qapps/app/Count',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        const active = () => page.evaluate(() => document.activeElement && document.activeElement.id)
+        const value = (id) => page.evaluate((of) => document.getElementById(of).value, id)
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_quantity')
+        page.keyboard.type("-3")
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_quantity' && !moqui.formsSending.size)
+        page.keyboard.type("7")
+        assert.equal(value('Count_quantity'), '7')
+        // another field has the error, in an answer that is no 400
+        page.evaluate(() => { window.refusal = {status: 200, body: {validationErrors: [{field: 'reason', message: 'Give another'}], errors: ['Give another']}}; return true })
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_reason')
+        // gone elsewhere while it was sent
+        page.locator('#Count_quantity').click()
+        page.keyboard.press("Enter")
+        page.waitFor(() => moqui.formsSending.size === 1)
+        page.evaluate(() => { document.getElementById('Elsewhere').focus(); return true })
+        page.waitFor(() => moqui.formsSending.size === 0)
+        assert.equal(active(), 'Elsewhere')
+    },
+})
+
 
 // Where the keyboard is after a save (focusBack): the page drawn again has the focus on the control that opened the dialog, or on the
 // button pressed; one that went with the save leaves it to the control in its place; a refused save has it on its button again, and

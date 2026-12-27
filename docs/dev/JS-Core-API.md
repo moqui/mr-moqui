@@ -1260,13 +1260,13 @@ empty, and a send needs a request.
 | `declineSession()` | Sends this response no session: no session or visitor cookie and no session token ([Attack-Surface](../security/Attack-Surface-Web.md#pages-without-a-session)) |
 | `noteAuthFailure()` | This request tried a credential that was not valid, one the script checks itself (a wrong client secret): the web protection counts it toward the client address's `auth-failure` ban, as a wrong password ([Attack-Surface](../security/Attack-Surface-Web.md)). Nothing outside a request |
 | `getPageMessages()` | The messages, errors and validation errors for the page, the saved ones first: each `{message, typeString}`, a validation error also with `field` and `form` |
-| `savedMessages`, `savedErrors`, `savedValidationErrors` | What the response before this one saved for the page |
+| `savedMessages`, `savedErrors`, `savedValidationErrors` | What the response before this one saved for the page, a transition's refusals in words, without their codes |
 | `errorParameters` | The parameters of the submit that led here with an error, or null |
 | `getFieldValidationErrors(fieldName)` | The validation errors of one field, of the submit that led here and of this request |
 | `saveScreenLastInfo(path)` | Remembers the current screen path, or the one given, so a login can go back to it |
 | `getScreenHistory()` | The pages the user got in `html`, newest first: `[{name, url, urlNoParams}]` |
-| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists, without the `customFields` map of any of them, as an answer does not know whose limits apply: send the list of a service that calls `get#CustomFieldValues` ([Custom-Fields.md](../data/Custom-Fields.md#the-values-of-a-record)). An entity value's encrypted field is sent as `<field>IsSet`, true or false, and its password fields are left out, as in the answer of a service by REST; a reader who may have the value gets it from a map the script makes after its own check, and so does one who may have it masked, as a text set on the record itself is sent as `<field>IsSet` too. One the script empties on the record is left out. A row of the audit log is sent without its old and new value when the find did not select `changedFieldName`, except to a user who holds `CUSTOM_FIELD_ADMIN`: they may be of a custom field the user does not see. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
-| `sendJsonError(status, message)` | A JSON error response |
+| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists, without the `customFields` map of any of them, as an answer does not know whose limits apply: send the list of a service that calls `get#CustomFieldValues` ([Custom-Fields.md](../data/Custom-Fields.md#the-values-of-a-record)). An entity value's encrypted field is sent as `<field>IsSet`, true or false, and its password fields are left out, as in the answer of a service by REST; a reader who may have the value gets it from a map the script makes after its own check, and so does one who may have it masked, as a text set on the record itself is sent as `<field>IsSet` too. One the script empties on the record is left out. A row of the audit log is sent without its old and new value when the find did not select `changedFieldName`, except to a user who holds `CUSTOM_FIELD_ADMIN`: they may be of a custom field the user does not see. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). In a page's transition the errors are words, with their codes in `reasonCodes` ([Services](../logic/Services.md#a-refusals-code-in-an-answer)) |
+| `sendJsonError(status, message)` | A JSON error response, `{errorCode, errors}`: `errorCode` is the status. A code in the message goes to `reasonCodes`, as above |
 | `sendError(errorCode, message, throwable)` | An error response as HTML, JSON or plain text, by the request's `Accept` |
 | `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment. With errors in the message facade the errors go instead, with the status `sendJsonResponse` gives them |
 | `sendResourceResponse(location, inline, filename)` | The bytes at a resource location (`location#versionName` for a version), inline or (the default) as an attachment; 404 when nothing is there |
@@ -1393,7 +1393,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `directOnly(flag)` | Only the named users and group receive it: a user subscribed to every message of the topic (`NotificationTopicUser.allNotifications`, set in Tools) does not. For a notice whose content is its recipients' alone, such as a confidential record's; no argument is `true` |
 | `message(message)` | The message, a map or its JSON text |
 | `title(title)` | The title, a template expanded with the message map when sent: `${...}` in it runs as script, so put values in the message and name them (`"Order ${orderId} approved"`), never concatenate a value into the text |
-| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values |
+| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values. It is then the only one; without it each recipient gets one of the topic's, below |
 | `type(type)` | `info`, `success`, `warning` or `danger` |
 | `showAlert(flag)`, `alertNoAutoHide(flag)` | Whether the client shows an alert, and one that stays |
 | `persistOnSend(flag)` | Whether the send saves the notification |
@@ -1405,7 +1405,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `send(persist)` | Sends it; returns the builder. Inside a transaction the saved notification is written in that transaction (a find there sees it, a rollback takes it away, and a write that fails marks it rollback-only), and the socket message, email and push go out only when it commits, none if it rolls back |
 | `getTopic()` | The topic |
 | `getNotificationTopic()` | The `NotificationTopic` value of the topic, or null |
-| `getTitle()`, `getLink()` | As expanded by the last send; null before |
+| `getTitle()`, `getLink()` | As expanded by the last send (the first link, where the topic has more); null before |
 | `getNotificationMessageId()` | The id of the saved notification, or null |
 | `getNotifyUserIds()` | The users it goes to |
 
@@ -1414,6 +1414,14 @@ ec.makeNotificationMessage().topic("OrderApproved").userIds([salesRepUserId])
     .message({ orderId, customerName }).title("Order ${orderId} approved").link("/apps/order/OrderDetail?orderId=" + encodeURIComponent(orderId))
     .type("success").send()
 ```
+
+**The links of a topic.** A topic's `linkTemplate` is the link of its messages. Where two apps have a page for the record, the second
+adds a `moqui.security.user.NotificationTopicLink` row to the topic (`topic`, a `topicLinkId` of its own name, `sequenceNum`,
+`linkTemplate`) and leaves the topic's own template as it is. Each recipient then gets the first link whose page they may open, or
+the first of all when they may open none. The toast, the email, the push, the digest and the lists have the same one. It is
+decided when the message is sent, as the recipient; recipients in the same user groups are asked for once, and a topic with one
+link asks nothing. A template that comes out empty is left out, so a link can be for some of the topic's records only. A list
+reads the link from `NotificationMessageByUser` (`linkText`), which gives each user their own; `getLink()` is the first.
 
 ## `ec.llm`
 

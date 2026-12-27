@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/scenario.rs"/>
     <section id="sw3nd" title="High Level Test Scenarios">
         <element id="e9lst" kind="table" label="Test scenarios">
-            <shows>each scenario's title, its story, its step count and its spec</shows>
+            <shows>each scenario's title, its story, its spec, how many steps it has and what their last runs came
+                to</shows>
             <interaction>a scenario opened</interaction>
             <response>its steps</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#ScenarioRows"/>
@@ -42,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sq4mx" title="A scenario">
         <element id="e6hz4" kind="table" label="Steps">
             <shows>the steps in order, each with the activities it tests and whether the spec has its feature</shows>
-            <interaction>a step changed and Save clicked; Activities; Move up, Move down, Delete; a new step added below,
+            <interaction>a step changed and Save clicked; Activities; a row dragged; Move up, Move down, Delete; a new step added below,
                 with the activity it tests or none</interaction>
             <response>the scenario saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
@@ -51,6 +52,17 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/ReviewImplementation#alc4u"/>
             <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
             <link type="designs" ref="story/ReviewImplementation#az3xe"/>
+        </element>
+        <element id="e9rsl" kind="table" label="Last run">
+            <shows>beside each step what the last run of its features came to (passed, failed, ignored or not run), in words with
+                an icon and a color; when it ran, "older than the spec" or "an agent's copy" where it was not of these files,
+                and the first line of a failure; above the steps their count by result and the commands that run the
+                specs. It changes no activity's state (process/StepResults)</shows>
+            <interaction>Feature clicked</interaction>
+            <response>the spec opened in the Workspace at the step's feature</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51"/>
         </element>
         <element id="e2s7j" kind="button" label="Save as spec">
             <shows>the spec's name, test/acceptance/(name).spec.js in the scenario's component's acceptance suite</shows>
