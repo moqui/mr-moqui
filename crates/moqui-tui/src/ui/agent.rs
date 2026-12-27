@@ -1148,7 +1148,13 @@ impl<L: ScreenLink> Agent<L> {
         let session = self.session();
         let value = match item.kind {
             FocusKind::Text | FocusKind::DropDown | FocusKind::Check | FocusKind::Radio => {
-                Some(session.buffer(&item.key).to_string())
+                let shown = session.buffer(&item.key);
+                let field = session.index().fields.get(&item.node);
+                // a password is never in an answer: its length, as it is drawn
+                Some(match field.map(|field| &field.widget) {
+                    Some(Widget::Password {}) => "•".repeat(shown.chars().count()),
+                    _ => shown.to_string(),
+                })
             }
             _ => None,
         };
