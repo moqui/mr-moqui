@@ -8867,6 +8867,10 @@
             // a view the user picks: at once when its rows are here, else once they are read; until then the view before it stays
             setView(name) {
                 if (this.laneQueue && this.changesShown() && this.viewList.includes(name) && this.laneQueue.holds(name)) return;
+                // the moves that wait in the tree are no changes of the queue yet: the view picked last opens after them
+                const tree = this.current === "tree" && name !== "tree" && this.$refs.tree;
+                this.later = tree && tree.turns ? name : "";
+                if (this.later) { tree.turn.then(() => { if (this.later === name && !this.gone) this.setView(name); }); return; }
                 if (!name || name === this.asking || !this.viewList.includes(name)) return;
                 if (this.asking === this.current) this.old = true;
                 this.stopAsking();
@@ -8876,7 +8880,7 @@
             },
             // the shown view pressed while another is read: the user stays (the switch tells no change of value)
             pressView(event) {
-                const button = (this.asking || (this.laneQueue && this.laneQueue.then)) && event.target.closest("[data-view]");
+                const button = (this.asking || this.later || (this.laneQueue && this.laneQueue.then)) && event.target.closest("[data-view]");
                 if (button && button.dataset.view === this.current) this.setView(this.current);
             },
             // picked: the user's choice, kept for the tab and as the preference, and told to a screen reader
@@ -9934,6 +9938,8 @@
     // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; with max-level never
     // deeper than that. A move shows at once and is a change of the list's queue (laneQueueOf), which posts the key fields, the parent
     // field and previousSiblingId and reads the list again. The keys are the treegrid's.
+    // How long a move waits for the rows of the level it goes in.
+    const LEVEL_WAIT = 10000;
     // The row that has the focus when a tree with a row moved by a key goes, for the one made in its place: {tree (its pref-key), key, at}
     let movedRow = null;
     component("m-list-tree", {
@@ -9943,10 +9949,10 @@
             queue: Object, change: Function, peekable: Boolean, selected: String, peekField: String },
         emits: ["select", "ready", "focusrow", "keys", "level"],
         // held is the rows known before the list was read again in place, shown until all of it is here; asks counts what is asked for; turns
-        // the moves and keys that wait for one another
+        // the moves and keys that wait for one another, slow whether the level that one goes in has been waited for a while
         data() {
             return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: {}, level: "", focusKey: "", armed: "", dragKey: "",
-                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0, turns: 0 };
+                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0, turns: 0, slow: false };
         },
         template:
             '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
@@ -10000,7 +10006,7 @@
                     empty: l("Nothing to show"), open: l("Open"), close: l("Close"), total: l("Total"), saving: l("Saving\u2026") };
             },
             // changes have waited a while, or a view picked waits for them
-            saving() { return !!this.queue && (this.queue.slow || !!this.queue.then); },
+            saving() { return this.slow || (!!this.queue && (this.queue.slow || !!this.queue.then)); },
             // the page does not load again under a drag, or while a move waits for its place
             busy() { return !!this.dragKey || this.turns > 0; },
             // whether all that was asked for is here
@@ -10077,6 +10083,8 @@
         beforeUnmount() {
             const at = root.document.activeElement;
             if (this.byKey && at && at.hasAttribute("data-tree-key") && this.$el.contains(at)) movedRow = { tree: this.prefKey, key: at.getAttribute("data-tree-key"), at: Date.now() };
+            // what waits for its place here is given up: the tree made after this one has the rows as they were read
+            this.given++;
             this.waits.splice(0).forEach((done) => done());
         },
         created() {
@@ -10092,7 +10100,7 @@
             this.turn = Promise.resolve();
             this.lost = 0;
             this.given = 0;
-            this.cursor = { walk: 0, key: "" };
+            this.cursor = { walk: -1, key: "" };
             this.walk = 0;
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
@@ -10142,7 +10150,7 @@
                 const out = new Set();
                 const over = (key) => { for (let at = key; at && !out.has(at); at = moqui.listTree.placed(known, at)) out.add(at); };
                 const changes = ((this.queue && this.queue.changes) || []).filter((change) => change.view === "tree" && !change.state);
-                changes.map((change) => change.key).concat(this.moving.map((item) => item.key)).forEach((key) => over(moqui.listTree.placed(known, key)));
+                changes.map((change) => change.key).concat(...this.moving.map((item) => [item.key, item.onto])).forEach((key) => over(moqui.listTree.placed(known, key)));
                 changes.forEach((change) => over(change.parent));
                 return Array.from(out);
             },
@@ -10355,10 +10363,10 @@
                 if (event.altKey || event.ctrlKey || event.metaKey) return;
                 if (["ArrowDown", "ArrowUp", "Home", "End", "ArrowRight", "ArrowLeft", "Enter"].includes(event.key)) {
                     event.preventDefault();
-                    // behind a move that waits it is for the row that the keys before it lead to
+                    // behind a move that waits it is for the row that the keys before it lead to; on a row gone to since it waits for none
                     const item = { key };
                     const use = () => this.useKey(event.key, this.rowOf(item, walk), walk);
-                    if (this.turns) this.inTurn(item, use);
+                    if (this.moving.some((other) => other.walk === walk)) this.inTurn(item, use);
                     else { this.cursor = { walk, key }; use(); }
                 } else if (event.key === "Escape") {
                     this.inTree = false;
@@ -10377,12 +10385,15 @@
                 const at = shown.findIndex((entry) => entry.key === key);
                 const entry = shown[at];
                 if (!entry) return;
+                // not when the user has gone elsewhere meanwhile
+                const here = () => {
+                    const now = root.document.activeElement;
+                    return walk === this.walk && (!now || now === root.document.body || this.$el.contains(now));
+                };
                 const go = (other) => {
                     if (!other) return;
                     this.cursor.key = other;
-                    // not when the user has gone elsewhere meanwhile
-                    const now = root.document.activeElement;
-                    if (walk === this.walk && (!now || now === root.document.body || this.$el.contains(now))) this.focusRow(other);
+                    if (here()) this.focusRow(other);
                 };
                 const goAt = (place) => go(shown[place] && shown[place].key);
                 if (name === "ArrowDown") goAt(at + 1);
@@ -10395,7 +10406,7 @@
                 } else if (name === "ArrowLeft") {
                     if (entry.open) this.setOpen(key, false);
                     else go(moqui.listTree.placed(this.placed, key));
-                } else {
+                } else if (here()) {
                     const link = this.rowEl(key) && this.rowEl(key).querySelector("a[href]");
                     if (link) link.click();
                     else if (this.peekable) this.$emit("select", entry.row);
@@ -10403,12 +10414,12 @@
             },
             // ---- moves ----
             // The moves of the tree, by keys and by drops, one after another, and behind one that waits the other keys too: each is worked out
-            // from the rows as the one before it left them. One waits for the level it goes in, or for the user to confirm it. item: {key, move},
-            // the row it was asked for on, and whether it moves one.
+            // from the rows as the one before it left them. One waits for the level it goes in, or for the user to confirm it. item: {key, move,
+            // walk}, the row it was asked for on, whether it moves one, and the walk of the user it is of.
             inTurn(item, work) {
                 if (!this.turns) root.addEventListener("beforeunload", this.closing);
                 this.turns++;
-                this.moving.push(item);
+                this.moving.push(Object.assign(item, { walk: this.walk }));
                 this.turn = this.turn.then(work).catch((err) => { if (item.move) this.giveUp(); console.error("A row was not moved", err); }).then(() => {
                     this.turns--;
                     this.moving.shift();
@@ -10429,7 +10440,7 @@
                 const key = at && this.$el.contains(at) ? at.getAttribute("data-tree-key") : null;
                 this.openState = Object.fromEntries(Object.entries(this.openState).map(([name, open]) => [now(name), open]));
                 this.saveOpen();
-                this.moving.forEach((item) => Object.assign(item, { key: now(item.key), onto: now(item.onto) }));
+                this.moving.forEach((item) => Object.assign(item, { key: now(item.key), onto: now(item.onto), row: now(item.row), under: now(item.under) }));
                 this.cursor.key = now(this.cursor.key);
                 if (key && now(key) !== key) this.focusRow(now(key)); else this.focusKey = now(this.focusKey);
             },
@@ -10441,19 +10452,28 @@
                 // again when the list was read again meanwhile
                 return this.fetchLevel(key).then(() => (this.loaded[key] || this.failed[key] ? undefined : this.levelKnown(key)));
             },
-            // A row put where where() says once it is its turn: {under, target}, under a row whose level is known first. Given up, and counted,
-            // when that level does not load, when the row is gone, and when one before it was given up or refused.
+            // The same for a move that waits for it: false when it does not load, or not in time.
+            levelInTime(key) {
+                const slow = setTimeout(() => { this.slow = true; }, 1000);
+                return Promise.race([this.levelKnown(key).then(() => !this.failed[key]), new Promise((done) => { setTimeout(done, LEVEL_WAIT, false); })])
+                    .finally(() => { clearTimeout(slow); this.slow = false; });
+            },
+            // A row put where where() says once it is its turn: {under, target}, under a row whose level is known first (item.row and
+            // item.under). Given up, and counted, when that level does not load, when the row is gone or would go under another by now, and
+            // when one before it was given up or refused.
             put(item, rowOf, where, byKey) {
                 const broken = this.broken();
                 this.inTurn(Object.assign(item, { move: true }), () => {
-                    const row = rowOf();
-                    const on = (known) => {
-                        if (this.broken() !== broken || !this.placed[row] || (item.onto && !this.placed[item.onto])) return this.giveUp();
-                        const { under, target } = where(row);
-                        if (!target || !under || under === known) return this.place(row, target, byKey);
-                        return this.levelKnown(under).then(() => (this.failed[under] ? this.giveUp() : on(under)));
+                    item.row = rowOf();
+                    const on = () => {
+                        if (this.broken() !== broken || !this.placed[item.row] || (item.onto && !this.placed[item.onto])) return this.giveUp();
+                        const { under, target } = where(item.row);
+                        if (item.under && under !== item.under) return this.giveUp();
+                        if (!target || !under || item.under) return this.place(item.row, target, byKey);
+                        item.under = under;
+                        return this.levelInTime(under).then((known) => (known ? on() : this.giveUp()));
                     };
-                    return on("");
+                    return on();
                 });
             },
             moveBy(key, how) {

@@ -446,7 +446,7 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     const [rowA, rowB] = at.querySelectorAll("[data-tree-key]");
     const moves = [];
     const rows = ["A", "B"].map((key) => ({ kind: "row", key, level: 1, row: { key } }));
-    const vm = { rows, canMove: true, inTree: false, turns: 0, walk: 0, cursor: {}, $el: at, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
+    const vm = { rows, canMove: true, inTree: false, moving: [], walk: 0, cursor: {}, $el: at, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
         moveBy: (key, how) => moves.push(key + " " + how) };
     ["focusRow", "focusEl", "rowOf", "useKey", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
     at.addEventListener("focusin", vm.onFocusIn);
@@ -475,6 +475,15 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     rowB.focus();
     assert.ok(press(rowB, "Tab"));
     assert.equal(moves.length, 3);
+    // Enter that waited for a move opens its row where the user still is
+    const { walk } = vm;
+    let opened = 0;
+    rowB.insertAdjacentHTML("beforeend", '<a href="#B">B</a>');
+    rowB.querySelector("a").addEventListener("click", (event) => { event.preventDefault(); opened++; });
+    vm.useKey("Enter", "B", walk);
+    box.querySelector("button").focus();
+    vm.useKey("Enter", "B", walk);
+    assert.equal(opened, 1);
     // after a move with a key: the tree made anew has the row in focus that had it, once it shows it; after a drag it has not
     const draw = (shown, byKey) => { const made = Object.assign({}, vm, { rows: shown, $el: at, prefKey: "T", inTree: false, byKey, waits: [] }); made.focusRow = tree.methods.focusRow.bind(made); return made };
     const goes = (byKey) => { rowB.focus(); tree.beforeUnmount.call(draw(rows, byKey)); rowB.blur(); };
