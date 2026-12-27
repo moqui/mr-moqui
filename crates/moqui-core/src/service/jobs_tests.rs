@@ -227,6 +227,7 @@ fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
     let (now, lease) = (super::now_stamp(), timestamp_value(PREVIOUS));
     let held = super::Expect::Run("R-ENDED".to_string());
     let mut last_run = timestamp_value(PREVIOUS);
+    let mut generation = 1;
     let how = super::claim_or_free(
         &plan,
         &facade,
@@ -234,18 +235,21 @@ fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
         "R-NEXT",
         &now,
         &lease,
+        &mut generation,
         &held,
         "here",
         &mut last_run,
     )
     .unwrap();
     assert_eq!(how, super::NowClaim::Freed);
+    assert_eq!(generation, 1);
     assert_eq!(super::millis_of(&last_run), Some(released));
     assert_eq!(
         text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
         "R-NEXT"
     );
     // held by another run now: refused
+    let mut late_generation = 2;
     let how = super::claim_or_free(
         &plan,
         &facade,
@@ -253,6 +257,7 @@ fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
         "R-LATE",
         &now,
         &lease,
+        &mut late_generation,
         &held,
         "here",
         &mut last_run,
