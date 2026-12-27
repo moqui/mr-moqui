@@ -87,8 +87,8 @@ along with this software (see the LICENSE.md file). If not, see
             reviewHash = found.hash || ''
             const rounds = found.rounds || []
             current = rounds.length ? rounds[rounds.length - 1] : null
-            const when = (by, date) => by ? by + (date ? ', ' + date : '') : ''
-            roundText = current ? 'Round ' + current.number + ', started ' + current.started + (current.startedBy ? ' by ' + current.startedBy : '') +
+            const when = (by, date) => by ? by + (date ? ', ' + lib.dateText(date) : '') : ''
+            roundText = current ? 'Round ' + current.number + ', started ' + lib.dateText(current.started) + (current.startedBy ? ' by ' + current.startedBy : '') +
                 (current.commit ? ' from commit ' + current.commitShort : '') : ''
             countsText = current ? current.itemCount + ' activities: ' + current.supported + ' functionally supported, ' + current.notSupported +
                 ' not supported, ' + current.notApplicable + ' not applicable, ' + current.unmarked + ' not marked; ' + current.accepted + ' accepted' : ''
@@ -102,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
             anyChanged = itemRows.some(item => item.changed)
             removedItems = found.removedItems || []
             earlierRounds = rounds.slice(0, -1).reverse().map(round => Object.assign({}, round, {
-                startedText: round.started + (round.startedBy ? ' by ' + round.startedBy : ''),
+                startedText: lib.dateText(round.started) + (round.startedBy ? ' by ' + round.startedBy : ''),
                 countsText: round.supported + ' supported, ' + round.notSupported + ' not supported, ' + round.notApplicable +
                     ' not applicable, ' + round.unmarked + ' not marked; ' + round.accepted + ' accepted'}))
             earlierRows = (found.earlierItems || []).map(item => Object.assign({}, item, {
@@ -119,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="m-muted" condition="!storyOptions.length &amp;&amp; !hempHead.error" id="ReviewNoStory"
                 text="${hempHead.component} has no Process Story yet. A review checks the implementation against a story's activities (Requirements › Process Story)."/>
         <section name="ReviewOfStory" condition="storyName"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ReviewHeader">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ReviewHeader">
                 <form-single name="ReviewStory" transition=".">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -180,11 +180,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="stateText"><default-field title="State" tooltip="The activity's derived state: its newest review item, else its analysis, design and implementation"><display/></default-field></field>
                     <field name="testSteps" hide="!anyTested"><default-field title="Tests" tooltip="The steps of test scenarios that test the activity, with what their last run came to; they change neither its state nor its mark">
                         <section-iterate name="ItemTests" list="testSteps" entry="step"><widgets>
-                            <container>
-                                <link url="${step.stepUrl}" url-type="plain" text="${step.stepText}" link-type="anchor" tooltip="${step.text}"/>
+                            <container style="row items-center">
+                                <link url="${step.stepUrl}" url-type="plain" text="${step.stepText}" link-type="anchor" style="q-mr-xs" tooltip="${step.text}"/>
                                 <status-chip text="${step.resultText || ec.l10n.localize('no feature')}" color="${step.resultColor}" icon="${step.resultIcon}" tooltip="${step.resultBy}"/>
                                 <label text="${step.resultWhen}" style="text-caption q-ml-xs" condition="step.resultWhen"/>
-                                <label text="${step.resultLine}" type="div" style="text-caption" condition="step.resultLine"/>
+                                <label text="${step.resultLine}" type="div" style="text-caption col-12" condition="step.resultLine"/>
                             </container>
                         </widgets></section-iterate></default-field></field>
                     <field name="changedMark" hide="!anyChanged" priority="1">
@@ -193,19 +193,19 @@ along with this software (see the LICENSE.md file). If not, see
                                 parameter-map="Object.assign({reference: reference}, pageParams)"/></conditional-field>
                         <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="support">
-                        <conditional-field condition="mayWrite" title="Mark"><drop-down allow-empty="true">
+                        <conditional-field condition="mayWrite" title="Mark" tooltip="Not applicable: the condition of the activity was not met"><drop-down allow-empty="true">
                             <option key="supported" text="functionally supported"/><option key="not-supported" text="not supported"/>
-                            <option key="not-applicable" text="not applicable (condition not met)"/></drop-down></conditional-field>
+                            <option key="not-applicable" text="not applicable"/></drop-down></conditional-field>
                         <default-field title="Mark"><display text="${supportText}"/></default-field></field>
                     <field name="note">
-                        <conditional-field condition="mayWrite" title="Note"><text-line size="24"/></conditional-field>
+                        <conditional-field condition="mayWrite" title="Note"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
                         <default-field title="Note"><display/></default-field></field>
-                    <field name="submitButton">
+                    <field name="submitButton" priority="1">
                         <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
                         <default-field title=""><display text=""/></default-field></field>
                     <field name="markWho"><default-field title="Marked by"><display/></default-field></field>
                     <field name="acceptedText"><default-field title="Acceptance"><display text="${acceptedText}${acceptedWho ? ' (' + acceptedWho + ')' : ''}"/></default-field></field>
-                    <field name="rowActions" align="right"><default-field title="">
+                    <field name="rowActions" align="right" priority="1"><default-field title="">
                         <container style="row no-wrap justify-end items-center">
                             <link url="acceptItem" text="Accept" link-type="hidden-form" condition="mayWrite &amp;&amp; mayAccept &amp;&amp; accepted != 'true'"
                                     tooltip="The Expert User accepts the activity as delivered"
@@ -220,9 +220,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="number"/><field-ref name="activityText"/><field-ref name="stateText"/><field-ref name="testSteps"/><field-ref name="changedMark"/></column>
-                        <column><field-ref name="support"/><field-ref name="note"/><field-ref name="submitButton"/></column>
-                        <column><field-ref name="markWho"/><field-ref name="acceptedText"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="number"/><field-ref name="activityText"/><field-ref name="stateText"/><field-ref name="testSteps"/><field-ref name="changedMark"/>
+                            <field-ref name="support"/><field-ref name="note"/><field-ref name="submitButton"/><field-ref name="acceptedText"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="markWho"/></column>
                     </columns>
                 </form-list>
                 <section name="RemovedItems" condition="removedItems.length"><widgets>

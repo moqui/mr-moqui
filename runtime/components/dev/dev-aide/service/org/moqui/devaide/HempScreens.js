@@ -137,6 +137,11 @@ const OUTCOMES = {
     ignored: {color: "grey-7", icon: "sym_o_block"},
     notRun: {color: "grey-7", icon: "sym_o_schedule"}
 }
+// A date and time of a HEMP file (UTC) as the user reads it, in their time zone; a text that is no date stays as it is.
+function dateText(date) {
+    const at = date ? new Date(date) : null
+    return at && !isNaN(at.getTime()) ? ec.l10n.format(at, "yyyy-MM-dd HH:mm") : date || ""
+}
 function stepResult(result, rootId, specPath) {
     const found = result || {}
     const shown = OUTCOMES[found.outcome] || {}
@@ -146,7 +151,7 @@ function stepResult(result, rootId, specPath) {
         resultColor: shown.color || "grey-7",
         resultIcon: shown.icon || "",
         // what tells an agent's run from its copy first: the terminal cuts the line to its column
-        resultWhen: [found.note || "", found.date ? ec.l10n.format(new Date(found.date), "yyyy-MM-dd HH:mm") : ""].filter(Boolean).join(", "),
+        resultWhen: [found.note || "", dateText(found.date)].filter(Boolean).join(", "),
         resultLine: found.line || "",
         resultBy: found.moqui ? "Ran by moqui " + found.moqui : "",
         featureName: found.feature || "",
@@ -925,6 +930,7 @@ function after(value) {
     activityIds,
     actorsText,
     workspaceUrl,
+    dateText,
     stepResult,
     specCommands,
     storyOf,
