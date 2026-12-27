@@ -1,12 +1,12 @@
 # The status chips written by hand (Big-Reviews1 5.1, C2-1): each render-mode whose qvt text is a q-chip, its shape (the qvt
 # text with each ${} as ${}), the empty tui texts, and the input of the scripted sweep that replaces them by status-chip.
 #
-#   python3 plans/big-reviews1/scan/chips.py                  the counts and the commonest shapes
-#   python3 plans/big-reviews1/scan/chips.py --out DIR        also DIR/chips-sweep.tsv (the chips of exactly the one shape,
+#   python3 plans/archive/big-reviews1/scan/chips.py                  the counts and the commonest shapes
+#   python3 plans/archive/big-reviews1/scan/chips.py --out DIR        also DIR/chips-sweep.tsv (the chips of exactly the one shape,
 #                                                             each with its status-chip) and DIR/chips-relatives.tsv (the
 #                                                             close relatives, with a status-chip where one is derived, to
 #                                                             read by hand)
-#   python3 plans/big-reviews1/scan/chips.py --keys           the chips of a record's key (a grey chip before its name, KEY),
+#   python3 plans/archive/big-reviews1/scan/chips.py --keys           the chips of a record's key (a grey chip before its name, KEY),
 #                                                             each with its status-chip look="filled"; with --write also
 #                                                             replaced in the files, each file checked to have changed there
 #                                                             and nowhere else
@@ -292,7 +292,7 @@ print('sweep', len(sweep), collections.Counter(x[6] for x in sweep), 'relatives'
 
 if out_dir:
     os.makedirs(out_dir, exist_ok=True)
-    head = ('# {what} (plans/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are\n'
+    head = ('# {what} (plans/archive/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are\n'
             '# the render-mode element\'s first and last line and the columns (1-based, inclusive) it starts and ends at, so a line\n'
             '# it shares with a field is replaced by column; whole is yes when its other texts ({modes}) show the chip\'s text\n'
             '# (the tui text exactly the qvt one), so status-chip replaces the whole render-mode, and check when one shows something\n'

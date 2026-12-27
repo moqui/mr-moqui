@@ -24,15 +24,15 @@ module per area, and the documented script globals.
 ## How to read this
 
 - Each finding has an id that points to its part file, where the evidence (file and line), size, risk and proposal are:
-  - `A*`: [parts/A-tool-layer.md](parts/A-tool-layer.md), mr-moqui crates and base components.
-  - `B1-*`: [parts/B1-mantle-core.md](parts/B1-mantle-core.md), Mantle accounting, ledger, order, product, party, shipment, facility.
-  - `B2-*`: [parts/B2-mantle-other.md](parts/B2-mantle-other.md), Mantle work, humanres, request, forum, Smithy, public, marketing, EDI.
-  - `C1-*`: [parts/C1-boss-marble-logic.md](parts/C1-boss-marble-logic.md), BOSS and Marble app services and screen logic.
-  - `C2-*`: [parts/C2-screens-pass.md](parts/C2-screens-pass.md), screen markup across all components, and PASS.
+  - `A*`: [parts/A-tool-layer.md](Redundancy-A-tool-layer.md), mr-moqui crates and base components.
+  - `B1-*`: [parts/B1-mantle-core.md](Redundancy-B1-mantle-core.md), Mantle accounting, ledger, order, product, party, shipment, facility.
+  - `B2-*`: [parts/B2-mantle-other.md](Redundancy-B2-mantle-other.md), Mantle work, humanres, request, forum, Smithy, public, marketing, EDI.
+  - `C1-*`: [parts/C1-boss-marble-logic.md](Redundancy-C1-boss-marble-logic.md), BOSS and Marble app services and screen logic.
+  - `C2-*`: [parts/C2-screens-pass.md](Redundancy-C2-screens-pass.md), screen markup across all components, and PASS.
 - Size: S is a few files, M a module or a pattern across one component, L a pattern across components.
 - "Behavior" means the copies give users different answers today, not only that code is repeated. Those come first.
-- The raw candidate counts behind the parts are in [scan/pattern-scan.md](scan/pattern-scan.md) (scanner: `scan/scan.py`).
-- The original plan, with the early examples, is [plan.md](plan.md).
+- The raw candidate counts behind the parts are in scan/pattern-scan.md (scanner: `scan/scan.py`).
+- The original plan, with the early examples, is plan.md.
 
 Every file and line cited in the parts was read by the agent that wrote it. I spot-checked five (B2-1 schema hashes, B1-7
 `personCall`, C2-2 colors, A5 `postgresql_embedded`, C1-1 Marble's aging defaults); all five held.

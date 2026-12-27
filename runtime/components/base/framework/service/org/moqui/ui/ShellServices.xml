@@ -252,7 +252,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- A screen's help pages for an agent (mr-moqui plans/Big-Reviews1.md B-13): the ScreenDocument rows people read from a
+    <!-- A screen's help pages for an agent (mr-moqui plans/archive/Big-Reviews1.md B-13): the ScreenDocument rows people read from a
         screen's help, as text the agent reads for context -->
     <service verb="get" noun="ScreenHelp" transaction="ignore">
         <description>The help pages of a screen the user may open, by its path (/qapps/Accounting/Banking/Reconciliations, a

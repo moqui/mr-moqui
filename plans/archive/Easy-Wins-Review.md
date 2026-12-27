@@ -30,17 +30,17 @@ as a known gap, 20 are partly planned, 36 appear in no plan, and 1 goes against 
 
 - Each id points to its part file, which holds the evidence (file:line for what is built and for where it is missing),
   the work, and the plan search that was done:
-  - `A1-*`: [parts/A1-screens-shell.md](parts/A1-screens-shell.md), screen widgets and shell providers, with a per-app
+  - `A1-*`: [parts/A1-screens-shell.md](Easy-Wins-A1-screens-shell.md), screen widgets and shell providers, with a per-app
     inventory table.
-  - `A2-*`: [parts/A2-framework-logic.md](parts/A2-framework-logic.md), framework services, jobs, files, notifications.
-  - `B-*`: [parts/B-agents-ai.md](parts/B-agents-ai.md), Assist, skills, agent tools, AI tasks, MCP.
-  - `C1-*`: [parts/C1-mantle-money-goods.md](parts/C1-mantle-money-goods.md), Mantle accounting, orders, inventory,
+  - `A2-*`: [parts/A2-framework-logic.md](Easy-Wins-A2-framework-logic.md), framework services, jobs, files, notifications.
+  - `B-*`: [parts/B-agents-ai.md](Easy-Wins-B-agents-ai.md), Assist, skills, agent tools, AI tasks, MCP.
+  - `C1-*`: [parts/C1-mantle-money-goods.md](Easy-Wins-C1-mantle-money-goods.md), Mantle accounting, orders, inventory,
     shipping, EDI.
-  - `C2-*`: [parts/C2-mantle-people-work.md](parts/C2-mantle-people-work.md), Mantle parties, work, calendar,
+  - `C2-*`: [parts/C2-mantle-people-work.md](Easy-Wins-C2-mantle-people-work.md), Mantle parties, work, calendar,
     requests, people.
-  - `D-*`: [parts/D-reports-comms-maps.md](parts/D-reports-comms-maps.md), Insights datasets and dashboards,
+  - `D-*`: [parts/D-reports-comms-maps.md](Easy-Wins-D-reports-comms-maps.md), Insights datasets and dashboards,
     notifications by app, calls, messages, maps.
-  - [parts/P-plans-index.md](parts/P-plans-index.md): an index of every open, deferred and decided-against item in
+  - [parts/P-plans-index.md](Easy-Wins-P-plans-index.md): an index of every open, deferred and decided-against item in
     the plans, by area, used for the correlations.
 - Effort: **S** is a day or less in a handful of files; **M** is up to about a week. "S each" means the join repeats
   per app or per page and each one is S.
@@ -49,7 +49,7 @@ as a known gap, 20 are partly planned, 36 appear in no plan, and 1 goes against 
   this join), **unplanned** (searched, named nowhere). `RW` is mr-moqui `plans/Remaining-Work.md`, `FP` is
   `plans/Future-Plans.md`; other paths are under `mr-boss/plan/` unless a repository is named.
 - Raw usage counts for all 7,812 services, the entities and every screen element are in
-  [scan/usage-scan.md](scan/usage-scan.md). Counts by name are leads only: section "Tools surveyed" says why.
+  scan/usage-scan.md. Counts by name are leads only: section "Tools surveyed" says why.
 
 ### What was read, built or run
 
@@ -57,7 +57,7 @@ as a known gap, 20 are partly planned, 36 appear in no plan, and 1 goes against 
   read-only. Nothing was compiled, no server or test suite was run, so "built" below means the code, its seed data
   and usually its spec are in the repository, not that I watched it work.
 - **Read by the part agents:** every file:line cited in a part was read by the agent that wrote it. Seven agents
-  worked from one brief ([parts/BRIEF-common.md](parts/BRIEF-common.md)).
+  worked from one brief (parts/BRIEF-common.md).
 - **Re-read by me:** all seven parts in full, and the code behind these: C2-1, C1-2, C1-1, C1-4, C1-5, C1-6, C2-2,
   C2-4, C2-5, A1-1 (the purchase order page), A1-2, A2-01, A2-02, A2-03, B-1 (skill list), B-2 (chip counts), B-3,
   D-1, D-2, and the plan rows in "Plans that already say the pieces exist". All held, with three corrections that
