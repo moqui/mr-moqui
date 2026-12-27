@@ -28,8 +28,10 @@ use super::{Interest, Watches};
 
 struct Reading {
     watches: Arc<Watches>,
+    /// Whose page is made: what is read as another user, that one was not given.
+    user: Option<String>,
     mark: Mark,
-    /// Each record's entity, and whether a find with the user's own authorization gave it.
+    /// Each record's entity, and whether the user was given it: by a find with their own authorization, or by the screen's script.
     records: ByKey<(u32, bool)>,
     focus: Vec<Focus>,
     forms: Vec<Form>,
@@ -113,6 +115,7 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
     let interest = watches.take_interest();
     let reading = Reading {
         watches: Arc::clone(watches),
+        user: (crate::hooks::get().user_id)(),
         mark: watches.mark(),
         records: ByKey::default(),
         focus: Vec::new(),
@@ -214,6 +217,17 @@ pub(crate) fn find_rows() -> usize {
     READING.with(|slot| slot.borrow().as_ref().map_or(0, |reading| reading.find_rows))
 }
 
+/// Whether a find made now is held to the authorization of the user whose page is made: it is not disabled, and the find is
+/// not made as another user or as none (`runAsLogin`, `runAsSystem`, `internalLoginUser`).
+pub(crate) fn own() -> bool {
+    let hooks = crate::hooks::get();
+    if (hooks.authz_disabled)() {
+        return false;
+    }
+    let user = (hooks.user_id)();
+    READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.user == user))
+}
+
 /// Note the records of `keys`, all of the entity with the number `entity`; `own`, when the user's own authorization gave them.
 pub(crate) fn records(entity: u32, own: bool, keys: impl Iterator<Item = u64>) {
     READING.with(|slot| {
@@ -276,7 +290,8 @@ pub struct About {
 }
 
 /// Note the record of `entity_name` with the key values in `values`, whether or not a find read it; with `about`, as one
-/// the screen is about. False when nothing is noted on this thread, or the entity's records are not watched.
+/// the screen is about. Without, and where that says so ([`About::read`]), the screen's script says that the user sees it. False
+/// when nothing is noted on this thread, or the entity's records are not watched.
 pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, about: Option<About>) -> bool {
     if !on() {
         return false;
@@ -294,7 +309,8 @@ pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, about
             return false;
         };
         // the records a screen is about are watched however many it read
-        reading.records.entry(key).or_insert((plan.entity, false));
+        let given = about.is_none_or(|about| about.read);
+        reading.records.entry(key).or_insert((plan.entity, false)).1 |= given;
         let Some(About { viewers, read }) = about else {
             return true;
         };
@@ -314,6 +330,17 @@ pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, about
             }),
         }
         true
+    })
+}
+
+/// Whether the user of this render was given the record of `key`: by a find with their own authorization, or by the word of the
+/// screen's script ([`record`]).
+#[must_use]
+pub fn was_given(key: u64) -> bool {
+    READING.with(|slot| {
+        let slot = slot.borrow();
+        let records = slot.as_ref().map(|reading| &reading.records);
+        records.is_some_and(|records| records.get(&key).is_some_and(|(_, given)| *given))
     })
 }
 

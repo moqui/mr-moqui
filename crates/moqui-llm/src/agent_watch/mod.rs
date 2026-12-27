@@ -21,8 +21,10 @@
 //! - [`tell`] tells the agent: at its next step, or as what ends its wait.
 //! - [`wake`] starts a turn of a conversation that has none, where the watch asked for it.
 //! - [`outside`] is all of it for an agent of another program, which calls the MCP server: its watches belong to its
-//!   connection, and it asks for the changes, as nothing here can start it.
+//!   connection, and it asks for the changes.
+//! - [`endpoint`] wakes such an agent where an administrator set an address for its connection.
 
+pub(crate) mod endpoint;
 pub mod keeper;
 pub(crate) mod outside;
 pub(crate) mod target;
@@ -66,6 +68,7 @@ pub(crate) struct Settings {
     pub max_hours: i64,
     pub max_per_user: usize,
     pub wakes_per_hour: usize,
+    pub wakes_per_day: usize,
     pub wakes_unattended: usize,
 }
 
@@ -91,6 +94,7 @@ impl Settings {
             max_hours,
             max_per_user: number("max-per-user", 50) as usize,
             wakes_per_hour: number("wakes-per-hour", 6) as usize,
+            wakes_per_day: number("wakes-per-day", 24) as usize,
             wakes_unattended: number("wakes-unattended", 20) as usize,
         }
     }
@@ -231,6 +235,8 @@ pub(crate) struct WatchRow {
     pub told_seq: i64,
     /// The change of which the user's inbox said that it waits for them.
     pub inbox_seq: i64,
+    /// The last change that an agent outside was woken for.
+    pub wake_seq: i64,
     pub mark: Mark,
     pub mark_date: i64,
     pub checked: i64,
@@ -256,6 +262,7 @@ impl WatchRow {
             change_seq: int_of(row, "changeSeq").unwrap_or(0),
             told_seq: int_of(row, "toldSeq").unwrap_or(0),
             inbox_seq: int_of(row, "inboxSeq").unwrap_or(0),
+            wake_seq: int_of(row, "wakeSeq").unwrap_or(0),
             mark: serde_json::from_str(&text("markText")).unwrap_or_default(),
             mark_date: at("markDate"),
             checked: at("checkedDate"),

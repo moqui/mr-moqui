@@ -44,6 +44,9 @@ pub const TAB_HEADER: &str = "X-Moqui-Tab";
 /// check of a page that writes as it is made, whose answer is not the page.
 pub const WATCHED_HEADER: &str = "X-Moqui-Watch";
 
+/// The service that says whether the user sees a record, by the app's own rule.
+const RECORD_VISIBLE: &str = "org.moqui.chat.ChatServices.check#RecordVisible";
+
 /// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
 const HASH_LABEL: &str = "moqui entity watch v1";
 
@@ -431,11 +434,26 @@ pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
     }
 }
 
+/// Whether the app says that the user of this render sees the record (`check#RecordVisible`): no where no app says it.
+fn app_shows(entity_name: &str, id: &str) -> bool {
+    let _paused = read::pause();
+    let record = [("recordEntityName", entity_name), ("recordId", id)];
+    let record = record.map(|(name, value)| (name.to_string(), Value::string(value)));
+    match crate::service::shell::call_tolerant(RECORD_VISIBLE, &record.into()) {
+        Ok(out) => out.get("recordVisible") == Some(&Value::Bool(true)),
+        Err(err) => {
+            tracing::error!("Whether {entity_name} {id} is shown to its user is not known: {err}");
+            false
+        }
+    }
+}
+
 /// The form `name` of the screen at `location`, which the screen on this thread draws now, for others who have it open to
 /// fill it in with this user: its key, its entity and its record's id with a space between; none for one that is its
 /// user's alone. Its record is of the entity `declared` (the form's `co-edit`), or of `map_entity` when the form's map is
-/// an entity value; its key values are those in the context, where the map's are first. [`form_fields`] says which fields
-/// the user may edit.
+/// an entity value; its key values are those in the context, where the map's are first. None too for a record that the user was
+/// not given in this render ([`read::was_given`]), unless the app says that they see it. [`form_fields`] says which fields the
+/// user may edit.
 pub(crate) fn form(location: &str, name: &str, declared: &str, map_entity: Option<String>) -> Option<String> {
     if !read::on() || declared == "false" || name.is_empty() {
         return None;
@@ -458,6 +476,10 @@ pub(crate) fn form(location: &str, name: &str, declared: &str, map_entity: Optio
     }
     // of an entity whose records are watched and whose viewers may be shown
     let record = shown_record(&facade, &entity, &values)?;
+    // the key may be the request's word alone, of a record that was kept from the user
+    if !read::was_given(record.key) && !app_shows(&record.entity, &record.id) {
+        return None;
+    }
     let key = watches.form_key(location, name, record.key)?;
     let text = format!("{} {} {}", form_text(key), record.entity, record.id);
     let form = Form {

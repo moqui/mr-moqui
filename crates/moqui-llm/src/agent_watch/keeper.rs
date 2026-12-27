@@ -43,7 +43,8 @@ use moqui_lib::sync::lock;
 
 use super::target::{self, look, Look, Seen, Target};
 use super::{
-    add_change, as_watcher, end, on_row, outside, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE, WATCH,
+    add_change, as_watcher, end, endpoint, on_row, outside, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE,
+    WATCH,
 };
 use crate::run::{engine, load_run, now_millis, quietly, stamp};
 
@@ -61,8 +62,11 @@ const LEFT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 const LOOKS: usize = 20;
 /// The most watches a server holds, the oldest of those in force.
 const MOST: i64 = if cfg!(test) { 60 } else { 20_000 };
+const DAY: i64 = 86_400_000;
 /// How long an ended watch is kept.
-const ENDED: i64 = 86_400_000;
+const ENDED: i64 = DAY;
+/// The days it is kept at most when an agent outside is still to be woken for what came of it.
+pub(super) const ENDED_UNTOLD_DAYS: i64 = 30;
 /// The runs whose conversation is remembered.
 const RUNS: usize = 2_000;
 
@@ -541,7 +545,7 @@ impl Keeper {
                 self.drop_watch(facade, &row.watch_id);
                 continue;
             }
-            if row.wake && row.has_news() {
+            if row.wake && row.caller.is_none() && row.has_news() {
                 news.insert(row.conversation_id.clone());
             }
             match self.held.get(&row.watch_id) {
@@ -565,17 +569,13 @@ impl Keeper {
         for conversation_id in news {
             self.wake(factory, facade, &conversation_id);
         }
+        endpoint::retry(factory, facade);
         if self
             .cleaned
             .is_none_or(|cleaned| cleaned.elapsed() >= Duration::from_secs(3600))
         {
             self.cleaned = Some(Instant::now());
-            quietly(|| {
-                facade
-                    .find(WATCH)?
-                    .condition(Condition::less("endedDate", stamp(now - ENDED)))
-                    .delete_all()
-            })?;
+            clean(facade, now)?;
         }
         Ok(())
     }
@@ -584,6 +584,7 @@ impl Keeper {
     fn told(&mut self, factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, row: &WatchRow) {
         if row.caller.is_some() {
             outside::came();
+            endpoint::wake_logged(factory, facade, &row.watch_id);
             return;
         }
         crate::run::waits::watch_moved(factory, facade, &row.conversation_id);
@@ -597,6 +598,27 @@ impl Keeper {
             Err(error) => tracing::warn!("conversation {conversation_id} was not woken for a change: {error}"),
         }
     }
+}
+
+/// Remove the watches that ended more than [`ENDED`] before `now`. One written since stays, as an agent that was woken for it
+/// only then is about to ask what came; and one whose wake is still held back stays for [`ENDED_UNTOLD_DAYS`], as that
+/// wake alone has a routine start its watch again.
+///
+/// # Errors
+///
+/// When the rows cannot be read or removed.
+pub(crate) fn clean(facade: &EntityFacade, now: i64) -> Result<(), Error> {
+    let before = now - ENDED;
+    quietly(|| {
+        let held = endpoint::held_back_of_ended(facade, now - ENDED_UNTOLD_DAYS * DAY, before)?;
+        facade
+            .find(WATCH)?
+            .condition(Condition::less("endedDate", stamp(before)))
+            .condition(Condition::less("lastUpdatedStamp", stamp(before)))
+            .condition(Condition::not_in("agentWatchId", held))
+            .delete_all()
+    })?;
+    Ok(())
 }
 
 fn same(seen: &Seen, row: &WatchRow) -> bool {
@@ -707,5 +729,39 @@ mod tests {
             .filter(|line| line.contains("the most a server holds"))
             .count();
         assert_eq!((said, keeper.fresh.len()), (1, 60));
+    }
+
+    /// An ended watch goes a day after it was last written.
+    #[test]
+    fn a_watch_that_ended_goes_a_day_later() {
+        let ctx = ExecutionContextFactory::test_context();
+        let facade = moqui_core::testing::open();
+        facade.assume_db_tables();
+        ctx.factory().set_entity(facade.clone());
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        let day_ago = stamp(now_millis() - ENDED - 1000);
+        for (id, ended, written) in [
+            ("NOW", stamp(now_millis()), Value::Null),
+            ("OLD", day_ago.clone(), day_ago.clone()),
+            ("WOKEN", day_ago, Value::Null),
+        ] {
+            let mut row = facade.make_value(WATCH).unwrap();
+            row.set("agentWatchId", Value::string(id));
+            row.set("endedDate", ended);
+            if !written.is_null() {
+                row.set("lastUpdatedStamp", written);
+            }
+            row.create(&facade).unwrap();
+        }
+        Keeper::default().reload(ctx.factory(), &facade).unwrap();
+        let left = facade.find(WATCH).unwrap().order_by("agentWatchId", false);
+        let left = left.list().unwrap();
+        let left: Vec<_> = left
+            .values()
+            .iter()
+            .filter_map(|row| crate::text_of(row, "agentWatchId"))
+            .collect();
+        assert_eq!(left, ["NOW", "WOKEN"]);
     }
 }

@@ -620,3 +620,98 @@ fn first_writes_at_once_make_each_directory_once() {
         4
     );
 }
+
+/// A tab that shows what `body` reads is told of nothing by `quiet`, and by each of `told`.
+fn tab_is_told(facade: &EntityFacade, body: impl Fn(), quiet: &[&dyn Fn()], told: &[(&str, &dyn Fn())]) {
+    use crate::entity::watch::{read, Credential, Live, Part, TabKey};
+    let watches = facade.watches();
+    let key = TabKey {
+        user: "U1".into(),
+        tab: "a".into(),
+    };
+    let show = |load: u64| {
+        let reader = read::start(facade).unwrap();
+        body();
+        let seen = reader.finish();
+        let part = Part {
+            key: key.clone(),
+            credential: Credential::Session("s1".into()),
+            scope: "main".into(),
+            load,
+        };
+        assert!(watches.register(part, seen));
+        let live = Live {
+            visible: true,
+            editing: false,
+            scopes: vec![("main".into(), load)],
+            up_to: load,
+            heard: None,
+        };
+        watches.show(key.clone(), Credential::Session("s1".into()), 1, live);
+    };
+    show(1);
+    for (at, change) in quiet.iter().enumerate() {
+        change();
+        assert!(watches.take_news().is_empty(), "quiet change {at}");
+    }
+    for (at, (what, change)) in told.iter().enumerate() {
+        change();
+        assert_eq!(watches.take_news().len(), 1, "{what}");
+        show(at as u64 + 2);
+    }
+}
+
+#[test]
+fn a_tab_that_lists_a_folder_is_told_of_what_comes_into_it() {
+    let facade = facade();
+    let write = |path: &str| {
+        facade
+            .write_db_resource(&format!("dbresource://d/{path}"), b"one")
+            .unwrap()
+    };
+    let to = |from: &str, to: &str| {
+        facade
+            .move_db_resource(&format!("dbresource://d/{from}"), &format!("dbresource://d/{to}"))
+            .unwrap();
+    };
+    for path in ["in/a.txt", "beside/b.txt", "beside/c.txt", "empty/sub/x.txt"] {
+        write(path);
+    }
+    tab_is_told(
+        &facade,
+        || {
+            facade.db_resource_child_changes("dbresource://d/in").unwrap();
+        },
+        &[
+            &|| write("beside/new.txt"),
+            &|| to("beside/b.txt", "beside/b2.txt"),
+            &|| write("empty/sub/y.txt"),
+        ],
+        &[
+            ("a new file", &|| write("in/new.txt")),
+            ("a file moved in", &|| to("beside/c.txt", "in/c.txt")),
+            ("a new folder", &|| {
+                facade.make_db_directory("dbresource://d/in/sub").unwrap()
+            }),
+            ("a file written again", &|| write("in/a.txt")),
+            ("a file renamed", &|| to("in/a.txt", "in/a2.txt")),
+            ("a file moved away", &|| to("in/a2.txt", "beside/a2.txt")),
+        ],
+    );
+}
+
+#[test]
+fn a_tab_that_only_reads_a_file_is_not_told_of_the_others_in_its_folder() {
+    let facade = facade();
+    facade.write_db_resource("dbresource://d/in/a.txt", b"one").unwrap();
+    tab_is_told(
+        &facade,
+        || {
+            facade.read_db_resource_bytes("dbresource://d/in/a.txt").unwrap();
+        },
+        &[&|| facade.write_db_resource("dbresource://d/in/new.txt", b"one").unwrap()],
+        &[("the file itself", &|| {
+            facade.write_db_resource("dbresource://d/in/a.txt", b"two").unwrap()
+        })],
+    );
+}

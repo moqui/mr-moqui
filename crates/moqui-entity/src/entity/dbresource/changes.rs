@@ -121,6 +121,7 @@ impl EntityFacade {
     pub fn db_resource_child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         self.ensure_db_tables()?;
         let parent = self.directory_at(location)?;
+        self.watch_listing(parent.as_deref());
         let rows = self.rows_under(parent.as_deref())?;
         let ids: Vec<String> = rows
             .iter()

@@ -2201,7 +2201,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="max-per-user" type="xs:string" default="50">
                     <xs:annotation><xs:documentation>The most watches of one user's agents at once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="wakes-per-hour" type="xs:string" default="6">
-                    <xs:annotation><xs:documentation>How often in an hour a change starts a turn of one conversation; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:annotation><xs:documentation>How often in an hour a change starts a turn of one conversation, and wakes an
+                        agent of another program at one endpoint; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-per-day" type="xs:string" default="24">
+                    <xs:annotation><xs:documentation>How often in a day a change wakes an agent of another program at one endpoint; 0
+                        never.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="wakes-unattended" type="xs:string" default="20">
                     <xs:annotation><xs:documentation>How many such turns follow each other with nothing written by the user; after that
                         changes wait for them. 0 none.</xs:documentation></xs:annotation></xs:attribute>

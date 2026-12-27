@@ -976,7 +976,7 @@
                 }
                 if (watched) {
                     if (response.ok) moqui.watch.answered(watched, result);
-                    else moqui.watch.failed(watched);
+                    else moqui.watch.failed(watched, result);
                 }
                 const settle = () => { if (!response.ok) throw result; return result; };
                 if (opts.reauth && moqui.reauth && response.headers.get("X-Moqui-Reauth") === "required")
@@ -985,7 +985,7 @@
                 return settle();
             }, (error) => {
                 // no answer, or one that was given up or broke off as it came
-                if (watched) moqui.watch.failed(watched);
+                if (watched) moqui.watch.failed(watched, error || {});
                 if (error && error.name === "AbortError") throw { aborted: true, status: 0, error };
                 moqui.noteAnswer(0, null);
                 throw { ok: false, status: 0, error, text: "" };

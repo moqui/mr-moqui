@@ -39,6 +39,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
+use crate::a2a::push::{Outgoing, Owner};
 use crate::chat::{self, RoomMessage};
 use crate::run::{in_tx, now_millis, quietly, stamp};
 use crate::{int_of, millis_of, text_of};
@@ -98,7 +99,8 @@ fn turn_replies(factory: &ExecutionContextFactory) -> i64 {
     factory.conf_number(CONF, "turn-replies", 3_i64).clamp(1, 100)
 }
 
-/// How a remote member is woken (`AgentRemoteEndpoint.kindEnumId`).
+/// How a remote member is woken (`AgentRemoteEndpoint.kindEnumId`), and an agent outside for what it watches
+/// (`AgentWakeEndpoint.kindEnumId`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// `ArekWebhook`: an A2A push shaped JSON body, the token as `X-A2A-Notification-Token`.
@@ -113,6 +115,28 @@ impl Kind {
             "ArekWebhook" => Some(Self::Webhook),
             "ArekRoutine" => Some(Self::Routine),
             _ => None,
+        }
+    }
+
+    /// The post that wakes `owner` at `url`: how the endpoint's token is sent, and what other headers go with it.
+    pub(crate) fn outgoing<'a>(
+        self,
+        url: &'a str,
+        secret: Option<&'a str>,
+        payload: &'a Json,
+        owner: &'a Owner,
+    ) -> Outgoing<'a> {
+        let (token, authentication, headers): (_, _, &[(&str, &str)]) = match self {
+            Self::Webhook => (secret, None, &[]),
+            Self::Routine => (None, secret.map(|secret| ("Bearer", secret)), &ROUTINE_HEADERS),
+        };
+        Outgoing {
+            url,
+            token,
+            authentication,
+            headers,
+            payload,
+            owner,
         }
     }
 }
@@ -467,6 +491,15 @@ pub(crate) fn routine_may_retry(status: Option<u16>, never_sent: bool) -> bool {
     }
 }
 
+/// Whether a routine's fire that failed may have started a session all the same: no answer came to what was sent, or a server
+/// before the API gave one.
+pub(crate) fn routine_may_have_started(status: Option<u16>, never_sent: bool) -> bool {
+    match status {
+        Some(status) => status >= 500 && !matches!(status, 500 | 503),
+        None => !never_sent,
+    }
+}
+
 /// Whether a wake waiting in the push outbox may still go ([`crate::a2a::push`] asks before each try), and then how its
 /// member is woken: its turn is not closed or expired, and its agent's endpoint is there, not disabled, and still at
 /// `url`. An admin who removes, disables or moves the endpoint stops the wakes it had. `None`: it may not go.
@@ -539,7 +572,7 @@ pub(crate) fn redact_tokens(text: &str) -> String {
 
 /// Fail the wakes of agent `agent_id` still waiting in the push outbox, their stored bodies redacted (its endpoint was
 /// changed or removed: they would go to what the admin left).
-fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Result<usize, Error> {
+fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Result<(), Error> {
     let turn_ids: Vec<Value> = facade
         .find(TURN)?
         .eq("agentId", Value::string(agent_id))
@@ -555,7 +588,7 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
         .filter_map(|row| text_of(row, "turnId").map(Value::string))
         .collect();
     if turn_ids.is_empty() {
-        return Ok(0);
+        return Ok(());
     }
     let configs = facade
         .find("moqui.agent.AgentPushConfig")?
@@ -570,39 +603,12 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
         .filter_map(|row| Some((text_of(row, "pushConfigId")?, text_of(row, "remoteTurnId")?)))
         .collect();
     let config_ids: Vec<Value> = turn_of.keys().map(Value::string).collect();
-    if config_ids.is_empty() {
-        return Ok(0);
-    }
-    let waiting = facade
-        .find("moqui.agent.AgentPushDelivery")?
-        .condition(moqui_db::sql::Condition::is_in("pushConfigId", config_ids))
-        .condition(moqui_db::sql::Condition::is_null("deliveredDate"))
-        .condition(moqui_db::sql::Condition::is_null("failedDate"))
-        .disable_authz()
-        .list()?;
-    let mut failed = 0;
-    for row in waiting.values() {
-        let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
-        failed += facade
-            .find("moqui.agent.AgentPushDelivery")?
-            .eq("agentPushDeliveryId", Value::string(&delivery_id))
-            .condition(moqui_db::sql::Condition::is_null("deliveredDate"))
-            .condition(moqui_db::sql::Condition::is_null("failedDate"))
-            .disable_authz()
-            .update_all([
-                ("failedDate".to_string(), stamp(now_millis())),
-                ("lastError".to_string(), Value::string(why)),
-                (
-                    "payloadJson".to_string(),
-                    Value::string(redact_tokens(&text_of(row, "payloadJson").unwrap_or_default())),
-                ),
-            ])?;
+    let failed = crate::a2a::push::fail_waiting(facade, config_ids, why)?;
+    for turn_id in failed.iter().filter_map(|config_id| turn_of.get(config_id)) {
         // a turn whose wake failed is closed: the next message for the member is a new turn
-        if let Some(turn_id) = text_of(row, "pushConfigId").and_then(|id| turn_of.get(&id)) {
-            wake_failed(facade, turn_id)?;
-        }
+        wake_failed(facade, turn_id)?;
     }
-    Ok(usize::try_from(failed).unwrap_or(0))
+    Ok(())
 }
 
 /// What a message wakes: the member's agent and endpoint, the room, the message and its thread.
@@ -895,24 +901,8 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         Kind::Webhook => webhook_body(&wake),
         Kind::Routine => routine_body(&wake),
     };
-    let outgoing = match kind {
-        Kind::Webhook => crate::a2a::push::Outgoing {
-            url: &url,
-            token: secret.as_deref(),
-            authentication: None,
-            headers: &[],
-            payload: &payload,
-            remote_turn_id: &turn_id,
-        },
-        Kind::Routine => crate::a2a::push::Outgoing {
-            url: &url,
-            token: None,
-            authentication: secret.as_deref().map(|secret| ("Bearer", secret)),
-            headers: &ROUTINE_HEADERS,
-            payload: &payload,
-            remote_turn_id: &turn_id,
-        },
-    };
+    let owner = Owner::Turn(turn_id.clone());
+    let outgoing = kind.outgoing(&url, secret.as_deref(), &payload, &owner);
     let config_id = match quietly(|| crate::a2a::push::enqueue(&factory, facade, &outgoing)) {
         Ok(config_id) => config_id,
         Err(error) => {

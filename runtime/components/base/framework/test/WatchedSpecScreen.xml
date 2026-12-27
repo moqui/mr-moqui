@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- For specs, never mounted: its call transition runs one service and answers the records it had the page watch
+    (ec.entity.watchRecord), as JSON. A spec's own scripts run apart from a service's, so the function is stood in for here.
+    Authorization is off, as it is not what these specs test. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="false" standalone="true" default-menu-title="Watched spec">
+    <transition name="call">
+        <actions><script><![CDATA[
+            const {watchRecord} = ec.entity
+            const watched = []
+            ec.entity.watchRecord = (entityName, id) => { watched.push(entityName + ' ' + id) }
+            try {
+                ec.service.sync().name(ec.context.service).parameters(JSON.parse(ec.context.values)).disableAuthz().call()
+            } finally {
+                ec.entity.watchRecord = watchRecord
+            }
+            const errors = ec.message.hasError() ? ec.message.getErrorsString() : ''
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({watched, errors})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <widgets>
+        <label text="Watched spec"/>
+    </widgets>
+</screen>

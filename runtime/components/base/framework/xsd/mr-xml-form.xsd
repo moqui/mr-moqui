@@ -143,7 +143,8 @@ along with this software (see the LICENSE.md file). If not, see
                 others type (docs/logic/Entity-Watch.md, Editing a form together). Unset, or true: the record the map is, when it
                 is an entity value, with the fields that are the record's own. The full name of an entity: its record whose key
                 fields have values in the map or the context, with every field the user may edit; for a form whose map a script
-                makes. While a key field has none (a form that adds a record) nobody shares it. False: never. What nobody but
+                makes. While a key field has none (a form that adds a record) nobody shares it, nor when the page's user was not
+                given that record: by a find with their own authorization, or by ec.entity.watchRecord. False: never. What nobody but
                 this user may see (a private note, their own hours) says co-edit="false" on its field. A form of a
                 server-static screen is not edited together.</xs:documentation></xs:annotation>
         </xs:attribute>

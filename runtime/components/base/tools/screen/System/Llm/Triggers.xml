@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The agent triggers (plans/archive/LLM-A2A-Assist.md 4.14): runs started on a schedule or by record changes, with their
-    limits and breaker. -->
+    limits and breaker; what agents watch, and where agents of other programs are woken for that. -->
 <!-- hemp: tools:outline/Triggers -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Triggers" default-menu-index="12">

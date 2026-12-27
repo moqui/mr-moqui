@@ -13,8 +13,9 @@
  */
 
 //! What an agent of another program watches, one that calls the MCP server (`mcp/watch.rs`: Claude Code, Codex and others,
-//! `moqui watch`, a client that polls for events). Nothing here can start such an agent or put a note before its next step,
-//! so it asks for the changes, and waits for them in calls of less than a minute.
+//! `moqui watch`, a client that polls for events). Nothing here can put a note before the next step of such an agent, so it
+//! asks for the changes, and waits for them in calls of less than a minute. One that is not at work is started only where an
+//! administrator set an address for that ([`super::endpoint`]).
 //!
 //! - **Whose it is:** the watch belongs to the connection, an OAuth grant, a login key or an app password, and ends with it.
 //! - **What was told:** several agents at work on one machine share a connection, so none is told of a change in the place

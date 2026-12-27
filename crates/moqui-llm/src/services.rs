@@ -71,6 +71,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     super::ai_task::register(map)?;
     super::remote::register(map)?;
     super::remote_member::register(map)?;
+    super::agent_watch::endpoint::register(map)?;
     super::constitution::services::register(map)?;
     super::approval::steps::register(map)?;
     super::local::readiness::register(map)?;

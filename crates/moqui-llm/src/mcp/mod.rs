@@ -64,6 +64,8 @@ pub mod watch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod wake_tests;
+#[cfg(test)]
 mod watch_tests;
 
 use std::sync::Arc;
