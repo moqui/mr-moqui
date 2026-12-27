@@ -4679,7 +4679,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (sealed && (include.length || exclude.length || String(searchText || '').trim())) return
             const size = Math.max(1, Math.min(100, Number(limit) || 30))
             const cf = ec.entity.conditionFactory
-            const text = String(searchText || '').trim().replace(/[%_]/g, '')
+            const text = String(searchText || '').trim()
             // the find of the room's files with the filters; made again for each query
             const filesFind = () => {
                 // a sticker's copy is no file of the room's lists (plans/archive/Comms-Messaging.md §18.3 phase 20)
@@ -4688,7 +4688,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (include.length) find = find.condition(cf.makeCondition(include.map((prefix) => cf.makeCondition('contentType', 'like', prefix + '%').ignoreCase()), 'or'))
                 for (const prefix of exclude) find = find.condition(cf.makeCondition([cf.makeCondition('contentType', 'equals', null),
                     cf.makeCondition('contentType', 'not-like', prefix + '%').ignoreCase()], 'or'))
-                if (text) find = find.condition(cf.makeCondition('fileName', 'like', '%' + text + '%').ignoreCase())
+                if (text) find = find.condition(cf.makeCondition('fileName', 'contains', text).ignoreCase())
                 return find
             }
             let first = filesFind()
@@ -4870,13 +4870,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (access.room.encrypted) return
             const size = Math.max(1, Math.min(100, Number(limit) || 40))
             const cf = ec.entity.conditionFactory
-            const text = String(searchText || '').trim().replace(/[%_]/g, '')
+            const text = String(searchText || '').trim()
             // a search: the room's own links joined to their cached previews (ChatEventLinkPreview), by URL or title
             const linksFind = () => {
                 if (!text) return ec.entity.find('moqui.chat.ChatEventLink').condition('chatRoomId', chatRoomId)
                 return ec.entity.find('moqui.chat.ChatEventLinkPreview').condition('chatRoomId', chatRoomId).condition(cf.makeCondition([
-                    cf.makeCondition('url', 'like', '%' + text + '%').ignoreCase(),
-                    cf.makeCondition([cf.makeCondition('title', 'like', '%' + text + '%').ignoreCase(), cf.makeCondition('previewFailed', 'equals', 'N')], 'and')], 'or'))
+                    cf.makeCondition('url', 'contains', text).ignoreCase(),
+                    cf.makeCondition([cf.makeCondition('title', 'contains', text).ignoreCase(), cf.makeCondition('previewFailed', 'equals', 'N')], 'and')], 'or'))
                     .disableAuthz()
             }
             let first = linksFind()
@@ -5817,7 +5817,7 @@ along with this software (see the LICENSE.md file). If not, see
                             cf.makeCondition('expireDate', 'greater', new Date(Number(ec.user.nowTimestamp)))], 'or'))
                 // and never by an agent, as the search index has none
                 if (ec.user.agentId) found = found.condition('expireDate', null)
-                for (const word of words) found = found.condition(cf.makeCondition('bodyText', 'like', `%${word}%`, false, true))
+                for (const word of words) found = found.condition(cf.makeCondition('bodyText', 'contains', word, false, true))
                 return found
             }
             total = find().count()

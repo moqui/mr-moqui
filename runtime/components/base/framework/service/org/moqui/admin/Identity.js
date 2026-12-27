@@ -358,9 +358,8 @@ function heldBeyond(userId) {
 // The accounts whose username or name holds a text, ignoring case: the first 200 by username.
 function accountsLike(term) {
     const factory = ec.entity.conditionFactory
-    const like = "%" + term.replace(/[\\%_]/g, character => "\\" + character) + "%"
     const named = factory.makeCondition(
-        ["username", "userFullName"].map(field => factory.makeCondition(field, "like", like).ignoreCase()),
+        ["username", "userFullName"].map(field => factory.makeCondition(field, "contains", term).ignoreCase()),
         "or"
     )
     return Array.from(find(ACCOUNT).condition(named).selectField("userId").orderBy("username").limit(200).list()).map(

@@ -573,8 +573,8 @@ function findListed(p) {
   const term = String(p.searchText || '').trim()
   if (term) {
     const cf = ec.entity.conditionFactory
-    finder = finder.condition(cf.makeCondition(cf.makeCondition('roomName', 'like', '%' + term + '%').ignoreCase(), 'or',
-      cf.makeCondition('topic', 'like', '%' + term + '%').ignoreCase()))
+    finder = finder.condition(cf.makeCondition(cf.makeCondition('roomName', 'contains', term).ignoreCase(), 'or',
+      cf.makeCondition('topic', 'contains', term).ignoreCase()))
   }
   const rooms = Array.from(finder.orderBy('roomName').limit(200).list())
   if (!rooms.length) return { roomList: [] }

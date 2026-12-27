@@ -299,8 +299,8 @@ function findReportRecipients(p) {
                 ? find.condition(
                       cf.makeCondition(
                           [
-                              cf.makeCondition("userFullName", "like", "%" + term + "%").ignoreCase(),
-                              cf.makeCondition("username", "like", "%" + term + "%").ignoreCase()
+                              cf.makeCondition("userFullName", "contains", term).ignoreCase(),
+                              cf.makeCondition("username", "contains", term).ignoreCase()
                           ],
                           "or"
                       )

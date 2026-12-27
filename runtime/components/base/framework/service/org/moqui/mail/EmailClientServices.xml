@@ -1610,10 +1610,10 @@ along with this software (see the LICENSE.md file). If not, see
                 cf.makeCondition('snoozedThruDate', 'less-equals', now)], 'or')
 
             // the operators of the search line as conditions; false when one cannot match anything
-            const like = (field, text) => cf.makeCondition(field, 'like', `%${text}%`, false, true)
-            const notLike = (field, text) => cf.makeCondition(field, 'not-like', `%${text}%`, true, true)
-            const anyLike = (fields, text, negate) => negate ? cf.makeCondition(fields.map((field) => notLike(field, text)), 'and')
-                    : cf.makeCondition(fields.map((field) => like(field, text)), 'or')
+            const has = (field, text) => cf.makeCondition(field, 'contains', text, false, true)
+            const hasNot = (field, text) => cf.makeCondition(field, 'not-contains', text, true, true)
+            const anyHas = (fields, text, negate) => negate ? cf.makeCondition(fields.map((field) => hasNot(field, text)), 'and')
+                    : cf.makeCondition(fields.map((field) => has(field, text)), 'or')
             const flagIs = (field, on) => on ? cf.makeCondition(field, 'equals', 'Y') : cf.makeCondition(field, 'not-equals', 'Y', true)
             const idsIn = (ids, negate) => negate ? (ids.length ? cf.makeCondition('emailMessageId', 'not-in', ids) : null)
                     : (ids.length ? cf.makeCondition('emailMessageId', 'in', ids) : false)
@@ -1645,11 +1645,11 @@ along with this software (see the LICENSE.md file). If not, see
                 let condition = null
                 switch (term.operator) {
                     case 'in': continue
-                    case 'from': condition = anyLike(['fromAddress', 'fromName'], value, negate); break
-                    case 'to': condition = anyLike(['toAddresses', 'ccAddresses', 'bccAddresses'], value, negate); break
-                    case 'cc': condition = anyLike(['ccAddresses'], value, negate); break
-                    case 'bcc': condition = anyLike(['bccAddresses'], value, negate); break
-                    case 'subject': condition = anyLike(['subject'], value, negate); break
+                    case 'from': condition = anyHas(['fromAddress', 'fromName'], value, negate); break
+                    case 'to': condition = anyHas(['toAddresses', 'ccAddresses', 'bccAddresses'], value, negate); break
+                    case 'cc': condition = anyHas(['ccAddresses'], value, negate); break
+                    case 'bcc': condition = anyHas(['bccAddresses'], value, negate); break
+                    case 'subject': condition = anyHas(['subject'], value, negate); break
                     case 'has': condition = flagIs('hasAttachment', !negate); break
                     case 'is':
                         if (value === 'unread') condition = flagIs('isRead', negate)
@@ -1670,7 +1670,7 @@ along with this software (see the LICENSE.md file). If not, see
                         break
                     }
                     case 'filename': {
-                        const ids = Array.from(ec.entity.find('moqui.basic.email.EmailMessageAttachment').condition(like('fileName', value))
+                        const ids = Array.from(ec.entity.find('moqui.basic.email.EmailMessageAttachment').condition(has('fileName', value))
                                 .selectField('emailMessageId').list()).map((row) => row.emailMessageId)
                         condition = idsIn(Array.from(new Set(ids)), negate)
                         break
@@ -1775,9 +1775,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (searchMode == null) {
                     searchMode = 'text'
-                    for (const word of search.wordList || []) termConditions.push(anyLike(TEXT_FIELDS, word, false))
-                    for (const phrase of search.phraseList || []) termConditions.push(anyLike(TEXT_FIELDS, phrase, false))
-                    for (const text of search.excludeList || []) termConditions.push(anyLike(TEXT_FIELDS, text, true))
+                    for (const word of search.wordList || []) termConditions.push(anyHas(TEXT_FIELDS, word, false))
+                    for (const phrase of search.phraseList || []) termConditions.push(anyHas(TEXT_FIELDS, phrase, false))
+                    for (const text of search.excludeList || []) termConditions.push(anyHas(TEXT_FIELDS, text, true))
                 }
             }
             const notTrashJunk = () => trashJunk.length ? cf.makeCondition('emailFolderId', 'not-in', trashJunk, true) : null
@@ -1815,9 +1815,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (flaggedOnly) add(cf.makeCondition('isFlagged', 'equals', 'Y'))
                 if (hasAttachment === true) add(cf.makeCondition('hasAttachment', 'equals', 'Y'))
                 if (hasAttachment === false) add(cf.makeCondition('hasAttachment', 'not-equals', 'Y', true))
-                if (fromAddress) add(cf.makeCondition([like('fromAddress', fromAddress), like('fromName', fromAddress)], 'or'))
-                if (toAddress) add(cf.makeCondition([like('toAddresses', toAddress), like('ccAddresses', toAddress)], 'or'))
-                if (subject) add(like('subject', subject))
+                if (fromAddress) add(cf.makeCondition([has('fromAddress', fromAddress), has('fromName', fromAddress)], 'or'))
+                if (toAddress) add(cf.makeCondition([has('toAddresses', toAddress), has('ccAddresses', toAddress)], 'or'))
+                if (subject) add(has('subject', subject))
                 if (fromDate != null) add(cf.makeCondition('messageDate', 'greater-equals', fromDate))
                 if (thruDate != null) add(cf.makeCondition('messageDate', 'less', thruDate))
                 if (minSize != null) add(cf.makeCondition('messageSize', 'greater-equals', minSize))
@@ -6032,7 +6032,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (groupIds.length) reach.push(cf.makeCondition('userGroupId', 'in', groupIds))
             let find = ec.entity.find('moqui.basic.email.EmailTextBlock').condition(cf.makeCondition(reach, 'or'))
             if (searchText) find = find.condition(cf.makeCondition(['title', 'shortcut', 'bodyHtml']
-                    .map((field) => cf.makeCondition(field, 'like', `%${searchText}%`, false, true)), 'or'))
+                    .map((field) => cf.makeCondition(field, 'contains', searchText, false, true)), 'or'))
             textBlockList = Array.from(find.orderBy('title').list()).map((row) => ({emailTextBlockId: row.emailTextBlockId,
                 ownerUserId: row.ownerUserId ?? null, userGroupId: row.userGroupId ?? null, title: row.title ?? null, shortcut: row.shortcut ?? null,
                 bodyHtml: row.bodyHtml ?? null, isOwner: row.ownerUserId === userId, isShared: !!row.userGroupId}))

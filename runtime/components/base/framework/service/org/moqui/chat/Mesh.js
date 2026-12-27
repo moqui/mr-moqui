@@ -760,7 +760,7 @@ function reachablePerson(name) {
         () => accountsWhere(cf.makeCondition("username", "equals", wanted, false, true)),
         () => accountsWhere(cf.makeCondition("userFullName", "equals", wanted, false, true)),
         () =>
-            accountsWhere(cf.makeCondition("userFullName", "like", wanted.replace(/[\\%_]/g, "") + " %", false, true)).filter(
+            accountsWhere(cf.makeCondition("userFullName", "begins", wanted + " ", false, true)).filter(
                 row =>
                     String(row.userFullName || "")
                         .toLowerCase()

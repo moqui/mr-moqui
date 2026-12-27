@@ -959,7 +959,6 @@ function settings(p) {
     const wanted = text(p.text)
     if (wanted && entries.length) {
         const factory = ec.entity.conditionFactory
-        const like = "%" + wanted.replace(/[\\%_]/g, character => "\\" + character) + "%"
         const matching = new Set(
             Array.from(
                 find(SETTINGS)
@@ -971,7 +970,7 @@ function settings(p) {
                     .condition(
                         factory.makeCondition(
                             ["title", "description", "ownerApp", "configuredBy"].map(field =>
-                                factory.makeCondition(field, "like", like).ignoreCase()
+                                factory.makeCondition(field, "contains", wanted).ignoreCase()
                             ),
                             "or"
                         )

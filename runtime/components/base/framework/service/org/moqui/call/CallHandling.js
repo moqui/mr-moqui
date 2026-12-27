@@ -1310,10 +1310,9 @@ function searchDialable(p) {
     }
     if (unavailable) {
       // no app answers: the framework's users that a number of ours rings
-      const like = '%' + text.toLowerCase() + '%'
       const cf = ec.entity.conditionFactory
-      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'like', like, false, true),
-        cf.makeCondition('userFullName', 'like', like, false, true)], 'or')).limit(50).list())
+      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'contains', text, false, true),
+        cf.makeCondition('userFullName', 'contains', text, false, true)], 'or')).limit(50).list())
       for (const account of accounts) {
         if (resultList.length >= limit) break
         const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: account.userId }).map((n) => n.phoneNumber)
