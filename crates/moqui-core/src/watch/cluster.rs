@@ -93,7 +93,14 @@ fn publish(facade: &EntityFacade, body: Json) {
     }
 }
 
-/// Send `body` to the member `member` alone.
+/// Tell the member `member` alone what it would miss for good if it were lost. It goes to all as [`publish`] does, which tries
+/// again and has a member it did not reach recover ([`cluster::recover_missed`]); the others drop it.
+fn answer(facade: &EntityFacade, member: &str, mut body: Json) {
+    body["target"] = json!(member);
+    publish(facade, body);
+}
+
+/// Send `body` to the member `member` alone, once.
 fn send(facade: &EntityFacade, member: &str, mut body: Json) {
     body["target"] = json!(member);
     let message = TopicMessage {
@@ -101,8 +108,7 @@ fn send(facade: &EntityFacade, member: &str, mut body: Json) {
         message_id: crate::entity::uuid_v4().unwrap_or_default(),
         body,
     };
-    // one that is not there: the tab's next socket is with another member, which finds the part missing; and one that comes
-    // back asks for what it missed
+    // one that is not there: the tab's next socket is with another member, which finds the part missing
     if let Err(err) = cluster::send_to(facade, member, ENTITY_WATCH, &message) {
         tracing::debug!("Entity Watch: not sent to {member}: {}", err.message());
     }
@@ -379,10 +385,10 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
         let own = cluster::member_id(facade).unwrap_or_default();
         if new || (tabs && asks) {
             // what was committed here before its word came was kept for nobody
-            send(facade, &from, json!({ "from": own, "all": true }));
+            answer(facade, &from, json!({ "from": own, "all": true }));
         }
         if asks && watches.has_tabs() {
-            send(facade, &from, json!({ "from": own, "tabs": true }));
+            answer(facade, &from, json!({ "from": own, "tabs": true }));
         }
         return;
     }

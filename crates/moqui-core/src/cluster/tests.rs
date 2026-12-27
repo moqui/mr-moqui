@@ -204,6 +204,8 @@ fn lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
 
 struct Recording {
     calls: Mutex<Vec<Posted>>,
+    /// The next posts that are lost.
+    fails_left: AtomicUsize,
 }
 
 struct Posted {
@@ -214,6 +216,12 @@ struct Posted {
 
 impl Sender for Recording {
     fn post(&self, base_url: &str, topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+        let failed = self
+            .fails_left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+        if failed.is_ok() {
+            return Err(Error::new("post failed"));
+        }
         sync::lock(&self.calls).push(Posted {
             base: base_url.to_string(),
             topic: topic.to_string(),
@@ -226,6 +234,7 @@ impl Sender for Recording {
 fn install_recording(factory: &ExecutionContextFactory) -> Arc<Recording> {
     let recording = Arc::new(Recording {
         calls: Mutex::new(Vec::new()),
+        fails_left: AtomicUsize::new(0),
     });
     super::install_sender(factory, Arc::clone(&recording) as Arc<dyn Sender>);
     recording
@@ -2289,14 +2298,17 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         &fingerprints.cert,
     );
     super::heartbeat(ctx.factory());
-    let turn = || {
-        watch::cluster::turn(ctx.factory());
+    let sent = || {
         assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
         std::mem::take(&mut *sync::lock(&recording.calls))
             .iter()
             .filter(|call| call.topic == notify::ENTITY_WATCH)
             .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].clone())
             .collect::<Vec<_>>()
+    };
+    let turn = || {
+        watch::cluster::turn(ctx.factory());
+        sent()
     };
     let hear = |body: serde_json::Value| {
         let message = TopicMessage {
@@ -2311,27 +2323,9 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         job.set("printJobId", Value::string(id));
         job.create(&facade).unwrap();
     };
-    // what is said to the peer alone, on a thread of its own
-    let answered = |count: usize| {
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while sync::lock(&recording.calls).len() < count && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::mem::take(&mut *sync::lock(&recording.calls))
-            .iter()
-            .map(|call| {
-                let mut body = serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].take();
-                assert_eq!(
-                    (&body["target"], &body["from"]),
-                    (&"inst-watch-peer".into(), &"inst-watch".into())
-                );
-                let words = body.as_object_mut().unwrap();
-                words.retain(|name, _| name == "tabs" || name == "all");
-                body
-            })
-            .collect::<Vec<_>>()
-    };
-    let (look, tabs) = (serde_json::json!({ "all": true }), serde_json::json!({ "tabs": true }));
+    // what is said to the peer alone
+    let look = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "all": true });
+    let tabs = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "tabs": true });
     let watches = facade.watches();
     let joins = serde_json::json!({ "from": "inst-watch", "tabs": false, "asks": true });
     assert_eq!(turn(), [joins], "whom it hears of may have tabs since before");
@@ -2366,16 +2360,19 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     write("W2");
     assert!(turn().is_empty(), "said a moment ago, and the peer has no tabs");
 
+    // it is said again when it is lost: the peer is known from here on, and would not be told of W2 any more
+    recording.fails_left.store(1, Ordering::SeqCst);
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true }));
-    assert_eq!(answered(1), std::slice::from_ref(&look), "W2 was kept for nobody");
+    assert_eq!(sent(), std::slice::from_ref(&look), "W2 was kept for nobody");
+    assert_eq!(recording.fails_left.load(Ordering::SeqCst), 0);
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true }));
     // a peer that was started again is not known for a new one, and asks
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "asks": true }));
-    assert_eq!(answered(2), [look, tabs]);
+    assert_eq!(sent(), [look, tabs]);
     write("W3");
-    let sent = turn();
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["changes"][0]["keys"], serde_json::json!([record("W3")]));
+    let told = turn();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["changes"][0]["keys"], serde_json::json!([record("W3")]));
     assert!(watches.take_news().is_empty());
     let changed = serde_json::json!({ "from": "inst-watch-peer", "all": false, "changes":
         [{ "user": "bob", "tab": "t9", "fields": ["jobName"], "keys": [record("W1")], "entities": [] }] });
@@ -2407,12 +2404,8 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     // who has the record open is told both ways
     let people = || {
         let tabs = watch::cluster::people(ctx.factory());
-        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
-        let sent = std::mem::take(&mut *sync::lock(&recording.calls))
-            .iter()
-            .filter(|call| call.topic == notify::ENTITY_WATCH)
-            .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"]["people"].clone())
-            .collect::<Vec<_>>();
+        let sent = sent().into_iter().map(|mut body| body["people"].take());
+        let sent = sent.collect::<Vec<_>>();
         (tabs.iter().map(|tab| tab.records.len()).collect::<Vec<_>>(), sent)
     };
     let (told, sent) = people();
