@@ -124,7 +124,12 @@ pub(crate) fn always_failures(page: &Page, items: &[Measured], phone: bool) -> V
     }
     let shown = |item: &Measured| item.visible && !item.region && item.rect.w > 1.0 && item.rect.h > 1.0;
     for item in items.iter().filter(|item| shown(item)) {
-        if item.control && item.overflow_hidden && item.scroll_w > item.client_w + 1.0 && !item.ellipsis && item.has_text {
+        if item.control
+            && item.overflow_hidden
+            && item.scroll_w > item.client_w + 1.0
+            && !item.ellipsis
+            && item.has_text
+        {
             out.push(format!(
                 "clipped text: {} shows {} of its {} px",
                 item.key,
@@ -187,7 +192,12 @@ pub(crate) fn format(steps: &[Step]) -> String {
             out.push_str(&format!("region {name} {}\n", rect.text()));
         }
         for element in &step.elements {
-            out.push_str(&format!("{} region={} {}\n", element.key, element.region, element.rect.text()));
+            out.push_str(&format!(
+                "{} region={} {}\n",
+                element.key,
+                element.region,
+                element.rect.text()
+            ));
         }
     }
     out
@@ -243,7 +253,11 @@ pub(crate) fn parse(text: &str) -> Vec<Step> {
 pub(crate) fn merge(file: Vec<Step>, viewport: &str, new: &[Step]) -> Vec<Step> {
     let mut out: Vec<Step> = file.into_iter().filter(|step| step.viewport != viewport).collect();
     out.extend(new.iter().cloned());
-    out.sort_by(|a, b| a.number.cmp(&b.number).then_with(|| viewport_order(&a.viewport).cmp(&viewport_order(&b.viewport))));
+    out.sort_by(|a, b| {
+        a.number
+            .cmp(&b.number)
+            .then_with(|| viewport_order(&a.viewport).cmp(&viewport_order(&b.viewport)))
+    });
     out
 }
 
@@ -308,7 +322,8 @@ pub(crate) fn grade(old: &Step, new: &Step) -> Vec<(Grade, String)> {
         let wide = SAME_PX.max(SAME_SHARE * region.w);
         let high = SAME_PX.max(SAME_SHARE * region.h);
         let (a, b) = (was.rect, now.rect);
-        if (a.x - b.x).abs() > wide || (a.w - b.w).abs() > wide || (a.y - b.y).abs() > high || (a.h - b.h).abs() > high {
+        if (a.x - b.x).abs() > wide || (a.w - b.w).abs() > wide || (a.y - b.y).abs() > high || (a.h - b.h).abs() > high
+        {
             out.push((
                 Grade::Minor,
                 format!("{key} in region {} moved from {} to {}", now.region, a.text(), b.text()),

@@ -54,10 +54,10 @@ use crate::Error;
 mod otp_ops;
 #[path = "ops_passkey.rs"]
 mod passkey_ops;
-#[path = "ops_stream.rs"]
-mod stream_ops;
 #[path = "ops_json.rs"]
 pub mod shapes;
+#[path = "ops_stream.rs"]
+mod stream_ops;
 
 use shapes::{
     array_of, bytes_of, delivery_json, delivery_of, deposit_json, entries_of, holder_share_from, holder_share_json,

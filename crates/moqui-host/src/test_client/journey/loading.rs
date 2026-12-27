@@ -56,7 +56,11 @@ pub(crate) fn format(steps: &[Step]) -> String {
             out.push('\n');
         }
         out.push_str(&format!("## step {} {}\n", step.number, step.viewport));
-        let kinds: Vec<String> = step.kinds.iter().map(|(kind, count)| format!("{kind}={count}")).collect();
+        let kinds: Vec<String> = step
+            .kinds
+            .iter()
+            .map(|(kind, count)| format!("{kind}={count}"))
+            .collect();
         out.push_str(&format!("requests total={} {}\n", step.total(), kinds.join(" ")).replace("  ", " "));
         out.push_str(&format!("bytes {}\n", step.bytes));
     }
@@ -96,7 +100,11 @@ pub(crate) fn parse(text: &str) -> Vec<Step> {
 pub(crate) fn merge(file: Vec<Step>, viewport: &str, new: &[Step]) -> Vec<Step> {
     let mut out: Vec<Step> = file.into_iter().filter(|step| step.viewport != viewport).collect();
     out.extend(new.iter().cloned());
-    out.sort_by(|a, b| a.number.cmp(&b.number).then_with(|| (a.viewport != "desktop").cmp(&(b.viewport != "desktop"))));
+    out.sort_by(|a, b| {
+        a.number
+            .cmp(&b.number)
+            .then_with(|| (a.viewport != "desktop").cmp(&(b.viewport != "desktop")))
+    });
     out
 }
 
@@ -195,7 +203,9 @@ pub(crate) fn compare_times(base: &Value, runs: &BTreeMap<String, Vec<Times>>) -
     for (key, times) in runs {
         for index in 0..3 {
             let name = Times::default().measures()[index].0;
-            let Some(was) = base[key][name]["median"].as_f64() else { continue };
+            let Some(was) = base[key][name]["median"].as_f64() else {
+                continue;
+            };
             let spread = base[key][name]["spread"].as_f64().unwrap_or(0.0);
             let values: Vec<f64> = times.iter().map(|t| t.measures()[index].1).collect();
             let (median, _) = median_spread(&values);

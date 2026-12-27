@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="head" noun="Object" type="rust" location="moqui_core::service::object_store::head_object"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" read-only="true">
         <description>Read metadata for an object in a configured object-store profile. Returns exists=false when the
             object is absent.</description>
         <in-parameters>
@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="put" noun="Object" type="rust" location="moqui_core::service::object_store::put_object"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Write a single object to a configured object-store profile. Verifies optional sha256 locally
             before writing and enforces the store profile's max-part-bytes cap.</description>
         <in-parameters>
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="start" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::start_multipart_upload"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Start a resumable multipart upload in a configured object-store profile.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="put" noun="MultipartPart" type="rust" location="moqui_core::service::object_store::put_multipart_part"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Upload one part (1..=10000) of an active multipart upload. Verifies optional sha256 locally before
             writing and enforces the store profile's max-part-bytes cap.</description>
         <in-parameters>
@@ -122,7 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="complete" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::complete_multipart_upload"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Complete a multipart upload by assembling the named parts into the final object.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="abort" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::abort_multipart_upload"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Abort an active multipart upload and discard its staged parts.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="delete" noun="Object" type="rust" location="moqui_core::service::object_store::delete_object"
-            authenticate="true" allow-remote="false" transaction="ignore">
+            authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Delete an object from a configured object-store profile. Deleting a missing object succeeds.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>

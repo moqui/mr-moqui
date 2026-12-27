@@ -275,7 +275,9 @@ pub fn plaintext_len_from_ciphertext_len(header: &StreamHeader, ciphertext_len: 
     };
     if let Some(expected) = header.total_plaintext_len {
         if pt_len != expected {
-            return Err(Error::Format("ciphertext length does not match header plaintext length"));
+            return Err(Error::Format(
+                "ciphertext length does not match header plaintext length",
+            ));
         }
     }
     Ok(pt_len)

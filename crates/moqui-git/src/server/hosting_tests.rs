@@ -1336,7 +1336,11 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     assert!(merge(WRITER).contains("GitProtectedPath"));
     // in the group, but the approval is of an older head
@@ -1353,7 +1357,11 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let approvals = ok(
         &fixture,

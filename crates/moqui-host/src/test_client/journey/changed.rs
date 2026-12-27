@@ -30,7 +30,7 @@ pub(crate) enum Selection {
 }
 
 /// The paths whose change runs every journey: what every component runs on.
-const EVERYTHING: [&str; 3] = ["crates/", "runtime/components/base/", "runtime/base-component/"];
+const EVERYTHING: [&str; 2] = ["crates/", "runtime/components/base/"];
 
 /// The selection of `changed` (the paths changed since the merge base, or `None` with no list). `dirs` are the
 /// components by name with their directory relative to the repository root (empty for a component that is the
@@ -46,12 +46,19 @@ pub(crate) fn select(
         return Selection::All("no list of changed files (the default branch, or no base to compare with)".to_string());
     };
     let mut picked = BTreeSet::new();
-    for path in changed.iter().map(|path| path.trim().trim_start_matches("./")).filter(|path| !path.is_empty()) {
+    for path in changed
+        .iter()
+        .map(|path| path.trim().trim_start_matches("./"))
+        .filter(|path| !path.is_empty())
+    {
         if path.ends_with(".md") || path.starts_with("docs/") {
             continue;
         }
         let file = path.rsplit('/').next().unwrap_or(path);
-        if EVERYTHING.iter().any(|prefix| path.starts_with(prefix)) || file == "component.xml" || file == "MoquiConf.xml" {
+        if EVERYTHING.iter().any(|prefix| path.starts_with(prefix))
+            || file == "component.xml"
+            || file == "MoquiConf.xml"
+        {
             return Selection::All(format!("{path} changed"));
         }
         let owner = dirs

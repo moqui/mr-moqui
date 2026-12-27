@@ -221,7 +221,10 @@ impl RunReport {
         self.ok = self.failures.is_empty()
             && self.missing_catalog.is_empty()
             && self.time_failures.is_empty()
-            && self.journeys.iter().all(|journey| journey.ok || journey.quarantined.is_some());
+            && self
+                .journeys
+                .iter()
+                .all(|journey| journey.ok || journey.quarantined.is_some());
     }
 
     /// Collect all failure descriptions from this report.
@@ -234,7 +237,10 @@ impl RunReport {
             if !journey.ok && journey.quarantined.is_none() {
                 let lines = journey.failure_lines();
                 if lines.is_empty() {
-                    out.push(format!("{}/{} [{}]: failed", journey.component, journey.name, journey.viewport));
+                    out.push(format!(
+                        "{}/{} [{}]: failed",
+                        journey.component, journey.name, journey.viewport
+                    ));
                 } else {
                     out.extend(lines);
                 }

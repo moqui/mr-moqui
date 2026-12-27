@@ -84,7 +84,10 @@ fn header_round_trips_and_validates_bounds() {
     assert!(StreamHeader::new(MAX_CHUNK_SIZE, Some(0), &mut rng).is_ok());
 
     // Malformed encoded headers refused.
-    assert!(matches!(StreamHeader::from_bytes(&encoded[..HEADER_LEN - 1]), Err(Error::Format(_))));
+    assert!(matches!(
+        StreamHeader::from_bytes(&encoded[..HEADER_LEN - 1]),
+        Err(Error::Format(_))
+    ));
 
     let mut bad_magic = encoded;
     bad_magic[0] ^= 0xff;
@@ -104,7 +107,10 @@ fn header_round_trips_and_validates_bounds() {
 
     let mut bad_stream_len = encoded_s;
     bad_stream_len[39] = 1;
-    assert!(matches!(StreamHeader::from_bytes(&bad_stream_len), Err(Error::Format(_))));
+    assert!(matches!(
+        StreamHeader::from_bytes(&bad_stream_len),
+        Err(Error::Format(_))
+    ));
 }
 
 #[test]
@@ -130,7 +136,11 @@ fn round_trip_empty_one_byte_exact_multiples_and_multi_chunk() {
         let pt = pattern_bytes(size);
         let ct = encrypt_bytes(&key, aad, cs, &pt, &mut rng).unwrap();
         let expected_chunks = chunk_count_for_plaintext_len(cs, size as u64);
-        assert_eq!(ct.len(), HEADER_LEN + size + (expected_chunks as usize) * TAG_LEN, "size={size}");
+        assert_eq!(
+            ct.len(),
+            HEADER_LEN + size + (expected_chunks as usize) * TAG_LEN,
+            "size={size}"
+        );
 
         let header = StreamHeader::from_bytes(&ct).unwrap();
         assert_eq!(header.total_plaintext_len, Some(size as u64));
@@ -217,7 +227,7 @@ fn random_access_range_decryption_matches_plaintext_byte_for_byte() {
     let key = test_key(&mut rng);
     let aad = b"seekable-object";
     let cs = MIN_CHUNK_SIZE; // 4096
-    // 5 chunks: 4 full chunks (16384 bytes) + 901 bytes = 17285 bytes
+                             // 5 chunks: 4 full chunks (16384 bytes) + 901 bytes = 17285 bytes
     let pt = pattern_bytes(cs as usize * 4 + 901);
     let ct = encrypt_bytes(&key, aad, cs, &pt, &mut rng).unwrap();
     let header = StreamHeader::from_bytes(&ct).unwrap();
@@ -246,12 +256,12 @@ fn random_access_range_decryption_matches_plaintext_byte_for_byte() {
     let ranges: [(u64, u64); 8] = [
         (0, 1),
         (0, 4096),
-        (4095, 2),                 // crosses chunk 0 -> 1
-        (5000, 9000),              // spans chunks 1..=3
-        (4096, 4096),              // exact chunk 1
-        (12000, 5285),             // spans chunks 2..=4 (ends at EOF)
-        (16384, 901),              // exact final chunk
-        (17284, 1),                // final byte
+        (4095, 2),     // crosses chunk 0 -> 1
+        (5000, 9000),  // spans chunks 1..=3
+        (4096, 4096),  // exact chunk 1
+        (12000, 5285), // spans chunks 2..=4 (ends at EOF)
+        (16384, 901),  // exact final chunk
+        (17284, 1),    // final byte
     ];
     for (offset, len) in ranges {
         let range = ciphertext_range_for_plaintext_range(&header, offset, len).unwrap();
@@ -270,16 +280,7 @@ fn random_access_range_decryption_matches_plaintext_byte_for_byte() {
 
     // Also test range decryption in streaming mode (total_plaintext_len = None) where caller clamps byte_end to file size.
     let mut ct_stream = Vec::new();
-    let hdr_stream = encrypt_stream(
-        &key,
-        aad,
-        cs,
-        None,
-        &mut Cursor::new(&pt),
-        &mut ct_stream,
-        &mut rng,
-    )
-    .unwrap();
+    let hdr_stream = encrypt_stream(&key, aad, cs, None, &mut Cursor::new(&pt), &mut ct_stream, &mut rng).unwrap();
     let total_pt = plaintext_len_from_ciphertext_len(&hdr_stream, ct_stream.len() as u64).unwrap();
     assert_eq!(total_pt, pt.len() as u64);
     let total_chunks = chunk_count_for_plaintext_len(cs, total_pt);
@@ -454,8 +455,8 @@ fn chunk_aad_and_nonce_bind_index_and_finality() {
 fn known_answer_test_vectors() {
     // Deterministic fixed key, base_nonce, and external AAD.
     let key = Key32::from_bytes([
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
+        0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
     ]);
     let base_nonce = [
         0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
@@ -465,8 +466,7 @@ fn known_answer_test_vectors() {
     // Vector 1: empty 0-byte stream (chunk_size = 4096, total_plaintext_len = Some(0)).
     let hdr_empty = StreamHeader::with_base_nonce(MIN_CHUNK_SIZE, base_nonce, Some(0)).unwrap();
     let ct_empty = encrypt_bytes_with_header(hdr_empty, &key, aad, b"").unwrap();
-    let expected_empty_hdr =
-        "4d51565354524d000101000000001000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000000000";
+    let expected_empty_hdr = "4d51565354524d000101000000001000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000000000";
     assert_eq!(hex(&ct_empty[..HEADER_LEN]), expected_empty_hdr);
 
     // Cross-verify Vector 1 tag independently via raw HKDF-SHA256 + AES-256-GCM.
@@ -484,22 +484,23 @@ fn known_answer_test_vectors() {
         &[1u8],
     ]);
     let expected_empty_tag = raw_cipher
-        .encrypt(&Nonce::from(raw_iv), Payload { msg: b"", aad: &raw_aad0 })
+        .encrypt(
+            &Nonce::from(raw_iv),
+            Payload {
+                msg: b"",
+                aad: &raw_aad0,
+            },
+        )
         .unwrap();
     assert_eq!(&ct_empty[HEADER_LEN..], &expected_empty_tag[..]);
-    assert_eq!(
-        hex(&ct_empty[HEADER_LEN..]),
-        "7f7b3baf2a20ab7a25d4f4b46282265c"
-    );
+    assert_eq!(hex(&ct_empty[HEADER_LEN..]), "7f7b3baf2a20ab7a25d4f4b46282265c");
     assert_eq!(&decrypt_bytes(&key, aad, &ct_empty).unwrap()[..], b"");
 
     // Vector 2: 2-chunk stream (4096 + 17 = 4113 bytes deterministic plaintext).
     let pt_multi = pattern_bytes(MIN_CHUNK_SIZE as usize + 17);
-    let hdr_multi =
-        StreamHeader::with_base_nonce(MIN_CHUNK_SIZE, base_nonce, Some(pt_multi.len() as u64)).unwrap();
+    let hdr_multi = StreamHeader::with_base_nonce(MIN_CHUNK_SIZE, base_nonce, Some(pt_multi.len() as u64)).unwrap();
     let ct_multi = encrypt_bytes_with_header(hdr_multi, &key, aad, &pt_multi).unwrap();
-    let expected_multi_hdr =
-        "4d51565354524d000101000000001000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000001011";
+    let expected_multi_hdr = "4d51565354524d000101000000001000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000001011";
     assert_eq!(hex(&ct_multi[..HEADER_LEN]), expected_multi_hdr);
     assert_eq!(ct_multi.len(), HEADER_LEN + 4096 + 16 + 17 + 16);
 

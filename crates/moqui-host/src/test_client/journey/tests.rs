@@ -95,9 +95,15 @@ fn outline_and_normalizer_produce_deterministic_normalized_transcript() {
     assert!(text.contains("path /qapps/Sales/Opportunities/<id1>"), "{text}");
     assert!(text.contains("title Opportunity: <name1>"), "{text}");
     assert!(text.contains("heading 1 \"<name1>\""), "{text}");
-    assert!(text.contains("region header: button \"More\", button \"Change stage\""), "{text}");
+    assert!(
+        text.contains("region header: button \"More\", button \"Change stage\""),
+        "{text}"
+    );
     assert!(text.contains("region main: tab \"Overview\" selected"), "{text}");
-    assert!(text.contains("field \"Account\" value \"Wingtip Traders\" readonly"), "{text}");
+    assert!(
+        text.contains("field \"Account\" value \"Wingtip Traders\" readonly"),
+        "{text}"
+    );
     assert!(text.contains("status \"Updated <datetime> (today)\""), "{text}");
     assert!(text.contains("table \"Items\" rows 2"), "{text}");
     assert!(text.contains("row \"Row A | 12345.67\""), "{text}");
@@ -241,19 +247,45 @@ fn layout_grade_distinguishes_same_minor_and_significant_changes() {
         number: 1,
         viewport: "desktop".to_string(),
         regions: vec![
-            ("header".to_string(), layout::Rect { x: 0.0, y: 0.0, w: 1280.0, h: 64.0 }),
-            ("main".to_string(), layout::Rect { x: 0.0, y: 64.0, w: 1000.0, h: 900.0 }),
+            (
+                "header".to_string(),
+                layout::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1280.0,
+                    h: 64.0,
+                },
+            ),
+            (
+                "main".to_string(),
+                layout::Rect {
+                    x: 0.0,
+                    y: 64.0,
+                    w: 1000.0,
+                    h: 900.0,
+                },
+            ),
         ],
         elements: vec![
             layout::Element {
                 key: "button \"Save\"".to_string(),
                 region: "header".to_string(),
-                rect: layout::Rect { x: 900.0, y: 12.0, w: 100.0, h: 36.0 },
+                rect: layout::Rect {
+                    x: 900.0,
+                    y: 12.0,
+                    w: 100.0,
+                    h: 36.0,
+                },
             },
             layout::Element {
                 key: "textbox \"Account\"".to_string(),
                 region: "main".to_string(),
-                rect: layout::Rect { x: 20.0, y: 40.0, w: 400.0, h: 40.0 },
+                rect: layout::Rect {
+                    x: 20.0,
+                    y: 40.0,
+                    w: 400.0,
+                    h: 40.0,
+                },
             },
         ],
     };
@@ -274,19 +306,25 @@ fn layout_grade_distinguishes_same_minor_and_significant_changes() {
     let mut cross_region = base.clone();
     cross_region.elements[0].region = "main".to_string();
     let graded = layout::grade(&base, &cross_region);
-    assert!(graded.iter().any(|(g, msg)| *g == Grade::Significant && msg.contains("moved from region header to region main")));
+    assert!(graded
+        .iter()
+        .any(|(g, msg)| *g == Grade::Significant && msg.contains("moved from region header to region main")));
 
     // Region resized > 10% => Significant
     let mut big_region = base.clone();
     big_region.regions[0].1.h = 90.0;
     let graded = layout::grade(&base, &big_region);
-    assert!(graded.iter().any(|(g, msg)| *g == Grade::Significant && msg.contains("region header changed size")));
+    assert!(graded
+        .iter()
+        .any(|(g, msg)| *g == Grade::Significant && msg.contains("region header changed size")));
 
     // Region reordered => Significant
     let mut reordered = base.clone();
     reordered.regions.reverse();
     let graded = layout::grade(&base, &reordered);
-    assert!(graded.iter().any(|(g, msg)| *g == Grade::Significant && msg.contains("changed order")));
+    assert!(graded
+        .iter()
+        .any(|(g, msg)| *g == Grade::Significant && msg.contains("changed order")));
 
     // Format / parse / merge round-trip
     let text = layout::format(std::slice::from_ref(&base));
@@ -360,24 +398,52 @@ fn loading_checks_catch_extra_request_byte_bloat_and_timing_regression() {
     let mut extra_req = limit.clone();
     *extra_req.kinds.entry("fetch".to_string()).or_insert(0) += 1;
     let fails = loading::check(&limit, &extra_req);
-    assert!(fails.iter().any(|f| f.contains("3 fetch requests, over the limit of 2")), "{fails:?}");
+    assert!(
+        fails
+            .iter()
+            .any(|f| f.contains("3 fetch requests, over the limit of 2")),
+        "{fails:?}"
+    );
 
     // Planted break 2: bytes > +10%
     let mut bloated = limit.clone();
     bloated.bytes = 110_001;
     let fails = loading::check(&limit, &bloated);
-    assert!(fails.iter().any(|f| f.contains("110001 bytes, over the limit")), "{fails:?}");
+    assert!(
+        fails.iter().any(|f| f.contains("110001 bytes, over the limit")),
+        "{fails:?}"
+    );
 
     // Timing baseline & regression above noise floor (>20%, >3x spread, >100ms)
     let mut base_runs = BTreeMap::new();
     base_runs.insert(
         "app/Flow desktop 1".to_string(),
         vec![
-            loading::Times { settle_ms: 480.0, long_tasks: 0.0, server_ms: 40.0 },
-            loading::Times { settle_ms: 500.0, long_tasks: 0.0, server_ms: 42.0 },
-            loading::Times { settle_ms: 510.0, long_tasks: 0.0, server_ms: 41.0 },
-            loading::Times { settle_ms: 495.0, long_tasks: 0.0, server_ms: 39.0 },
-            loading::Times { settle_ms: 505.0, long_tasks: 0.0, server_ms: 40.0 },
+            loading::Times {
+                settle_ms: 480.0,
+                long_tasks: 0.0,
+                server_ms: 40.0,
+            },
+            loading::Times {
+                settle_ms: 500.0,
+                long_tasks: 0.0,
+                server_ms: 42.0,
+            },
+            loading::Times {
+                settle_ms: 510.0,
+                long_tasks: 0.0,
+                server_ms: 41.0,
+            },
+            loading::Times {
+                settle_ms: 495.0,
+                long_tasks: 0.0,
+                server_ms: 39.0,
+            },
+            loading::Times {
+                settle_ms: 505.0,
+                long_tasks: 0.0,
+                server_ms: 40.0,
+            },
         ],
     );
     let base = loading::baseline(&base_runs);
@@ -387,9 +453,21 @@ fn loading_checks_catch_extra_request_byte_bloat_and_timing_regression() {
     small.insert(
         "app/Flow desktop 1".to_string(),
         vec![
-            loading::Times { settle_ms: 545.0, long_tasks: 0.0, server_ms: 41.0 },
-            loading::Times { settle_ms: 550.0, long_tasks: 0.0, server_ms: 42.0 },
-            loading::Times { settle_ms: 555.0, long_tasks: 0.0, server_ms: 40.0 },
+            loading::Times {
+                settle_ms: 545.0,
+                long_tasks: 0.0,
+                server_ms: 41.0,
+            },
+            loading::Times {
+                settle_ms: 550.0,
+                long_tasks: 0.0,
+                server_ms: 42.0,
+            },
+            loading::Times {
+                settle_ms: 555.0,
+                long_tasks: 0.0,
+                server_ms: 40.0,
+            },
         ],
     );
     let (fails, _) = loading::compare_times(&base, &small);
@@ -400,13 +478,30 @@ fn loading_checks_catch_extra_request_byte_bloat_and_timing_regression() {
     slow.insert(
         "app/Flow desktop 1".to_string(),
         vec![
-            loading::Times { settle_ms: 690.0, long_tasks: 0.0, server_ms: 41.0 },
-            loading::Times { settle_ms: 700.0, long_tasks: 0.0, server_ms: 42.0 },
-            loading::Times { settle_ms: 710.0, long_tasks: 0.0, server_ms: 40.0 },
+            loading::Times {
+                settle_ms: 690.0,
+                long_tasks: 0.0,
+                server_ms: 41.0,
+            },
+            loading::Times {
+                settle_ms: 700.0,
+                long_tasks: 0.0,
+                server_ms: 42.0,
+            },
+            loading::Times {
+                settle_ms: 710.0,
+                long_tasks: 0.0,
+                server_ms: 40.0,
+            },
         ],
     );
     let (fails, moved) = loading::compare_times(&base, &slow);
-    assert!(fails.iter().any(|f| f.contains("settleMs: 700") && f.contains("needs approval")), "{fails:?}");
+    assert!(
+        fails
+            .iter()
+            .any(|f| f.contains("settleMs: 700") && f.contains("needs approval")),
+        "{fails:?}"
+    );
     assert!(moved.iter().any(|m| m.contains("settleMs: 500 to 700")), "{moved:?}");
 
     // Server-Timing parser
@@ -435,7 +530,10 @@ fn record_is_refused_in_ci_and_timed_waits_are_rejected() {
 #[test]
 fn changed_selection_maps_components_dependents_and_fails_open() {
     let dirs = vec![
-        ("mr-mantle".to_string(), "runtime/components/addon/mr-mantle".to_string()),
+        (
+            "mr-mantle".to_string(),
+            "runtime/components/addon/mr-mantle".to_string(),
+        ),
         ("mr-boss".to_string(), "runtime/components/addon/mr-boss".to_string()),
         ("mr-pass".to_string(), "runtime/components/addon/mr-pass".to_string()),
     ];
@@ -504,10 +602,7 @@ fn gate_and_catalog_and_upgrade_checks_enforce_all_invariants() {
 
     // Gate passes when both required artifacts exist under <needs>/<job>/<artifact>/report.json
     let gate_ok = GateArgs {
-        require: vec![
-            "journey-results-desktop".to_string(),
-            "upgrade-results".to_string(),
-        ],
+        require: vec!["journey-results-desktop".to_string(), "upgrade-results".to_string()],
         artifacts: Some(needs.clone()),
         catalogs: Vec::new(),
     };
@@ -567,7 +662,9 @@ fn gate_and_catalog_and_upgrade_checks_enforce_all_invariants() {
     assert!(check_upgrade_tables(&rec, &obs_ok).is_empty());
     let upg_fails = check_upgrade_tables(&rec, &obs_empty);
     assert!(
-        upg_fails.iter().any(|f| f.contains("had 5 row(s)") && f.contains("now empty")),
+        upg_fails
+            .iter()
+            .any(|f| f.contains("had 5 row(s)") && f.contains("now empty")),
         "{upg_fails:?}"
     );
 
@@ -617,11 +714,24 @@ fn evaluate_against_recorded_catches_unexpected_error_and_golden_mismatches() {
         layout: vec![layout::Step {
             number: 1,
             viewport: "desktop".to_string(),
-            regions: vec![("main".to_string(), layout::Rect { x: 0.0, y: 0.0, w: 1280.0, h: 1000.0 })],
+            regions: vec![(
+                "main".to_string(),
+                layout::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1280.0,
+                    h: 1000.0,
+                },
+            )],
             elements: vec![layout::Element {
                 key: "button \"New\"".to_string(),
                 region: "main".to_string(),
-                rect: layout::Rect { x: 20.0, y: 20.0, w: 100.0, h: 36.0 },
+                rect: layout::Rect {
+                    x: 20.0,
+                    y: 20.0,
+                    w: 100.0,
+                    h: 36.0,
+                },
             }],
         }],
         loading: vec![loading::Step {
@@ -640,10 +750,15 @@ fn evaluate_against_recorded_catches_unexpected_error_and_golden_mismatches() {
 
     // Unexpected error fails
     let mut with_err = captured.clone();
-    with_err.errors.push("step 1: response: 500 Internal Server Error".to_string());
+    with_err
+        .errors
+        .push("step 1: response: 500 Internal Server Error".to_string());
     let failed = evaluate_against_recorded(&jfile, Viewport::Desktop, &with_err);
     assert!(!failed.ok);
-    assert!(failed.failure_lines().iter().any(|l| l.contains("500 Internal Server Error")));
+    assert!(failed
+        .failure_lines()
+        .iter()
+        .any(|l| l.contains("500 Internal Server Error")));
 
     // Transcript change fails
     let mut changed_tx = captured.clone();
@@ -715,15 +830,7 @@ fn parse_journey_args_supports_all_subcommands_and_rejects_bad_flags() {
         other => panic!("unexpected {other:?}"),
     }
 
-    match parse_journey_args(&args(&[
-        "gate",
-        "--require",
-        "a,b",
-        "--artifacts",
-        "/tmp/needs",
-    ]))
-    .unwrap()
-    {
+    match parse_journey_args(&args(&["gate", "--require", "a,b", "--artifacts", "/tmp/needs"])).unwrap() {
         JourneyCommand::Gate(g) => {
             assert_eq!(g.require, vec!["a", "b"]);
             assert_eq!(g.artifacts, Some(PathBuf::from("/tmp/needs")));

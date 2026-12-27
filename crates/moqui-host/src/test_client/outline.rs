@@ -162,7 +162,9 @@ const FIELDS: [&str; 9] = [
     "switch",
     "listbox",
 ];
-const STATES: [&str; 7] = ["selected", "checked", "expanded", "pressed", "disabled", "readonly", "required"];
+const STATES: [&str; 7] = [
+    "selected", "checked", "expanded", "pressed", "disabled", "readonly", "required",
+];
 
 /// The region name of a landmark role with its accessible name, or `None` for a role that is not a landmark. A form
 /// or a region is a landmark only with a name, as for assistive technology.
@@ -255,7 +257,11 @@ fn walk(node: &AxNode, by_id: &HashMap<&str, &AxNode>, region: &str, out: &mut O
     }
     match role {
         "heading" => {
-            let level = node.props.get("level").and_then(|level| level.parse().ok()).unwrap_or(2);
+            let level = node
+                .props
+                .get("level")
+                .and_then(|level| level.parse().ok())
+                .unwrap_or(2);
             item(Kind::Heading(level), out);
         }
         _ if CONTROLS.contains(&role) => item(Kind::Control, out),
@@ -353,9 +359,7 @@ pub(crate) fn transcript_lines(outline: &Outline) -> Vec<String> {
     // the line index of each region's line, and its controls
     let mut region_line: HashMap<String, usize> = HashMap::new();
     let mut controls: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    let states = |item: &Item| -> String {
-        item.states.iter().map(|state| format!(" {state}")).collect()
-    };
+    let states = |item: &Item| -> String { item.states.iter().map(|state| format!(" {state}")).collect() };
     for item in &outline.items {
         let at = *region_line.entry(item.region.clone()).or_insert_with(|| {
             lines.push(String::new());

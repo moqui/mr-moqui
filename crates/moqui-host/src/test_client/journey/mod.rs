@@ -23,9 +23,9 @@ pub(crate) mod changed;
 pub(crate) mod gate;
 pub(crate) mod layout;
 pub(crate) mod loading;
-pub(crate) mod transcript;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -279,11 +279,9 @@ fn parse_gate_args(args: &[String]) -> Result<GateArgs, Error> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |name: &str| {
-            iter.next().cloned().ok_or_else(|| {
-                Error::new(format!(
-                    "{name} needs a value\nRun 'moqui help journey' for details."
-                ))
-            })
+            iter.next()
+                .cloned()
+                .ok_or_else(|| Error::new(format!("{name} needs a value\nRun 'moqui help journey' for details.")))
         };
         match arg.as_str() {
             "--require" => parsed.require.extend(
@@ -311,11 +309,9 @@ fn parse_exec_args(sub: &str, args: &[String]) -> Result<ExecArgs, Error> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |name: &str| {
-            iter.next().cloned().ok_or_else(|| {
-                Error::new(format!(
-                    "{name} needs a value\nRun 'moqui help journey' for details."
-                ))
-            })
+            iter.next()
+                .cloned()
+                .ok_or_else(|| Error::new(format!("{name} needs a value\nRun 'moqui help journey' for details.")))
         };
         match arg.as_str() {
             "--viewport" => parsed.viewports = parse_viewports(&value("--viewport")?)?,
@@ -348,9 +344,7 @@ fn parse_exec_args(sub: &str, args: &[String]) -> Result<ExecArgs, Error> {
             "--color-scheme" => {
                 let scheme = value("--color-scheme")?;
                 if !matches!(scheme.as_str(), "light" | "dark") {
-                    return Err(Error::new(format!(
-                        "--color-scheme is light or dark, not '{scheme}'"
-                    )));
+                    return Err(Error::new(format!("--color-scheme is light or dark, not '{scheme}'")));
                 }
                 parsed.color_scheme = scheme;
             }
@@ -542,8 +536,8 @@ pub(crate) fn discover_journeys_in(
 }
 
 fn collect_journey_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), Error> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|err| Error::new(format!("could not read {}: {err}", dir.display())))?;
+    let entries =
+        std::fs::read_dir(dir).map_err(|err| Error::new(format!("could not read {}: {err}", dir.display())))?;
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
@@ -683,9 +677,7 @@ fn select_journeys(runtime: &Path, args: &ExecArgs) -> Result<(Vec<JourneyFile>,
                 // `moqui journey record <component> <App>/<name>`
                 journey_filters.push(target.trim_end_matches(".journey.js").to_string());
             } else {
-                return Err(Error::new(format!(
-                    "unknown component or journey target '{target}'"
-                )));
+                return Err(Error::new(format!("unknown component or journey target '{target}'")));
             }
         }
     }
@@ -851,7 +843,10 @@ pub(crate) fn extract_layout(
         let is_control = matches!(item.kind, outline::Kind::Control);
         let m = parse_measured(raw, key.clone(), &item.role, false, is_control);
         if m.visible {
-            let rel_rect = match region_boxes.get(&item.region).or_else(|| region_boxes.get(&norm_region)) {
+            let rel_rect = match region_boxes
+                .get(&item.region)
+                .or_else(|| region_boxes.get(&norm_region))
+            {
                 Some(rr) => layout::Rect {
                     x: m.rect.x - rr.x,
                     y: m.rect.y - rr.y,
@@ -938,10 +933,7 @@ pub(crate) fn extract_table_counts(blocks: &[transcript::Block]) -> Vec<(String,
 
 /// Check B8 upgrade invariant: any list/table that had rows (> 0) in step 1 of the recorded transcript must not be
 /// empty (0 rows or missing) after upgrading from the release snapshot.
-pub(crate) fn check_upgrade_tables(
-    recorded: &[transcript::Block],
-    observed: &[transcript::Block],
-) -> Vec<String> {
+pub(crate) fn check_upgrade_tables(recorded: &[transcript::Block], observed: &[transcript::Block]) -> Vec<String> {
     let rec_first: Vec<transcript::Block> = recorded.iter().take(1).cloned().collect();
     let obs_first: Vec<transcript::Block> = observed.iter().take(1).cloned().collect();
     let rec_tables = extract_table_counts(&rec_first);
@@ -1094,17 +1086,10 @@ pub(crate) fn find_release_snapshot(runtime: &Path, from_release: &str) -> Resul
         if dump.is_file() {
             return Ok(dump);
         }
-        return Err(Error::new(format!(
-            "release snapshot not found at {}",
-            dump.display()
-        )));
+        return Err(Error::new(format!("release snapshot not found at {}", dump.display())));
     }
-    let entries = std::fs::read_dir(&save_dir).map_err(|err| {
-        Error::new(format!(
-            "no release snapshots under {}: {err}",
-            save_dir.display()
-        ))
-    })?;
+    let entries = std::fs::read_dir(&save_dir)
+        .map_err(|err| Error::new(format!("no release snapshots under {}: {err}", save_dir.display())))?;
     let mut candidates: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
@@ -1117,15 +1102,12 @@ pub(crate) fn find_release_snapshot(runtime: &Path, from_release: &str) -> Resul
         })
         .collect();
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
-    candidates
-        .pop()
-        .map(|(_, dump)| dump)
-        .ok_or_else(|| {
-            Error::new(format!(
-                "no release-*/moqui.dump snapshot found under {}",
-                save_dir.display()
-            ))
-        })
+    candidates.pop().map(|(_, dump)| dump).ok_or_else(|| {
+        Error::new(format!(
+            "no release-*/moqui.dump snapshot found under {}",
+            save_dir.display()
+        ))
+    })
 }
 
 /// Per-journey host state while executing a `.journey.js` file.
@@ -1231,7 +1213,10 @@ impl JourneyHost {
                 };
                 if let Err(err) = settle_res {
                     let mut state = lock(&self.state);
-                    state.captured.errors.push(format!("step {step_number} ({step_name}): {err}"));
+                    state
+                        .captured
+                        .errors
+                        .push(format!("step {step_number} ({step_name}): {err}"));
                     return Err(err);
                 }
                 let settle_ms = {
@@ -1272,10 +1257,11 @@ impl JourneyHost {
                     );
                     let (layout_step, page_metrics, measured_items) =
                         extract_layout(&capture, step_number, viewport.name(), &mut state.normalizer);
-                    let always_fails: Vec<String> = layout::always_failures(&page_metrics, &measured_items, viewport.is_phone())
-                        .into_iter()
-                        .map(|msg| format!("step {step_number}: {msg}"))
-                        .collect();
+                    let always_fails: Vec<String> =
+                        layout::always_failures(&page_metrics, &measured_items, viewport.is_phone())
+                            .into_iter()
+                            .map(|msg| format!("step {step_number}: {msg}"))
+                            .collect();
                     let loading_step = loading::Step {
                         number: step_number,
                         viewport: viewport.name().to_string(),
@@ -1385,9 +1371,7 @@ impl SpecHost for JourneyHost {
         if name.starts_with("journey.") {
             let parsed: Value =
                 serde_json::from_str(args).map_err(|err| format!("{name}: the arguments did not read: {err}"))?;
-            return self
-                .handle_journey_call(name, &parsed)
-                .map(|value| value.to_string());
+            return self.handle_journey_call(name, &parsed).map(|value| value.to_string());
         }
         self.client.call(name, args)
     }
@@ -1403,7 +1387,13 @@ impl SpecHost for JourneyHost {
 
 fn sanitize_filename(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect()
 }
 
@@ -1518,11 +1508,7 @@ fn acquire_server(
         ));
         let mut child = serve::start(&suite_server, &log, 0, &client_args)?;
         let ready = child.ready()?;
-        print(&format!(
-            "Journey server: {} (pid {})",
-            ready.url,
-            child.process.id()
-        ));
+        print(&format!("Journey server: {} (pid {})", ready.url, child.process.id()));
         let server = Server::parse(&ready.url, true)?;
         let client = http_client(args.insecure)?;
         check_server(&client, &server, Some(30.0))?;
@@ -1711,8 +1697,8 @@ fn run_against_server(
             .map_err(|err| Error::new(format!("could not create {}: {err}", out_dir.display())))?;
         let base_out = out_dir.join("loading-baseline.json");
         let baseline_json = loading::baseline(&all_times);
-        let text = serde_json::to_string_pretty(&baseline_json)
-            .map_err(|err| Error::new(format!("baseline JSON: {err}")))?;
+        let text =
+            serde_json::to_string_pretty(&baseline_json).map_err(|err| Error::new(format!("baseline JSON: {err}")))?;
         std::fs::write(&base_out, text)
             .map_err(|err| Error::new(format!("could not write {}: {err}", base_out.display())))?;
         print(&format!("Baseline: {}", base_out.display()));
@@ -1782,7 +1768,11 @@ fn run_one_journey(
     }
     for case in result.cases {
         if let moqui_devkit::testkit::Outcome::Failed(failure) = case.outcome {
-            if !captured.errors.iter().any(|existing| existing.contains(&failure.message)) {
+            if !captured
+                .errors
+                .iter()
+                .any(|existing| existing.contains(&failure.message))
+            {
                 captured.errors.push(failure.message);
             }
         } else if let moqui_devkit::testkit::Outcome::Skipped(reason) = case.outcome {
@@ -1799,11 +1789,11 @@ fn execute_upgrade(args: &ExecArgs, print: &mut dyn FnMut(&str)) -> Result<(), E
     let out_dir = args.out.clone().unwrap_or_else(|| default_out_dir(&runtime));
     let (journeys, missing_catalog) = select_journeys(&runtime, args)?;
 
-    let (server, child, scratch_to_clean) = if let Some(url) = args.server.clone().or_else(|| {
-        std::env::var("MOQUI_TEST_SERVER")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-    }) {
+    let (server, child, scratch_to_clean) = if let Some(url) = args
+        .server
+        .clone()
+        .or_else(|| std::env::var("MOQUI_TEST_SERVER").ok().filter(|v| !v.trim().is_empty()))
+    {
         let server = Server::parse(&url, args.allow_http)?;
         let client = http_client(args.insecure)?;
         check_server(&client, &server, args.wait)?;
@@ -1821,7 +1811,11 @@ fn execute_upgrade(args: &ExecArgs, print: &mut dyn FnMut(&str)) -> Result<(), E
         let scratch = out_dir.join("upgrade-runtime");
         prepare_upgrade_runtime(&runtime, &scratch)?;
         let cluster_dir = scratch.join("db/embedded");
-        print(&format!("Restoring snapshot {} into {}", dump.display(), cluster_dir.display()));
+        print(&format!(
+            "Restoring snapshot {} into {}",
+            dump.display(),
+            cluster_dir.display()
+        ));
         let exe = std::env::current_exe()
             .map_err(|err| Error::new("could not find this binary to restore snapshot").with_source(err))?;
         let status = Command::new(&exe)
@@ -1840,10 +1834,11 @@ fn execute_upgrade(args: &ExecArgs, print: &mut dyn FnMut(&str)) -> Result<(), E
         }
         let log = out_dir.join("upgrade-server.log");
         let client_args = args.to_client_args();
-        let serve_component = journeys
-            .first()
-            .map_or("webroot", |_| "webroot");
-        print(&format!("Starting upgraded server on restored snapshot (log {})", log.display()));
+        let serve_component = journeys.first().map_or("webroot", |_| "webroot");
+        print(&format!(
+            "Starting upgraded server on restored snapshot (log {})",
+            log.display()
+        ));
         let mut child = serve::start_existing_db(&scratch, serve_component, &log, &client_args)?;
         let ready = child.ready()?;
         print(&format!("Upgraded server ready: {}", ready.url));
@@ -1868,16 +1863,7 @@ fn execute_upgrade(args: &ExecArgs, print: &mut dyn FnMut(&str)) -> Result<(), E
         let source = std::fs::read_to_string(&journey.path)
             .map_err(|err| Error::new(format!("could not read {}: {err}", journey.path.display())))?;
         let viewport = args.viewports.first().copied().unwrap_or(Viewport::Desktop);
-        let captured = run_one_journey(
-            &client_host,
-            journey,
-            &source,
-            viewport,
-            args,
-            &shots_dir,
-            true,
-            false,
-        );
+        let captured = run_one_journey(&client_host, journey, &source, viewport, args, &shots_dir, true, false);
         let mut errors = captured.errors.clone();
         if let Ok(recorded_text) = std::fs::read_to_string(journey.transcript_path(viewport)) {
             let recorded = transcript::parse(&recorded_text);

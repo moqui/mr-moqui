@@ -1278,8 +1278,12 @@ impl SpecBrowser {
         let mut at = self.at(args)?;
         let session = at.page.session.clone();
         at.driver.use_tab(&session);
-        at.driver.call("Network.setCacheDisabled", json!({ "cacheDisabled": true }))?;
-        at.driver.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": JOURNEY_PAGE }))?;
+        at.driver
+            .call("Network.setCacheDisabled", json!({ "cacheDisabled": true }))?;
+        at.driver.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": JOURNEY_PAGE }),
+        )?;
         at.eval(JOURNEY_PAGE)?;
         at.driver.measure_traffic(&session);
         Ok(())
@@ -1361,7 +1365,9 @@ impl SpecBrowser {
             let Ok(resolved) = at.driver.call("DOM.resolveNode", json!({ "backendNodeId": backend })) else {
                 continue;
             };
-            let Some(object) = resolved["object"]["objectId"].as_str() else { continue };
+            let Some(object) = resolved["object"]["objectId"].as_str() else {
+                continue;
+            };
             at.driver.call(
                 "Runtime.callFunctionOn",
                 json!({ "objectId": object,
