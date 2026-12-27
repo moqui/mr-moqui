@@ -25,7 +25,7 @@
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true" generic-access="none">
+  <entity entity-name="DelegatedSession" package="moqui.security.public" watch="false" runtime="true" generic-access="none">
     <field name="delegatedSessionId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="visitId" type="id"><description>The visit it was issued in, whose end ends it, or the session's key where

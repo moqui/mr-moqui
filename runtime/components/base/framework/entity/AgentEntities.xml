@@ -545,8 +545,8 @@ along with this software (see the LICENSE.md file). If not, see
             sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
             those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
             One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server (an
-            OAuth grant, a login key's hash or an app password, with events/ before it for one that polls), whose
-            credential's scope is narrowScope; it ends with that. With tellOwn the changes made over the connection are told too.
+            OAuth grant, a login key's hash or an app password), whose credential's scope is narrowScope; it ends with that.
+            With tellOwn the changes made over the connection are told too.
             markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
             changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
             last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
@@ -1385,7 +1385,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGPR_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
-    <entity entity-name="BrowserWorker" package="moqui.agent" runtime="true" use="nontransactional" cache="never">
+    <entity entity-name="BrowserWorker" package="moqui.agent" watch="false" runtime="true" use="nontransactional" cache="never">
         <description>A browser worker a node holds a link to (plans/archive/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
             is: the node refreshes it while the link is up; one whose heartbeat is older than a minute is gone.</description>
         <field name="workerId" type="text-medium" is-pk="true"/>

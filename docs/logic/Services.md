@@ -143,8 +143,8 @@ error, so a caller asks it in its own transaction, sees its own new work, and ha
 
 | Service | Answer |
 |---|---|
-| `mantle.party.CommunicationServices.get#RecordLinkInfo` with `checkOnly` | `recordVisible`, and `notVisibleReason` for a log |
-| `org.moqui.chat.ChatServices.check#RecordVisible` | `recordVisible` from the theme's `STRT_RECORD_VISIBLE_SERVICE` hook |
+| `mantle.party.CommunicationServices.get#RecordLinkInfo` with `checkOnly` | `recordVisible`, `recordTypeKnown` false for an entity with no `RecordLinkType` row, and `notVisibleReason` for a log |
+| `org.moqui.chat.ChatServices.check#RecordVisible` | `recordVisible` from the theme's `STRT_RECORD_VISIBLE_SERVICE` hook, and `recordTypeKnown` where the hook says it |
 | `org.moqui.resource.FileServices.get#DriveAccess`, `check#RecordPaths` | `level`; `visible` of each path |
 | `org.moqui.resource.WikiServices.get#WikiPageAccess` | `canView`, `canUpdate`, `canAdmin` |
 

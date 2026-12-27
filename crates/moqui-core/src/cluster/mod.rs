@@ -772,6 +772,11 @@ pub fn has_live_peers(factory: &ExecutionContextFactory) -> bool {
     !lock(&ClusterState::of(factory).peers).urls.is_empty()
 }
 
+/// The addresses of those members, as the heartbeat last read them; one for all that listen on Postgres `NOTIFY`.
+pub(crate) fn peer_addresses(factory: &ExecutionContextFactory) -> Vec<String> {
+    lock(&ClusterState::of(factory).peers).urls.clone()
+}
+
 /// Whether `instance_id` is a live member of this factory's cluster (its heartbeat within the window): an edge node
 /// that names a member's id is refused (plans/archive/Edge-Node.md §5.4).
 ///

@@ -275,7 +275,9 @@ along with this software (see the LICENSE.md file). If not, see
             called as the user, with the caller's authorization and entity filters, with recordEntityName, recordId and
             checkOnly true, and answers recordVisible. No such theme value: false (only members reach record rooms, and only
             managers a records drive's record folders, FileServices.check#RecordPaths), logged once. A service that fails or
-            answers no recordVisible: false, logged once. Adds no error. The hook runs in the caller's transaction, so it
+            answers no recordVisible: false, logged once. recordTypeKnown false, beside recordVisible false, says that the
+            service has no rule for the type of record at all, which is no refusal of this one: only org.moqui.ui.WatchServices
+            get#People goes by it. Adds no error. The hook runs in the caller's transaction, so it
             sees records the caller made; with checkOnly it must answer without an error, which would mark that
             transaction rollback-only (docs/logic/Services.md). userId asks for another user, only with authorization disabled
             (else false, logged): the hook of that user's theme runs as that user, with authorization on, in the caller's
@@ -291,6 +293,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="recordVisible" type="Boolean"/>
+            <parameter name="recordTypeKnown" type="Boolean"><description>False only when the hook says that it knows no record of
+                this type; empty when it says nothing of it, or was not asked</description></parameter>
             <parameter name="fileRule" type="Boolean"><description>Whether the hook has a rule of its own for the record's
                 files, and is to be asked for each (recordFile)</description></parameter>
             <parameter name="hookService"/>

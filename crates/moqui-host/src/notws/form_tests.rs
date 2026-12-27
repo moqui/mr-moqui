@@ -77,6 +77,7 @@ impl Server {
             id: Arc::from("T1"),
             key: RECORD,
             viewers: true,
+            read: true,
         };
         let form = Form {
             key: KEY,

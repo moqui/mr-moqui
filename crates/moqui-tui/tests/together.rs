@@ -719,9 +719,9 @@ fn a_save_without_the_room_is_told_later() {
 /// A text that is too long to share is saved with what the draft has of it, which does not come back.
 #[test]
 fn a_text_too_long_to_share_is_saved() {
-    let mut ben = Ben::together(json!({ "memo": ["Notes:", "1-2"] }));
+    let mut ben = Ben::together(json!({ "memo": ["One. Notes:", "1-2"] }));
     ben.session
-        .set_buffer("F.memo", format!("Notes:{}", " word".repeat(5000)));
+        .set_buffer("F.memo", format!("One. Notes:{}", " word".repeat(5000)));
     for round in 0..2 {
         let sent = ben.sent(5000);
         assert_eq!(sent.len(), 1, "{round}: {sent:?}");
@@ -797,6 +797,35 @@ fn a_draft_that_is_gone_is_made_again_of_what_each_has() {
     ben.told(joined("8", json!({ "memo": ["Now One two", "9-2"] })));
     assert_eq!(ben.shows("F.memo"), "Now One two three");
     assert_eq!(ben.sent(300)[0]["edit"], json!([[11, 0, " three"]]));
+}
+
+/// The screen was read again after Ben asked to be in the room: the answer is of the one before, and may lack what the record
+/// has now. He asks again, and the form shows no draft before that is answered.
+#[test]
+fn an_answer_for_a_screen_read_again_since_is_asked_for_once_more() {
+    let mut ben = Ben::new();
+    ben.alt_e();
+    ben.session.on_time(Instant::now());
+    let number = |frames: Vec<Value>| {
+        let mut joins = frames.into_iter().filter(|frame| frame["form"] == "join");
+        joins.next().map(|join| join["no"].clone())
+    };
+    let first = number(ben.session.take_frames()).unwrap();
+    ben.server.set("memo", "One new");
+    ben.press(Key::F(5));
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.shows("F.memo"), "One new");
+    let answer = |no: &Value, old: bool, values: Value| {
+        json!({ "form": "joined", "fields": { "memo": "long" }, "values": values, "saved": [], "kept": {}, "arrived": null, "draft": "1",
+            "peers": [], "saving": null, "old": old, "join": no })
+    };
+    ben.told(answer(&first, true, json!({ "memo": ["One two", "2-2"] })));
+    assert_eq!(ben.shows("F.memo"), "One new");
+    ben.session.on_time(Instant::now());
+    let second = number(ben.session.take_frames()).expect("asked again");
+    assert_ne!(first, second);
+    ben.told(answer(&second, true, json!({ "memo": ["One new two", "3-2"] })));
+    assert_eq!(ben.shows("F.memo"), "One new two", "once");
 }
 
 /// Half a date typed as the save of the empty field was on its way is no part of it.
@@ -1014,6 +1043,44 @@ fn typing_on_during_ones_own_save_asks_nothing() {
     assert_eq!(ben.question(), None);
     assert_eq!(ben.shows("F.memo"), "One two three");
     assert!(ben.session.is_dirty("F.memo"));
+}
+
+/// A screen read again before the user's own save was written has not what they saved: the room is not told that the record
+/// has that older text still, which would take it out for all.
+#[test]
+fn a_screen_from_before_ones_own_save_is_not_told_after_it() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " two");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "2-1");
+    ben.session.focus_key("F.save");
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    let save = ben.session.take_requests().remove(0);
+    ben.session.on_key(&KeyPress::plain(Key::F(5)));
+    let screen = ben.session.take_requests().remove(0);
+    let reply = ben.server.answer(&screen);
+    ben.session.on_reply(screen.id, reply);
+    ben.session.focus_key("F.memo");
+    ben.session.on_key(&KeyPress::plain(Key::End));
+    for ch in " three".chars() {
+        ben.session.on_key(&KeyPress::plain(Key::Char(ch)));
+    }
+    let reply = ben.server.answer(&save);
+    ben.session.on_reply(save.id, reply);
+    // the screen that the save asked for is on its way
+    ben.session.take_frames();
+    ben.push(json!({ "watch": "open" }));
+    ben.sent(400);
+    ben.joined(json!({ "memo": ["One two", "2-1"] }), &[]);
+    ben.session.take_frames();
+    ben.session.on_time(Instant::now() + Duration::from_millis(300));
+    let frames = ben.session.take_frames().into_iter();
+    let told: Vec<Value> = frames
+        .filter(|frame| frame["form"] == "record")
+        .map(|frame| frame["value"].clone())
+        .collect();
+    assert_eq!(told, [json!("One two")]);
+    assert_eq!(ben.shows("F.memo"), "One two three");
 }
 
 /// A date with no time is one at midnight, as when it is saved: it goes to the others, and a question about it shows it.

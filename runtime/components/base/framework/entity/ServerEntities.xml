@@ -110,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="payload" type="text-very-long"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="ClusterMember" package="moqui.server" runtime="true" cache="never" use="nontransactional">
+    <entity entity-name="ClusterMember" package="moqui.server" watch="false" runtime="true" cache="never" use="nontransactional">
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="clusterBaseUrl" type="text-medium"/>
         <field name="heartbeat" type="date-time"/>
@@ -1498,7 +1498,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notAfter" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.AcmeName"/>
     </entity>
-    <entity entity-name="BucketCounter" package="moqui.server" cache="never" runtime="true" use="transactional">
+    <entity entity-name="BucketCounter" package="moqui.server" watch="false" cache="never" runtime="true" use="transactional">
         <description>A cluster-wide fixed window. Each reservation checks and changes the counter under its row
             lock. A release cannot reduce a count below zero. The window starts in UTC and expires after two windows.</description>
         <field name="bucketId" type="id-long" is-pk="true"/>

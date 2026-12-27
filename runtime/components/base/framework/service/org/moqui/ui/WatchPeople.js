@@ -1,7 +1,7 @@
 // Who else has a record open, named as the current user may see them, and a chat with them (Entity Watch; WatchServices.xml;
 // docs/logic/Entity-Watch.md). CC0 plus patent grant.
 
-// the records of one ask, the people named at one, and those looked at for it
+// the records of one ask, the people named at one (and at most as many agents), and those looked at for it
 const RECORDS = 20
 const PEOPLE = 10
 const LOOKED_AT = 30
@@ -34,9 +34,10 @@ function quietly(what, run) {
 }
 
 /**
- * Whether the app lets the current user see the record: no for a type it does not know. Where no app says who may, their own
- * open screen does, as it does for the others at the record: each is there because their page showed it to them a while ago, by
- * their own authorization.
+ * Whether the app lets the current user see the record: "yes", "no", or "page" when it has no rule at all for records of this type
+ * (recordTypeKnown false): then only the pages count that had the record to show, by a find with their user's own authorization.
+ * A page may name a record that was kept from its user, as the id is the request's word. Where no app says who may, an open
+ * screen about it is enough. A failed or a refused ask is no.
  */
 function maySee(entity, id) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
@@ -46,7 +47,7 @@ function maySee(entity, id) {
     const own = Object.hasOwn(OWN_RULES, entity) ? OWN_RULES[entity] : null
     const out = quietly(`Whether ${ec.user.userId} may see ${entity} ${id}`, () => own ? {recordVisible: own(id), hookService: "own"} :
         ec.service.sync().name(CHAT + "check#RecordVisible").parameters({recordEntityName: entity, recordId: id}).call())
-    const visible = !!out && (out.recordVisible === true || !out.hookService)
+    const visible = !out ? "no" : out.recordVisible === true || !out.hookService ? "yes" : out.recordTypeKnown === false ? "page" : "no"
     cache.put(key, {at: Date.now(), visible})
     return visible
 }
@@ -128,13 +129,16 @@ function agentsAt(id, watchers) {
         own: row.userId === ec.user.userId, section: row.sectionHeading ?? null, editing: edits[row.agentKey], mark: null})).sort((a, b) => (a.agent < b.agent ? -1 : 1))
 }
 
-/** The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together). Null when no screen of the current user's own is about it. */
-function others(watchers) {
+/**
+ * The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together).
+ * Null when no screen of the current user's own is about it. With hadIt a page counts only when it had the record to show.
+ */
+function others(watchers, hadIt) {
     const me = ec.user.userId
     const here = new Map()
     let mine = false
     for (const one of Array.from(watchers || [])) {
-        if (String(one.userId).startsWith("agent:")) continue
+        if (String(one.userId).startsWith("agent:") || (hadIt && one.read !== true)) continue
         if (one.userId === me) mine = true
         else if (one.visible) here.set(one.userId, {userId: one.userId, editing: !!here.get(one.userId)?.editing || !!one.editing, mark: one.mark ?? null})
     }
@@ -145,8 +149,9 @@ function peopleAt(entity, id, options) {
     const out = {entity, id, people: [], more: 0, changedBy: null}
     const me = ec.user.userId
     const watchers = options.watchers || ec.entity.getWatchers(entity, id)
-    const here = others(watchers)
-    if (!here || !maySee(entity, id)) return out
+    const may = others(watchers) ? maySee(entity, id) : "no"
+    const here = may === "no" ? null : others(watchers, may === "page")
+    if (!here) return out
     const last = options.lastChange ? ec.entity.getLastChange(entity, id) : null
     const changer = last && last.userId !== me ? last.userId : null
     const looked = here.sort((a, b) => (a.userId < b.userId ? -1 : 1)).slice(0, LOOKED_AT)
@@ -160,9 +165,10 @@ function peopleAt(entity, id, options) {
         else people.push(Object.assign({}, person, {editing, mark}))
     }
     people.sort((a, b) => String(a.name || "~").localeCompare(String(b.name || "~")))
-    if (entity === "moqui.resource.wiki.WikiPage") people.push(...agentsAt(id, watchers))
     out.people = people.slice(0, PEOPLE)
     out.more = people.length - out.people.length
+    // after the people, whose number they do not change
+    if (entity === "moqui.resource.wiki.WikiPage") out.people.push(...agentsAt(id, watchers).slice(0, PEOPLE))
     if (someone) out.people.push({name: null, username: null, outside: false, chat: false, userId: null, editing: true})
     out.people.forEach((person, at) => { person.key = person.userId || "p" + at })
     if (changer && known.get(changer) && !known.get(changer).hidden) {

@@ -661,7 +661,7 @@ along with this software (see the LICENSE.md file). If not, see
             device signs out; revoke#UserDeviceKey names it (madeKeyList)</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
-    <entity entity-name="UserLoginKeyUse" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="UserLoginKeyUse" package="moqui.security" watch="false" use="transactional" cache="never">
         <description>A device key's use (D4): what each request signed in by the key writes, kept off the key's row (a
             credential the identity guards protect), so a use never rewrites it. Deleted with its key.</description>
         <field name="loginKey" type="text-medium" is-pk="true"><description>The key's stored hash (UserLoginKey.loginKey)</description></field>

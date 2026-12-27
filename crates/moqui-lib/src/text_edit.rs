@@ -164,6 +164,12 @@ pub fn is_within_word(text: &[u16], at: usize) -> bool {
     at > 0 && unit_in_word(text.get(at - 1)) && unit_in_word(text.get(at))
 }
 
+/// Whether a part of a text has some of a word and something else.
+fn is_mixed(text: &[u16]) -> bool {
+    let text = String::from_utf16_lossy(text);
+    text.contains(in_word) && !text.chars().all(in_word)
+}
+
 /// The words of a text, each other character on its own.
 fn words(text: &str) -> Vec<&str> {
     let mut list = Vec::new();
@@ -227,11 +233,15 @@ pub fn changes(old: &str, new: &str) -> Vec<Edit> {
     }
     let old = units(old);
     // within a word that got longer or shorter, only what was put in it or taken out; of a word in another's place nothing
-    // is kept, or two such by two users would mix
+    // is kept, nor of one in the place of two, or two such by two users would mix
     for edit in &mut list {
         if edit.out > 0 && !edit.put.is_empty() {
             let within = Edit::between(&old[edit.at..edit.at + edit.out], &edit.put);
-            if let Some(within) = within.filter(|within| within.out == 0 || within.put.is_empty()) {
+            let is_one = |within: &Edit| {
+                let gone = &old[edit.at + within.at..edit.at + within.at + within.out];
+                (gone.is_empty() || within.put.is_empty()) && !(is_mixed(gone) || is_mixed(&within.put))
+            };
+            if let Some(within) = within.filter(is_one) {
                 *edit = Edit {
                     at: edit.at + within.at,
                     ..within
@@ -492,6 +502,17 @@ mod tests {
         // two words in the place of one are both there, and none of a third is
         assert_eq!(merge("the wall", "the ball", "the well"), "the well ball");
         assert_eq!(merge("the wall", "the walls", "all the wall"), "all the walls");
+        // two words that have the letters of the one in whose place they came are not letters put in that, or another's word
+        // in the same place would get them; nor is it the other way
+        for (old, new, edit) in [
+            ("the a12 end", "the a18 b12 end", (4, 3, "a18 b12")),
+            ("the a18 b12 end", "the a12 end", (4, 7, "a12")),
+            ("the a12 end", "the a182 end", (6, 0, "8")),
+        ] {
+            let (at, out, put) = edit;
+            let put = units(put);
+            assert_eq!(changes(old, new), [Edit { at, out, put }], "{new}");
+        }
         // and what two put in the place of some words is not mixed
         assert_eq!(merge("one two three", "a b three", "c d three"), "c d a b three");
         // the user stays after the same word, counted in characters

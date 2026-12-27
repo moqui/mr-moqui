@@ -425,7 +425,9 @@ pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
     });
     if let Ok(Some(field)) = key {
         let values = FieldMap::from([(field, Value::string(id))]);
-        read::record(&facade, entity_name, &values, Some(viewers));
+        // the id is the request's word: a find of the page is what says that the user sees the record
+        let about = read::About { viewers, read: false };
+        read::record(&facade, entity_name, &values, Some(about));
     }
 }
 

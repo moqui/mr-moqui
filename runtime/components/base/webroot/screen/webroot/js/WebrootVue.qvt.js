@@ -4813,7 +4813,7 @@
             // added after the server's (the mobile app's phone contacts in Chat's new-chat pickers)
             optionsExtra: Function },
         emits: ["update:modelValue"],
-        data() { return { curOptions: this.options, allOptions: this.options, lastSearch: null, loading: false }; },
+        data() { return { curOptions: this.options, allOptions: this.options, lastSearch: null, loading: false, theirs: false }; },
         // Selected text stays visible: hide-selected suppresses the chips as well as a single value.
         template:
             '<q-select ref="qSelect" :model-value="modelValue" @update:model-value="handleInput"' +
@@ -4826,7 +4826,10 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { options(list, before) {
+        watch: { modelValue() {
+            this.theirs = this.isTheirs();
+            if (this.theirs) this.labelTheirs();
+        }, options(list, before) {
             // A parent form render can recreate its initial-options array, empty or with the option of the value it starts with.
             // Options that were fetched (a search's pages, what another field's change brought) are not discarded when that
             // unchanged seed is rendered again: the value chosen from them would show as its bare key.
@@ -4913,6 +4916,27 @@
                     if (abortFn) abortFn();
                 });
             },
+            // Whether another who fills in the form too chose the value that is here now. It stays theirs until it is another
+            // (theirs), also when this user goes on alone.
+            isTheirs() { return this.hasValue(this.modelValue) && othersValue(this.fields, this.name); },
+            // What another chose may be none of the options here: its label is asked for, as for the value a field starts with. One
+            // this user is not offered shows its key.
+            labelTheirs() {
+                if (!this.optionsUrl) return;
+                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.optionsParameters);
+                if (!hasAllParms && !this.dependsOptional) return;
+                const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
+                [].concat(this.modelValue).filter((value) => !(this.allOptions || []).some((option) => option.value === value)).forEach((value) => {
+                    moqui.request(this.optionsUrl, { method, params: Object.assign({}, reqData, { term: value, pageIndex: 0, selected: value }), load: moqui.loadFor(this) }).then((result) => {
+                        if (![].concat(this.modelValue).includes(value)) return;
+                        const found = this.processOptionList(Array.isArray(result.json) ? result.json : result.json && result.json.options).find((option) => option.value === value);
+                        const withIt = (options) => (!found || (options || []).some((option) => option.value === value) ? options : (options || []).concat([found]));
+                        this.curOptions = withIt(this.curOptions);
+                        // a list that is fetched whole when it is opened, and was not yet, stays to be fetched
+                        if (this.serverSearch || (this.allOptions && this.allOptions.length)) this.allOptions = withIt(this.allOptions);
+                    }, (err) => moqui.handleAjaxError(err));
+                });
+            },
             setNewOptions(options) {
                 this.curOptions = options;
                 if (this.multiple && this.allOptions && this.allOptions.length && Array.isArray(this.modelValue) && this.modelValue.length) {
@@ -4935,8 +4959,10 @@
             },
             // a value that is not in the new options is cleared, or becomes the first option when an empty value is not allowed;
             // with the new form defaults (qvt.formDefaultsV2, Big-Reviews1 4.4) a server search's answer gives its first row
-            // only when it is the one row for no term, so opening a picker, or typing and leaving, chooses nothing
+            // only when it is the one row for no term, so opening a picker, or typing and leaving, chooses nothing.
+            // What another who fills in the form too chose stays: clearing it here would clear it for all
             checkCurrentValue(options) {
+                if (this.theirs || this.isTheirs()) return;
                 const value = this.modelValue;
                 const isArray = Array.isArray(value);
                 let found = false;
@@ -4967,11 +4993,12 @@
                         });
                     });
                 }
+                this.theirs = this.isTheirs();
                 if (this.optionsLoadInit) {
                     if (!this.serverSearch) this.populateFromUrl();
                     // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
                     else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
-                }
+                } else if (this.theirs) this.labelTheirs();
             }
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
             if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&

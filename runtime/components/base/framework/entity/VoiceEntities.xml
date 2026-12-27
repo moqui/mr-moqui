@@ -238,7 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
 
-    <entity entity-name="SipNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
+    <entity entity-name="SipNode" package="moqui.call" watch="false" runtime="true" use="nontransactional" cache="never">
         <description>A server whose SIP engine is up: its instance id (the cluster's), the SIP and SIP-over-TLS addresses
             it listens on, its RTP port range, and the last time it said it was up (every 20 seconds, as a CallMediaNode).
             A phone call goes to a node that is both a live SipNode and a live CallMediaNode.</description>
