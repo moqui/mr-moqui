@@ -40,6 +40,7 @@ Guides [Mail-Inbound](../docs/interfaces/Mail-Inbound.md), [Mail-OAuth](../docs/
 | Sync | A folder gone from the server keeps its local messages (`remoteRemovedDate`). BOSS's mail settings have no control for `EmailServer.storeAllowPlain` (the opt-out that lets a plain `imap` or `pop3` store sign in without STARTTLS or STLS) | M5d, `moqui-mail/src/sync.rs`, `inbound.rs` |
 | Inbound SMTP | No TLS client certificates (the allow-list is the gateway's identity); no BINARYMIME; no failure or delay DSNs of its own; the delivered report waits on the outgoing server for up to 30 seconds inside the store, before the listener answers | M5f, `moqui-host/src/smtp.rs`, `moqui-mail/src/delivery.rs` |
 | Sending | A held send goes at the job's next minute unless the client calls `send#DueDrafts` when its hold ends | `EmailClientServices` |
+| Notices | A notice whose email could not be sent is kept only where its topic has `emailMessageSave`, and is an INFO line in the log: keep a failed one always, so that Mail queue shows it (2026-12-26) | `send_emails`, `send_template` |
 | Capture | IMAP and POP have no mail capture. mr-mantle `InboxThreads.spec.js` still makes a send fail and calls `record#SendResult`, which `ec.factory.getTool("MailCapture").enable()` would replace | `service/mail_capture.rs` |
 
 ## Monitoring
@@ -340,6 +341,10 @@ left:
 | Manufacturing | An operation that needs no work center has not been completed by anybody in a browser, with its cost posted (2026-12-26) | mr-boss, mr-mantle |
 | People | Two people merged who worked for a third employer without naming one: that employer's pay waits until payroll says whose the hours are. A contractor's pay rate that names no organization becomes the employee's where they have none (the guide says to end it first) (2026-12-26) | mr-mantle `DuplicateServices.xml` |
 | PASS | Subscribe loses the name and email that were typed when it is refused. (2026-12-26) | mr-pass `screen/Marketing` |
+| PASS | The staff's settings pages of the forum (Categories, Members, Policies, Mail, Operations, Import, Sites) ask for a revision, which its other pages now send by themselves (2026-12-26) | mr-pass `screen/Forum/Settings` |
+| Purchasing, Accounting | Who asked for the approval of a purchase order, a purchase request, a bill or a payment is not told that it was refused, nor why: only a sales quote, a return, leave, training, a milestone and an inspection tell them (2026-12-26) | mr-mantle `approval/Approvals.js`; `SalesApprovals.js` `notifyDecision` |
+| Marble | A purchase order's new line takes an entered price without a reason, and its edit asks for one: decide which (2026-12-26) | mr-marble `OrderScreens.js`, `addLine` |
+| BOSS | The security map of BOSS names 1,177 places by file and line, and many lines have moved. Bring them up to date section by section, with a check that each name is there (2026-12-26) | mr-boss `docs/security/Attack-Surface-Apps-BOSS.md` |
 
 ### IronStone framework asks
 
