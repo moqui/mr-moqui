@@ -366,7 +366,7 @@ module.exports = {
                 const data = await this.post('makeActivities/' + this.boardSegments + '/' + encodeURIComponent(this.hash || '-'), { scene, preview,
                     story: make.story, storyHash: make.read.hash, previousSiblingId: make.after === '|start' ? '' : make.after || '',
                     notes: make.notes.map((note) => ({ id: note.id, text: note.text, actors: note.actors || [], condition: note.condition, action: note.action })) });
-                if (data.conflict) this.conflict = make.again = true;
+                if (data.conflict) { this.refused(); make.again = true; }
                 if (data.storyChanged) {
                     if (await this.readNotes(true)) make.error = this.t('The story was changed by someone else: look at the place and make them again');
                     return;
@@ -403,8 +403,10 @@ module.exports = {
             }
         },
         whiteboardError(message) {
-            if (String(message || '').indexOf('Someone saved this board') >= 0) this.conflict = true;
+            if (String(message || '').indexOf('Someone saved this board') >= 0) this.refused();
         },
+        // not saved over someone else's: what was said of the last save goes
+        refused() { Object.assign(this, { conflict: true, made: null, notice: '' }); },
         downloadMine() { if (this.$refs.editor) this.$refs.editor.download('excalidraw'); },
         reopen() { this.load(); }
     }

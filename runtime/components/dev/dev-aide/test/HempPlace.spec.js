@@ -2,7 +2,8 @@
 // throw-away root (test/GuidedFixture.js): place#HempItem moves the one item and gives the file's bytes again when it
 // goes back, an item goes under another row and a step to another actor's lane in one change, and a stale hash, a place
 // that means nothing and a move to where it is write nothing; the story editor's transitions for its tree and lanes, and
-// a new activity in a lane. The places themselves are the Rust tests' (src/hemp/place/).
+// a new activity in a lane; and the words of an activity, typed in its row or as a detailed story's title. The places
+// themselves are the Rust tests' (src/hemp/place/).
 // Run: ./moq test dev-aide --spec HempPlace
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-place"
@@ -99,6 +100,12 @@ feature("the story editor's tree makes an alternate flow, and its lanes change t
         const branched = story()
         const row = id => branched.rows.find(row => row.id == id)
         row("agxzp").after == "a3wcn" && row("agxzp").depth == 1
+        // its number says the flow it is in, also in the rows that a filter leaves
+        const lib = ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+        const all = lib.rowNumbers(branched.rows)
+        all.get("agxzp") == all.get("a3wcn") + "a"
+        const found = service("get#HempStory", {story: STORY, text: row("agxzp").action})
+        lib.editorRows(found, true, true, null, branched).map(row => row.number) == [all.get("agxzp")]
         // its arrows: into the alternate flow and back to where the story goes on
         row("a3wcn").leads == [
             {key: "afw62", alternate: false},
@@ -122,5 +129,27 @@ feature("the story editor's tree makes an alternate flow, and its lanes change t
         const added = story()
         const made = added.rows.find(row => row.action == "signs the plan")
         made.actors == "GroupManager" && ids(added)[ids(added).indexOf("afw62") + 1] == made.id
+    }
+})
+
+feature("a sentence typed as a new activity or as a detailed story's title says who does it and when, and an action typed on two lines is one", {
+    expect() {
+        const first = story()
+        post("/saveActivity", {hash: first.hash, key: "afw62", actorIds: "GroupManager", conditionText: "", actionText: "reviews the plan\nwith the group"}) == ""
+        const saved = story()
+        saved.rows.find(row => row.id == "afw62").action == "reviews the plan with the group"
+        read(STORY).includes("<action>reviews the plan with the group</action>")
+        post("/saveActivity", {hash: saved.hash, actionText: "If a task is late, Group Manager calls Contributor."}) == ""
+        const typed = story()
+        const called = typed.rows.find(row => row.action == "calls Contributor")
+        called.actors == "GroupManager" && called.condition == "If a task is late"
+        post("/splitRows", {hash: typed.hash, keys: "afw62", detailTitle: "If a task is late, Contributor and Group Manager review the plan", detailName: "ReviewThePlan"}) == ""
+        const parent = story().rows.find(row => row.detail && String(row.detail).includes("ReviewThePlan"))
+        parent.condition == "If a task is late"
+        parent.actors == "Contributor GroupManager"
+        parent.action == "review the plan"
+    },
+    cleanup() {
+        fixture().cleanup(ROOT, [SITE + "story/ReviewThePlan.xml"])
     }
 })

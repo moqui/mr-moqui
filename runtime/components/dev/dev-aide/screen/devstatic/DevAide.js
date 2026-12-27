@@ -1176,7 +1176,9 @@
                 if (!tab.loading || tab.reading) {
                     if (line) tab.line = line;
                     if (how.artifact) tab.artifact = how.artifact;
-                    if (how.view && !tab.loading) this.setView(tab, how.view);
+                    // a tab kept from an earlier visit is still being read when a link asks for a view of its file: shown once it is here
+                    if (how.view && tab.loading) tab.askedView = how.view;
+                    else if (how.view) this.setView(tab, how.view);
                     return;
                 }
                 tab.reading = true;
@@ -1192,7 +1194,9 @@
                     this.loadSchema(tab);
                     this.loadThreads(tab);
                     this.takeDraft(tab, this.rootId);
-                    if (how.view && how.view !== "text") this.setView(tab, how.view);
+                    const view = tab.askedView || how.view;
+                    tab.askedView = "";
+                    if (view && view !== "text") this.setView(tab, view);
                 }, (error) => { tab.reading = false; this.tabs = pure.closeTab(this.tabs, path, this.active).tabs; this.fail(error); });
             },
             // An artifact by its id, opened in its file at its line (in a view when one is asked for).

@@ -104,6 +104,14 @@
         if (!made.elements.length || made.elements.some(e => e.type === "image")) throw Error("The diagram has no shapes");
         return clean(made.elements);
     };
+    // The font of a text, loaded before a diagram is laid out: its words are measured then, and measured in the font that stands in they are
+    // cut at both sides once their own is there. The editor registers its fonts a moment after it starts; one that does not come holds
+    // nothing up.
+    board.loadFont = async text => {
+        try {
+            for (let i = 0; i < 50 && !(await document.fonts.load("20px Excalifont", text)).length; i++) await new Promise(done => setTimeout(done, 20));
+        } catch (err) { console.warn("The font of the board did not load", err); }
+    };
     const defaultLibraries = ["wireframe", "flowchart"].map(name => base + "library/" + name + ".excalidrawlib");
     function serialize(elements, state, files) {
         const shown = elements.filter(e => !e.isDeleted && board.allowed(e)).slice().sort(sortElements);
@@ -465,6 +473,7 @@
             async placeFrame(source, options) {
                 if (!this.api || this.readOnly || !this.canEdit) throw Error(this.t("The board cannot be changed"));
                 const opts = options || {};
+                await board.loadFont(source);
                 const converted = await (await board.converter()).parseMermaidToExcalidraw(source);
                 const E = root.MoquiBoardEditor;
                 const plain = text => String(text || "").replace(/\s+/g, " ").trim();

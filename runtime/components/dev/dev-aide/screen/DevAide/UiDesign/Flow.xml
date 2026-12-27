@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Screen Flow Diagram of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <link url="${outlinesUrl}" url-type="plain" text="Screen Outlines" link-type="anchor" icon="sym_o_list_alt"/>

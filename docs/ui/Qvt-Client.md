@@ -709,7 +709,8 @@ with a `transition`; else its edit dialog, else its edit link, an action whose d
 first find field of its head, else its Find Options dialog, `<list>_hdialog`). The keys are tried last of all
 (`moqui.keymap.handle`): after every registered binding (the shell's, an app's keymap, a component's, `[` and `]`) and the
 screen's own keys, so they shadow none, and they never act in a field. The `?` overlay lists them under "A list row" while the
-page shows such a list. A move fires the bubbling `m-row-current` on the row; with the peek pane open `m-list-views` shows that
+page shows such a list, and the keys that move a row of a tree or a card of the lanes under "A row that moves" and "A card of
+the lanes" while it shows one whose rows move (`data-moves`). A move fires the bubbling `m-row-current` on the row; with the peek pane open `m-list-views` shows that
 row in it, and its own Up and Down from elsewhere in the list view peek the next row and focus it, so the keys after are the
 row's. Plain html has no such keys.
 

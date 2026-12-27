@@ -92,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
                 Definitions</description></field>
             <field id="fy0gh" label="Condition"><description>when it happens, optional, shown in italics</description></field>
-            <field id="fs6vn" label="Action"><description>what the actor does, an active verb phrase</description></field>
+            <field id="fs6vn" label="Action"><description>what the actor does, an active verb phrase; a sentence typed whole in the last row, with no actor picked, gives its actors and its condition too</description></field>
             <field id="fc2kb" label="Phase"><description>for trimming scope: now, next, later or a name of the
                 team's</description></field>
             <field id="fd9ra" label="Period"><description>a time flow's period</description></field>

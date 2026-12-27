@@ -194,7 +194,8 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row, and the pages that document it (their
+  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action, with no
+  actor picked, gives the actors and the condition too: `Boards.js` `wordsOf`), and the pages that document it (their
   links are made in Documentation); Move up and down; in a row's More, Add
   below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
   story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
@@ -894,7 +895,7 @@ Repositories' **Create component**, and `./moq component-create`, make a compone
 A **Git remote** (`--git-remote`) starts the repository with that remote as origin: https with no user part, ssh,
 `git://` or `user@host:path`, never a credential or a local path. A name whose package is another component's (`org`,
 `moqui`, `mantle`), or a theme named as a webroot path, is refused. A new component loads after a restart; a native one
-after Rebuild. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
+after Rebuild. An App's seed data is loaded then (Technical Design › Initial Data): it has who may open its screens. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
 and SECA files ready) and names it in Settings.
 
 ## Dev Assist

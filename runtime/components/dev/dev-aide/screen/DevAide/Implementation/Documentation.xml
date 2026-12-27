@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
 
-        <container style="row items-center q-mx-sm q-mb-xs" id="DocumentationHead">
+        <container style="row items-center q-gutter-x-sm q-mb-xs" id="DocumentationHead">
             <label text="End User Documentation of ${hempHead.component}" type="h5" style="q-my-none"/>
         </container>
         <label type="p" condition="!hempHead.error" id="DocumentationCovered"

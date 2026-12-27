@@ -428,3 +428,35 @@ feature("compact fields keep their value inside the box; a list's text wraps and
         assert.ok(other.span > 30 && other.button < 40, JSON.stringify(other))
     },
 })
+
+feature("Enter in a list row's one-line text area that grows saves the row, Shift+Enter breaks the line; elsewhere Enter breaks it", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <div class="table"><div class="tbody"><div class="tr"><m-form action="/row" :fields-initial="{action:'Pack'}" v-slot="form">
+                <div class="td"><m-text-area id="row-action" name="action" rows="1" autogrow v-model="form.fields.action"></m-text-area></div>
+                <div class="td"><q-btn type="submit" label="Save"></q-btn></div></m-form></div></div></div>
+            <m-form action="/form" :fields-initial="{note:'Pack'}" v-slot="form">
+                <m-text-area id="form-note" name="note" rows="1" autogrow v-model="form.fields.note"></m-text-area><q-btn type="submit" label="Save"></q-btn></m-form>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.requests=[];
+            window.fetch=async(url,init)=>{requests.push(url+' '+Object.fromEntries(new URLSearchParams(init.body)).action);
+                return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,userId:'JD'};},methods:{getCsrfToken(){},addNotify(){},setUrl(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-area'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector('textarea[name=note]'))
+        const type = (name, keys) => { page.locator(`textarea[name=${name}]`).click(); keys.forEach((key) => page.press(key)) }
+        type('note', ['End', 'Enter'])
+        type('action', ['End', 'Shift+Enter'])
+        assert.deepEqual(page.evaluate(() => [document.querySelector('textarea[name=note]').value, document.querySelector('textarea[name=action]').value, requests.length]),
+            ['Pack\n', 'Pack\n', 0])
+        page.press('x')
+        page.press('Enter')
+        page.waitFor(() => requests.length === 1)
+        assert.deepEqual(page.evaluate(() => requests.map((sent) => sent.replace(/\r/g, ''))), ['/row Pack\nx'])
+    },
+})

@@ -44,10 +44,21 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="saveActivity" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: conditionText || '', action: actionText || '', phase: phase || ''}
+            // a sentence is one line, also when Enter broke it in the row
+            const line = text => String(text || '').replace(/\s+/g, ' ').trim()
+            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: line(conditionText), action: line(actionText), phase: phase || ''}
             if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
             else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
-            else lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            else {
+                // a sentence typed whole in the action, with no actor picked, says who does it and when
+                if (!values.actors) {
+                    const told = lib.read('get#HempStory', {component, rootId, story})
+                    const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(values.action, told.actors || [])
+                    if (words.actors.length && words.action && !(words.condition && values.condition))
+                        Object.assign(values, {actors: words.actors.join(' '), condition: words.condition || values.condition, action: words.action})
+                }
+                lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            }
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -176,7 +187,11 @@ along with this software (see the LICENSE.md file). If not, see
             const selected = lib.activityIds(keys)
             if (!selected.length) ec.message.addError('Select the activities of the detailed story')
             else {
-                const made = lib.write('split#HempActivities', {component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''})
+                // a title that begins with the story's actors, as a sentence of a story does, says who does the high-level activity
+                const told = lib.read('get#HempStory', {component, rootId, story})
+                const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(detailTitle || '', told.actors || [])
+                const activity = words.actors.length && words.action ? {actors: words.actors.join(' '), condition: words.condition, action: words.action} : {}
+                const made = lib.write('split#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''}, activity))
                 if (!ec.message.hasError()) ec.message.addMessage('The activities are now the detailed story ' + made.reference, 'success')
             }
             ]]></script></actions>
@@ -253,7 +268,10 @@ along with this software (see the LICENSE.md file). If not, see
             filtered = !!(findActor || findText || findState || findChanged || focusActivity)
             // the commits naming each activity, from every root's history (H21): a list on the row, never a state
             storyCommits = hasStory ? lib.commitsOf(storyRead.reference) : {commits: {}, truncated: false}
-            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
+            // a row that passes the filters keeps its number in the story
+            const whole = hasStory && (findActor || findText || findState || findChanged)
+                ? lib.read('get#HempStory', {component: pick.component, rootId: pick.rootId, story: storyName}) : storyRead
+            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits, whole) : []
             const focused = focusActivity ? lib.activityRows(editRows, focusActivity) : null
             if (focused) editRows = focused.rows
             filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added, pasted and dragged with no filter.'
@@ -302,8 +320,8 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="StoryEdit" condition="hasStory"><widgets>
             <!-- the story's header: its title and kind, View, and its own actions in More -->
-            <container style="row items-center q-mx-sm q-mb-xs" id="StoryHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="StoryHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${storyRead.title || storyName}" type="h5" style="q-my-none"/>
                     <label text="${timeFlow ? 'Time flow: activities by period' : 'Process Story'} · ${storyRead.reference}" style="text-caption m-muted"/>
                 </container>
@@ -522,9 +540,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
                     <default-field title="Actors"><display text="${actorNames || ''}"/></default-field></field>
                 <field name="conditionText" from="condition">
+                    <!-- a saved row shows all of its words; the add row is one line, which Enter adds -->
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Condition"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Condition"><text-line size="25"/></conditional-field>
                     <default-field title="Condition"><display/></default-field></field>
                 <field name="actionText" from="action">
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Action"><text-area rows="1" cols="40" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Action"><text-line size="45"/></conditional-field>
                     <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
                     <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
@@ -540,7 +561,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
-                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
                     <default-field title="Detailed story"><display/></default-field></field>
@@ -569,7 +590,7 @@ along with this software (see the LICENSE.md file). If not, see
                             title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
                             parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
                     <!-- the terminal reads a badge from here -->
-                    <default-field title="Changed"><display text="${changedText}"/></default-field></field>
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
                 <field name="lineText"><default-field title="Line"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
@@ -628,8 +649,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <column><field-ref name="rowActions"/></column>
                 </columns>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
-                    <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="conditionText"/><field-ref name="actorIds"/><field-ref name="actionText"/><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
 

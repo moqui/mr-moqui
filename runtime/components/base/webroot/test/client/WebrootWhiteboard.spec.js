@@ -168,3 +168,25 @@ feature("a peer's presence on a board is its pointer, button and selection only,
         assert.deepEqual(bob, { username: "Bob", color: { stroke: "#123456", background: "#123456" }, selectedElementIds: {}, button: "up" })
     }
 })
+
+feature("the first diagram placed on an empty board has its words measured in their own font", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><body><div id="app"><m-whiteboard ref="board" save-url="/save"></m-whiteboard></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            const app=Vue.createApp({});
+            app.use(Quasar);Object.entries(moqui.qvt.components).forEach(([k,v])=>app.component(k,v));window.vm=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!vm.$refs.board?.api)
+        const off = page.evaluate(async () => {
+            const editor = vm.$refs.board
+            await editor.placeFrame("flowchart LR\n    A[agrees to the price and the day of the repair] --> B[repairs the bicycle]")
+            await document.fonts.load("20px Excalifont", "agrees")
+            const texts = editor.api.getSceneElements().filter(e => e.type === "text")
+            const measured = texts.map(e => MoquiBoardEditor.convertToExcalidrawElements([{type: "text", x: 0, y: 0, text: e.text, fontSize: e.fontSize, fontFamily: e.fontFamily}])[0].width)
+            return {texts: texts.length, off: texts.filter((e, i) => Math.abs(e.width - measured[i]) > 1).map(e => e.text)}
+        })
+        assert.deepEqual(off, {texts: 2, off: []})
+    }
+})
