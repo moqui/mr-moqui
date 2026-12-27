@@ -762,8 +762,9 @@
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
             const type = labelTag(n);
             const map = at(n, "text-map") ? ec.resource.expression(at(n, "text-map"), "") : null;
-            // an attribute written over several lines is one line of words, as its translations have it; a line end of a value stays
-            const words = type === "pre" || type === "code" ? at(n, "text") : (at(n, "text") || "").replace(/\n/g, " ");
+            // an attribute written over several lines is one line of words, as its translations have it: a line end before an indent is
+            // a space. A break that is meant (&#10;) stays, and so does a line end of a value.
+            const words = type === "pre" || type === "code" ? at(n, "text") : (at(n, "text") || "").replace(/\n(?=[ \t])/g, " ");
             let text = map ? ec.resource.expand(words, "", map) : ec.resource.expand(words, "");
             if (!(String(text).trim() || at(n, "condition"))) return;
             if (!rawText(n)) {
