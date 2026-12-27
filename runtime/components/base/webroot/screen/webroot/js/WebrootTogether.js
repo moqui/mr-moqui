@@ -788,13 +788,13 @@
                         share.safe[name] = at;
                         // a value that the form was made with, the user has seen before they saved another
                         if (share.sent && alike(together.sentAs(share, name, share.sent.came[name]), is)) share.sent.seen[name] = at;
-                        if (changed && long) {
-                            // what was typed since goes in what the others saved meanwhile
-                            if (isRecords) together.standsIn(share, name, base, is); else together.now(share, name, base, is, at, via);
-                        } else {
-                            takes(is, at);
-                            if (!changed) saved[name] = form.fields[name];
-                        }
+                        // a longer text goes on in what the record has, also where nothing was typed yet: the version is that of
+                        // the text that was saved before, and a change sent by it would be put in that
+                        if (long && isRecords) together.standsIn(share, name, base, is);
+                        // what was typed since goes in what the others saved meanwhile
+                        else if (changed && long) together.now(share, name, base, is, at, via);
+                        else takes(is, at);
+                        if (!changed) saved[name] = form.fields[name];
                         return;
                     }
                     // the page has another text by now than the user's was made of
