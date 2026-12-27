@@ -60,12 +60,9 @@ const WEEK_MILLIS = 7 * 86400000
 const PENDING_SESSION = 'moqui.chat.ChatExpirySession'
 const REMINDER = 'moqui.chat.ChatMessageReminder'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one, toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // a setting by its conf selector (chat@view-once-days), empty when it is not set
 const property = (name) => String(ec.factory.getConfValue(name) || '').trim()
-const millis = (value) => (value == null || value === '' ? null : ec.user.timestampMillis(value))
 const nowMillis = (p) => (p && p.nowMillis != null && String(p.nowMillis) !== '' ? Number(p.nowMillis) : millis(ec.user.nowTimestamp))
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 const message = (err) => (err && err.message ? err.message : String(err))

@@ -62,9 +62,7 @@ const MATCHES_SHOWN = 3
 /** What a link code is kept as: its SHA-256, never the digits. */
 const codeHash = code => String(ec.resource.digestText(String(code), "sha256"))
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {blank, nowMillis: nowMs, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = text => ec.l10n.localize(text)
 const millis = value => (value == null || value === "" ? null : Number(value))
 /** A number of a decimal field (a host decimal, not a JavaScript number), or null. */

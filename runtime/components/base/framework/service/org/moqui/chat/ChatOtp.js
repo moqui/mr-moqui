@@ -19,7 +19,7 @@ const CORE_NEAR = 20
 const KEYWORDS = ['code', 'codes', 'verification', 'verify', 'otp', 'passcode', 'one-time', 'one time', 'pin', 'security code', 'login', 'log in',
   'sign in', 'sign-in', '2fa', 'two-factor', 'authentication', 'authenticate', 'confirm', 'confirmation']
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const localize = (text) => ec.l10n.localize(text)
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 

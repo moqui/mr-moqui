@@ -78,17 +78,8 @@ const HOOK_KINDS = new Set(['user', 'tel', 'email'])
 /** A bare JID, as federation keeps it (lower case, no resource). */
 const JID = /^[^\s@\/,<>"]+@[^\s@\/,<>"]+$/
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one, toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const message = (err) => (err && err.message ? err.message : String(err))
-const toMillis = (value) => {
-  if (value == null || value === '') return null
-  if (typeof value === 'number') return value
-  if (value instanceof Date) return value.getTime()
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
 const chunks = (list, size) => { const out = []; for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size)); return out }
 const kindOf = (key) => String(key).split(':')[0]
 const valueOf = (key) => String(key).slice(String(key).indexOf(':') + 1)
