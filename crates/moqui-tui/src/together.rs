@@ -312,6 +312,8 @@ struct Flying {
     base: Json,
     /// Those, by their numbers.
     sent: Vec<(u64, Json)>,
+    /// How often the screen had been read by then.
+    read: u64,
 }
 
 /// What a save of the user's own had of a field whose last change was on its way: neither is unsaved any more.
@@ -506,6 +508,8 @@ pub struct Room {
     /// What there is to say of something that was heard.
     say: Vec<Json>,
     no: u64,
+    /// How often the screen was read, or looked at and was as it was.
+    read: u64,
     /// What a save of the user's own had of the short fields, while they were not in the room (the `of` of `saved`), and what
     /// the form had come with.
     over: BTreeMap<String, (Json, Option<Json>)>,
@@ -720,6 +724,7 @@ impl Room {
     /// be saved by now; and of another longer text than before, which it puts in the draft, once for all. Where the draft has
     /// none that goes in what the user typed.
     fn records(&mut self, values: &mut Values, now: Instant) {
+        self.read += 1;
         if !self.joined {
             return;
         }
@@ -767,6 +772,7 @@ impl Room {
 
     /// The record was changed, and has the values still that it had.
     pub fn looked(&mut self, values: &mut Values) {
+        self.read += 1;
         for (name, field) in &mut self.fields {
             if let Some(first) = values
                 .first
@@ -971,6 +977,7 @@ impl Room {
             saves: std::mem::take(&mut self.saves),
             too_long: std::mem::take(&mut self.too_long),
             no: self.no,
+            read: self.read,
             join: self.join,
             ..Self::default()
         };
@@ -1357,7 +1364,7 @@ impl Room {
 
     fn acked(&mut self, name: &str, message: &Json, values: &mut Values, now: Instant) {
         let no = message.get("no").and_then(Json::as_u64);
-        let saves = self.saves();
+        let (saves, read) = (self.saves(), self.read);
         let Some(field) = self.fields.get_mut(name) else {
             return;
         };
@@ -1392,7 +1399,9 @@ impl Room {
                         (field.base, field.refused) = (Some(flying.base), Some(flying.value));
                         return;
                     }
-                    field.tell = Some(Tell::Next);
+                    // one read again since says what that has
+                    let is_past = flying.read == read;
+                    field.tell = Some(if is_past { Tell::Next } else { Tell::Read });
                 } else if refused {
                     field.tell = Some(Tell::Read);
                 }
@@ -1556,6 +1565,7 @@ impl Room {
                 value: value.clone(),
                 base,
                 sent,
+                read: self.read,
             });
             out.push(message);
         }
@@ -2477,6 +2487,36 @@ mod tests {
             let ack = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "version": "6-1", "value": "mine One two new three." });
             room.hear(&ack, &mut form, now);
             assert_eq!(form.now["note"], "mine One two new three.");
+        }
+    }
+
+    /// One that was read again before the refusal came has it already.
+    #[test]
+    fn what_a_screen_has_that_was_read_before_a_refusal_is_told() {
+        let now = Instant::now();
+        // the record has another text by then, or the one it had
+        for (first, reread) in [("One two big", true), ("One two", true), ("One two", false)] {
+            let mut room = joining(now);
+            room.hear(&joined_to("1", json!({})), &mut note("One two", "One two"), now);
+            let form = note("One two mine", "One two");
+            room.notice(&form, now);
+            let sent = room.turn(&form, at(now, 250));
+            let mut form = note("One two mine", first);
+            if reread {
+                room.reread(&mut form, at(now, 260));
+            } else {
+                room.looked(&mut form);
+            }
+            // what was typed on by then goes before it
+            form.now.insert("note".to_string(), json!("One two mine more"));
+            room.notice(&form, at(now, 260));
+            let refused = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "refused": true, "version": "5-2", "value": "x One two" });
+            room.hear(&refused, &mut form, at(now, 270));
+            assert_eq!(form.now["note"], "x One two mine more");
+            let sent = room.turn(&form, at(now, 900));
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            assert_eq!(sent[0]["base"], "5-2");
+            assert_eq!(sent[1], a_record("note", &json!(first)));
         }
     }
 
