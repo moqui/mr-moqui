@@ -836,8 +836,8 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
 
 /// [`load`], or None when the page or its document was written meanwhile, or another loaded it.
 fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<Mutex<Room>>>, Refusal> {
-    // one that closed is loaded again; one being loaded is waited for
-    if let Some(room) = room_of(key).filter(|room| !lock(room).closed) {
+    // one that closed is loaded again
+    if let Some(room) = open_room(key) {
         return Ok(Some(room));
     }
     let Kept {
@@ -2037,6 +2037,35 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     Ok(Saved::Version(version_name))
 }
 
+/// A document open here, as those who use it hold it.
+type SharedRoom = Arc<Mutex<Room>>;
+
+/// [`save_room`] of the room that `find` answers, asked again when that one closed before the save had its turn. Out: the
+/// room, and the version made; None when `find` answers none, as nothing is there to save.
+fn save_found(
+    key: &str,
+    user_id: &str,
+    note: Option<&str>,
+    find: impl Fn() -> Result<Option<SharedRoom>, Refusal>,
+) -> Result<Option<(SharedRoom, Option<String>)>, Refusal> {
+    for _ in 0..LOAD_ROUNDS {
+        let Some(room) = find()? else {
+            return Ok(None);
+        };
+        #[cfg(test)]
+        meanwhile("found");
+        if let Saved::Version(version) = save_room(key, &room, user_id, note)? {
+            return Ok(Some((room, version)));
+        }
+    }
+    Err(Refusal::new(409, "the page is changing just now: try again"))
+}
+
+/// The room of a document that is open here; one being opened is waited for until it is known to be the page's.
+fn open_room(key: &str) -> Option<SharedRoom> {
+    room_of(key).filter(|room| !lock(room).closed)
+}
+
 /// Save a document as a version now, as the current user, who needs update access (`CollabServices.save#CollabDocument`,
 /// the editor's Save). The document need not be open on this server: its stored state is saved. Out: the version made,
 /// none when nothing changed.
@@ -2054,9 +2083,8 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     if !access.can_edit {
         return Err(Refusal::new(403, "you may not change this page"));
     }
-    let mut done = None;
-    for _ in 0..LOAD_ROUNDS {
-        let room = match room_of(key).filter(|room| !lock(room).closed) {
+    let done = save_found(key, &user_id, note, || {
+        let room = match open_room(key) {
             Some(room) => {
                 flush(key, &room)?;
                 room
@@ -2065,14 +2093,11 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
         };
         // the saver's own changes count even when they came through another server
         lock(&room).unsaved.insert(user_id.clone());
-        #[cfg(test)]
-        meanwhile("found");
-        if let Saved::Version(version) = save_room(key, &room, &user_id, note)? {
-            done = Some((room, version));
-            break;
-        }
-    }
-    let (room, saved) = done.ok_or_else(|| Refusal::new(409, "the page is changing just now: try again"))?;
+        Ok(Some(room))
+    })?;
+    let Some((room, saved)) = done else {
+        return Ok(None);
+    };
     if saved.is_some() {
         fence::note_live_change();
     }

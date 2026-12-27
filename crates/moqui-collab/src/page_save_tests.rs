@@ -920,3 +920,60 @@ fn a_board_is_open_while_it_is_saved() {
     assert!(crate::room_of(&key).is_none(), "it closes once it is saved");
     let _ = crate::take_events();
 }
+
+/// A meeting's board is saved with the meeting's note as it ends, also when the one that was open as the save began closes before
+/// its turn with changes that are in no version yet, or has only those of editors at another server.
+#[test]
+fn a_meetings_board_that_closes_as_the_meeting_ends_is_saved_all_the_same() {
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    let (key, scene) = board_left_open("MEETING");
+    let page_id = key.strip_prefix("WikiPage:").unwrap();
+    {
+        let _authz = context.disable_authz();
+        for (entity, name, value) in [
+            ("moqui.call.CallSession", "startedByUserId", "alice"),
+            ("moqui.call.CallBoard", "wikiPageId", page_id),
+        ] {
+            let mut row = facade.make_value(entity).unwrap();
+            row.set("callSessionId", Value::string("ENDS"));
+            row.set(name, Value::string(value));
+            row.create(&facade).unwrap();
+        }
+    }
+    let ends = || {
+        let parameters =
+            [("callSessionId", "ENDS"), ("wikiPageId", page_id)].map(|(name, id)| (name, Value::string(id)));
+        let out = call("org.moqui.resource.CollabServices.save#MeetingBoard", &parameters);
+        out.get("versionName")
+            .is_some_and(|version| !moqui_lib::object::is_empty(version))
+    };
+    let draws = |text: &str| {
+        let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+        crate::apply(&key, "bob", &super::board_edit(&bob, &scene(text))).unwrap();
+        crate::flush(&key, &crate::room_of(&key).unwrap()).unwrap();
+    };
+    draws("Drawn");
+    let board = key.clone();
+    // as one who opens it closes it, when it is not what the page has
+    at_place("found", move || {
+        let room = crate::lock(crate::rooms()).remove(&board).unwrap().room;
+        crate::lock(&room).closed = true;
+    });
+    assert!(ends(), "it is saved");
+    assert!(file_of(page_id).contains("Drawn"), "{}", file_of(page_id));
+    assert!(crate::stored_editors(&key).unwrap().is_empty());
+    assert!(!ends(), "nothing is left to save");
+
+    draws("Elsewhere");
+    crate::lock(&crate::room_of(&key).unwrap()).unsaved.clear();
+    assert!(ends(), "what others drew at another server is saved");
+    assert!(file_of(page_id).contains("Elsewhere"), "{}", file_of(page_id));
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+    let _ = crate::take_events();
+}

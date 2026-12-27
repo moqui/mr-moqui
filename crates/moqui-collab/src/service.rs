@@ -457,27 +457,23 @@ fn save_meeting_board(
     let note = meeting_note(facade, session.as_ref());
     let result = (|| -> Result<Option<String>, crate::Refusal> {
         crate::check_live(&key)?;
-        let room = match crate::room_of(&key) {
-            Some(room) => room,
-            None => {
-                if crate::stored(&key)?.is_none() || crate::stored_editors(&key)?.is_empty() {
-                    return Ok(None);
-                }
-                let access = crate::access(&page, &writer)?;
-                if !access.can_edit {
-                    return Err(crate::Refusal::new(403, "host cannot save this board"));
-                }
-                crate::load(&key, &page, access.on_database)?
+        let done = crate::save_found(&key, &writer, Some(&note), || {
+            if let Some(room) = crate::open_room(&key) {
+                let unsaved = !crate::lock(&room).unsaved.is_empty();
+                // or by editors at another server, which the save takes in
+                let unsaved = unsaved || !crate::stored_editors(&key)?.is_empty();
+                return Ok(unsaved.then_some(room));
             }
-        };
-        if crate::lock(&room).unsaved.is_empty() {
-            return Ok(None);
-        }
-        match crate::save_room(&key, &room, &writer, Some(&note))? {
-            crate::Saved::Version(version) => Ok(version),
-            // all of it is in a version another save made
-            crate::Saved::Closed => Ok(None),
-        }
+            if crate::stored(&key)?.is_none() || crate::stored_editors(&key)?.is_empty() {
+                return Ok(None);
+            }
+            let access = crate::access(&page, &writer)?;
+            if !access.can_edit {
+                return Err(crate::Refusal::new(403, "host cannot save this board"));
+            }
+            crate::load(&key, &page, access.on_database).map(Some)
+        })?;
+        Ok(done.and_then(|(_, version)| version))
     })();
     let version = result.map_err(|err| LibError::new(err.message))?;
     Ok(BTreeMap::from([(
