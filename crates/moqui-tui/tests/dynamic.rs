@@ -316,6 +316,51 @@ fn a_row_form_posts_its_row_and_the_editor_closes() {
         .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/item")));
 }
 
+/// A row's text area of one line that grows saves the row with Enter as in the browser, and Shift+Enter breaks its line;
+/// any other takes Enter as a new line, and the row editor's title says how to save there.
+#[test]
+fn enter_in_a_rows_text_area_of_one_line_saves_the_row() {
+    let area = |rows: u32, autogrow: bool| {
+        LISTS_JSON.replacen(
+            r#"{ "kind": "textLine", "value": "1" }"#,
+            &format!(r#"{{ "kind": "textArea", "value": "1", "rows": {rows}, "autogrow": {autogrow} }}"#),
+            1,
+        )
+    };
+    let one = area(1, true);
+    let (mut session, link) = started("/lists", &[&one]);
+    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    focus(&mut session, &link, "Rows");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Rows.qty.R1");
+    assert!(!session.enter_breaks_line());
+    session.press(
+        &KeyPress {
+            shift: true,
+            ..KeyPress::plain(Key::Enter)
+        },
+        &link,
+    );
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(
+        transitions(&link).last().map(|(_, sent)| sent["qty"].as_str()),
+        Some("1\n5")
+    );
+    assert!(session.row_editing().is_none());
+
+    let breaking = area(1, false);
+    let (mut session, link) = started("/lists", &[&breaking]);
+    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    focus(&mut session, &link, "Rows");
+    press(&mut session, &link, Key::Enter);
+    assert!(session.enter_breaks_line());
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("Rows.qty.R1"), "1\n");
+    assert!(session.row_editing().is_some());
+    assert!(transitions(&link).is_empty());
+}
+
 /// A list that posts nowhere, with click-to-edit values in its rows (Marble's Find Task): `e` opens the row's values,
 /// each saved by its own editor, and Enter opens the record in both key schemes; a row with neither says so.
 #[test]
