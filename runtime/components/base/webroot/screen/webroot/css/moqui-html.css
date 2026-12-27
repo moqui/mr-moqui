@@ -521,7 +521,7 @@ a[data-app-tile] > img { width: 32px; height: 32px; object-fit: contain; }
 /* ---------- print ---------- */
 
 @media print {
-    :root { --bg: #fff; --panel: #fff; --fg: #000; --stripe: #eee; --line: #bbb; }
+    :root { --bg: #fff; --panel: #fff; --fg: #000; --stripe: #eee; --hover: #eee; --line: #bbb; }
     body { font-size: 10pt; display: block; }
     #top, tr.nav-row, .order-by, .find-field, button, [data-btn], dialog, details.menu { display: none !important; }
     #content > .inner { padding: 0; }
