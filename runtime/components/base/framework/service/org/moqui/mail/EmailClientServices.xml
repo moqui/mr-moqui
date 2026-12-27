@@ -88,13 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const cf = ec.entity.conditionFactory
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const LEVELS = {EapRead: 1, EapSend: 2, EapManage: 3}
             const PERMISSIONS = [null, 'EapRead', 'EapSend', 'EapManage']
             accountList = []
@@ -1528,13 +1522,7 @@ along with this software (see the LICENSE.md file). If not, see
             const LIST_FIELDS = ['emailMessageId', 'rootEmailMessageId', 'parentEmailMessageId', 'emailAccountId', 'emailFolderId',
                 'statusId', 'subject', 'snippet', 'fromAddress', 'fromName', 'toAddresses', 'ccAddresses', 'bccAddresses', 'messageDate', 'isRead',
                 'isFlagged', 'isAnswered', 'hasAttachment', 'snoozedThruDate', 'scheduledSendDate', 'archivedDate', 'sendError', 'messageSize']
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const {splitAddresses, recipientsOf} = ec.resource.script('component://framework/service/org/moqui/mail/MessageAddresses.js')
             threadList = []
             hasMore = false
@@ -2018,13 +2006,7 @@ along with this software (see the LICENSE.md file). If not, see
                 'emailIdentityId', 'statusId', 'emailTypeEnumId', 'messageId', 'subject', 'body', 'bodyText', 'contentType', 'fromAddress',
                 'fromName', 'toAddresses', 'ccAddresses', 'bccAddresses', 'inReplyTo', 'referencesHeader', 'isRead', 'isFlagged',
                 'isAnswered', 'hasAttachment', 'snippet', 'messageSize', 'sendError'].concat(DATE_FIELDS)
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             messageList = []
             unreadCount = 0
             canSend = false
@@ -3218,7 +3200,7 @@ along with this software (see the LICENSE.md file). If not, see
             const cf = ec.entity.conditionFactory
             const MAX_MESSAGES = 20000, CHUNK = 50
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
-            const millis = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
+            const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             changes = []; more = false; reset = false; lastSeq = 0
             const userId = ec.user.userId
             if (!userId) { ec.message.addError('No user'); return }
@@ -3413,7 +3395,7 @@ along with this software (see the LICENSE.md file). If not, see
             const cf = ec.entity.conditionFactory
             const MESSAGE = 'moqui.basic.email.EmailMessage'
             found = false; conflict = false; current = null; differentList = []
-            const millis = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
+            const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const truth = (value) => value === true || value === 'Y' || value === 'true'
             if (!emailMessageId && !rootEmailMessageId) return
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
@@ -3793,13 +3775,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const MESSAGE = 'moqui.basic.email.EmailMessage'
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             sent = false
             messageId = null
             sendError = null
@@ -5070,13 +5046,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const matched = {}
             const failing = new Set()
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             for (const id of ids) {
                 const message = ec.entity.find(MESSAGE).condition('emailMessageId', id).one()
                 if (message == null || message.emailAccountId !== accountId) continue
@@ -5708,7 +5678,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameters({userId: access.account.ownerUserId, emailAddressList: []}).disableAuthz().call()?.hookService ?? null
             const row = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
             if (row == null) return
-            const toMillis = (value) => value == null || value === '' ? null : Number(value)
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             outOfOffice = {emailAccountId: emailAccountId, enabled: row.disabled !== 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
                 subject: row.subject ?? null, bodyHtml: row.bodyHtml ?? null, internalBodyHtml: row.internalBodyHtml ?? null,
                 replyOncePerDays: row.replyOncePerDays ?? null, replyAudienceEnumId: row.replyAudienceEnumId || 'EraEveryone',
@@ -5819,13 +5789,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('send#OutOfOfficeReplies is internal')); return }
             const ids = Array.from(emailMessageIdList || []).filter((id) => id)
             if (!ids.length) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
             if (account == null || account.accountKindEnumId === 'EakInternal' || !account.emailServerId) return
             const reply = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()

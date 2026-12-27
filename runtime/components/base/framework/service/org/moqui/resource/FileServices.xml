@@ -73,13 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recordList" type="List"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const {clean, pathWithin, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             level = 0; permissionEnumId = null; isOwner = false; canWrite = false; canUpload = false; viaShareId = null; drive = null
             recordList = []
@@ -1233,13 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="limit" type="Integer" default="20"/></in-parameters>
         <out-parameters><parameter name="resultList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             resultList = []
             const userId = ec.user.userId
             if (!userId) return
@@ -2150,13 +2138,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="driveId" required="true"/></in-parameters>
         <out-parameters><parameter name="trashList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             trashList = []
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', driveId).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Drive not found')); return }
@@ -2265,13 +2247,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="versionList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             versionList = []
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             path = clean(path)
@@ -2484,13 +2460,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             outgoingList = []; linkList = []; incomingList = []
             const userId = ec.user.userId
             if (!userId) return
@@ -2755,13 +2725,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="activityList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             activityList = []
             if (String(path || '').split('/').includes('..')) { ec.message.addError(ec.l10n.localize('File not found')); return }
             path = clean(path)
@@ -3280,13 +3244,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="routeContext" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             valid = false
             routeContext = null
             if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(token))) return

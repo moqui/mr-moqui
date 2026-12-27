@@ -932,11 +932,7 @@ along with this software (see the LICENSE.md file). If not, see
             items = []; nextCursor = null
             const me = ec.user.userId
             if (!me) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const size = Math.max(1, Math.min(100, Number(limit) || 40))
             const cf = ec.entity.conditionFactory
             const decode = (text) => {
@@ -1052,13 +1048,7 @@ along with this software (see the LICENSE.md file). If not, see
             mailList = []
             const me = ec.user.userId
             if (!me) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const lower = (text) => String(text || '').trim().toLowerCase()
             // the addresses of a To or Cc text ("Name" <a@b>, c@d), in lower case
             const addressesOf = (text) => {
