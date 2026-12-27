@@ -1791,6 +1791,41 @@ with its six tries again.
 
 A listener may unregister itself, or another, while it is called: the other listeners of that message still get it.
 
+### People in one place
+
+The [rooms](../tools/Comms.md#rooms) of the notification socket have no component of the shell's: the page's own module draws the
+place and speaks on `moqui.webrootVue.notificationClient`, as `moqui.together` does.
+
+```js
+const client = moqui.webrootVue.notificationClient;   // null: no socket, so nobody else is seen
+let no = 0, inPlace = false;
+const join = () => client.send({ room: "join", place: "acme/hall", at: me.at, turn: me.turn, no: ++no });
+const stops = [
+    client.registerListener("ALL", (message) => {
+        if (message.place !== "acme/hall") return;
+        if (message.room === "joined" && message.no === no) { inPlace = true; takeAll(message); }
+        else if (message.room === "people") takePeople(message);
+        else if (message.room === "snap") moveThem(message);      // all of them, each time
+        else if (message.room === "say") showWord(message);
+        else if (message.room === "left") { inPlace = false; takeNobody(message.why); }
+    }),
+    client.onState((state) => { inPlace = false; if (state === "open") join(); })
+];
+if (client.isOpen()) join();
+// ten times a second at most while the user moves, and every 20 seconds
+const tell = () => { if (inPlace && client.isOpen()) client.send({ room: "at", at: me.at, turn: me.turn, gait: me.gait }); };
+// as the page goes
+const leave = () => { stops.forEach((stop) => stop()); if (client.isOpen()) client.send({ room: "leave" }); };
+```
+
+- **Ask `isOpen()` before each position.** `send` keeps what it cannot send, up to 200 messages, and a walk of 20 seconds would
+  go out at the next open, before the join.
+- `room` is the first member of what is sent: the server knows the frame by it.
+- A socket that opened again is in no place until the page joins again. After `left` with `refused`, `elsewhere` or `off` do
+  not join again by yourself, and after `full` wait. A `left` that names another place than the page's is of a join that was not
+  taken: the page is still in its place.
+- `name` and `text` are other people's words: show them as text.
+
 ## Changes made elsewhere
 
 `moqui.watch` (`WebrootWatch.js`) tells the user when a record the page shows was changed elsewhere, and puts the change in

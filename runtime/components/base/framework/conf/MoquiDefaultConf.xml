@@ -864,8 +864,12 @@
             <session-config timeout="60" absolute-hours="" max-per-user="" flush="eventual" max="10000" cookie-key="CHANGEME"/>
 
             <!-- Notification Message Endpoint: the html and qvt clients of a signed in user connect to it; enabled="false"
-                turns it off. timeout: milliseconds with nothing from the client before the socket closes. -->
-            <endpoint path="/notws" class="org.moqui.impl.webapp.NotificationEndpoint" timeout="3600000" enabled="true"/>
+                turns it off. timeout: milliseconds with nothing from the client before the socket closes. rooms: whether people
+                see each other in the places a component has (its conf's socket-room, docs/tools/Comms.md "Rooms"), with the most
+                places open on this server, the most pages in one, the longest frame of a page and the positions of a page taken
+                in a second. -->
+            <endpoint path="/notws" class="org.moqui.impl.webapp.NotificationEndpoint" timeout="3600000" enabled="true"
+                    rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"/>
             <!-- The browser terminal: the terminal client on the /termws WebSocket, opened from the account menu's Terminal
                 UI (/qapps/Terminal) by any signed in user; enabled="false" turns the socket and the menu item off. -->
             <endpoint path="/termws" enabled="true"/>

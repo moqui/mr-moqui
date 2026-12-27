@@ -15,7 +15,7 @@
 //! What one person is told another is called where they edit a document together (docs/logic/Entity-Watch.md, Names). The
 //! frames of a document go to all who have it open, so they carry the name anyone may see ([`public`]); each socket's are
 //! given the names its own user may see ([`told`]), which `org.moqui.ui.WatchServices.get#UserNames` says as that user and
-//! which are kept here for a while ([`ask`]).
+//! which are kept here for a while ([`ask`]). The people of a room of the notification socket are named so too ([`known`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -32,12 +32,29 @@ use crate::service::call::{sync_checked, CallOptions};
 const NAMES: &str = "org.moqui.ui.WatchServices.get#UserNames";
 /// How long a name is used before it is asked again, by the next one to open a document with that person.
 const FRESH: Duration = Duration::from_secs(600);
-/// The most names kept; past it all are forgotten and asked again.
-const MOST: usize = 10_000;
+/// How long the word that one may start a chat with the other is used before it is asked again ([`ask_people`]).
+const CHAT_FRESH: Duration = Duration::from_secs(60);
+/// How long it holds when it was not asked again: past it nobody may be started a chat with.
+const CHAT_HOLDS: Duration = Duration::from_secs(120);
+/// The people one call asks of, the most the service takes.
+const ASKED_AT_ONCE: usize = 200;
+/// The most names kept; past it all are forgotten and asked again. A room of two hundred people needs forty thousand.
+const MOST: usize = 100_000;
 
 struct Name {
     name: String,
     at: Instant,
+    /// Whether the viewer may start a chat with them, when that was asked, and when.
+    chat: Option<(bool, Instant)>,
+}
+
+/// What one person is told of another who is in the same place ([`known`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Empty for one who is not named to them.
+    pub name: String,
+    /// They may start a chat with the other, so they may be given the other's user id.
+    pub may_chat: bool,
 }
 
 /// By who is told and who is named.
@@ -82,6 +99,26 @@ pub fn public(user_id: &str) -> String {
 
 /// Ask what `viewer` is told the others are called, those not asked lately. On a request worker.
 pub fn ask<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>) {
+    ask_for(viewer, others, false);
+}
+
+/// [`ask`], and whether `viewer` may start a chat with each, by the rule of the chat's own people search and direct rooms.
+pub fn ask_people<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>) {
+    ask_for(viewer, others, true);
+}
+
+/// What `viewer` is told of `other`, of what was asked last ([`ask_people`]); none when it was never asked.
+#[must_use]
+pub fn known(viewer: &str, other: &str) -> Option<Known> {
+    let kept = lock(kept());
+    let name = kept.get(&(viewer.to_string(), person(other).to_string()))?;
+    Some(Known {
+        name: for_agent(other, name.name.clone()),
+        may_chat: name.chat.is_some_and(|(may, at)| may && at.elapsed() < CHAT_HOLDS),
+    })
+}
+
+fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bool) {
     if viewer.is_empty() {
         return;
     }
@@ -92,33 +129,65 @@ pub fn ask<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>) {
             .filter(|other| !other.is_empty() && *other != viewer)
             .filter(|other| {
                 let known = kept.get(&(viewer.to_string(), (*other).to_string()));
-                known.is_none_or(|name| name.at.elapsed() > FRESH)
+                known.is_none_or(|name| {
+                    name.at.elapsed() > FRESH || (chat && name.chat.is_none_or(|(_, at)| at.elapsed() > CHAT_FRESH))
+                })
             })
+            // the service answers no more at once; the others are asked the next time
+            .take(ASKED_AT_ONCE)
             .collect()
     };
     if wanted.is_empty() {
         return;
     }
     let ids = wanted.iter().copied().map(Value::string).collect();
-    let parameters = BTreeMap::from([("userIdList".to_string(), Value::List(ids))]);
-    let answer = crate::user::as_user(viewer, || sync_checked(NAMES, &parameters, &CallOptions::default()));
+    let parameters = BTreeMap::from([
+        ("userIdList".to_string(), Value::List(ids)),
+        ("chat".to_string(), Value::Bool(chat)),
+    ]);
+    let answer = crate::user::as_user(viewer, || {
+        // who is in a place together is kept nowhere
+        let _unrecorded = chat.then(crate::telemetry::unrecorded);
+        sync_checked(NAMES, &parameters, &CallOptions::default())
+    });
+    let mut reached = BTreeSet::new();
     let names = match answer {
-        Some(Ok(mut out)) => out.remove("nameMap"),
+        Some(Ok(mut out)) => {
+            if let Some(Value::List(users)) = out.get("chatUserIdList") {
+                reached.extend(users.iter().map(to_plain_string));
+            }
+            out.remove("nameMap")
+        }
         Some(Err(err)) => {
             tracing::warn!("The names {viewer} sees were not found: {}", err.message());
             None
         }
         None => None,
     };
-    let Some(Value::Map(names)) = names else { return };
     let mut kept = lock(kept());
+    let Some(Value::Map(names)) = names else {
+        // no answer is no word that one may; the name stays, as it did
+        for other in wanted.iter().filter(|_| chat) {
+            if let Some(name) = kept.get_mut(&(viewer.to_string(), (*other).to_string())) {
+                name.chat = None;
+            }
+        }
+        return;
+    };
     if kept.len() + wanted.len() > MOST {
         kept.clear();
     }
     for other in wanted {
         let name = names.get(other).map(to_plain_string).unwrap_or_default();
         let at = Instant::now();
-        kept.insert((viewer.to_string(), other.to_string()), Name { name, at });
+        let key = (viewer.to_string(), other.to_string());
+        let before = kept.get(&key).and_then(|known| known.chat);
+        let chat = if chat {
+            Some((reached.contains(other), at))
+        } else {
+            before
+        };
+        kept.insert(key, Name { name, at, chat });
     }
 }
 
@@ -126,7 +195,27 @@ pub fn ask<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>) {
 #[cfg(any(test, feature = "test-support"))]
 pub fn put_for_test(viewer: &str, other: &str, name: &str) {
     let (name, at) = (name.to_string(), Instant::now());
-    lock(kept()).insert((viewer.to_string(), other.to_string()), Name { name, at });
+    let key = (viewer.to_string(), other.to_string());
+    lock(kept()).insert(key, Name { name, at, chat: None });
+}
+
+/// [`put_for_test`], with whether `viewer` may start a chat with `other`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn put_person_for_test(viewer: &str, other: &str, name: &str, may_chat: bool) {
+    let (name, at) = (name.to_string(), Instant::now());
+    let key = (viewer.to_string(), other.to_string());
+    let chat = Some((may_chat, at));
+    lock(kept()).insert(key, Name { name, at, chat });
+}
+
+/// Make what `viewer` is told of `other` so much older.
+#[cfg(test)]
+pub(crate) fn age_for_test(viewer: &str, other: &str, by: Duration) {
+    if let Some(name) = lock(kept()).get_mut(&(viewer.to_string(), other.to_string())) {
+        let before = |at: Instant| at.checked_sub(by).unwrap_or(at);
+        name.at = before(name.at);
+        name.chat = name.chat.map(|(may, at)| (may, before(at)));
+    }
 }
 
 /// `message` with the names `viewer` is told: of the user it is of (`userId`, `name`) and of its `peers`. None when it

@@ -55,6 +55,7 @@ impl Server {
             topics: Mutex::default(),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: super::super::room::Latest::default(),
         });
         super::super::register(&slot);
         let page = Page {

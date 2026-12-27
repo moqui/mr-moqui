@@ -292,6 +292,7 @@ fn the_switches_of_the_services_carried_on_a_listener_apply_while_the_server_run
     }
     let endpoint = ["webapp-list", "webapp", "endpoint"];
     assert_eq!(attribute_class(&endpoint, "timeout"), Class::Live);
+    assert_eq!(attribute_class(&endpoint, "rooms"), Class::Live);
     assert_eq!(super::element_class(&endpoint), ROUTES, "an endpoint added whole");
     assert_eq!(attribute_class(&["llm-facade", "mcp"], "protocol-version"), LLM);
     assert_eq!(attribute_class(&["llm-facade", "a2a"], "public-url"), LLM);

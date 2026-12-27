@@ -2435,6 +2435,72 @@ fn a_conf_provider_is_asked_beside_an_apps_provider_of_the_same_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The one hook a conf answers that runs as the user with authorization on (`socket-room`): its service needs the user's own
+/// grant, sees that authorization is on whatever its caller has, and what it toggles ends with it. No app root declares one
+/// and `call#Providers` calls none.
+#[test]
+fn a_rooms_provider_runs_as_the_user_with_authorization_on() {
+    let dir = tree("room-hook");
+    std::fs::write(
+        dir.join("service/test/Room.xml"),
+        r#"<services><service verb="admit" noun="Person">
+            <in-parameters><parameter name="place"/></in-parameters>
+            <out-parameters><parameter name="admitted" type="Boolean"/><parameter name="seen"/></out-parameters>
+            <actions><script><![CDATA[
+                admitted = true
+                seen = [ec.user.userId, place, ec.artifactExecution.authzDisabled()].join()
+                ec.artifactExecution.disableAuthz()
+            ]]></script></actions></service></services>"#,
+    )
+    .unwrap();
+    let world = world_with(
+        &dir,
+        "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_SERVICE\" authz-enabled=\"true\"/>\
+         </artifact-execution-facade><screen-facade><shell-providers>\
+         <socket-room name=\"test\" service=\"test.Room.admit#Person\"/>\
+         </shell-providers></screen-facade></moqui-conf>",
+    );
+    load_services(&world, &[dir.join("service/test/Room.xml"), shell_services_xml()]);
+    row(
+        &world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", Value::string("ROOM")),
+            ("artifactName", Value::string("test.Room.admit#Person")),
+            ("artifactTypeEnumId", Value::string("AT_SERVICE")),
+            ("nameIsPattern", Value::string("N")),
+            ("inheritAuthz", Value::string("Y")),
+        ],
+    );
+    row(
+        &world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", Value::string("ROOM")),
+            ("userGroupId", Value::string("COUNTERS")),
+            ("artifactGroupId", Value::string("ROOM")),
+            ("authzTypeEnumId", Value::string("AUTHZT_ALLOW")),
+            ("authzActionEnumId", Value::string("AUTHZA_ALL")),
+        ],
+    );
+    let ctx = world.factory.new_context();
+    let _entered = ctx.enter();
+    let parameters = BTreeMap::from([("place".to_string(), Value::string("test/hall"))]);
+    let ask = |name: &str, user: &str| crate::screen::shell::ask_room(name, user, &parameters);
+    // as a caller of the system has it: with no user, and authorization off
+    let _authz = ctx.disable_authz();
+    let answer = ask("test", "grouped").unwrap().unwrap();
+    assert_eq!(answer.get("seen"), Some(&Value::string("grouped,test/hall,false")));
+    assert!(ask("test", "plain").unwrap().is_none(), "no grant, so refused");
+    assert!(ask("other", "grouped").unwrap().is_none(), "no conf has it");
+    assert!(ask("test", "nobody").unwrap().is_none(), "no such account");
+    let hook = BTreeMap::from([("hook".to_string(), Value::string("socket-room"))]);
+    let called = crate::service::sync("org.moqui.ui.ShellServices.call#Providers", &hook);
+    let said = called.map_or_else(|err| err.to_string(), |_| ctx.message().errors().join(";"));
+    assert!(said.contains("not a provider hook"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_quick_create_with_a_condition_is_offered_only_where_its_service_says_so_and_a_failing_one_hides_only_itself() {
     let dir = tree("condition");

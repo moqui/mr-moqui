@@ -880,6 +880,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         (slot, rx)
     }
