@@ -1637,6 +1637,115 @@ fn a_text_save_past_the_quota_is_refused() {
 }
 
 #[test]
+fn a_text_save_with_a_digest_writes_only_over_the_text_it_was_made_of() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    install();
+    users(&facade);
+    login("alice");
+    let digest = |body: &str| {
+        use sha2::Digest;
+        let bytes = sha2::Sha256::digest(body.as_bytes());
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    };
+    for storage in ["folder", "gitDb"] {
+        let drive = drive(storage, &format!("Checked {storage}"), &[]);
+        let root = match ok("get#DriveAccess", &[("driveId", text(&drive))]).get("drive") {
+            Some(Value::Map(drive)) => field(drive, "rootLocation").trim_end_matches('/').to_string(),
+            other => panic!("no drive: {other:?}"),
+        };
+        let save = |path: &str, body: &str, expected: Option<&str>| {
+            let mut parameters = vec![("driveId", text(&drive)), ("path", text(path)), ("text", text(body))];
+            if let Some(expected) = expected {
+                parameters.push(("expectedDigest", text(expected)));
+            }
+            ok("save#Text", &parameters)
+        };
+        let conflict = |out: &BTreeMap<String, Value>| out_text(out, "conflict") == "true";
+        let gone = |out: &BTreeMap<String, Value>| out_text(out, "gone") == "true";
+        assert!(!conflict(&save("a.txt", "one\ntwo\n", None)));
+
+        // the text it was made of: saved
+        assert!(!conflict(&save("a.txt", "one\nbob\n", Some(&digest("one\ntwo\n")))));
+        assert_eq!(read(&format!("{root}/a.txt")), "one\nbob\n", "{storage}");
+
+        // an older text: nothing is written, and the answer has what is there
+        let out = save("a.txt", "one\nalice\n", Some(&digest("one\ntwo\n")));
+        assert!(conflict(&out) && !gone(&out), "{storage}: {out:?}");
+        assert_eq!(read(&format!("{root}/a.txt")), "one\nbob\n", "{storage}");
+        assert_eq!(out_text(&out, "versionName"), "");
+        assert_eq!(out_text(&out, "currentDigest"), digest("one\nbob\n"));
+        let Some(Value::Map(diff)) = out.get("diff") else {
+            panic!("no diff: {out:?}");
+        };
+        let unified = field(diff, "unifiedDiff");
+        assert!(unified.contains("-bob") && unified.contains("+alice"), "{unified}");
+        // saved over what the answer had
+        assert!(!conflict(&save(
+            "a.txt",
+            "one\nalice\n",
+            Some(&out_text(&out, "currentDigest"))
+        )));
+        assert_eq!(read(&format!("{root}/a.txt")), "one\nalice\n", "{storage}");
+
+        // an empty file is there, and has a digest of its own
+        save("a.txt", "", None);
+        let out = save("a.txt", "mine", Some(&digest("one\nalice\n")));
+        assert!(conflict(&out) && !gone(&out), "{storage}: {out:?}");
+        assert_eq!(out_text(&out, "currentDigest"), digest(""));
+        assert!(!conflict(&save("a.txt", "mine", Some(&digest("")))));
+
+        // a file that is gone is not made again, also for one who read it empty
+        for expected in [digest("mine"), digest("")] {
+            let out = save("no.txt", "mine", Some(&expected));
+            assert!(conflict(&out) && gone(&out), "{storage}: {out:?}");
+            assert!(matches!(out.get("currentDigest"), None | Some(Value::Null)), "{out:?}");
+            assert!(matches!(out.get("diff"), None | Some(Value::Null)), "{out:?}");
+        }
+        assert_eq!(names(&ok("list#Folder", &[("driveId", text(&drive))])), ["a.txt"]);
+
+        // bytes that are no text took the file's place: a conflict with nothing to compare
+        ok(
+            "upload#Resource",
+            &[
+                ("driveId", text(&drive)),
+                ("path", text("")),
+                ("fileList", Value::List(vec![upload("a.txt", &[0xff, 0xfe, 0x00])])),
+            ],
+        );
+        let out = save("a.txt", "mine too", Some(&digest("mine")));
+        assert!(conflict(&out) && !gone(&out), "{storage}: {out:?}");
+        assert!(matches!(out.get("diff"), None | Some(Value::Null)), "{out:?}");
+        assert!(!conflict(&save(
+            "a.txt",
+            "mine too",
+            Some(&out_text(&out, "currentDigest"))
+        )));
+        // no digest: over whatever is there
+        assert!(!conflict(&save("a.txt", "last", None)));
+        assert_eq!(read(&format!("{root}/a.txt")), "last", "{storage}");
+
+        // line ends are no difference to a person: a browser sends a text without its \r
+        save("a.txt", "one\r\ntwo\r\n", None);
+        let out = save("a.txt", "one\nTWO\n", Some(&digest("last")));
+        let Some(Value::Map(diff)) = out.get("diff") else {
+            panic!("no diff: {out:?}");
+        };
+        let unified = field(diff, "unifiedDiff");
+        assert!(unified.contains("-two") && !unified.contains("-one"), "{unified}");
+        assert_eq!(out_text(&out, "currentDigest"), digest("one\r\ntwo\r\n"));
+
+        // more than the editor opens is not compared
+        let long = "x".repeat(2 * 1024 * 1024 + 1);
+        save("long.txt", &long, None);
+        let out = save("long.txt", "short", Some(&digest("last")));
+        assert!(conflict(&out), "{storage}: {:?}", out.keys());
+        assert_eq!(out_text(&out, "currentDigest"), digest(&long));
+        assert!(matches!(out.get("diff"), None | Some(Value::Null)));
+    }
+}
+
+#[test]
 fn a_copy_takes_what_the_quota_has_room_for_or_nothing() {
     let (context, facade) = setup();
     let _entered = context.enter();
