@@ -307,7 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box id="DevAideUpstreamBox"><box-header title="Upstream components"/><box-body>
                 <label type="p" text="Editing an upstream component in place is a fork: every upgrade of it has to merge your change. Roots developed here are not upstream and need no switch."/>
                 <!-- hemp: dev-aide:outline/DevSettings#e8zm5 -->
-                <form-single name="UpstreamForm" transition="setUpstreamEdits">
+                <form-single name="UpstreamForm" transition="setUpstreamEdits" background-submit="true">
                     <field name="upstreamEdits"><default-field title="Allow editing upstream components">
                         <radio><option key="false" text="No"/><option key="true" text="Yes"/></radio></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
@@ -356,7 +356,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box id="DevAideSharedBox"><box-header title="Shared dev server"/><box-body>
                 <label type="p" text="On a shared dev server fetch, pull and push are off until an admin enables them; the server's git then uses its own credentials."/>
                 <!-- hemp: dev-aide:outline/DevSettings#ec19d -->
-                <form-single name="NetworkGitForm" transition="setNetworkGit" recent-auth="true">
+                <form-single name="NetworkGitForm" transition="setNetworkGit" background-submit="true" recent-auth="true">
                     <field name="networkGit"><default-field title="Network git commands">
                         <radio><option key="N" text="Off"/><option key="Y" text="On"/></radio></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>

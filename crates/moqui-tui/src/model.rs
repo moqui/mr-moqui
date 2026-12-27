@@ -483,6 +483,9 @@ pub enum Node {
         hidden: Vec<HiddenValue>,
         #[serde(default, rename = "submitMessage")]
         submit_message: String,
+        /// `background-submit`: the screen stays as it is when the submit answers with it again or with nothing.
+        #[serde(default, rename = "backgroundSubmit", skip_serializing_if = "std::ops::Not::not")]
+        background_submit: bool,
         #[serde(default, rename = "backgroundReloadId")]
         background_reload_id: String,
         #[serde(default, rename = "backgroundHideId")]

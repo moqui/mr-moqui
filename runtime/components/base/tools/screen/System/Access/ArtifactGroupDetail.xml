@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <!-- hemp: tools:outline/AccessGroups#enlwc -->
-        <form-single name="ArtifactGroupForm" map="artifactGroup" transition="updateArtifactGroup">
+        <form-single name="ArtifactGroupForm" map="artifactGroup" transition="updateArtifactGroup" background-submit="true">
             <field name="artifactGroupId"><default-field><display/></default-field></field>
             <field name="description"><default-field><text-line size="40"/></default-field></field>
 

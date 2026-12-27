@@ -434,6 +434,93 @@ feature("a dialog that has opened leaves the focus where the user put it, else g
     }
 })
 
+// background-submit (m-form submit-stay): an answer that is the form's screen again loads nothing, what was sent is what the form goes
+// on from, and what was typed while it was on its way is still an edit; a dialog around the form closes. A refusal and an answer that
+// is another screen are as for any form. A form with a submit-reload-id has that container loaded and not the page.
+feature("a background submit leaves the page as it is, and its form goes on from what it sent", {
+    when() {
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
+        // the refused save's
+        page.allowProblems(/warning Too long/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+              <m-form v-for="kind in ['stay','plain','part']" :key="kind" :ref="kind" :id="kind" :action="'/' + kind" :submit-stay="kind === 'stay'" :submit-reload-id="kind === 'part' ? 'Part' : undefined"
+                  :fields-initial="{size:'10',lastRead:'x'}" v-slot="form"><m-text-line name="size" label="Size" v-model="form.fields.size"></m-text-line>
+                <q-btn type="submit" :label="'Save ' + kind"></q-btn></m-form>
+              <m-container-dialog id="NoteDialog" button-text="Note"><m-form id="Note" action="/note" submit-stay v-slot="form">
+                <q-btn type="submit" label="Send it"></q-btn></m-form></m-container-dialog></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=0;
+            window.sent=[];window.went=[];
+            ${HOLD}window.fetch=async(url,init)=>{ sent.push(String(url)+' '+init.body.get('size')); await answered();
+                if(vm.refuse)return new Response('{"errors":["Too long"]}',{status:400,headers:{'Content-Type':'application/json'}});
+                return new Response(JSON.stringify(vm.answer),{status:200,headers:{'Content-Type':'application/json'}}); };
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,refuse:false,
+                answer:{screenUrl:'/qapps/app/Settings',screenAgain:true},currentLinkUrl:'/qapps/app/Settings',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){went.push('page');},
+                    reloadContainer(id){went.push(id);},setUrl(url){went.push(url);}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            window.named=(text)=>Array.from(document.querySelectorAll('button')).find(el=>(el.querySelector('.block')||el).textContent.trim()===text);
+            window.stay=()=>{const form=vm.$refs.stay[0];return form.fields.size+','+form.fieldsOriginal.size+','+form.hasFieldsChanged;};
+            </script></body></html>`)
+        const click = (text) => page.evaluate((text) => { named(text).click(); return true }, text)
+        const type = (kind, size) => page.evaluate(([kind, size]) => { vm.$refs[kind][0].fields.size = size; return true }, [kind, size])
+        const count = (n) => page.waitFor((n) => sent.length === n && vm.loading === 0, {arg: n})
+        type("stay", "20")
+        page.evaluate(() => { hold = true; return true })
+        click("Save stay")
+        page.waitFor(() => !!release)
+        // typed while the save is on its way
+        type("stay", "25")
+        page.evaluate(() => { hold = false; return release() })
+        count(1)
+        page.waitFor(() => !named("Save stay").disabled)
+        const first = page.evaluate(() => stay())
+        // again at once, from what the form has now
+        click("Save stay")
+        count(2)
+        page.waitFor(() => !vm.$refs.stay[0].hasFieldsChanged)
+        const second = page.evaluate(() => stay())
+        const stayed = page.evaluate(() => went.join())
+        // refused: the edit stays an edit
+        type("stay", "30")
+        page.evaluate(() => { vm.refuse = true; return true })
+        page.waitFor(() => !named("Save stay").disabled)
+        click("Save stay")
+        count(3)
+        page.waitFor(() => !named("Save stay").disabled)
+        const refused = page.evaluate(() => stay())
+        page.evaluate(() => { vm.refuse = false; return true })
+        // in a dialog, which closes
+        click("Note")
+        page.waitFor(() => !!named("Send it"))
+        click("Send it")
+        page.waitFor(() => !document.querySelector('.q-dialog'))
+        const afterDialog = page.evaluate(() => went.join())
+        // the container of a submit-reload-id alone
+        click("Save part")
+        page.waitFor(() => went.length === 1)
+        // the page for a form without either, and another screen with it
+        click("Save plain")
+        page.waitFor(() => went.length === 2)
+        page.evaluate(() => { vm.answer = {screenUrl: '/qapps/app/Made'}; return true })
+        click("Save stay")
+        page.waitFor(() => went.length === 3)
+        return {first, second, stayed, refused, afterDialog, sent: page.evaluate(() => sent.slice(0, 3).join()), went: page.evaluate(() => went.join())}
+    },
+    then({first, second, stayed, refused, afterDialog, sent, went}) {
+        first == "25,20,true"
+        second == "25,25,false"
+        stayed == ""
+        refused == "30,25,true"
+        afterDialog == ""
+        sent == "/stay 20,/stay 25,/stay 30"
+        went == "Part,/qapps/app/Settings,/qapps/app/Made"
+    }
+})
+
 // Where the keyboard is after a save (focusBack): the page drawn again has the focus on the control that opened the dialog, or on the
 // button pressed; one that went with the save leaves it to the control in its place; a refused save has it on its button again, and
 // in the dialog until then; a user who has gone elsewhere stays there.

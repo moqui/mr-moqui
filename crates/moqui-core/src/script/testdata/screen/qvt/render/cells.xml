@@ -18,7 +18,7 @@
                     <section name="Maybe" condition="on"><widgets>
                         <link url="approve" text="Approve ${id}" link-type="hidden-form-link" btn-type="success"/>
                         <container-dialog id="RefuseDialog" button-text="Refuse" type="danger">
-                            <form-single name="RefuseForm" transition="approve">
+                            <form-single name="RefuseForm" transition="approve" background-submit="true">
                                 <field name="reason"><default-field><text-area rows="2"/></default-field></field>
                                 <field name="go"><default-field title="Refuse"><submit type="danger"/></default-field></field>
                             </form-single>

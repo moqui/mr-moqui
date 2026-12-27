@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <link url="findItem" text="All items" link-type="anchor" icon="sym_o_arrow_back"/>
         <section name="ItemSection" condition="item"><widgets>
-            <form-single name="ItemForm" map="item" transition="updateItem">
+            <form-single name="ItemForm" map="item" transition="updateItem" background-submit="true">
                 <field name="itemId"><default-field title="ID"><display/></default-field></field>
                 <field name="itemName"><default-field title="Name"><text-line size="40"/></default-field></field>
                 <field name="description"><default-field><text-area rows="5" cols="60"/></default-field></field>

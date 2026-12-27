@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-box><box-header title="Contact"/><box-body>
-            <form-single name="EditContact" transition="saveContact" map="contact">
+            <form-single name="EditContact" transition="saveContact" background-submit="true" map="contact">
                 <field name="contactName"><default-field title="Name"><text-line size="40"/></default-field></field>
                 <field name="emailAddress"><default-field title="Email"><text-line size="30"/></default-field></field>
                 <field name="phone"><default-field title="Phone"><text-line size="20"/></default-field></field>

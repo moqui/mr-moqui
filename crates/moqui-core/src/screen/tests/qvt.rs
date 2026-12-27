@@ -105,7 +105,7 @@ fn containers_links_and_labels() {
     // background-* attributes are the m-form's submit-* properties, as a form-single's
     for expected in [
         r#"<m-container-dialog id="TipDlg" color="primary" button-text="" button-icon="sym_o_add" title="" tooltip="Add for Ada">"#,
-        r#"<m-form action="/save" class="m-link-form" read-only submit-message="Saved Ada" submit-reload-id="Dyn" submit-hide-id="Dlg"><q-btn dense no-caps type="submit" flat class="m-link m-link-left text-primary">Mark done</q-btn></m-form>"#,
+        r#"<m-form action="/save" class="m-link-form" read-only submit-stay submit-message="Saved Ada" submit-reload-id="Dyn" submit-hide-id="Dlg"><q-btn dense no-caps type="submit" flat class="m-link m-link-left text-primary">Mark done</q-btn></m-form>"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }

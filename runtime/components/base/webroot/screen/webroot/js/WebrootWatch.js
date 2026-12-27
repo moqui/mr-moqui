@@ -936,6 +936,11 @@
             Object.keys(form.fields).forEach((name) => { if (!own(carried, name) && moqui.fieldChanged(form.fields, form.fieldsOriginal, name)) auto[name] = copy(form.fields[name]); });
         },
         touch(form) { form.watchTouched_ = true; },
+        // m-form: these values take the place of those the page came with, which undone still asks about.
+        settling(form, values) {
+            const came = Object.fromEntries(Object.keys(values).map((name) => [name, copy(form.fieldsOriginal[name])]));
+            form.watchHas_ = Object.assign(came, form.watchHas_);
+        },
         // m-form: these values were saved and the form stays
         saved(form, values) {
             // it took another's changes meanwhile: what is there now is not what was saved

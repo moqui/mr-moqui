@@ -117,11 +117,16 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
 
         <xs:attribute name="background-submit" type="boolean" default="false">
-            <xs:annotation><xs:documentation>Submit the form in the background without reloading the screen.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>Submit the form in the background without reloading the screen: when the transition
+                answers without errors and with this screen again (url="."), or with nothing (type="none"), the screen stays as it
+                is and the values sent are the form's saved values. A container-dialog the form is in closes. An answer with errors
+                or with another screen is as for any form. Only for a form whose save changes nothing else that the screen shows,
+                and that posts no version of the record (lastUpdatedStamp, expectedRevision), which the next save would send
+                again.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="background-reload-id" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background reload the
-                dynamic-container with this id; _screen reloads the screen the page shows (the page behind a dialog the form
+                dynamic-container with this id, and not the screen when the transition answers with it (url="."); _screen reloads the screen the page shows (the page behind a dialog the form
                 is in). It and background-hide-id may hold ${} expressions.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="background-hide-id" type="xs:string">
@@ -956,8 +961,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="background-submit" type="boolean" default="false"><xs:annotation><xs:documentation>
             For a link that posts through a hidden form (link-type hidden-form or hidden-form-link, or auto for a transition
-            with actions), as the form-single attribute: post in the background without reloading the screen. The qvt client
-            always posts such a form in the background; in html it is this or any of the three below.
+            with actions), as the form-single attribute: post in the background without reloading the screen, when the answer
+            is this screen again. In html it is this or any of the three below; the terminal loads the screen again after a link.
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="background-reload-id" type="xs:string"><xs:annotation><xs:documentation>
             For a link that posts through a hidden form: after the post reload the dynamic-container with this id.

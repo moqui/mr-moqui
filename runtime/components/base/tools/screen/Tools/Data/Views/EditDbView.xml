@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
             <actions><entity-find-one entity-name="moqui.entity.view.DbViewEntity" value-field="fieldValues"/></actions>
             <widgets>
                 <!-- hemp: tools:outline/DataViews#eqm6w -->
-                <form-single name="UpdateDbViewEntity" transition="update">
+                <form-single name="UpdateDbViewEntity" transition="update" background-submit="true">
                     <field name="dbViewEntityName"><default-field title="View Name"><display/></default-field></field>
                     <field name="packageName"><default-field title="Package"><text-line/></default-field></field>
                     <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
