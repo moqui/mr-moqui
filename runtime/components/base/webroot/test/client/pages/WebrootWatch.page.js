@@ -137,6 +137,9 @@ test("a change nobody can see is not told, and the stamp a form sends is the new
     assert.equal(form.fields.stamp, "2");
     assert.equal(form.hasFieldsChanged, false);
     assert.equal(asked[asked.length - 1].tab, watch.tab + ";m2;" + part().id + ";" + part().load, "the check is the part's newest load");
+    // a page that others go on changing is not looked at again before five seconds have passed, and then more
+    news(part());
+    assert.ok(part().due - part().checkedAt >= 5000, "not at once: " + (part().due - part().checkedAt));
 });
 
 test("a button that has the focus has it again on the page drawn anew", async () => {

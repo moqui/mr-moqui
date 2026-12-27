@@ -188,3 +188,38 @@ test("a scan's outcome, its intent and a scanner's Tab follow the qvt client's r
     assert.ok(u.scanEndsWithTab(10, 1000, 1100));
     assert.ok(!u.scanEndsWithTab(10, 1000, 2000));
 });
+
+test("an editable whose value is asked for is drawn once, and what is typed in it stays", async () => {
+    const box = document.createElement("div");
+    box.innerHTML = '<span class="editable" data-url="/save" data-name="title" data-widget="text-line" data-load-url="/now">Old</span>';
+    document.body.appendChild(box);
+    const answers = [], fetched = window.fetch;
+    window.fetch = () => new Promise((done) => answers.push((text, status) => done(new Response(text, { status: status || 200 }))));
+    const later = () => new Promise((done) => setTimeout(done, 5));
+    try {
+        window.moqui.bind(box);
+        const title = box.firstChild;
+        title.click();
+        title.click();
+        assert.equal(answers.length, 1);
+        answers.pop()("New");
+        await later();
+        assert.equal(title.querySelector("input").value, "New");
+        title.querySelector("input").value = "Mine";
+        title.click();
+        await later();
+        assert.deepEqual([answers.length, title.querySelector("input").value], [0, "Mine"]);
+        title.querySelector("button[type=button]").click();
+        // an answer that is no value leaves the text, and it can be asked for again
+        title.click();
+        answers.pop()("<h1>Down</h1>", 503);
+        await later();
+        assert.deepEqual([title.textContent, document.getElementById("toasts").textContent.includes("503")], ["Old", true]);
+        title.click();
+        assert.equal(answers.length, 1);
+    } finally {
+        window.fetch = fetched;
+        box.remove();
+        document.getElementById("toasts")?.remove();
+    }
+});

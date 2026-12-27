@@ -306,6 +306,24 @@ feature("a form in one dialog with the lanes that is refused is sent again with 
         page.evaluate(() => load(["b", "a", "c", "d"]))
         page.waitFor(() => asked.length === 3 && moqui.screenForms.some((form) => form.fields && form.fields.note === "Call them" && form.$el.isConnected))
         assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && "note" in form.fields).map((form) => form.fields.version)]), [["rows", "rows", "Dialog"], ["3"]])
+
+        // the form is on the page and the lanes are in a container of it: the page loads, as the container alone would leave the form as it was
+        lanesPage("beside")
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").focus(); return true })
+        page.press("Alt+ArrowDown")
+        page.locator("input[name=note]").fill("Call them")
+        page.evaluate(() => { held[0](true); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.locator("input[name=note]").press("Enter")
+        page.waitFor(() => sent.length === 2)
+        page.evaluate(() => { document.activeElement.blur(); held[1](false); return true })
+        page.waitFor(() => loads.length === 1)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => asked.length === 3)
+        page.evaluate(() => load(["b", "a", "c", "d"]))
+        page.waitFor(() => vm.page === 1 && moqui.screenForms.some((form) => form.$el.isConnected && form.fields && form.fields.note === "Call them"))
+        assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && "note" in form.fields).map((form) => form.fields.version)]), [["rows", "rows", "page"], ["4"]])
     },
 })
 
@@ -319,6 +337,8 @@ feature("with the lanes as the only view a refused form has the page load once, 
             page.waitFor(() => !!held.length)
             // the page, due since the first, waits while the cursor is in the field
             page.evaluate((good) => { if (!good) document.activeElement.blur(); held.pop()(good); return true }, ok)
+            // the form is not sent again before it has its answer
+            page.waitFor(() => !moqui.formsSending.size)
         }
         save("", true)
         page.allowProblems(/Not there/)
