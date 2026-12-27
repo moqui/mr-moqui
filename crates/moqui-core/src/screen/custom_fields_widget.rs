@@ -80,7 +80,7 @@ pub(super) fn section(element: &MNode, location: &str) -> Result<MNode, Error> {
     let mut condition = shows(true);
     if given("read-only").is_some() {
         condition = format!(
-            "!['true', 'Y'].includes(ec.resource.expand({}, '')) && {condition}",
+            "!['true', 'Y'].includes(ec.resource.expandNoL10n({}, '')) && {condition}",
             literal(element, "read-only")
         );
     }

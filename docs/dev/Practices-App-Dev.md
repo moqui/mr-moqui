@@ -799,6 +799,18 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   left out of the menu, and its page says what it is not yet, in the user's terms.
 - Group related fields with `field-layout`, `field-row` and `field-row-big`; a wide dialog uses two columns.
 
+### Words inside an expression
+
+The words that an expression of a text shows are localized too, each by a `LocalizedMessage` row of its own:
+`text="${ready ? 'Ready' : 'Not ready'}"` needs the rows `Ready` and `Not ready`, and
+`Order ${orderId}${late ? ' (late)' : ''}` the rows of the whole text and of ` (late)`, its outer space included. This
+covers a branch of `?:`, a side of `||` or `??`, the right side of `&&`, a part joined with `+`, and a value of a literal
+map or list read by a key (`({d: 'Day', w: 'Week'})[unit]`). It applies wherever a text is localized and then expanded: a
+screen's texts, a `<message>`, a service's `<return message>` and `ec.resource.expand`. What is compared, passed to a call
+or in a template literal with a `${}` of its own is not localized, nor is a URL, a parameter's `value`, a `visible-when`'s
+`value` or a style. Whole sentences translate better than pieces: prefer `${late ? 'Order is late' : 'Order is on time'}`
+to words joined to a shared rest.
+
 ### Screens an agent can tell apart
 
 An agent finds a screen by its title. Where several titles are easily taken for each other, such as Metrics and

@@ -34,7 +34,7 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    const $focusName = ec.resource.expand("name", "");
+    const $focusName = ec.resource.expandNoL10n("name", "");
 if ($focusName && $focusName !== "null") sri.setFocusField("NewForm" + "." + $focusName);
 // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
     const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("NewForm", "") : null;

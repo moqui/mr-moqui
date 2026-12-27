@@ -1496,7 +1496,7 @@
             if (operator === "not-empty") return "!" + empty;
             let value = "";
             if (at(when, "from")) value = ec.resource.expression(at(when, "from"), "");
-            else value = ec.resource.expand(at(when, "value"), "");
+            else value = ec.resource.expandNoL10n(at(when, "value"), "");
             if (blank(value)) return null;
             // the values trimmed, and a multiple field's value (a list) meets equals when any one of it is in them
             const list = (typeof value === "string" ? value.split(",") : Array.isArray(value) || (value && typeof value === "object" && value.length !== undefined)

@@ -1190,7 +1190,7 @@
         // values (mr-xml-form.xsd WhenAttributes).
         const whenData = (when) => {
             if (!when) return null;
-            let value = at(when, "from") ? ec.resource.expression(at(when, "from"), "") : x(at(when, "value"));
+            let value = at(when, "from") ? ec.resource.expression(at(when, "from"), "") : ec.resource.expandNoL10n(at(when, "value"), "");
             if (value === null || value === undefined) value = "";
             const values = typeof value === "string" ? value.split(",").map((part) => part.trim()) : Array.from(value).map(String);
             return JSON.stringify({ form: st.owner || st.fieldForm, field: at(when, "field"), operator: at(when, "operator") || "equals", values });

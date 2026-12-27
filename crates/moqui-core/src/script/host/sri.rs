@@ -132,7 +132,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "getAfterScreenWriterText", "getScriptWriterText", "getListRows", "startListRows", "endListRows", "getThemeIconClass", "getCurrentThemeId", "getThemeValues",
         "getSectionIncludedNode", "getFieldValidation", "getFieldValidationJsRules", "getFieldValidationRules",
         "getFieldTransitionValue", "getMenuItems", "getMenuData", "getExtItems", "getShellData", "getShellProviders",
-        "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticNote", "xlsxSheet", "xlsxHeader",
+        "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticShownWords", "staticNote", "xlsxSheet", "xlsxHeader",
         "xlsxCell", "xlsxCellCount", "xlsxEndRow",
         "buildUrl", "buildUrlFromTarget", "getScreenUrlInstance", "getCurrentScreenUrl", "makeUrlByType",
         "isAnchorLink", "assetVersion"]) {
@@ -388,6 +388,7 @@ static SRI: &[Method] = &[
     method!("sri", "staticUrl", [Text, OptText], Keep, static_url),
     method!("sri", "staticDisableKey", [Node], None, leaf, static_disable_key),
     method!("sri", "staticCheck", [Text], None, leaf, static_check),
+    method!("sri", "staticShownWords", [Text], None, leaf, static_shown_words),
     method!("sri", "staticNote", [Text, Text, Text], None, leaf, static_note),
     method!("sri", "xlsxSheet", [Text], Keep, leaf, xlsx_sheet),
     method!("sri", "xlsxHeader", [Value], Keep, leaf, xlsx_header),
@@ -1325,6 +1326,13 @@ fn static_check(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     }
     Ok(Ret::Undefined)
+}
+
+/// `sri.staticShownWords(expression)`: the expression with the words it shows localized, as `ec.resource.expand` runs it.
+fn static_shown_words(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::script::shown_words::in_expression(opt_text(call, 0))
+        .into_owned()
+        .into())
 }
 
 /// `sri.staticNote(kind, element, detail)`: server-only work a static macro could not write into the template.
