@@ -83,7 +83,11 @@ with the front as well, for its names, XMPP domain and ports.
 
 The order to pair, each tier with the one before it:
 
-1. **The front.** Start it once, so it generates its secrets, and give it a certificate for its own name.
+The front and the first member of each cluster wait sealed at their first start for `moqui operator init --method ...`, which
+makes their secrets and prints the recovery shares once ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start));
+the other members of a cluster need the first one's shares and its recovery bundle.
+
+1. **The front.** Start it, and give it a certificate for its own name.
    An edge member's first certificate cannot come through the front (with none it starts no link server), so in
    step 2 give the edge cluster's own name a certificate first: System › Certificates with ACME at a member, the name
    at the members' own addresses with 443 open, or a copied one in `cert/`. The rows are shared, so every member

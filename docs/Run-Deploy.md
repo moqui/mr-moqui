@@ -3343,8 +3343,8 @@ The conf, the `.env` names, the DNS records and the commands are in
 [runtime/conf/edge-cluster](../runtime/conf/edge-cluster/README.md). The members are a cluster as in
 [Cluster](#cluster): one external database, the same `.env` and secrets, a distinct instance id each.
 
-1. Start the first member, so it makes its secrets, among them `edge@link-key`, the one link key every member presents and
-   every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
+1. Start the first member and make its seal, as in [Cluster](#cluster) (Steps, 1): that makes its secrets, among them
+   `edge@link-key`, the one link key every member presents and every local node pins. They are [sealed](#where-secrets-live), not in `.env`.
 2. Copy its `.env`, for the settings, to each other member and start that from the first one's recovery bundle, as in
    [Cluster](#cluster) (Steps, 2). Give each member its own `cluster-member@base-url` and
    `edge@link-url` (its own public `https` address, where local nodes dial it), and its own mail, media and SIP
@@ -3533,11 +3533,13 @@ node](#a-local-cluster-with-an-edge-node).
 
 ### Steps
 
-1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`, so it
-   makes its secrets, and once it serves write its recovery bundle: `moqui operator export-seal FILE`.
+1. Start the first member with `conf/local-cluster/MoquiLocalConf.xml` and the shared database settings in `.env`. It waits
+   [sealed](#sealed-start) for `moqui operator init --method ...`, which makes its secrets and prints the recovery shares
+   once: keep them, each other member needs them. Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
 2. On each other member, before its first start: copy the first one's `.env`, which has the settings and none of those
    secrets, and restore the bundle with `moqui operator init --from FILE`. Start it, `moqui operator unseal --recovery` with the
-   recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
+   first member's recovery shares, then `moqui operator rekey --method ...` for a way of its own to unseal. Never copy `runtime/db`: each
    member keeps its own instance id there.
 3. Set `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444` on each member. Empty is
    `https://127.0.0.1:8444`, which logs an error once other members are live.

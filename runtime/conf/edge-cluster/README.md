@@ -55,8 +55,10 @@ SIP (`_sip._udp`, `_sip._tcp`, `_sips._tcp`) and XMPP (`_xmpp-client._tcp`, `_xm
 ./moq archive --release --no-data --conf conf/edge-cluster/MoquiEdgeConf.xml   # Maximal; or --enterprise
 ```
 
-1. Start the first member with the shared database settings in `.env`, so it makes its secrets, and write its recovery
-   bundle: `moqui operator export-seal FILE`.
+1. Start the first member with the shared database settings in `.env`. It waits sealed for `moqui operator init --method ...`,
+   which makes its secrets and prints the recovery shares once: keep them, each other member needs them
+   ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
 2. Copy that `.env` to each other member, add its own lines, set `edge@link-url` on the first one too, and start
    them from the bundle, as in [Run-Deploy, Cluster](../../../docs/Run-Deploy.md#cluster), Steps. Open 8444 between the members only.
 3. Check System › Edge Clients › Edge cluster on any member: every member live, each with its link address.

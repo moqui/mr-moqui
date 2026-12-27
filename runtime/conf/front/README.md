@@ -57,8 +57,10 @@ members' own addresses (TURN, SIP SRV), not the front's.
 ./moq archive --enterprise --no-data --conf conf/front/MoquiLocalConf.xml       # the members
 ```
 
-1. Start the front node once, so it generates its secrets, and give it a certificate for its own name.
-2. Start the first member once, so it generates its secrets.
+1. Start the front node and make its seal, which makes its secrets: it waits sealed for `moqui operator init --method ...`
+   ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Give it a certificate for its own name.
+2. Start the first member and make its seal in the same way. Keep the recovery shares that `init` prints once, and write the
+   recovery bundle once it serves: the other members need both.
 3. On the front, System › Edge Clients › Clients, make a pairing code; on the first member, System › Edge Node, pair
    with the front's address (the Pair screen shows its role, front) and run the wizard: host names, and XMPP if used.
 4. Copy the first member's whole `.env` to each other member, add its own `cluster-member@base-url`, and start it from the first
