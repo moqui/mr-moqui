@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs q-gutter-sm">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Boards of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewBoardDialog" button-text="New board" type="primary" width="560"
@@ -122,7 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </container>
-        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted q-mx-sm"
+        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted"
                 condition="!hempHead.error &amp;&amp; !boardRows.length" id="BoardsEmpty"/>
         <!-- hemp: dev-aide:outline/BoardList#eq7lm -->
         <form-list name="BoardRows" list="boardRows" skip-form="true" paginate="false">
