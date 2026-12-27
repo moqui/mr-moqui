@@ -47,6 +47,13 @@ const TRANSITIONS: &str = r#"
             messageInfos: [{type: 'danger', message: 'ROOM_GONE: Open it again'}, {type: 'success', message: 'RUN_7: moved'}]})</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="again" require-session-token="false">
+        <actions><script><![CDATA[
+            ec.message.addError('Error: Give a reason\nTake one of the two away')
+            ec.message.addError('Error: Error: Give a reason\nTake one of the two away')
+        ]]></script></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
     <transition name="none" require-session-token="false">
         <actions><script>ec.message.addError('Write a title')</script></actions>
         <default-response type="none"/>
@@ -133,6 +140,12 @@ fn a_pages_transition_tells_a_refusal_in_words_with_its_codes_beside_them() {
     assert_eq!(thrown["errors"], "The order is closed");
     assert_eq!(thrown["reasonCodes"], json!(["ORDER_CLOSED"]));
 
+    // a refusal a script threw, and the one it called too
+    assert_eq!(
+        json_of(&post("/again"))["errors"],
+        "Give a reason\nTake one of the two away"
+    );
+
     // no code, no field for one
     let plain = json_of(&post("/none"));
     assert_eq!(plain, json!({"errorCode": 400, "errors": "Write a title"}));
@@ -161,6 +174,12 @@ fn the_page_after_a_refused_form_shows_the_words() {
     for code in ["STATUS_FLOW_MISSING", "LINE_OPEN", "VALUE_INVALID", "HELD_STOCK"] {
         assert!(!page.contains(code), "{code}: {page}");
     }
+
+    let mut jar = Vec::new();
+    cookies(&posted(&world, &site.page, "/again", "text/html"), &mut jar);
+    let page = serve_at(&world.factory, with_cookies(request("GET", "/"), &jar), &site.page).body_text();
+    assert!(page.contains("Give a reason") && !page.contains("Error: "), "{page}");
+    assert_eq!(page.matches("Take one of the two away").count(), 1, "{page}");
 }
 
 #[test]

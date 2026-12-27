@@ -1003,12 +1003,21 @@ pub(crate) fn page_transition() -> bool {
     WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_transition))
 }
 
-/// `text` as this answer tells it: without its refusal codes when a page's transition answers.
+/// `text` as this answer tells it: in words, without refusal codes, when a page's transition answers.
 pub(crate) fn told(text: String) -> String {
     if page_transition() {
         refusal_codes::in_words(&text)
     } else {
         text
+    }
+}
+
+/// [`told`] of all the errors of the request: one that only says the others again is left out.
+pub(crate) fn told_errors(errors: Vec<String>) -> Vec<String> {
+    if page_transition() {
+        refusal_codes::errors_in_words(&errors)
+    } else {
+        errors
     }
 }
 
