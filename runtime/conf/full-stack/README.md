@@ -81,11 +81,11 @@ with the front as well, for its names, XMPP domain and ports.
 ./moq archive --enterprise --no-data --conf conf/full-stack/MoquiLocalConf.xml    # each local member
 ```
 
-The order to pair, each tier with the one before it:
-
 The front and the first member of each cluster wait sealed at their first start for `moqui operator init --method ...`, which
 makes their secrets and prints the recovery shares once ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start));
 the other members of a cluster need the first one's shares and its recovery bundle.
+
+The order to pair, each tier with the one before it:
 
 1. **The front.** Start it, and give it a certificate for its own name.
    An edge member's first certificate cannot come through the front (with none it starts no link server), so in
