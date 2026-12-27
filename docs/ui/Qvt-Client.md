@@ -286,6 +286,8 @@ shown (a dialog that is a screen of its own answers `url=".."`; the address may 
 container (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened
 the form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
 id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
+An add row that is the last of a list's rows (not a `last-row-field` row) has the cursor in its first field after its own save,
+so the next line is typed at once: the line it added has its place and its form's id, `<list>_<n>`, and it is `<list>_<n + 1>`.
 A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
 as it closes. The page does not scroll to it.
@@ -1241,7 +1243,8 @@ left out. A column's priority:
 
 What a column holds is read from its data rows, not the first, second or last (add) rows nor the total row. A column needs its
 width on one line; one whose text wraps needs half that, at least 10rem and at least its narrowest (its longest word, its
-title), so a long name takes a second line before a column goes. The widths are measured once for the rows drawn (each column on
+title), so a long name takes a second line before a column goes. A text area that grows with its text (`autogrow`) is measured
+by its `cols`, not by its words. The widths are measured once for the rows drawn (each column on
 one line, then each at its narrowest: the classes `m-cols-natural` and `m-cols-least` on the grid for the measure, read as
 layout widths, `offsetWidth`, so a dialog's opening scale does not change them), and again when the rows or their text change
 or the density does; a resize only plans again, and a fit that leaves the room, the rows and the columns left out as they were
@@ -2356,7 +2359,7 @@ level at the path itself (no walk down the default subscreens), which is how the
 - **Fields.** `field`: `name`, `title`, `required`, `maxlength`, `rules` (`{kind: number | integer | pattern | range, pattern, min, minEq, max,
   maxEq, message}`, from `sri.getFieldValidationRules`; a JavaScript pattern a client cannot read is the server's to check), `tooltip`,
   `visibleWhen` and `requireWhen` `{field, value, operator}`, and one widget `w` by `kind`: `textLine` (`inputType`, `mask`, `size`, `prefix`, `disabled`, and a
-  `default-transition`'s `defaultUrl`, `defaultParameters` and `dependsOn`), `textArea` (`rows`, `editorType`,
+  `default-transition`'s `defaultUrl`, `defaultParameters` and `dependsOn`), `textArea` (`rows`, `autogrow`, `editorType`,
   `readOnly` for html and rich: never posted; `merge`: the text it came with is posted too, as the field's name and `_base`; a
   `default-transition` as `textLine`'s), `password` (no value, ever), `dropDown` (`options` `[{value, label}]`, or `optionsUrl` with
   `optionsParameters` (fixed) and `dependsOn` `{parameter: field}`, the transition answering a list or `{options: [...]}`; `multiple`, `combo`,

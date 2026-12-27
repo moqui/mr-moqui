@@ -51,10 +51,10 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     .rows
                     .get(&(list.clone(), *row))
                     .is_some_and(|info| info.form.is_some());
-                let keys = if saves {
-                    "Enter or Ctrl+S saves"
-                } else {
-                    "Enter edits a value"
+                let keys = match saves {
+                    true if session.enter_breaks_line() => "Ctrl+S saves",
+                    true => "Enter or Ctrl+S saves",
+                    false => "Enter edits a value",
                 };
                 let title = format!("Row {} · {keys} · Esc closes", row + 1);
                 body_box(paint, session, breakpoints, canvas, class, &title, &nodes);

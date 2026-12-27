@@ -374,7 +374,9 @@ feature("a save that draws its page again gives the keyboard back to where the u
                 <q-btn type="submit" label="Move it"></q-btn></m-form></m-container-dialog></q-btn-dropdown>
               <m-container-dialog v-if="!late" id="AddDialog" button-text="Add" keep-open><m-form id="AddForm" action="/add" v-slot="form"><m-text-line name="line" label="Line" v-model="form.fields.line"></m-text-line>
                 <q-btn type="submit" label="Add it"></q-btn></m-form></m-container-dialog>
-              <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn></div></div>
+              <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn>
+              <m-form v-for="(line, n) in lines" :key="'Line' + n" :id="'Line_' + n" action="/line" :fields-initial="{text:line}" v-slot="form"><m-text-line name="text" label="Text" v-model="form.fields.text"></m-text-line>
+                <q-btn type="submit" :label="line ? 'Keep' : 'Add line'"></q-btn></m-form></div></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
@@ -384,10 +386,10 @@ feature("a save that draws its page again gives the keyboard back to where the u
                 if(vm.refuse)return new Response('{"errors":["No"]}',{status:400,headers:{'Content-Type':'application/json'}});
                 window.saved=url;
                 return new Response(JSON.stringify(vm.answer),{status:200,headers:{'Content-Type':'application/json'}}); };
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],open:true,refuse:false,late:false,
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],lines:['x',''],open:true,refuse:false,late:false,
                 answer:{screenUrl:'/qapps/app/Order',screenAgain:true},currentLinkUrl:'/qapps/app/Order?orderId=A&tab=lines',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){setTimeout(()=>{this.round++;this.late=true;},20);},
-                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;this.round++;},20);}}});
+                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;if(saved==='/line')this.lines.splice(-1,0,'y');this.round++;},20);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -479,5 +481,10 @@ feature("a save that draws its page again gives the keyboard back to where the u
         // it is looked for every 10 ms: ten times more
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 100)))
         assert.equal(page.evaluate(() => at("Add")), true)
+        // an add row that is a row like the others: the line it added is in its place, and it is the next, its first field to type in
+        page.evaluate(() => { vm.answer = {screenUrl: '/qapps/app/Order', screenAgain: true}; return true })
+        press("Add line")
+        drawnAgain(11)
+        page.waitFor(() => document.activeElement.name === 'text' && document.activeElement.form.id === 'Line_2')
     },
 })

@@ -228,7 +228,9 @@ the screens make of the answers).
   stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); or as the editor's lanes, read
   only (`mode=lanes`); Print is the screen in `html-print`.
 - **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
-  Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
+  Delete (refused while an activity names the actor) and Restore. A name that differs from another actor's by capitals
+  and spaces only is refused, and so is System (`check_actor_name` in `src/hemp/items.rs`). Read as a glossary, then
+  each actor's activities.
 - **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,
   Restore, and each item's Activities (`requires`, `incorporates`) linked by a picker of the stories' activities.
 - **Business Case**: `business-case.xml`, its title and description, the narratives (any titled section, Markdown), the
@@ -354,7 +356,9 @@ link registry validates.
 
 - **Create screen** (`create#HempOutlineScreen`) makes the outline's screen in the component picked among those the user
   may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
-  `screen/MySite/<Name>.xml`), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
+  `screen/MySite/<Name>.xml`) or, where it has none that fits what is typed, of another component's
+  (`component://mr-boss/screen/Sales.xml` makes `screen/Sales/<Name>.xml`, which the component's `screen-extend` of the
+  parent, in the same change set, mounts), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
   a box for each section and a form for each form or table element. One change set writes the screen with its tag
   before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
   links, each link and its tag planned by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the
@@ -421,7 +425,8 @@ only, its actions shown disabled with the reason.
   concept's statements edited in rows, their Activities (`designs`), Delete (a tombstone) and Restore, and the Data model
   dialog: what was made for the statement (`implements`), and **Add to data model**, which makes the entity, the field,
   or for an upstream entity an `extend-entity` with the field in the component's entities file (the entity modeler's
-  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it.
+  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it (a
+  new entity has no primary key yet: the message says to add its field there).
 - **Data Mapping** (`TechnicalDesign/DataMapping.xml`): by entity, every screen outline and system interface field that
   maps (`maps`) to one of its fields, read from the HEMP files of the sets in scope (at most 500, an entity to narrow
   them), each opening its outline or interface, a field the index no longer has marked "not in the model", and one

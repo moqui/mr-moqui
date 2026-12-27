@@ -65,6 +65,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
 /// The most screen files the parent picker walks in a component.
 const SCREEN_FILES_LIMIT: usize = 2000;
 
+/// The most parents the picker offers at once.
+const PARENTS_LIMIT: usize = 50;
+
 /// The screen an outline's own link names: its `implements` link to a screen (the finished Screen), else its
 /// `prototype` (the Functional Wireframe).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -593,8 +596,71 @@ fn target_set(context: &Context, parameters: &Parameters, of: &Set) -> Result<Se
     find_set(context, &component, &root_id)
 }
 
-/// `get#HempScreenParents`: the screens a new screen may be made a subscreen of: the screen files of the component
-/// `targetComponent` (the outline's set's when none), whose path has `term`, 50 at most.
+/// The screen a new screen goes under, [`parent_of`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Parent {
+    /// The component it is in, when that is not the one the new screen is made in.
+    other: Option<String>,
+    /// Its file in its component (`screen/MySite.xml`).
+    path: String,
+    /// The directory of the new screen in the component it is made in (`screen/MySite`).
+    directory: String,
+}
+
+/// The parent that `asked` names for a screen made in the component `target`: the path of a screen file in it
+/// (`screen/MySite.xml`), or the location of one of another component (`component://mr-boss/screen/Sales.xml`).
+fn parent_of(asked: &str, target: &str) -> Result<Parent, LibError> {
+    let asked = asked.trim();
+    let (component, path) = match asked.strip_prefix("component://") {
+        Some(rest) => rest.split_once('/').unwrap_or((rest, "")),
+        None => (target, asked.trim_start_matches('/')),
+    };
+    let directory = path
+        .strip_suffix(".xml")
+        .filter(|directory| directory.starts_with("screen/"))
+        .filter(|directory| {
+            !directory
+                .split('/')
+                .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        })
+        .ok_or_else(|| LibError::new("pick the screen it is a subscreen of: a screen file of a component"))?;
+    Ok(Parent {
+        other: (component != target).then(|| component.to_string()),
+        path: path.to_string(),
+        directory: directory.to_string(),
+    })
+}
+
+/// The parents offered for `term`, as [`parent_of`] takes them: those of `own`, the screen files of the component the
+/// new screen is made in, whose path has it; with none, as in a new site component, those of the `others` (each
+/// component with its screen files) whose location has it. [`PARENTS_LIMIT`] at most.
+fn parent_options(
+    own: Vec<String>,
+    others: impl Iterator<Item = (String, Vec<String>)>,
+    term: &str,
+) -> Vec<(String, String)> {
+    let term = term.trim().to_lowercase();
+    let has = |path: &str| term.is_empty() || path.to_lowercase().contains(&term);
+    let found: Vec<(String, String)> = own
+        .into_iter()
+        .filter(|path| has(path))
+        .take(PARENTS_LIMIT)
+        .map(|path| (path.clone(), path))
+        .collect();
+    if !found.is_empty() {
+        return found;
+    }
+    others
+        .flat_map(|(component, paths)| paths.into_iter().map(move |path| format!("{component}/{path}")))
+        .filter(|path| has(path))
+        .take(PARENTS_LIMIT)
+        .map(|path| (format!("component://{path}"), path))
+        .collect()
+}
+
+/// `get#HempScreenParents`: the screens a new screen may be made a subscreen of: [`parent_options`] of the component
+/// `targetComponent` (the outline's set's when none) and the loaded ones, the last loaded first, since the applications
+/// come after what they build on.
 fn get_screen_parents(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -603,12 +669,15 @@ fn get_screen_parents(
     let context = Context::of(ec, Tier::View)?;
     let of = set_of(&context, parameters)?;
     let target = target_set(&context, parameters, &of)?;
-    let term = text(parameters, "term").trim().to_lowercase();
-    let options: Vec<Json> = screen_files(&target.component_dir())
+    let components = context.factory.components();
+    let others = components
+        .iter()
+        .rev()
+        .filter(|component| component.name != target.component)
+        .map(|component| (component.name.clone(), screen_files(&component.location)));
+    let options: Vec<Json> = parent_options(screen_files(&target.component_dir()), others, &text(parameters, "term"))
         .into_iter()
-        .filter(|path| term.is_empty() || path.to_lowercase().contains(&term))
-        .take(50)
-        .map(|path| json!({"value": path, "label": path}))
+        .map(|(value, label)| json!({"value": value, "label": label}))
         .collect();
     let mut out = Parameters::new();
     out.insert("options".into(), json_value(&options));
@@ -619,11 +688,13 @@ fn get_screen_parents(
 // hemp: dev-aide:outline/Outlines dev-aide:process/BuiltForLink
 /// `create#HempOutlineScreen`: Create screen (§7.2, H20): the outline's screen made as a subscreen of `parentPath` (a
 /// screen file of the component, `screen/MySite.xml`; the new one is `screen/MySite/<name>.xml`) in `targetComponent`
-/// (the outline's own component by default), from the gallery's `archetype` (an empty screen for none) titled
-/// `menuTitle` (the outline's title by default), with a box for each section and a form for each form or table
-/// element; in one change set with the outline's `prototype` link to it, the screen's tag naming the outline, and each
-/// form's `implements` link and tag. Refused while the outline's screen is there; a link to one that is gone is
-/// replaced. Answers the screen's root, path, index id and the screen builder's url.
+/// (the outline's own component by default); a parent in another component is its location
+/// (`component://mr-boss/screen/Sales.xml`), and the new screen, at the same path in this one, is mounted by its
+/// `screen-extend` of the parent, as `create#Subscreen` does. It is made from the gallery's `archetype` (an empty
+/// screen for none) titled `menuTitle` (the outline's title by default), with a box for each section and a form for
+/// each form or table element; in one change set with the outline's `prototype` link to it, the screen's tag naming
+/// the outline, and each form's `implements` link and tag. Refused while the outline's screen is there; a link to one
+/// that is gone is replaced. Answers the screen's root, path, index id and the screen builder's url.
 fn create_outline_screen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -644,36 +715,37 @@ fn create_outline_screen(
         }
     }
     let target = target_set(&context, parameters, &set)?;
-    let parent = text(parameters, "parentPath")
-        .trim()
-        .trim_start_matches('/')
-        .to_string();
-    let directory = parent
-        .strip_suffix(".xml")
-        .filter(|directory| directory.starts_with("screen/"))
-        .filter(|directory| {
-            !directory
-                .split('/')
-                .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-        })
-        .ok_or_else(|| LibError::new("pick the screen it is a subscreen of: a screen file of the component"))?;
+    let parent = parent_of(&text(parameters, "parentPath"), &target.component)?;
     let screen_name = nonempty(parameters, "name").unwrap_or_else(|| identifier(&name, false, "Outline"));
     if !crate::screens::valid_screen_name(&screen_name) {
         return Err(LibError::new("a screen name is letters, digits and _"));
     }
-    let in_component = format!("{directory}/{screen_name}.xml");
-    let (Some((parent_root, parent_relative)), Some((root_id, relative))) = (
-        component_file(&context, &target, &target.component, &parent),
-        component_file(&context, &target, &target.component, &in_component),
-    ) else {
-        return Err(LibError::new(format!("{} is not there", target.component)));
+    let in_component = format!("{}/{screen_name}.xml", parent.directory);
+    let here = |path: &str| {
+        component_file(&context, &target, &target.component, path)
+            .ok_or_else(|| LibError::new(format!("{} is not there", target.component)))
     };
-    let parent_there = context
-        .root(&parent_root)
-        .and_then(|root| context.resolve(root, &parent_relative))
-        .is_ok_and(|resolved| resolved.path.is_file());
+    let (root_id, relative) = here(&in_component)?;
+    let parent_there = match &parent.other {
+        Some(other) => context
+            .factory
+            .components()
+            .iter()
+            .any(|component| component.name == *other && component.location.join(&parent.path).is_file()),
+        None => {
+            let (parent_root, parent_relative) = here(&parent.path)?;
+            context
+                .root(&parent_root)
+                .and_then(|root| context.resolve(root, &parent_relative))
+                .is_ok_and(|resolved| resolved.path.is_file())
+        }
+    };
     if !parent_there {
-        return Err(LibError::new(format!("{parent} is no screen of {}", target.component)));
+        return Err(LibError::new(format!(
+            "{} is no screen of {}",
+            parent.path,
+            parent.other.as_deref().unwrap_or(&target.component)
+        )));
     }
     let location = format!("component://{}/{in_component}", target.component);
     let artifact = format!("screen:{location}");
@@ -694,7 +766,7 @@ fn create_outline_screen(
         text: screen_text,
     };
     let outline_file = Text::read(&set.root_id, &set.relative(&path), &loaded);
-    let writes = with_prototype_text(
+    let mut writes = with_prototype_text(
         &outline_file,
         &screen,
         &set.component,
@@ -703,6 +775,21 @@ fn create_outline_screen(
         old.as_ref(),
         &forms,
     )?;
+    if let Some(other) = &parent.other {
+        // this component's screen-extend of the parent mounts the new screen under it
+        let (extend_root, extend_path) = here(&format!("screen-extend/{other}/{}", parent.path))?;
+        let extend = read_relative(&context, &extend_root, &extend_path)?;
+        let mounted = crate::screens::mounted_text(
+            extend.as_ref().map(|loaded| loaded.text.as_str()),
+            &screen_name,
+            &location,
+            &title,
+        )?;
+        writes.push(match &extend {
+            Some(loaded) => FileChange::update(&extend_root, &extend_path, &loaded.hash, mounted),
+            None => FileChange::create(&extend_root, &extend_path, mounted),
+        });
+    }
     let mut out = changes::commit(&context, writes)?;
     out.insert("rootId".into(), Value::string(&root_id));
     out.insert("path".into(), Value::string(&relative));

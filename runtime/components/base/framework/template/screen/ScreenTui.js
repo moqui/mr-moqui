@@ -619,7 +619,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : flag(widget, "merge") ? ",merge:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows}${flag(widget, "autogrow") ? ",autogrow:true" : ""},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : flag(widget, "merge") ? ",merge:true" : ""}}`;
             if (readOnly || !attr(widget, "default-transition")) return area;
             return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }

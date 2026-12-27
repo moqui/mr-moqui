@@ -226,7 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="row items-center q-gutter-x-sm q-mb-xs" id="ConceptHeader">
                     <container style="col-xs-12 col-sm">
                         <label text="${conceptInfo.title}" type="h6" style="q-my-none"/>
-                        <label text="${conceptInfo.path}" style="text-caption m-muted m-dev-mono"/>
+                        <label text="${conceptInfo.path}" style="text-caption m-muted m-dev-mono m-wrap-anywhere"/>
                     </container>
                     <container-dialog id="EditConceptDialog" button-text="Title and description" type="default" disable-condition="!mayWrite"
                             disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">

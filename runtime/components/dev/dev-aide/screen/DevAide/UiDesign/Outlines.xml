@@ -20,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
     activities it is based on (designs), the outline its response goes to (target) and the form or transition made for
     it (Link element, which writes the link and the tag in the screen together); a field's entity fields (maps, the Data
     Mapping), picked from the artifact index by their exact ids. Create screen hands the outline to the screen builder
-    (create#HempOutlineScreen): a subscreen from a gallery archetype with the outline's sections, the prototype link and
-    the screen's tag in one change set, and opens the builder on it; Finish makes the prototype the implementation. The
-    images beside the outline are its attached wireframes, uploaded and removed here and sent with the policy that runs
-    nothing in an SVG. Every write is one operation of HempServices given the hash the outline was read at; an upstream
+    (create#HempOutlineScreen): a subscreen, empty or from a gallery archetype, with the outline's sections, the
+    prototype link and the screen's tag in one change set, and opens the builder on it; Finish makes the prototype the
+    implementation. The images beside the outline are its attached wireframes, uploaded and removed here and sent with
+    the policy that runs nothing in an SVG. Every write is one operation of HempServices given the hash the outline was read at; an upstream
     set is read only, its actions disabled with why. XML form-lists and dialogs, so the terminal has it too (H7). -->
 <!-- hemp: dev-aide:outline/Outlines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the screens of the component a new screen is made in, to make it a subscreen of -->
+    <!-- the screens of the component a new screen is made in, or of the others when it has none, to make it a subscreen of -->
     <transition name="parentChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -385,7 +385,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="row items-center q-gutter-sm" id="OutlineScreen">
                     <label text="Screen:" style="text-weight-medium"/>
                     <status-chip text="${screenInfo.stateText || ''}" color="${screenColor}"/>
-                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption" condition="screenInfo.artifact"/>
+                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption m-wrap-anywhere" condition="screenInfo.artifact"/>
                     <link url="${screenInfo.builderUrl}" url-type="plain" text="Open in screen builder" link-type="anchor" icon="sym_o_design_services"
                             condition="screenInfo.builderUrl" id="OutlineBuilderLink"/>
                 </container>
@@ -395,7 +395,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="CreateScreenDialog" button-text="Create screen" type="primary" title="Create the screen of ${found.title}"
                             condition="screenInfo.state == 'none' || screenInfo.state == 'missing'"
                             disable-condition="!mayCreateScreen" disable-message="${readOnlyMessage}">
-                        <label type="p" text="A new subscreen from an archetype of the style guide, with a box for each section and a form for each form or table element: the outline's Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
+                        <label type="p" text="A new subscreen with a box for each section of the outline and a form for each form or table element: its Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
+                        <label type="p" text="With an archetype it begins with the example page of that kind from the gallery (List: a find and a list; Detail: a record with its parts), example data and all, and the outline's boxes come below it, for you to cut the example down to what fits. None gives the boxes alone." style="m-muted"/>
                         <form-single name="CreateScreen" transition="createScreen">
                             <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -403,12 +404,12 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
                             <field name="targetComponent" from="defaultTarget"><default-field title="Component" tooltip="The component the screen is made in: the site component unless another you may write is picked">
                                 <drop-down allow-empty="false"><list-options list="targetComponentOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory">
+                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory. Under a screen of another component it is mounted by a screen-extend in the component picked above">
                                 <drop-down allow-empty="false"><dynamic-options transition="parentChoices" server-search="true" min-length="0"
                                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"><depends-on field="targetComponent"/></dynamic-options></drop-down></default-field></field>
                             <field name="screenName" from="found.name.replace(/[^A-Za-z0-9_]/g, '')"><default-field title="Screen name" tooltip="Letters, digits and _"><text-line size="30"/></default-field></field>
-                            <field name="archetype" from="'List'"><default-field title="Archetype"><drop-down allow-empty="true">
-                                <list-options list="archetypeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                            <field name="archetype" from="'None'"><default-field title="Archetype"><drop-down allow-empty="false">
+                                <option key="None" text="None"/><list-options list="archetypeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                             <field name="menuTitle" from="found.title"><default-field title="Menu title"><text-line size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Create screen"><submit/></default-field></field>
                         </form-single>

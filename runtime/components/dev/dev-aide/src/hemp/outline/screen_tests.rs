@@ -418,3 +418,57 @@ fn an_outline_name_and_a_screen_place_are_checked() {
     assert_eq!(identifier("2 dates", true, "field"), "field");
     assert_eq!(identifier("Due Date", true, "field"), "dueDate");
 }
+
+#[test]
+fn the_parents_of_other_components_are_offered_where_a_component_has_none_that_fits() {
+    let own = || vec!["screen/Site.xml".to_string(), "screen/Site/Pack.xml".to_string()];
+    let others = || {
+        vec![
+            (
+                "mr-boss".to_string(),
+                vec!["screen/Sales.xml".to_string(), "screen/People.xml".to_string()],
+            ),
+            ("tools".to_string(), vec!["screen/Tools.xml".to_string()]),
+        ]
+        .into_iter()
+    };
+    let pair = |value: &str, label: &str| (value.to_string(), label.to_string());
+    assert_eq!(
+        parent_options(own(), others(), "pack"),
+        vec![pair("screen/Site/Pack.xml", "screen/Site/Pack.xml")]
+    );
+    assert_eq!(
+        parent_options(own(), others(), " Sales "),
+        vec![pair("component://mr-boss/screen/Sales.xml", "mr-boss/screen/Sales.xml")]
+    );
+    // a new site component: every other one's
+    assert_eq!(parent_options(Vec::new(), others(), "").len(), 3);
+}
+
+#[test]
+fn a_parent_is_a_screen_file_of_the_component_or_the_location_of_another_ones() {
+    let own = Parent {
+        other: None,
+        path: "screen/Site.xml".to_string(),
+        directory: "screen/Site".to_string(),
+    };
+    assert_eq!(parent_of("/screen/Site.xml", "site").unwrap(), own);
+    assert_eq!(parent_of("component://site/screen/Site.xml", "site").unwrap(), own);
+    assert_eq!(
+        parent_of("component://mr-boss/screen/Sales/Order.xml", "site").unwrap(),
+        Parent {
+            other: Some("mr-boss".to_string()),
+            path: "screen/Sales/Order.xml".to_string(),
+            directory: "screen/Sales/Order".to_string(),
+        }
+    );
+    for wrong in [
+        "",
+        "component://mr-boss",
+        "entity/Site.xml",
+        "screen/Site",
+        "screen/../Site.xml",
+    ] {
+        assert!(parent_of(wrong, "site").is_err(), "{wrong}");
+    }
+}

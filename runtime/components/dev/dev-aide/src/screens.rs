@@ -178,6 +178,9 @@ fn update_subscreen(
     )
 }
 
+/// A `screen-extend` with nothing in it yet.
+const EMPTY_EXTEND: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<screen-extend xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\">\n</screen-extend>\n";
+
 /// The site's `screen-extend` of an upstream `parent` (its `subscreens` merge, D17): `default-item` set to `name` when
 /// `make_default`, and the `subscreens-item` of `name` given `attributes`, or added with them when `add`.
 fn extend_subscreens(
@@ -194,7 +197,40 @@ fn extend_subscreens(
     let target = site::site_path(context, &format!("screen-extend/{after}"))
         .ok_or_else(|| LibError::new("the parent is upstream and there is no site component to extend it in"))?;
     let site_root = context.root(&target.root_id)?.clone();
-    let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<screen-extend xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\">\n</screen-extend>\n";
+    edit_file(context, &site_root, &target.path, EMPTY_EXTEND, |outline| {
+        subscreens_ops(outline, name, make_default, attributes, add)
+    })
+}
+
+/// The text of a component's `screen-extend` of a screen, `text` (one made new for `None`), with the subscreen `name` at
+/// `location` mounted by it, titled `menu_title`: Create screen's, for a parent in another component.
+///
+/// # Errors
+///
+/// Returns an error when `text` is no XML.
+pub(crate) fn mounted_text(
+    text: Option<&str>,
+    name: &str,
+    location: &str,
+    menu_title: &str,
+) -> Result<String, LibError> {
+    let text = text.unwrap_or(EMPTY_EXTEND);
+    let attributes = [
+        ("location", location.to_string()),
+        ("menu-title", menu_title.to_string()),
+    ];
+    let ops = subscreens_ops(&moqui_lib::xml_edit::outline(text)?, name, false, &attributes, true);
+    Ok(moqui_lib::xml_edit::apply(text, &ops)?.text)
+}
+
+/// The operations of [`extend_subscreens`] on the outline of a `screen-extend`.
+fn subscreens_ops(
+    outline: &OutlineNode,
+    name: &str,
+    make_default: bool,
+    attributes: &[(&str, String)],
+    add: bool,
+) -> Vec<Op> {
     let item = format!(
         "<subscreens-item name=\"{name}\"{}/>",
         attributes
@@ -202,52 +238,50 @@ fn extend_subscreens(
             .map(|(attribute, value)| format!(" {attribute}=\"{}\"", crate::workspace::xml_attr(value)))
             .collect::<String>()
     );
-    edit_file(context, &site_root, &target.path, empty, |outline| {
-        let mut ops = Vec::new();
-        match child(outline, "subscreens") {
-            Some(node) => {
-                if make_default {
-                    ops.push(Op::SetAttribute {
-                        at: Locator::Path(node.path.clone()),
-                        name: "default-item".into(),
-                        value: name.to_string(),
-                    });
-                }
-                match node
-                    .children
-                    .iter()
-                    .find(|have| have.name == "subscreens-item" && have.attr("name") == Some(name))
-                {
-                    Some(have) => ops.extend(attributes.iter().map(|(attribute, value)| Op::SetAttribute {
-                        at: Locator::Path(have.path.clone()),
-                        name: (*attribute).to_string(),
-                        value: value.clone(),
-                    })),
-                    None if add => ops.push(Op::Insert {
-                        at: Locator::Path(node.path.clone()),
-                        position: Position::Last,
-                        xml: item.clone(),
-                    }),
-                    None => {}
-                }
+    let mut ops = Vec::new();
+    match child(outline, "subscreens") {
+        Some(node) => {
+            if make_default {
+                ops.push(Op::SetAttribute {
+                    at: Locator::Path(node.path.clone()),
+                    name: "default-item".into(),
+                    value: name.to_string(),
+                });
             }
-            None if make_default || add => ops.push(Op::Insert {
-                at: Locator::Path(Vec::new()),
-                position: Position::Last,
-                xml: format!(
-                    "<subscreens{}>{}</subscreens>",
-                    if make_default {
-                        format!(" default-item=\"{name}\"")
-                    } else {
-                        String::new()
-                    },
-                    if add { item.as_str() } else { "" }
-                ),
-            }),
-            None => {}
+            match node
+                .children
+                .iter()
+                .find(|have| have.name == "subscreens-item" && have.attr("name") == Some(name))
+            {
+                Some(have) => ops.extend(attributes.iter().map(|(attribute, value)| Op::SetAttribute {
+                    at: Locator::Path(have.path.clone()),
+                    name: (*attribute).to_string(),
+                    value: value.clone(),
+                })),
+                None if add => ops.push(Op::Insert {
+                    at: Locator::Path(node.path.clone()),
+                    position: Position::Last,
+                    xml: item,
+                }),
+                None => {}
+            }
         }
-        ops
-    })
+        None if make_default || add => ops.push(Op::Insert {
+            at: Locator::Path(Vec::new()),
+            position: Position::Last,
+            xml: format!(
+                "<subscreens{}>{}</subscreens>",
+                if make_default {
+                    format!(" default-item=\"{name}\"")
+                } else {
+                    String::new()
+                },
+                if add { item.as_str() } else { "" }
+            ),
+        }),
+        None => {}
+    }
+    ops
 }
 
 /// What references a screen, from the index: each with its file and line.
@@ -972,5 +1006,19 @@ mod tests {
             retitle(text, "Widgets"),
             "<screen default-menu-title=\"Widgets\">\n    <widgets/>\n</screen>\n"
         );
+    }
+    #[test]
+    fn a_subscreen_is_mounted_by_a_screen_extend_made_new_or_there_already() {
+        let location = "component://my-site/screen/Sales/Pack.xml";
+        let made = mounted_text(None, "Pack", location, "Pack & ship").unwrap();
+        let item = format!("<subscreens-item name=\"Pack\" location=\"{location}\" menu-title=\"Pack &amp; ship\"/>");
+        assert!(made.starts_with("<?xml") && made.contains("<screen-extend "), "{made}");
+        assert!(made.contains("<subscreens>") && made.contains(&item), "{made}");
+        // a second one goes beside the first, and one mounted already is not mounted twice
+        let two = mounted_text(Some(&made), "Ship", "component://my-site/screen/Sales/Ship.xml", "Ship").unwrap();
+        assert_eq!(two.matches("<subscreens>").count(), 1, "{two}");
+        assert!(two.contains(&item) && two.contains("name=\"Ship\""), "{two}");
+        let again = mounted_text(Some(&two), "Pack", location, "Pack & ship").unwrap();
+        assert_eq!(again.matches("name=\"Pack\"").count(), 1, "{again}");
     }
 }
