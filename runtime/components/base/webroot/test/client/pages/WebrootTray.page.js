@@ -12,6 +12,10 @@ try { localStorage.removeItem("moqui.floats"); sessionStorage.clear(); } catch (
 floats.load(true);
 floats.measure();
 
+// menus and dialogs open at once, the drawers beside have their width at once, and a width moved by keys is saved after 200 ms
+[Quasar.QDialog, Quasar.QMenu].forEach((one) => { one.props.transitionDuration.default = 0; });
+document.head.appendChild(document.createElement("style")).textContent = ".q-drawer, .q-header, .q-page-container { transition: none !important; }";
+moqui.sizeSaveWait = 200;
 const reloads = [];
 const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
 const host = document.createElement("div");
@@ -37,9 +41,7 @@ const vm = app.mount(host);
 vm.shellData = { apps: [], shell: { trayToday: "/qapps/Hub/Panel/Today", trayChat: "/qapps/Mail/Panel/Chat", trayNotifications: "/qapps/Hub/Panel/Notifications" }, counts: {} };
 vm.shellCounts = { chat: 2 };
 
-const settle = async () => {
-    for (let i = 0; i < 4; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled();
 const $ = (selector) => document.querySelector(selector);
 const tabs = () => Array.from(document.querySelectorAll("#m-tray .q-tab .q-tab__label")).map((label) => label.textContent.trim());
 const body = (key) => $("[data-tray-tab=" + key + "]");
@@ -117,7 +119,7 @@ test("its left border is dragged or moved by the arrow keys for its width, kept 
         for (const key of ["ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowUp"]) border().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
         await settle();
         assert.deepEqual([width(), border().getAttribute("aria-valuenow"), saved.length], [392, "392", 0]);
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        for (let i = 0; i < 200 && !saved.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
         assert.deepEqual(saved, [["QUASAR_TRAY_WIDTH", "392"]]);
         // as a window it is as wide as the window, with nothing to drag, and docked again it has its width
         vm.undockTrayGroup();
@@ -145,8 +147,8 @@ test("beside docked drawers it is as wide as the page's space lets it, its borde
     // drawers of these widths, once the page's space has followed them
     const dock = async (left, right) => {
         Object.assign(beside, { left, right });
-        for (let i = 0; i < 100 && !(vm.trayRoom && vm.trayRoom.right === view - right && vm.trayRoom.width === view - right - left); i++) {
-            await new Promise((resolve) => setTimeout(resolve, 20));
+        for (let i = 0; i < 200 && !(vm.trayRoom && vm.trayRoom.right === view - right && vm.trayRoom.width === view - right - left); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
         }
         await settle();
         assert.deepEqual(Object.assign({}, vm.trayRoom), { width: view - right - left, right: view - right });

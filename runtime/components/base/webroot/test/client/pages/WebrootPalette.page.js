@@ -5,6 +5,8 @@ test("the shared palette keeps search results and Enter with their query and ope
     const duration = Quasar.QDialog.props.transitionDuration.default;
     Quasar.QDialog.props.transitionDuration.default = 40;
     const visits = [], requests = [], notices = [];
+    const wait = moqui.shellPalette.WAIT;
+    moqui.shellPalette.WAIT = 60;
     const originals = { request: moqui.request, handleAjaxError: moqui.handleAjaxError,
         notifyMessages: moqui.notifyMessages, unreachable: moqui.unreachable };
     moqui.handleAjaxError = (err) => notices.push(err);
@@ -127,6 +129,7 @@ test("the shared palette keeps search results and Enter with their query and ope
         app.unmount();
         host.remove();
         Object.assign(moqui, originals);
+        moqui.shellPalette.WAIT = wait;
         Quasar.QDialog.props.transitionDuration.default = duration;
     }
 });
