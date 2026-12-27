@@ -1101,6 +1101,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .body--dark .m-tree-total .td { border-top-color:rgba(255,255,255,0.16); }
 @media (max-width:599.98px) {
     .m-tree-label { min-width:9rem; } /* the hours beside it scroll before the title is squeezed */
+    .m-tree-row .td .row.no-wrap.justify-end { flex-wrap:wrap; } /* a row's actions, which else go on past the list's edge */
     .m-tree-indent { background-size:12px 100%; background-image:linear-gradient(to right, transparent 5px, rgba(0,0,0,0.12) 5px, rgba(0,0,0,0.12) 6px, transparent 6px); }
 }
 /* m-elapsed: a running time, its digits of one width so it does not jitter as it ticks */
