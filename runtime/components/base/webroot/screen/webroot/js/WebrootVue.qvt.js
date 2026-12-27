@@ -3482,6 +3482,8 @@
         CONTROLS: 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
         // how long a box may be drawn without the control before another takes its place
         LATE: 1000,
+        // how often it is looked for (tests set it)
+        LOOK: 100,
         now: null,
         label(el) { return el.tagName + " " + (el.getAttribute("aria-label") || el.textContent || "").trim(); },
         controls(box, also) {
@@ -3529,9 +3531,9 @@
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
                     if (found) { found.focus({ preventScroll: true }); control = found; gone = 0; }
                 }
-                setTimeout(look, 100);
+                setTimeout(look, focusBack.LOOK);
             };
-            setTimeout(look, 100);
+            setTimeout(look, focusBack.LOOK);
         },
         // The page loads again in place, after no save of a form: the control that has the focus, but not one in a dialog.
         reload() {
@@ -7615,7 +7617,7 @@
                 this.saveTimer = setTimeout(() => {
                     this.saveTimer = null;
                     if (this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.storageKey, String(this.side));
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             // where the split starts in the page and the viewport's height, for the panes' height
             measure() {
@@ -7747,6 +7749,8 @@
     // thirds of the page's space (the root's trayWidthFor), so in a window with no docked drawer it has its default width from
     // 600 px on (below that it is as wide as the window).
     moqui.traySizes = { min: 360, max: 720, width: 400, share: 2 / 3 };
+    // A width that the arrow keys change, or a split's, is saved once it is as it was for this long (tests set it).
+    moqui.sizeSaveWait = 800;
     const drawerMax = (viewport, sizes) => {
         const view = Number(viewport) > 0 ? Number(viewport) : 0;
         return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view * sizes.share))) : sizes.max;
@@ -10966,9 +10970,12 @@
         if (answer.ok) saves++;
         laneQueues.forEach((queue) => queue.formAnswered(answer));
     });
+    // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
+    // again, and before it does for a form that waits for it (tests set them).
+    moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
     const laneQueueOf = (id, where) => {
         if (laneQueues.has(id)) return laneQueues.get(id);
-        const LOOK = 500, SLOW = 1000, PAUSE = 1000, SOON = 200;
+        const { LOOK, SLOW, PAUSE, SOON } = moqui.laneTimes;
         const rules = moqui.laneChanges;
         // a page made anew for something else had another queue
         const kept = keptLanes.get(id);
@@ -13450,6 +13457,8 @@
         },
         LIMIT: 5,
         RECENT_LIMIT: 25,
+        // the search goes this long after the last key (tests set it)
+        WAIT: 250,
         // The palette's Recent (round 3): the records the user last opened that they may still see, as the server lists them
         // (/apps/recentRecords: HomeServices.get#ShellRecentRecords, the check of an app home's recent-records), so the palette
         // and the home agree across tabs and sessions. Each row is the record's title under its app's title, to its screen under
@@ -14362,13 +14371,13 @@
                 this.searching = false;
                 this.selected = 0;
             },
-            // the provider groups of the text, 250 ms after it stops changing; an answer to an older text is dropped
+            // the provider groups of the text, palette.WAIT ms after it stops changing; an answer to an older text is dropped
             schedule(query) {
                 this.resetSearch();
                 const wanted = query.text && (query.mode === "all" || query.mode === "sources") && (this.$root.paletteSources || []).length;
                 if (!wanted || !this.$root.paletteOpen) return;
                 this.searching = true;
-                this.timer = setTimeout(() => this.search(query), 250);
+                this.timer = setTimeout(() => this.search(query), palette.WAIT);
             },
             search(query) {
                 this.timer = null;
@@ -15951,7 +15960,7 @@
                 this.leftResizeTimer = setTimeout(() => {
                     this.leftResizeFrom = null;
                     this.leftResizeSave(from);
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             // the tray's left border, as the left drawer's right one: dragged, or 16 px a press of the arrow keys on it; the width
             // is within moqui.traySizes and saved once the pointer is let go or the keys stop
@@ -15990,7 +15999,7 @@
                 this.trayResizeTimer = setTimeout(() => {
                     this.trayResizeFrom = 0;
                     this.trayResizeSave(from);
-                }, 800);
+                }, moqui.sizeSaveWait);
             },
             getNavHref(navIndex) {
                 if (navIndex === undefined || navIndex === null || navIndex < 0) navIndex = this.navMenuList.length - 1;

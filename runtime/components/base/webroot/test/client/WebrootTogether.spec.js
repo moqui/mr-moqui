@@ -7,6 +7,6 @@ spec({ server: false, timeout: 60 })
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js",
-        "/js/WebrootWatch.js", "/js/WebrootTogether.js", "/js/WebrootVue.qvt.js"],
+        "/js/WebrootWatch.js", "/js/WebrootTogether.js", "/js/WebrootVue.qvt.js", "/files/component/webroot/test/client/pages/settled.js"],
     test: "/files/component/webroot/test/client/pages/WebrootTogether.page.js",
 })

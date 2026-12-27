@@ -10,7 +10,7 @@ function styled(page, body, width) {
 }
 
 function openStyled(body, width) {
-    const page = browser.newPage({ viewport: { width: width || 1440, height: 1000 } })
+    const page = browser.newPage({ viewport: { width: width || 1440, height: 1000 }, settleAfterAction: false })
     return { page, result: styled(page, body, width || 1440) }
 }
 
@@ -299,7 +299,7 @@ feature("a diagram-sequence process map has its lanes, arrows and narrow-screen 
         const body = `<div class="row diagram-sequence" id="diagram">${lanes}</div>
             <script>window.measure = () => { const metric = (id) => { const e = document.getElementById(id), s = getComputedStyle(e), r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, font: s.fontSize, weight: s.fontWeight, display: s.display, margin: s.margin, borderLeft: s.borderLeft, borderRight: s.borderRight, borderBottom: s.borderBottom, position: s.position, left: s.left, right: s.right, bottom: s.bottom, before: getComputedStyle(e, "::before").content }; };
                 return { diagram: metric("diagram"), lanes: [0, 1, 2].map((i) => metric("lane-" + i)), actor: metric("actor-0"), item: metric("item-0"), small: metric("small-0"), left: metric("left-0"), right: metric("right-0"), mobile: metric("mobile-0"), desktop: metric("desktop-0") }; };</script>`
-        const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
+        const page = browser.newPage({ viewport: { width: 1440, height: 1000 }, settleAfterAction: false })
         for (const width of [1440, 600]) {
             const m = styled(page, body, width)
             assert.equal(m.diagram.width, Math.min(width, 900))
@@ -331,7 +331,7 @@ feature("a diagram-sequence process map has its lanes, arrows and narrow-screen 
 feature("a remote single select takes the field width, an empty one stays as tall, and it has a caret, focus and invalid states", {
     expect() {
         const wrapper = (id, text, hidden) => `<div class="ts-wrapper single ${hidden ? "input-hidden " : ""}${text ? "has-items" : ""}" id="${id}"><div class="ts-control">${text ? `<div class="item">${text}</div>` : ""}<input type="text" size="1"${hidden ? ' style="position:absolute;left:-10000px;opacity:0"' : ""}></div></div>`
-        const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
+        const page = browser.newPage({ viewport: { width: 1440, height: 1000 }, settleAfterAction: false })
         page.setContent(`<!doctype html><html data-theme="light"><div style="width:840px;padding:0 15px"><div class="field"><label>Owner</label><div class="widget">${wrapper("owner", "ZIRET: Biziwork Retail & Wholesale", true)}</div></div><div class="field"><label>Parent</label><div class="widget">${wrapper("empty", "", true)}</div></div><div class="field" data-invalid><label>Invalid</label><div class="widget">${wrapper("invalid", "Value", true)}</div></div></div>
             <script>window.measure = () => { const metric = (id) => { const e = document.querySelector("#" + id + " .ts-control"), s = getComputedStyle(e), r = e.getBoundingClientRect(); return { width: r.width, widget: (w => w.getBoundingClientRect().width - parseFloat(getComputedStyle(w).paddingLeft) - parseFloat(getComputedStyle(w).paddingRight))(e.closest(".widget")), height: r.height, border: s.borderTopColor, arrow: getComputedStyle(e, "::after").borderTopWidth, outline: s.outlineStyle }; };
                 const light = { owner: metric("owner"), empty: metric("empty"), invalid: metric("invalid") };
@@ -381,7 +381,7 @@ feature("nested columns use their own breakpoints without inheriting parent widt
     expect() {
         const body = `<div style="width:min(900px,100%);padding:0 15px"><div class="row"><div class="col" style="--lg:7"><div class="row" id="nested"><div class="col" style="--sm:7">Date</div><div class="col" style="--sm:5">Available</div></div></div></div></div>
             <script>window.measure = () => { const e = document.getElementById("nested"), r = e.getBoundingClientRect(); return { width: r.width, cells: [...e.children].map((c) => { const b = c.getBoundingClientRect(); return { x: b.x - r.x, y: b.y - r.y, width: b.width }; }) }; };</script>`
-        const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
+        const page = browser.newPage({ viewport: { width: 1440, height: 1000 }, settleAfterAction: false })
         const wide = styled(page, body, 1440)
         assert.equal(wide.cells[0].y, wide.cells[1].y)
         assert.ok(Math.abs(wide.cells[0].width - wide.width * 7 / 12) < 0.02)
@@ -427,7 +427,7 @@ function header(id) {
 }
 
 function themePage() {
-    const page = browser.newPage({ viewport: { width: 1280, height: 800 } })
+    const page = browser.newPage({ viewport: { width: 1280, height: 800 }, settleAfterAction: false })
     page.setContent(themeHtml)
     page.addStyle("/libs/quasar/quasar.prod.css")
     page.addStyle({ content: ":root { --q-primary:rgb(1,2,3); --q-positive:rgb(4,5,6); --q-negative:rgb(7,8,9); }" })
@@ -463,7 +463,7 @@ function themePage() {
 }
 
 function recordHeader(width) {
-    const page = browser.newPage({ viewport: { width, height: 800 } })
+    const page = browser.newPage({ viewport: { width, height: 800 }, settleAfterAction: false })
     page.setContent(`<!doctype html><html><body><div id="card" class="q-card">Card</div>${header("light")}${header("dark")}</body></html>`)
     page.addStyle("/libs/quasar/quasar.prod.css")
     page.addStyle("/css/WebrootVue.qvt.css")
@@ -524,7 +524,7 @@ feature("a light page under white cards, and the record header with its status-b
 
 feature("semantic text stays readable on panels and tonal surfaces in both default themes", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1920, height: 1080 } })
+        const page = browser.newPage({ viewport: { width: 1920, height: 1080 }, settleAfterAction: false })
         const roles = ["primary", "positive", "negative", "warning", "info", "secondary", "accent"]
         page.setContent(`<!doctype html><html><body><div class="q-card" id="surface">${roles.map(role =>
             `<span class="text-${role}" data-role="${role}">Status</span><span class="q-chip m-tonal text-${role}" data-role="${role} chip">Status</span><button class="q-btn m-btn-tonal text-${role}" data-role="${role} button">Action</button>`

@@ -4,7 +4,7 @@
 "use strict";
 const { watch, together, floats } = moqui;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await sleep(0); } };
+const settle = () => settled();
 const until = async (what, fn) => {
     for (let i = 0; i < 300; i++) { const found = fn(); if (found) return found; await sleep(10); }
     throw new Error("waited for " + what);
@@ -173,6 +173,12 @@ const client = {
     hear(message) { this.listeners.forEach((fn) => fn(Object.assign({ tab: watch.tab, key: KEY }, message))); }
 };
 watch.random = () => 0;
+// what comes together is waited for only a little, and dialogs open at once
+Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
+together.TYPED = 25;
+Quasar.QDialog.props.transitionDuration.default = 0;
+// until what is typed by now is sent; a long text goes later by a 32nd of its length
+const allSent = (length) => sleep(together.TYPED + 30 + (length || 0) / 32);
 const host = document.createElement("div");
 document.body.appendChild(host);
 const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
@@ -244,7 +250,7 @@ test("a value goes as it is the same for all, and what another typed is not the 
     assert.equal(last("count"), "1234.5");
     assert.equal(last("at"), Date.parse("2026-12-24T23:30:00Z"), "the time in New York");
     await type("at", "2026-12-2_ __:__");
-    await sleep(260);
+    await allSent();
     assert.equal(last("at"), Date.parse("2026-12-24T23:30:00Z"), "half a date is not sent");
     bob({ form: "set", field: "at", value: Date.parse("2026-07-01T12:00:00Z"), no: 3 });
     bob({ form: "set", field: "count", value: "8.5", no: 4 });
@@ -253,7 +259,7 @@ test("a value goes as it is the same for all, and what another typed is not the 
     assert.equal(form().fields.count, "8.5");
     assert.ok(!watch.typedNames(form()).includes("count"));
     const before = sets().length;
-    await sleep(260);
+    await allSent();
     assert.equal(sets().length, before, "what came from them is not sent back");
 });
 
@@ -288,7 +294,7 @@ test("two write in one text area at once: both stay, and the user stays where th
 test("a control that depends on another's value waits for theirs", async () => {
     bob({ form: "set", field: "kind", value: "table", no: 5 });
     bob({ form: "set", field: "part", value: "pine", no: 6 });
-    await sleep(300);
+    await allSent();
     assert.deepEqual([form().fields.kind, form().fields.part], ["table", "pine"]);
     assert.ok(!sets().some((one) => one.field === "part"), "it was not cleared here");
     form().fields.kind = "chair";
@@ -362,7 +368,7 @@ test("a default text both got is there once, with what the other wrote after it"
     const before = sets().length;
     await press("together");
     await until("theirs", () => form().fields.note === text);
-    await sleep(260);
+    await allSent();
     assert.ok(!sets().slice(before).some((one) => one.field === "note"), "nothing of it is sent as typed here");
 
     // the user stops, the other writes on, and the user comes back
@@ -371,7 +377,7 @@ test("a default text both got is there once, with what the other wrote after it"
     room.draft.note = [room.texts["901-0"], "901-0"];
     await press("together");
     await until("theirs again", () => form().fields.note === room.texts["901-0"]);
-    await sleep(260);
+    await allSent();
     assert.ok(!sets().slice(before).some((one) => one.field === "note"), "and nothing the second time");
 });
 
@@ -391,12 +397,12 @@ test("a date goes whole, and one another clears or has half of does not come bac
     await settle();
     assert.equal(form().fields.day, "2026-01-05");
     bob({ form: "set", field: "day", value: "", no: 31 });
-    await sleep(300);
+    await allSent();
     assert.equal($("input[name=day]").value, "____-__-__");
     assert.deepEqual(setsOf("day", before), [], "the places of an empty control are nobody's word");
     assert.ok(!watch.typedNames(form()).includes("day"));
     await type("day", "2026-1_-__");
-    await sleep(300);
+    await allSent();
     assert.deepEqual(setsOf("day", before), [], "nor is half a date");
     await type("day", "2026-10-06");
     await until("the date", () => setsOf("day", before).length);
@@ -426,7 +432,7 @@ test("who is back after the others saved sends nothing of theirs, and what was t
     await until("mine", () => setsOf("note", before).length);
     const [mine] = setsOf("note", before);
     assert.deepEqual([mine.base, mine.edit], [room.log.filter(([mark, message]) => mark === "bob" && message.form === "saved").pop()[1].fields.note, [[("Bob's. " + noted).length, 0, "Mine."]]]);
-    await sleep(260);
+    await allSent();
     assert.deepEqual(setsOf("name", before), [], "theirs is saved, and no word of the user's");
     assert.equal(room.draft.note[0], "Bob's. " + noted + "Mine.");
     assert.ok(!watch.typedNames(form()).includes("name"));
@@ -448,7 +454,7 @@ test("what does not arrive is sent again, and a draft that is gone gets the user
     assert.equal($("[data-conflict=name]"), null);
     // a server started anew has no draft
     bob({ form: "set", field: "kind", value: "table", no: 50 });
-    await sleep(300);
+    await allSent();
     room.anew();
     before = sets().length;
     await again();
@@ -466,7 +472,7 @@ test("a form made again takes nothing out of the draft that others typed", async
     vm.first = Object.assign({}, vm.first, { note: "one two three" });
     vm.shown = true;
     await until("in the draft again", () => form() && form().fields.note === all);
-    await sleep(400);
+    await allSent();
     assert.deepEqual(setsOf("note", before), []);
     assert.equal(room.draft.note[0], all);
 });
@@ -507,7 +513,7 @@ test("a text changed in many places goes as one, and one the server does not tak
     await type("note", words("new") + " more");
     await until("told", () => told.length);
     assert.match(told[0], /^Note is too long to edit together/);
-    await sleep(500);
+    await allSent(words("new").length);
     assert.ok(setsOf("note", before).length <= 2, "not again and again");
     assert.equal(form().fields.note, words("new") + " more");
     room.refuses = false;
@@ -521,7 +527,7 @@ test("a text changed in many places goes as one, and one the server does not tak
     before = [sets().length, told.length];
     await type("note", "long ".repeat(40000));
     await until("told again", () => told.length > before[1]);
-    await sleep(500);
+    await allSent(words("new").length);
     assert.deepEqual([setsOf("note", before[0]).length, told.length - before[1]], [0, 1]);
     moqui.notifyMessages = notify;
     await type("note", "short");

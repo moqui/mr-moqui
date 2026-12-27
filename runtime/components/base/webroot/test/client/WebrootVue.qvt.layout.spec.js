@@ -10,7 +10,7 @@ browser.runInPage({
 feature("the tray fits its layout when a scrollbar reduces the available width", {
     expect() {
         // A constrained component fixture, not an application phone walk: the outer viewport remains desktop-sized.
-        const page = browser.newPage({viewport: {width: 1920, height: 1080}})
+        const page = browser.newPage({ viewport: {width: 1920, height: 1080}, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"><style>
             .q-layout-container .scroll {overflow-y:scroll!important;} *::-webkit-scrollbar {width:15px;}
@@ -44,7 +44,7 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
             "all four tray tabs fit without an arrow covering Call")
         page.evaluate(() => {trayApp.closeTray();document.querySelector('.q-layout-container').style.width='340px';return true;})
         page.evaluate(() => {trayApp.openTray('today');return true;})
-        page.waitFor(() => trayGeometry().canvasWidth === 325)
+        page.waitFor(() => !!document.getElementById('m-tray') && trayGeometry().canvasWidth === 325)
         const resized = page.evaluate(() => trayGeometry())
         assert.ok(resized.stickyLeft >= resized.canvasLeft - 1 && resized.stickyRight <= resized.canvasRight + 1)
         assert.ok(resized.cardLeft >= resized.canvasLeft - 1 && resized.cardRight <= resized.canvasRight + 1)
@@ -102,13 +102,14 @@ feature("the compact wizard retains named previous steps and prevents forward he
 
 feature("a dialog's header drags it by touch and pen as by mouse, but not from its close button or when it fills a phone", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1280, height: 900 } })
+        const page = browser.newPage({ viewport: { width: 1280, height: 900 }, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
-            <m-dialog v-model="open" title="Drag me" width="400"><p>Body</p></m-dialog></div>
+            <m-dialog v-model="open" title="Drag me" width="400" @on-show="shown = true"><p>Body</p></m-dialog></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            const app=Vue.createApp({data(){return {open:false};}});
+            Quasar.QDialog.props.transitionDuration.default=0;
+            const app=Vue.createApp({data(){return {open:false,shown:false};}});
             app.use(Quasar);app.component('m-dialog',moqui.qvt.components['m-dialog']);window.dialogApp=app.mount('#app');
             // opened as a screen opens one: its show sets up the drag
             dialogApp.open=true;
@@ -124,7 +125,7 @@ feature("a dialog's header drags it by touch and pen as by mouse, but not from i
                 header().dispatchEvent(new PointerEvent('pointerup',{pointerId:3,pointerType:type,clientX:x+dx,clientY:y+dy,bubbles:true}));
                 return offset();};
             </script></body></html>`)
-        page.waitFor(() => !!document.querySelector('.q-dialog .q-card .m-dialog-drag'))
+        page.waitFor(() => dialogApp.shown && !!document.querySelector('.q-dialog .q-card .m-dialog-drag'))
         assert.equal(page.evaluate(() => getComputedStyle(document.querySelector('.m-dialog-drag')).touchAction), 'none',
             'a touch on the header drags rather than scrolls')
         assert.deepEqual(page.evaluate(() => dragBy(document.querySelector('.m-dialog-drag'), 'touch', 60, 40)), { left: 60, top: 40 })
@@ -145,7 +146,7 @@ feature("a dialog's header drags it by touch and pen as by mouse, but not from i
 
 feature("a container with the look of a box is a dark panel in dark mode, as a box is", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body class="body--dark">
             <div id="box" class="q-card q-card--dark q-dark m-container-box"></div>

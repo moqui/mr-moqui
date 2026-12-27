@@ -2011,11 +2011,13 @@
                 // over a page's modal dialog while one is open (issue 206); the other floats wait under it
                 overModal: () => assist.overDialog() });
         },
+        // How long after what opened Assist its composer has the focus (tests set it).
+        focusWait: 60,
         focusComposer() {
             setTimeout(() => {
                 const el = root.document && root.document.getElementById("m-assist-input");
                 if (el && el.focus) el.focus();
-            }, 60);
+            }, assist.focusWait);
         },
         // The drawer's width bounds: 320 to 720, and beside a canvas (Wide) up to 45% of the window when that is more.
         widthLimits(viewport, wide) {
@@ -2834,11 +2836,13 @@
         },
         // What the page's components show changed (the state of an m-screen-context): told while the agent works, so a tool asks of the
         // page as it is (which rows are not saved), and never as a navigation, which would take the agent's own screen along.
+        // After it is still for stateWait ms (tests set it).
+        stateWait: 500,
         pageStateChanged() {
             const convo = S().convo;
             if (!convo.conversationId || !convo.activeRunId || convo.follow.clientId !== assist.clientId) return;
             clearTimeout(assist.stateTimer);
-            assist.stateTimer = setTimeout(() => assist.postContext(true), 500);
+            assist.stateTimer = setTimeout(() => assist.postContext(true), assist.stateWait);
         },
         postContext(stateOnly) {
             const convo = S().convo;

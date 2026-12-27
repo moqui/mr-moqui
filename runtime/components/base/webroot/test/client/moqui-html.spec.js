@@ -15,7 +15,7 @@ browser.runInPage({
 
 feature("a dialog focuses its first form field, not a Tom Select search, and closes on a backdrop click only", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
+        const page = browser.newPage({ settleAfterAction: false, viewport: { width: 1440, height: 1000 } })
         // The body is taller than the dialog, so the dialog scrolls and a click on its scroll bar has the dialog as target.
         page.setContent(`<!doctype html><html data-theme="light">
             <link rel="stylesheet" href="/css/moqui-html.css">
@@ -48,7 +48,7 @@ feature("a dialog focuses its first form field, not a Tom Select search, and clo
 // Real DOM events and direct component calls must both respect disabled controls.
 
 function exerciseDisabledControls() {
-    const page = browser.newPage()
+    const page = browser.newPage({ settleAfterAction: false })
     page.setContent(`<!doctype html><html><head>
         <link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"></div>
         <script src="/libs/vue/vue.global.prod.js"></script>
@@ -79,6 +79,8 @@ function exerciseDisabledControls() {
         window.vm.$refs.formLink.submitGo();
     })
     page.keyboard.press("Enter")
+    // a form that takes one of these validates first, which is a few turns of the page
+    page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 30)))
     assert.equal(page.evaluate(() => window.calls), 0)
     assert.equal(page.evaluate(() => document.querySelector("#link").getAttribute("aria-disabled")), "true")
     assert.equal(page.evaluate(() => document.querySelector("#link").hasAttribute("href")), false)
@@ -102,7 +104,7 @@ feature("disabled links and forms refuse clicks, keyboard and programmatic submi
 
 feature("inline chart CSV export preserves payload, filename and MIME type and cleans its object URL", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><button id="csv" onclick="moqui.downloadData('Name,Value\\nCafé,2\\n','report.csv','text/csv')">Get CSV</button><pre id="result"></pre>
             <script>
             const state = {}; let blob;
@@ -136,7 +138,7 @@ feature("inline chart CSV export preserves payload, filename and MIME type and c
 
 feature("the html client in the head has moqui.request while the body parses and binds the page after", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><meta name="moquiSessionToken" content="initial"><script>
             window.calls = [];
             window.fetch = (url, options) => { calls.push({ url, credentials: options.credentials }); return Promise.resolve(new Response("[]", { headers: { "Content-Type": "application/json" } })); };
@@ -164,7 +166,7 @@ feature("the html client in the head has moqui.request while the body parses and
 
 feature("inline remote options set the natural width and resize after a dependency changes", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
+        const page = browser.newPage({ settleAfterAction: false, viewport: { width: 1440, height: 1000 } })
         page.setContent(`<!doctype html><html data-theme="light">
             <link rel="stylesheet" href="/css/moqui-html.css">
             <link rel="stylesheet" href="/libs/tom-select/tom-select.css">
@@ -221,7 +223,7 @@ feature("inline remote options set the natural width and resize after a dependen
 // parameters in the query; any other remote is posted as before.
 feature("remote options of a GET-only transition are asked with GET and the others posted", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html data-theme="light">
             <form><select id="facility" name="facility" data-ts="remote" data-url="/apps/mfg/getFacilities" data-method="get" data-params='{"ownerPartyId":"ORG A"}'><option>A</option></select>
             <select id="status" name="status" data-ts="remote" data-url="/apps/mfg/getStatuses" data-params='{"statusTypeId":"WE"}'><option>A</option></select>
@@ -251,7 +253,7 @@ feature("remote options of a GET-only transition are asked with GET and the othe
 feature("a menu and a drop-down in a scrolling table open outside it, and the menu closes when the table scrolls", {
     expect() {
         const options = Array.from({ length: 12 }, (_, i) => `<option value="${i}">Option ${i}</option>`).join("")
-        const page = browser.newPage({ viewport: { width: 1000, height: 800 } })
+        const page = browser.newPage({ settleAfterAction: false, viewport: { width: 1000, height: 800 } })
         page.setContent(`<!doctype html><html data-theme="light">
             <link rel="stylesheet" href="/css/moqui-html.css">
             <link rel="stylesheet" href="/libs/tom-select/tom-select.css">
@@ -286,7 +288,7 @@ feature("a menu and a drop-down in a scrolling table open outside it, and the me
 // are required while the rule holds, a hidden box's input is not required, and a hidden field counts as empty.
 feature("a field's box shows and is required by the value of another field of its form", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 800, height: 600 } })
+        const page = browser.newPage({ settleAfterAction: false, viewport: { width: 800, height: 600 } })
         const rule = (field, operator, values) => JSON.stringify({ form: "F", field, operator, values }).replace(/"/g, "&quot;")
         page.setContent(`<!doctype html><html data-theme="light">
             <form id="F"><select name="kind" id="kind"><option value="A">A</option><option value="B">B</option></select>
@@ -342,6 +344,7 @@ const qvtForm = `<!doctype html><html><head><link rel="stylesheet" href="/libs/q
     <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
     <script src="/js/MoquiLib.js"></script><script src="/js/MoquiL10n.js"></script><script src="/js/WebrootVue.qvt.js"></script><script src="/js/WebrootReAuth.js"></script>
     <script>${reauthStub}
+    Quasar.QDialog.props.transitionDuration.default = 0;
     const app = Vue.createApp({
         data() { return {appRootPath: "", moquiSessionToken: "token", loading: 0}; },
         methods: { getCsrfToken() {}, setUrl() {}, getLinkPath(path) { return path; } },
@@ -376,7 +379,7 @@ const confirmStep = (page, dialog) => {
 }
 /** What a page's form does with its file through a cancel, a wrong password and the right one. */
 const confirmThenSend = (content, dialog) => {
-    const page = browser.newPage()
+    const page = browser.newPage({ settleAfterAction: false })
     page.setContent(content)
     page.waitFor(() => document.querySelector("#file"))
     const { answer, cancel } = confirmStep(page, dialog)
@@ -421,7 +424,7 @@ const htmlLink = `<!doctype html><html><head><meta name="moquiSessionToken" cont
 const qvtLink = qvtForm.replace(/template: '.*'/, () => "template: '" + guardedLink + "'")
     .replace('app.mount("#app")', 'document.addEventListener("click", moqui.qvt.onRecentAuthClick, true); app.mount("#app")')
 const confirmThenFollow = (content, dialog) => {
-    const page = browser.newPage()
+    const page = browser.newPage({ settleAfterAction: false })
     page.setContent(content)
     page.waitFor(() => document.querySelector("#link"))
     const { answer, cancel } = confirmStep(page, dialog)
@@ -455,7 +458,7 @@ feature("a #mode link that needs a recent sign-in is followed once the user conf
 
 feature("a pushed notification's toast has its link when it is one a page may follow, else its title alone", {
     when() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><meta name="moqui-notify" content="/notws"><script>
             window.WebSocket = class { constructor() { window.socket = this; } send() {} };</script><script src="/js/moqui-html.js"></script></head>
             <body><div id="toasts"></div></body></html>`)
@@ -483,7 +486,7 @@ const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url);
         if (age > 300) return Promise.resolve(new Response('{"errors": "Confirm it is you"}', {status: 401, headers: {"Content-Type": "application/json", "X-Moqui-Reauth": "required"}}));`)
 feature("a page's request that is refused for want of a recent sign-in asks and is sent once more, a cancel giving the refusal", {
     when() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(qvtRequest)
         page.waitFor(() => window.moqui && moqui.reauth && document.querySelector("#file"))
         const { answer, cancel } = confirmStep(page, ".q-dialog")

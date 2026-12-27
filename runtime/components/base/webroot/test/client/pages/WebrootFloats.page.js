@@ -41,9 +41,7 @@ app.component("m-test-note", {
 });
 const vm = app.mount(host);
 
-const settle = async () => {
-    for (let i = 0; i < 4; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled();
 const $ = (selector) => document.querySelector(selector);
 const win = (id) => document.getElementById(floats.domId(id));
 const pointer = (el, type, x, y, extra) => el.dispatchEvent(new PointerEvent(type, Object.assign({ pointerId: 7, pointerType: "mouse", button: 0, buttons: 1,

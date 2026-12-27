@@ -136,7 +136,11 @@
         // the records others have open too, as the server last said, and those whose window the user closed
         peopleAt: [],
         peopleClosed: new Set(),
-        // tests set these
+        // tests set these. How long more is waited for: before the server is told what the page shows, before a change (or who came
+        // to a record) is looked at, and before the user is asked about the fields that others changed too
+        SAY: 150,
+        LOOK: 200,
+        ASK: 150,
         now: () => Date.now(),
         random: () => Math.random(),
         state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], conflictShow: false, overDialog: false,
@@ -326,7 +330,7 @@
             if (!watch.on) return;
             watch.force = watch.force || !!force;
             clearTimeout(watch.sayTimer);
-            watch.sayTimer = setTimeout(watch.sendLive, force ? 0 : 150);
+            watch.sayTimer = setTimeout(watch.sendLive, force ? 0 : watch.SAY);
         },
         sendLive() {
             const client = watch.client;
@@ -369,7 +373,7 @@
             watch.peopleAt = (records || []).map((record) => [String(record[0]), String(record[1])]);
             watch.peopleDue = watch.peopleAt.length > 0;
             clearTimeout(watch.peopleTimer);
-            if (watch.peopleDue) watch.peopleTimer = setTimeout(watch.askPeople, 200 + Math.round(watch.random() * SECOND));
+            if (watch.peopleDue) watch.peopleTimer = setTimeout(watch.askPeople, watch.LOOK + Math.round(watch.random() * SECOND));
             else watch.setPeople([]);
         },
         async askPeople() {
@@ -483,7 +487,7 @@
             part.told = told;
             const now = watch.now();
             if (now - part.checkedAt > 2 * MINUTE) part.step = 0;
-            const due = Math.max(now, part.checkedAt + WAITS[part.step]) + 200 + Math.round(watch.random() * (spread || 0));
+            const due = Math.max(now, part.checkedAt + WAITS[part.step]) + watch.LOOK + Math.round(watch.random() * (spread || 0));
             part.due = part.due ? Math.min(part.due, due) : due;
             watch.pump();
         },
@@ -1149,7 +1153,7 @@
             watch.state.conflicts.push({ form: raw({ vm: form }), name, label: mine.label || watch.labelOf(form, name), mine: raw({ value: mine.value }), theirs: raw({ value: copy(form.fields[name]) }),
                 mineText: mine.text, theirsText: "", text: typed, choice: "", edited: typed ? String(mine.value === null || mine.value === undefined ? "" : mine.value) : "" });
             clearTimeout(watch.conflictTimer);
-            watch.conflictTimer = setTimeout(watch.ask, 150);
+            watch.conflictTimer = setTimeout(watch.ask, watch.ASK);
         },
         // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
         merge(form, now) {

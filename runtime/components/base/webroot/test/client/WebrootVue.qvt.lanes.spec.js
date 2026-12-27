@@ -225,7 +225,7 @@ feature("after a change the page does not load under the user; what was typed st
         page.evaluate(() => { held[0](true); return true })
         page.waitFor(() => loads.length === 1)
         page.evaluate(() => { load(["b", "a", "c", "d"]); window.since = Date.now(); return true })
-        page.waitFor(() => Date.now() - since > 1300)
+        page.waitFor(() => Date.now() - since > moqui.laneTimes.PAUSE + 100)
         assert.deepEqual(page.evaluate(() => [asked, document.activeElement.name]), [["rows"], "note"])
 
         // sent from the field with the version it was drawn with, while something else loads, and refused: the list takes what the server
@@ -317,14 +317,15 @@ feature("with the lanes as the only view a refused form has the page load once, 
             page.locator("form[name=Note] input").first().fill(text)
             page.press("Enter")
             page.waitFor(() => !!held.length)
-            page.evaluate((good) => { document.activeElement.blur(); held.pop()(good); return true }, ok)
+            // the page, due since the first, waits while the cursor is in the field
+            page.evaluate((good) => { if (!good) document.activeElement.blur(); held.pop()(good); return true }, ok)
         }
         save("", true)
         page.allowProblems(/Not there/)
         save("second", false)
         page.waitFor(() => asked.includes("page"))
         page.evaluate(() => { load(["a", "b", "c", "d"]); window.since = Date.now(); return true })
-        page.waitFor(() => Date.now() - since > 500)
+        page.waitFor(() => Date.now() - since > moqui.laneTimes.PAUSE + 100)
         assert.deepEqual(page.evaluate(() => [asked, moqui.screenForms.filter((form) => form.fields && form.fields.version).map((form) => [form.fields.version, form.fields.note])]), [["kept", "page"], [["2", "second"]]])
     },
 })

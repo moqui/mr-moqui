@@ -184,8 +184,10 @@
     };
 
     // Quick entry in a drop-down search (a barcode scanner types fast and ends with ENTER or TAB): the key waits while options
-    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed.
-    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || 500));
+    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed. moqui.quickKeys has
+    // how long that is (tests set it).
+    const quickKeys = { quiet: 500 };
+    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || quickKeys.quiet));
 
     // The value a select keeps when its options are replaced: the current values still offered, or, as a native single
     // select with no empty option, the first option.
@@ -1174,5 +1176,5 @@
         connectNotifications();
     };
 
-    return { pure, client: { bind, notify, load, request, post, start, downloadData } };
+    return { pure, client: { bind, notify, load, request, post, start, downloadData, quickKeys } };
 });
