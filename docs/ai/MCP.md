@@ -325,6 +325,8 @@ one record of a screen (`path` with `entity` and `id`), or a record by itself wi
 **The command** `moqui watch --server URL --page ID` (or `--sheet`, `--path`, `--entity` with `--id`; `moqui help watch`) waits and ends: 0
 when something changed, 2 when its `--timeout` passed, 1 on an error. It prints what changed and the position, which goes in as
 `--since` the next time. A coding agent starts it in the background and goes on when it ends, so it needs no open call of its own.
+Give it the key the agent's MCP connection uses, in `MOQUI_LOGIN_KEY`: with another, such as the one `moqui tui --server` keeps for a
+server, it is another connection, so it is told of the agent's own edits and knows none of the watches the agent started.
 
 **Events**, for a client that asks by itself: the poll part of the MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415,
 in beta). `events/list` has the one event `moqui.changed`, whose arguments are the target and `own`. The first `events/poll`,

@@ -68,6 +68,9 @@ The server's procedures come into Claude Code as slash commands: each procedure 
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
   as the environment's secret. ssh is not available there.
 
+To be told of changes while it works, Claude Code runs `moqui watch` in the background ([MCP, Watching for changes](MCP.md#watching-for-changes))
+with the same key as its connection: `MOQUI_LOGIN_KEY=$MOQUI_KEY moqui watch --server URL --page ID`. With another key it hears of its own edits.
+
 ## claude.ai custom connectors
 
 A connector on claude.ai is each person's own: they sign in to Moqui as themselves, and Claude works with their
