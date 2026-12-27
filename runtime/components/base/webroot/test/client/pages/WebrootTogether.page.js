@@ -13,7 +13,7 @@ const $ = (selector) => document.querySelector(selector);
 
 const KEY = "00000000000000aa";
 const RECORD = "moqui.Order O1";
-const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", at: "instant YYYY-MM-DD HH:mm", day: "date YYYY-MM-DD", note: "long" };
+const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", wood: "choice", at: "instant YYYY-MM-DD HH:mm", day: "date YYYY-MM-DD", note: "long" };
 
 // The server's room: one value a field, the last one set, in the order they came (notws/form.rs).
 const room = {
@@ -155,6 +155,9 @@ const saves = [];
 let answer = null;
 // the page when it is looked at, for the tests that have it as a part (asPart)
 let screen = null;
+// the woods a search offers: a page of two, and the one that is asked for by its key; ebony is not for this user
+const woods = { a1: "Alder", b2: "Beech", z9: "Zebrawood" };
+const searches = [];
 const options = { chair: ["oak", "ash"], table: ["pine"] };
 globalThis.fetch = async (url, init) => {
     const path = new URL(url, location.href).pathname;
@@ -162,6 +165,11 @@ globalThis.fetch = async (url, init) => {
     if (path === "/watchPeople") return json({ recordList: [{ entity: "moqui.Order", id: "O1", more: 0, people: [{ key: 1, mark: "bob", name: "Bob B", username: "bob", editing: true, chat: false }] }] });
     if (path === "/screen") return screen();
     if (path === "/parts") return json(options[new URLSearchParams(String(init.body)).get("kind")].map((value) => ({ value, label: value })));
+    if (path === "/woods") {
+        const asked = Object.fromEntries(new URLSearchParams(String(init.body)));
+        searches.push(asked);
+        return json(Object.keys(woods).filter((key, at) => (asked.term ? woods[key].toLowerCase().includes(asked.term) : at < 2) || key === asked.selected).map((value) => ({ value, label: woods[value] })));
+    }
     if (path === "/save") {
         saves.push(Object.fromEntries(init.body));
         return new Promise((resolve) => { answer = (body) => resolve(json(body || {})); });
@@ -187,7 +195,7 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
 const app = Vue.createApp({
-    data: () => ({ screenContexts: [], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, shown: true, first: { orderId: "O1", name: "First", count: "1,200.5", kind: "chair", part: "oak", at: "2026-12-24 09:00", day: "", note: "one two three", own: "" } }),
+    data: () => ({ screenContexts: [], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, shown: true, wooden: true, first: { orderId: "O1", name: "First", count: "1,200.5", kind: "chair", part: "oak", wood: "a1", at: "2026-12-24 09:00", day: "", note: "one two three", own: "" } }),
     methods: { getCsrfToken() {}, addNotify() {}, addContainer() {}, removeContainer() {}, hideContainer() {}, reloadContainer() {}, setUrl() {} },
     template: `<m-form v-if="shown" name="Edit" action="/save" co-edit="${KEY} ${RECORD}" :fields-initial="first" v-slot="formProps">` +
         line("name", "Name") + line("count", "Count") + line("own", "Own note") + line("at", "At") +
@@ -195,6 +203,7 @@ const app = Vue.createApp({
         <m-text-area name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-area>` +
         `<m-drop-down name="kind" label="Kind" v-model="formProps.fields.kind" :fields="formProps.fields" :options="[{value:'chair',label:'Chair'},{value:'table',label:'Table'}]"></m-drop-down>
         <m-drop-down name="part" label="Part" v-model="formProps.fields.part" :fields="formProps.fields" options-url="/parts" :depends-on="{kind:'kind'}" options-load-init :options="[]"></m-drop-down>
+        <m-drop-down v-if="wooden" id="wood" name="wood" label="Wood" v-model="formProps.fields.wood" :fields="formProps.fields" options-url="/woods" server-search allow-empty :server-min-length="0" :options-parameters="{selected:'a1'}" :options="[{value:'a1',label:'Alder'}]"></m-drop-down>
         <q-btn type="submit" id="save">Save</q-btn></m-form><m-float-layer></m-float-layer><m-watch-layer></m-watch-layer>`
 });
 app.use(Quasar, { plugins: moqui.qvt.quasarPlugins(Quasar) });
@@ -303,6 +312,49 @@ test("a control that depends on another's value waits for theirs", async () => {
     assert.ok(!sets().some((one) => one.field === "part"), "it was not cleared here");
     form().fields.kind = "chair";
     await until("cleared for all", () => sets().some((one) => one.field === "part" && one.value !== "pine"));
+});
+
+// what the picker of the woods shows, and the choices of an open one
+const wood = () => $("#wood");
+const shownWood = () => wood().closest(".q-field__native").textContent.trim();
+const items = () => Array.from(document.querySelectorAll(".q-menu .q-item"));
+const searchWood = async (term) => {
+    wood().focus();
+    wood().value = term;
+    wood().dispatchEvent(new Event("input", { bubbles: true }));
+    await until("the search", () => searches.some((one) => one.term === term) && items().length && items().some((item) => item.textContent.toLowerCase().includes(term)));
+    await sleep(30);
+};
+
+test("what another chose in a search that offers it on no page of its own stays, with its label, when the user looks at the choices", async () => {
+    const before = sets().length;
+    bob({ form: "set", field: "wood", value: "z9", no: 11 });
+    await until("its label", () => shownWood() === "Zebrawood");
+    assert.deepEqual(searches.map((one) => [one.term, one.selected]), [["z9", "z9"]], "asked for once");
+    // a field drawn later than the value came
+    vm.wooden = false;
+    await settle();
+    vm.wooden = true;
+    await until("its label again", () => wood() && shownWood() === "Zebrawood");
+    wood().focus();
+    wood().click();
+    await until("the first page", () => items().some((item) => item.textContent.trim() === "Beech"));
+    await settle();
+    assert.deepEqual([form().fields.wood, shownWood()], ["z9", "Zebrawood"]);
+
+    // one this user is not offered at all shows its key, and is no less the choice of who made it
+    bob({ form: "set", field: "wood", value: "e5", no: 12 });
+    await until("its key", () => shownWood() === "e5" && searches.some((one) => one.selected === "e5"));
+    await searchWood("al");
+    assert.equal(form().fields.wood, "e5");
+    await allSent();
+    assert.deepEqual(sets().slice(before).filter((one) => one.field === "wood"), [], "nothing of it is sent as this user's");
+    assert.equal(room.draft.wood[0], "e5");
+
+    // the user's own choice goes over it
+    items().find((item) => item.textContent.trim() === "Alder").click();
+    await until("the user's", () => room.draft.wood[0] === "a1");
+    assert.equal(shownWood(), "Alder");
 });
 
 test("the field another is in shows their name, in the form and in the window", async () => {
@@ -1131,4 +1183,12 @@ test("a page that is to be looked at for the user's own save, and is refused, is
         bob({ form: "set", field: "name", value: "Bob's", no: 211 });
         await until("the next", () => looks.length === 3);
     });
+});
+
+test("what another chose stays for the user who goes on alone, also when they are not offered it", async () => {
+    bob({ form: "set", field: "wood", value: "e5", no: 80 });
+    await until("theirs", () => form().fields.wood === "e5");
+    await press("together-stop");
+    await searchWood("ee");
+    assert.equal(form().fields.wood, "e5");
 });

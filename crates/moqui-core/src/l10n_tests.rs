@@ -68,6 +68,21 @@ fn a_text_of_several_lines_is_found_with_spaces_for_its_line_ends() {
     message(&context, "Dear reader hello", "es", "Otra");
     assert_eq!(localize_in("Dear reader\nhello", "es").unwrap(), "Hola");
     assert_eq!(localize_in("No\nrow", "es").unwrap(), "No\nrow");
+    // a line end inside an expression: the row's expression has the space, and is the same one
+    message(
+        &context,
+        "Stored: ${rows.filter(row =>   row.ok).length}",
+        "es",
+        "Guardados: ${rows.filter(row =>   row.ok).length}",
+    );
+    assert_eq!(
+        localize_in("Stored: ${rows.filter(row =>\n  row.ok).length}", "es").unwrap(),
+        "Guardados: ${rows.filter(row =>   row.ok).length}"
+    );
+    assert_eq!(
+        localize_in("Stored: ${rows.filter(row =>\n  row.ok).length}##count", "es").unwrap(),
+        "Guardados: ${rows.filter(row =>   row.ok).length}"
+    );
 }
 
 #[test]
