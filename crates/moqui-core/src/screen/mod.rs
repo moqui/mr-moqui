@@ -83,7 +83,7 @@ use std::time::Instant;
 
 use moqui_lib::object::Value;
 
-use crate::context::{Error, ExecutionContextFactory};
+use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::service;
 use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
@@ -1091,10 +1091,32 @@ fn refused_file(
     Some(response)
 }
 
+/// The failed request's errors while the page of its failure renders: set aside, as a service called while one is held
+/// does not run, and that page's screens may call some. They are back when this drops, for the log and the answer, without
+/// any that page left.
+struct RequestErrorsAside;
+
+impl RequestErrorsAside {
+    fn push() -> Self {
+        ExecutionContext::with_current(|ec| ec.message().push_errors());
+        Self
+    }
+}
+
+impl Drop for RequestErrorsAside {
+    fn drop(&mut self) {
+        ExecutionContext::with_current(|ec| {
+            let mut messages = ec.message();
+            messages.clear_errors();
+            messages.pop_errors();
+        });
+    }
+}
+
 /// The html page for a failure, when the client takes html and the path is not an API path: the `error/*`
 /// screen with `errorCode`, `errorType`, `errorMessage`, `errorThrowable` and `showErrorDetail` in its context.
 /// None when the page cannot be made, and the caller sends the JSON error. `message` is the client's text of the error,
-/// from [`web::error_text`].
+/// from [`web::error_text`]. The page renders with none of the request's errors held ([`RequestErrorsAside`]).
 fn error_page(
     factory: &Arc<ExecutionContextFactory>,
     request: &WebRequest,
@@ -1175,7 +1197,11 @@ fn error_page(
         options: &BROWSER,
         screens_only: false,
     };
-    if let Err(failure) = render::run_job(factory, &job) {
+    let rendered = {
+        let _aside = RequestErrorsAside::push();
+        render::run_job(factory, &job)
+    };
+    if let Err(failure) = rendered {
         tracing::warn!("could not render the error page {page}: {failure}");
         let _ = web::take_output();
         return None;

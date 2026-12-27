@@ -490,6 +490,71 @@ fn a_browser_error_shows_the_error_screen_the_conf_names() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The screens around the page of a failure may call services, which do not run while an error is held: the request's are
+/// set aside for the render, and are there again after it.
+#[test]
+fn the_error_page_renders_with_the_requests_errors_set_aside() {
+    let dir = std::env::temp_dir().join(format!("moqui-error-aside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("ShellServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services><service verb="get" noun="ShellName" authenticate="false" transaction="ignore">
+        <out-parameters><parameter name="shellName"/></out-parameters>
+        <actions><set field="shellName" value="The Shell"/></actions></service></services>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+            <always-actions><service-call name="get#ShellName" out-map="shell"/></always-actions>
+            <transition name="close" require-session-token="false">
+                <actions><script>ec.message.addError('The order is closed'); throw new Error('The order is closed')</script></actions>
+                <default-response url="."/></transition>
+            <subscreens><subscreens-item name="Oops" location="{}"/></subscreens>
+            <widgets><label text="Shell: ${{shell?.shellName}}"/><subscreens-active/></widgets></screen>"#,
+            dir.join("Oops.xml").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Oops.xml"),
+        r#"<screen require-authentication="false"><widgets><label text="Failed: ${errorMessage}"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let conf: String = ["bad-request", "internal-error"]
+        .map(|kind| format!(r#"<error-screen error="{kind}" screen-path="Oops"/>"#))
+        .concat();
+    let world = World::open(&format!(
+        r#"<moqui-conf><webapp-list><webapp name="webroot">{conf}</webapp></webapp-list></moqui-conf>"#
+    ));
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut post = request("POST", "/close");
+    post.set_header("accept", "text/html");
+    let page = serve_at(&world.factory, post, &dir.join("Root.xml").to_string_lossy());
+    let html = page.body_text();
+    assert_eq!(page.status, 400, "{html}");
+    assert!(html.contains("Shell: The Shell"), "{html}");
+    assert!(
+        html.contains("Failed: ") && html.contains("The order is closed"),
+        "{html}"
+    );
+
+    // the request's own is there after it, for the log, and none of the error page's
+    assert_eq!(context.message().errors(), ["The order is closed"]);
+    let aside = crate::screen::RequestErrorsAside::push();
+    assert!(context.message().errors().is_empty());
+    context.message().add_error("one of the error page's own");
+    drop(aside);
+    assert_eq!(context.message().errors(), ["The order is closed"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A root screen that wraps what is below it in the real header and footer, and mounts the real error screens.
 fn shell_root(name: &str) -> Site {
     let dir = std::env::temp_dir().join(format!("moqui-shell-{name}-{}", std::process::id()));
