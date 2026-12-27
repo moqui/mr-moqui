@@ -19,9 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     A set is named by `component` (the default site component when empty) and, where a component is in more than one
     root (a worktree), `rootId`. A story by `story`: its name (FulfilOrder), or story/FulfilOrder. A row of a story by its
-    key: an activity's id, @b and its number among the story's breaks for a break (@b2), or @ and its element path for a
-    period (@4), as get#HempStory gives it. An item anywhere by `reference`: story/FulfilOrder#a7k2, or
-    my-site:requirements#r2k9 with its component.
+    key: an activity's id, @b and its number for a break (@b2; one in an alternate flow has the activity that the flow
+    follows and its number there, @a7k2.1), or @ and its element path for a period (@4), as get#HempStory gives it. An
+    item anywhere by `reference`: story/FulfilOrder#a7k2, or my-site:requirements#r2k9 with its component.
 
     Every write answers `saved` (each file's rootId, path and hash, or removed), `problems` (the save pipeline's for
     each file, the hemp.* checks and the HEMP links the change broke among them, each with its file) and `restart`; a

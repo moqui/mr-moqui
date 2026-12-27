@@ -180,7 +180,7 @@ fn a_row_key_by_position_never_names_an_activity() {
     let outline = outline_of(STORY).unwrap();
     assert_eq!(row_node(&outline, "@b1").unwrap().name, "break");
     // @1 is the activity a2xp and @5 the break: a key by position read before an edit would name another row
-    for key in ["@1", "@5", "@b0", "@b2", "@b"] {
+    for key in ["@1", "@5", "@b0", "@b2", "@b", "@a7k2.1", "@a7k2"] {
         assert!(row_node(&outline, key).is_err(), "{key}");
     }
     assert!(delete_rows_text(STORY, &["@1".into()]).is_err());

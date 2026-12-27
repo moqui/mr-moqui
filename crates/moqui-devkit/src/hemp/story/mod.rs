@@ -84,8 +84,8 @@ pub fn sentence(condition: &str, names: &[String], action: &str) -> (String, Str
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
-    /// What an operation names the row by: an activity's id, a break's number among the story's breaks (`@b2`), else `@`
-    /// and its element path (`@3`).
+    /// What an operation names the row by: an activity's id, a break's key ([`breaks`]), else `@` and its element path
+    /// (`@3`).
     pub key: String,
     /// `activity`, `break`, `period` or `supporting`.
     pub kind: String,
@@ -113,19 +113,39 @@ pub struct Row {
     pub depth: u8,
 }
 
-/// The breaks of a story in file order. A break has no id: its key is `@b` and its number among them (`@b1` the first),
-/// which stays when an activity is moved past it.
+/// The breaks of a story in file order, each with its key. A break has no id: its key is `@b` and its number among them
+/// (`@b1` the first), or for one in an alternate flow `@`, the activity that the flow follows and its number there
+/// (`@a7k2.1`). So it stays when an activity, with its alternate flows, is moved past the break or the break's flow.
 #[must_use]
-pub fn breaks(outline: &OutlineNode) -> Vec<&OutlineNode> {
+pub fn breaks(outline: &OutlineNode) -> Vec<(String, &OutlineNode)> {
     let mut found = Vec::new();
-    for node in &outline.children {
+    collect_breaks(outline, "", &mut found);
+    let number = |at: usize, after: &str| found[..=at].iter().filter(|(other, _)| *other == after).count();
+    let keyed = found.iter().enumerate();
+    keyed
+        .map(|(at, (after, node))| (break_key(after, number(at, after)), *node))
+        .collect()
+}
+
+/// The breaks under `parent`, each with the activity that the alternate flow it is in follows.
+fn collect_breaks<'a>(parent: &'a OutlineNode, after: &'a str, found: &mut Vec<(&'a str, &'a OutlineNode)>) {
+    for node in &parent.children {
         match node.name.as_str() {
-            "break" => found.push(node),
-            "period" | "alternate" => found.extend(breaks(node)),
+            "break" => found.push((after, node)),
+            "period" => collect_breaks(node, after, found),
+            "alternate" => collect_breaks(node, node.attr("after").unwrap_or_default(), found),
             _ => {}
         }
     }
-    found
+}
+
+/// The key of the break of this number, in the alternate flow of `after` or (empty) in none.
+fn break_key(after: &str, number: usize) -> String {
+    if after.is_empty() {
+        format!("@b{number}")
+    } else {
+        format!("@{after}.{number}")
+    }
 }
 
 /// The key of a row without an id.
@@ -171,7 +191,13 @@ fn collect_rows(
         match node.name.as_str() {
             "activity" => rows.push(activity_row(node, component, name_of, place)),
             "break" => rows.push(Row {
-                key: format!("@b{}", rows.iter().filter(|row| row.kind == "break").count() + 1),
+                key: break_key(
+                    after,
+                    rows.iter()
+                        .filter(|row| row.kind == "break" && row.after == after)
+                        .count()
+                        + 1,
+                ),
                 kind: "break".into(),
                 period: period.into(),
                 after: after.into(),
