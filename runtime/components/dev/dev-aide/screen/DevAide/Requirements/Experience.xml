@@ -97,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the actors with no experience story yet, for New experience story
             const told = new Set(storyRows.map(story => story.actor))
             const actors = actorName ? {actors: []} : lib.read('get#HempActors', {component: pick.component, rootId: pick.rootId})
+            anyActor = !!(actors.actors || []).length
             actorOptions = (actors.actors || []).filter(item => !told.has(item.id)).map(item => ({value: item.id, label: item.name}))
             const paragraphs = experience.paragraphs || []
             paragraphRows = paragraphs.filter(paragraph => !paragraph.removed).map((paragraph, index) => Object.assign({}, paragraph, {
@@ -120,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="col"/>
                 <container-dialog id="NewExperienceDialog" button-text="New experience story" type="primary"
                         disable-condition="!mayWrite || !actorOptions.length"
-                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : 'Every actor has an experience story: add an actor first (Actor Definition)'}">
+                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : (anyActor ? 'Every actor has an experience story: add an actor first (Actor Definition)' : 'No actor yet: add the actors first (Actor Definition)')}">
                     <form-single name="NewExperience" transition="createStory">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -134,6 +135,8 @@ along with this software (see the LICENSE.md file). If not, see
             </container>
             <label type="p" style="m-muted" condition="!storyRows.length &amp;&amp; !hempHead.error" id="ExperienceEmpty"
                     text="No Experience Stories yet. For a critical user of the system, a narrative of the process from that actor's view, written with users who act as that actor, finds activities the process story is missing."/>
+            <link url="../Actors" text="No actor yet: add the actors first, in Actor Definition" link-type="anchor" id="ExperienceNoActor"
+                    condition="mayWrite &amp;&amp; !anyActor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"/>
             <form-list name="ExperienceStories" list="storyRows" skip-form="true" paginate="false">
                 <field name="actorName"><default-field title="Actor"><link url="." text="${actorName}" link-type="anchor"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actor: actor}"/></default-field></field>
