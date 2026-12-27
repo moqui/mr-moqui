@@ -317,7 +317,10 @@ impl Draft {
 
     /// Hold the longer text `field` as it is in the record, `from`. Answers the one held before.
     fn begin(&mut self, field: &str, from: &str) -> Option<LongText> {
-        let version = self.entries.get(field).map(|entry| entry.version).unwrap_or_default();
+        // a version of the one held before is none of this, unless it had this text
+        let entry = self.entries.get(field);
+        let entry = entry.filter(|entry| entry.value.as_ref().and_then(Json::as_str) == Some(from));
+        let version = entry.map(|entry| entry.version).unwrap_or_default();
         self.texts.insert(field.to_string(), LongText::new(from, version))
     }
 
