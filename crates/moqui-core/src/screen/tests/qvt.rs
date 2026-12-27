@@ -2554,6 +2554,35 @@ fn an_action_disabled_for_a_reason_shows_it_and_does_nothing() {
     assert!(!text.contains(r#""reason":"Not yours""#), "{text}");
 }
 
+/// Two links of a list cell that post to one transition (Up and Down) are each the button of a form of its own, in the qvt and
+/// html modes: a button finds its form by the id. A first one that is shown disabled has no form, and leaves the second its own.
+#[test]
+fn two_links_of_a_cell_to_one_transition_post_what_each_says() {
+    for mode in ["qvt", "html"] {
+        let out = render_mode("cell-links", "", mode, &[]);
+        let tags = |attribute: &str| -> Vec<&str> { out.split('<').filter(|tag| tag.contains(attribute)).collect() };
+        for (id, text, to) in [
+            ("Order_actions_0_move_2", "Down", "down"),
+            ("Order_actions_1_move", "Up", "up"),
+            ("Order_actions_1_move_2", "Down", "down"),
+        ] {
+            let button = tags(&format!(r#" form="{id}""#));
+            assert_eq!(button.len(), 1, "{mode}: the button of {id} in {out}");
+            assert!(button[0].ends_with(&format!(">{text}")), "{mode} {id}: {}", button[0]);
+            let named = tags(&format!(r#" id="{id}""#));
+            assert_eq!(named.len(), 1, "{mode}: one element is {id} in {out}");
+            let form = part_of(&out, named[0], "</");
+            assert!(
+                form.contains(&format!(r#"name="to" value="{to}""#)),
+                "{mode} {id}: {form}"
+            );
+        }
+        let disabled = tags(r#" id="Order_actions_0_move""#);
+        assert_eq!(disabled.len(), 1, "{mode}: {out}");
+        assert!(disabled[0].contains("disabled"), "{mode}: {}", disabled[0]);
+    }
+}
+
 /// `link` `recent-auth`: the browser asks for a recent sign-in before it follows a download, or sends the form of a link that
 /// posts, in the qvt and html modes. A link to a screen has nothing to ask. A form's, and that of each row of a list, says so
 /// by an expression too, which is the row's own; and a list's says it of its files, not of its print.
