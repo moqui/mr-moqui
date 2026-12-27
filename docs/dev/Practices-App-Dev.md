@@ -747,6 +747,12 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **A record's key before its name** in the header card is the filled chip: `<status-chip id="InvoiceKey"
   text="${invoiceId}" look="filled" style="q-mr-sm text-mono"/>`, grey in the browser and strong in the terminal, with no
   color. The value of a `${}` is never translated, so an id is shown as it is.
+- **The chips still written by hand** show more than one text in a color. The terminal and html say what the chip leaves
+  to its place on the page (Capacity's "over", ProductionCosts, EmployeeAdvances, Employee360's employment and badge,
+  Supplier360's approval); a caption or an icon follows the chip in its cell (the two Downtime lists, the built-in models,
+  Portfolio); or the chip holds something else (CommitDetail's short id with the full one as its title, WorkItemDetail's
+  running time, the Inbox message's status as HTML, a work item label in the color its user chose, a project's key beside
+  its color). Several chips in one cell are by hand too.
 - **Row actions in the row** (style-guide §4.4): inline `container-dialog`s for the common actions (Schedule, Correct,
   End), and a "More" menu for the rest; not a box of per-row forms below the list.
 - **Bulk actions** are `row-selection` actions on the list, not a separate screen where the user types IDs.
