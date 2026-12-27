@@ -2,9 +2,9 @@
 
 A local node paired with an edge node, and a second machine that is started when the first one dies. The standby has
 the same runtime and `.env`, the first machine's recovery bundle, and the data: the same external database, a replica
-that is promoted, or the last backup restored. It links with the pairing's key and takes over every name of the pairing; the edge node tells its
-administrators. Nothing starts the standby by itself: a person does, or automation the operator adds. Steps and
-limits: [Run-Deploy](../../../docs/Run-Deploy.md#a-local-node-with-a-standby).
+that is promoted, or the last backup restored. It links with the pairing's key and takes over every name of the
+pairing; the edge node tells its administrators. Nothing starts the standby by itself: a person does, or automation the
+operator adds. Steps and limits: [Run-Deploy](../../../docs/Run-Deploy.md#a-local-node-with-a-standby).
 
 ```
  visitors, mail servers, providers

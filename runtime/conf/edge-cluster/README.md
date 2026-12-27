@@ -38,8 +38,8 @@ queue, the pairings and the host names are rows the members share. A clustered a
 - **Each edge member, its own**: `moqui_conf__cluster_member__base_url=https://<private address>:8444`, `moqui_conf__edge__link_url=https://<its own
   public name>`, `smtp-server@hostname` (its MX name), `media-server@public-address`, `media-server/turn-server@public-host`, `sip-server@public-address`. Never
   copy `runtime/db`: each member keeps its own instance id there.
-- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@key`, `edge/node@pin`,
-  `edge/node@id` and `edge/node@pairing`; the list of edge members is kept in `runtime/db/edge_members`.
+- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@pin`, `edge/node@id` and
+  `edge/node@pairing`, and keeps `edge/node@key` as a secret in the database; the list of edge members is kept in `runtime/db/edge_members`.
 
 ## DNS
 

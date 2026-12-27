@@ -14,8 +14,9 @@
         wizard or a setting changes. The secrets are not in it: the crypt pass and the keys that open the others are in the
         first machine's seal, and the standby starts from its recovery bundle and is unsealed with its recovery shares or by
         a method of its own (README.md, Commands); the pairing's key and the session key are in the database. Each machine's
-        own: its instance id (runtime/db/instance_id) and its member key (in its own seal), made at its first start and link. Never copy runtime/db to the standby: a copy of them would make it the first machine to the
-        edge node, and the two would trade the link. -->
+        own: its instance id (runtime/db/instance_id) and its member key (in its own seal), made at its first start and link.
+        Never copy runtime/db to the standby: a copy of them would make it the first machine to the edge node, and the
+        two would trade the link. -->
 
     <!-- The data, one of three (docs/Run-Deploy.md, A local node with a standby):
         the same external database: both machines name it in .env (moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres,

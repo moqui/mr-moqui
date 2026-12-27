@@ -28,7 +28,7 @@ which pools the members of a pairing and balances over them. Requirements, what 
 - **Every member, the same**: the transactional datasource's `host`, `port`, `database`, `user`
   and `password` (`moqui_conf__entity_facade__datasource__TRANSACTIONAL__host` and the rest). Behind your own load balancer: `webapp-list/webapp[webroot]@trusted-proxies`,
   `webapp-list/webapp[webroot]@client-ip-header`. With an edge node: what pairing writes on the first member, `edge/node@url`,
-  `edge/node@key`, `edge/node@pin`, `edge/node@id` and `edge/node@pairing`.
+  `edge/node@pin`, `edge/node@id` and `edge/node@pairing` (its key, `edge/node@key`, is a secret in the shared database).
 - **Each member, its own**: `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444`. Leave it empty with
   `cluster-member@transport="notify"`: the others use the address when one is set, and not Postgres NOTIFY. Never copy
   `runtime/db`: each member keeps its own instance id and edge member key there.

@@ -33,23 +33,23 @@ with the front as well, for its names, XMPP domain and ports.
 
 ## `.env`
 
-- **Front node**: `webapp-list/webapp[webroot]@http-host` (`front.example.com`), `edge@public-addresses` (its addresses), and the secrets
-  of its first start (`edge@link-key` among them). A certificate in `cert/` for its own name and the sites' hosts, or
+- **Front node**: `webapp-list/webapp[webroot]@http-host` (`front.example.com`), `edge@public-addresses` (its addresses). The
+  secrets it makes (`edge@link-key` among them) are not in `.env`. A certificate in `cert/` for its own name and the sites' hosts, or
   System › Certificates with ACME.
-- **Every edge member, the same**: as in [`../edge-cluster/`](../edge-cluster/README.md) (the database, the secrets
-  with `edge@link-key`, `media-server/turn-server@auth-secret`, `mail-delivery/dkim@key` and `acme@account-key`, `mail-delivery@bounce-domain`,
+- **Every edge member, the same**: as in [`../edge-cluster/`](../edge-cluster/README.md) (the database, `mail-delivery@bounce-domain`,
   `moqui_conf__sip_server__enabled=true`, `sip-server@port`, `sip-server@tls-port`, `pass@backend-web-url`), with
   `edge@public-addresses` set to the front's addresses (the host names point at the front, and the wizard checks their
   A and AAAA records against these), and `moqui_conf__smtp_server__enabled=true` on `smtp-server@listen-port`
   (`moqui_conf__smtp_server__listen_host=127.0.0.1`) for the mail the front passes down. Once paired with the front:
-  `edge/front-node@url`, `edge/front-node@key`, `edge/front-node@pin` and `edge/front-node@id`.
+  `edge/front-node@url`, `edge/front-node@pin` and `edge/front-node@id`.
+- **Not in `.env`: the secrets the first member of each cluster makes**, and the pairings' keys (`edge/front-node@key`,
+  `edge/node@key`). Each other member has them by starting from the first one's recovery bundle on the shared database.
 - **Each edge member, its own**: `cluster-member@base-url`, `moqui_conf__edge__link_url=https://edge1.example.com` (its link name, at the
   front), `smtp-server@hostname` (its own address's reverse DNS name), `edge@mail-addresses` (its own public addresses,
   where its mail leaves from, unlike `edge@public-addresses`, which are the front's), `media-server@public-address`,
   `media-server/turn-server@public-host` and `sip-server@public-address` (its own address). Never copy `runtime/db`.
-- **Every local member, the same**: the database and secrets (for git hosting `ssh-server@host-key` and
-  `git-server@lfs-token-key` too, as in [`../local-cluster/`](../local-cluster/README.md)), and once paired: `edge/node@url`,
-  `edge/node@key`, `edge/node@pin`, `edge/node@id`, `edge/node@pairing`; with `edge` members also `front_node_*`; the
+- **Every local member, the same**: the database, as in [`../local-cluster/`](../local-cluster/README.md), and once paired: `edge/node@url`,
+  `edge/node@pin`, `edge/node@id`, `edge/node@pairing`; with `edge` members also `front_node_*`; the
   PASS client lines the wizard writes (`edge/node@pass-client`, `pass-authority/client[edge]@sites`, `pass-authority/client[edge]@callback`).
 - **Each local member, its own**: `cluster-member@base-url`. Never copy `runtime/db`. The local members' conf keeps
   the SSH server on `127.0.0.1` (on every address by default): SSH comes down a member's link and is served in

@@ -24,11 +24,13 @@
         that matters: back it up with its own tools (the backup job covers an embedded database only, so it is not set
         running here). -->
 
-    <!-- The same .env on every member, made by the first member's first start and copied to each other one before its
-        first start: webapp-list/webapp[webroot]/session-config@cookie-key, cluster-member@tls-cert, cluster-member@tls-key, moqui_conf__entity_facade__crypt_pass and the link key,
+    <!-- The same .env on every member, copied from the first one before each other one's first start: the public
+        settings below that name the cluster as a whole.
+        The same secrets on every member, which the first one makes and which are not in .env: webapp-list/webapp[webroot]/session-config@cookie-key,
+        cluster-member@tls-cert, cluster-member@tls-key, moqui_conf__entity_facade__crypt_pass and the link key,
         edge@link-key, so every member presents the one key a local node pinned at pairing (a member that generated a
-        key of its own is refused by every local node); also media-server/turn-server@auth-secret, mail-delivery/dkim@key and acme@account-key, and
-        the public settings below that name the cluster as a whole.
+        key of its own is refused by every local node); also media-server/turn-server@auth-secret, mail-delivery/dkim@key and acme@account-key.
+        Start each other member from the first one's recovery bundle (README.md).
         Each member's own in .env: cluster-member@base-url, https://(this member's private address):8444, which the other
         members reach (open 8444 between the members only); and edge@link-url, https://(this member's own public
         name), with its port when it is not 443, where local nodes dial it. A member with no edge@link-url is reached only at the address a local node
