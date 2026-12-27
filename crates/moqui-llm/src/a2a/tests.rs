@@ -332,6 +332,24 @@ fn push_urls_name_a_host_and_no_user() {
     ] {
         assert_eq!(scheme_host(bad), None, "{bad}");
     }
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let refused = |url: &str| {
+        super::push::check_url(context.factory(), url)
+            .err()
+            .map(|err| err.message)
+    };
+    assert_eq!(refused("https://hooks.example.com:8443/a"), None);
+    assert_eq!(refused("https://hooks.example.com./a"), None);
+    for (url, why) in [
+        ("https://hooks.example.com:99999/a", "a number from 1 to 65535"),
+        ("https://hooks.example.com:0/a", "a number from 1 to 65535"),
+        ("https://hooks.example.com:x/a", "a number from 1 to 65535"),
+        ("https://localhost./a", "a public address"),
+        ("https://hooks.localhost./a", "a public address"),
+        ("https://127.0.0.1./a", "a public address"),
+    ] {
+        assert!(refused(url).is_some_and(|text| text.contains(why)), "{url}");
+    }
 }
 
 /// The host decides whether a request's transport is secure (`secure_transport`, tested in the host); a request it

@@ -540,13 +540,13 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_INPUT_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
     </entity>
 
-    <entity entity-name="AgentWatch" package="moqui.agent" use="transactional" cache="never" watch="false">
+    <entity entity-name="AgentWatch" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="none">
         <description>What an agent watches for changes (the watch tool, crates/moqui-llm/src/agent_watch): a wiki page (targetId), a
             sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
             those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
             One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server
             (grant: and the id of an OAuth grant, key: and a login key's hash, or app: and the id of an app password), whose
-            credential's scope is narrowScope; it ends with that. With tellOwn the changes made over the connection are told too.
+            credential's scope is narrowScope; it ends with that. For that hash no generic tool reads the entity. With tellOwn the changes made over the connection are told too.
             markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
             changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
             last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
@@ -1201,7 +1201,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="kindEnumId"/></relationship>
     </entity>
 
-    <entity entity-name="AgentWakeEndpoint" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="read">
+    <entity entity-name="AgentWakeEndpoint" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="none">
         <description>Where an agent of another program is woken for what it watches (docs/ai/MCP.md "Being woken"): one for each
             connection (callerId, as on AgentWatch) of a user, set by an administrator (store#AgentWakeEndpoint). An AgentWatch
             with wake has its id and a position posted to url when it changes, and nothing of the change. kindEnumId ArekWebhook

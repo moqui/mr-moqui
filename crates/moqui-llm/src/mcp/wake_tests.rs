@@ -512,6 +512,15 @@ fn an_endpoint_that_fails_is_paused_and_its_user_told_once() {
         !told[0].contains("127.0.0.1"),
         "the address is the administrator's: {told:?}"
     );
+    // the title is all that a user without the agent screens reads
+    let titles = quietly(|| {
+        bed.facade
+            .find("moqui.security.user.NotificationMessage")
+            .unwrap()
+            .list()
+    });
+    let title = text_of(&titles.unwrap().values()[0], "titleText").unwrap_or_default();
+    assert!(title.contains("An administrator can turn that on again"), "{title}");
     // an agent that asks now is told that none comes
     let (words, _) = watch(
         &bed,
