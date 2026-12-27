@@ -733,6 +733,8 @@ fn a_status_chip_is_bound_over_the_scope_in_a_static_template() {
     let (html, report) = static_fixture("StatusChips");
     for expected in [
         r#"<q-chip square class="q-ma-none m-tonal text-primary q-ml-sm" id="Headline" icon="sym_o_rocket_launch" :label="ec.l10n.localize('Released')"><q-tooltip v-text="ec.l10n.localize('Since Monday')"></q-tooltip></q-chip>"#,
+        // a record's key: no tonal class or color, and its value not localized (the browser localizes the template)
+        r#"<q-chip dense square class="q-ma-none q-mr-sm text-mono" id="RecordKey" :label="ec.resource.expand('${recordId}',{'recordId':()=&gt;(recordId)})"></q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-negative" :label="ec.l10n.localize('Overdue')"></q-chip>"#,
         r#"<template v-if="(showHidden)"><template v-if="#,
         // the color checked in the browser as on the server: a value that is no color name is grey-7

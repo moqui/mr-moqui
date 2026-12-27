@@ -45,7 +45,7 @@ Plan evidence:
   nothing.
 - A2-06: grepped mr-boss/plan/*.md for `zip` and `download all` with `record`: only drive export lines.
 - A2-07: mentioned only in lists of docs (mr-boss/plan/ui-review-shared-gallery.md:254,
-  mr-moqui/plans/proposals/Redundancy-A-tool-layer.md:126, :223).
+  mr-moqui/plans/archive/Redundancy-A-tool-layer.md:126, :223).
 
 ## 3. Details
 

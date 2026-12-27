@@ -2171,7 +2171,7 @@ along with this software (see the LICENSE.md file). If not, see
             check: internal work only.</description>
         <in-parameters><parameter name="wikiPageId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const find = (name, keys) => ec.entity.find(name).condition(keys).disableAuthz()
+            const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const wiki = 'moqui.resource.wiki.'
             // a child page's record (one without a file) keeps no parent that is not there
             find(wiki+'WikiPage', {parentWikiPageId:wikiPageId}).updateAll({parentWikiPageId:null})

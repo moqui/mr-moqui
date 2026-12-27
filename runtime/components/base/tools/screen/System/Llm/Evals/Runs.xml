@@ -17,7 +17,7 @@
     <actions><script><![CDATA[
         canEdit = ec.user.hasPermission('MONITOR_EVAL')
         const num = v => v == null ? null : v.toNumber ? v.toNumber() : Number(v)
-        const find = (n, c) => ec.entity.find(n).condition(c).disableAuthz()
+        const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
         const json = t => { try { return JSON.parse(t) } catch (e) { return null } }
         const clip = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '…' : t }
         const scorers = {}; for (const s of find('moqui.agent.AgentScorer', {}).list()) scorers[s.scorerId] = s

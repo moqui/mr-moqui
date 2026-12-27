@@ -13,15 +13,7 @@ const DRIVE = 'moqui.resource.ResourceDrive'
 const ROOT_TRASH = 'dbresource://.trash'
 const DAY_MS = 86400000
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  if (typeof value === 'number') return value
-  if (value instanceof Date) return value.getTime()
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
+const {find, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const firstLine = (err) => String(err && err.message ? err.message : err).split('\n')[0]
 /** A refusal the user reads: an error of the service, not a failure logged with its stack. */
 class Refusal extends Error {}

@@ -14,7 +14,9 @@
 
 //! Local development CA. Only the name-constrained intermediate's signing key persists. The root is valid ten years and
 //! its key is dropped once it signs the intermediate; the intermediate two years, when `moqui dev-cert --rotate` makes a
-//! new pair (and the new root is trusted again). `moqui dev-cert --replace` moves an older self-signed pair aside.
+//! new pair (and the new root is trusted again). `moqui dev-cert --replace` moves an older self-signed pair aside, and a
+//! dev server does so by itself with a pair an earlier build made ([`only_own_self_signed`]) once there is a shared
+//! issuer: a browser forgets that a person went past the old one's warning, and then refuses the open page's requests.
 //!
 //! The two leaves share one key and differ in their names. `localhost` (served for SNI `localhost`) names only the DNS
 //! name: BoringSSL, the TLS of grpcio and so of the Python, Ruby, PHP and C++ OTLP/gRPC exporters, cannot check an IP
@@ -45,6 +47,12 @@ const ROOT_DAYS: u64 = 3652;
 const ISSUER_DAYS: u64 = 730;
 /// The localhost and default stems that [`issue`] manages in `runtime/cert`.
 const STEMS: [&str; 2] = ["localhost", "default"];
+/// 4096-01-01, the `notAfter` of the self-signed development certificates of builds before the dev issuer.
+const OLD_SELF_SIGNED_END: u64 = 67_090_118_400;
+/// Every extension those certificates carry, as the DER of the certificate's extensions field: a subject alternative
+/// name of `localhost`, 127.0.0.1 and ::1, and nothing else.
+const OLD_SELF_SIGNED_EXTENSIONS: &[u8] =
+    b"\xa3\x30\x30\x2e\x30\x2c\x06\x03\x55\x1d\x11\x04\x25\x30\x23\x82\x09localhost\x87\x04\x7f\0\0\x01\x87\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01";
 
 /// What `moqui dev-cert` asks of [`ensure`] beyond a boot's issue.
 #[derive(Clone, Copy, Default)]
@@ -193,6 +201,52 @@ fn replace(dir: &Path, local: &Path, at: SystemTime) -> io::Result<Option<PathBu
         }
     }
     Ok(moved.then_some(aside))
+}
+
+/// Move what [`replace`] put in `aside` back into `dir`, after an issue that failed: the server then serves the pair it
+/// had, not none.
+fn put_back(dir: &Path, aside: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(aside)? {
+        let entry = entry?;
+        fs::rename(entry.path(), dir.join(entry.file_name()))?;
+    }
+    fs::remove_dir(aside)
+}
+
+/// Whether the localhost and default pairs of `dir` are the self-signed ones an earlier build made for a dev server, and
+/// nothing else is there under those names in any layout: a certificate or key someone put there is never moved unasked.
+pub(super) fn only_own_self_signed(dir: &Path) -> bool {
+    let mut found = false;
+    for stem in STEMS {
+        let others = [
+            dir.join(stem),
+            dir.join(format!("{stem}.pem")),
+            dir.join(format!("{stem}.cer")),
+            dir.join(format!("{stem}-key.pem")),
+        ];
+        if others.iter().any(|path| fs::symlink_metadata(path).is_ok()) {
+            return false;
+        }
+        match read_optional(&dir.join(format!("{stem}.crt"))) {
+            Ok(Some(cert)) if is_old_self_signed(&cert) => found = true,
+            Ok(None) if !dir.join(format!("{stem}.key")).exists() => {}
+            _ => return false,
+        }
+    }
+    found
+}
+
+/// Whether the PEM `text` is one certificate as the builds before the dev issuer made them.
+fn is_old_self_signed(text: &str) -> bool {
+    let mut certs = CertificateDer::pem_slice_iter(text.as_bytes());
+    let (Some(Ok(cert)), None) = (certs.next(), certs.next()) else {
+        return false;
+    };
+    moqui_lib::certificate::issuer(&cert).as_deref() == Some("localhost")
+        && until(text).is_ok_and(|end| end == OLD_SELF_SIGNED_END)
+        && cert
+            .windows(OLD_SELF_SIGNED_EXTENSIONS.len())
+            .any(|bytes| bytes == OLD_SELF_SIGNED_EXTENSIONS)
 }
 
 fn publish(path: &Path, text: &str) -> io::Result<()> {
@@ -352,47 +406,59 @@ pub(super) fn ensure(dir: &Path, shared: Option<PathBuf>, establish: bool) -> Re
             ..Options::default()
         },
     )
+    .map(|_| ())
 }
 
-/// [`ensure`] with the `moqui dev-cert` options.
-pub(super) fn ensure_with(dir: &Path, shared: Option<PathBuf>, options: Options) -> Result<(), Error> {
+/// [`ensure`] with the `moqui dev-cert` options. Returns the directory a replaced pair was moved into; when the issue
+/// then fails, the pair is put back.
+pub(super) fn ensure_with(dir: &Path, shared: Option<PathBuf>, options: Options) -> Result<Option<PathBuf>, Error> {
     let Options {
         establish,
         replace: replacing,
         rotate: rotating,
     } = options;
-    let run = || -> io::Result<()> {
+    let run = || -> io::Result<Option<PathBuf>> {
         private_fs::create_dir_all(dir)?;
         let dir = dir.canonicalize()?;
         let _local = lock(&dir)?;
         let local = dir.join("dev-ca");
-        if replacing {
-            if let Some(aside) = replace(&dir, &local, SystemTime::now())? {
-                eprintln!("Moved the unmanaged TLS identities aside into {}", aside.display());
-            }
+        let aside = if replacing {
+            replace(&dir, &local, SystemTime::now())?
+        } else {
+            None
+        };
+        let issued = sign(&dir, &local, shared, establish, rotating);
+        if let (Err(_), Some(aside)) = (&issued, &aside) {
+            put_back(&dir, aside)?;
         }
-        let shared = shared
-            .map(|s| s.join("cert/dev-ca"))
-            .filter(|s| s != &local && s.parent().and_then(|p| p.canonicalize().ok()).as_ref() != Some(&dir));
-        if let Some(shared) = shared.filter(|s| establish || s.join("signer").is_dir()) {
-            let parent = shared
-                .parent()
-                .ok_or_else(|| io::Error::other("missing shared runtime"))?;
-            let _shared = lock(parent)?;
-            if establish {
-                promote(&local, &shared)?;
-            }
-            if rotating {
-                rotate(&shared)?;
-            }
-            return issue(&dir, &shared, SystemTime::now());
-        }
-        if rotating {
-            rotate(&local)?;
-        }
-        issue(&dir, &local, SystemTime::now())
+        issued.map(|()| aside)
     };
     run().map_err(|e| Error::new(format!("dev certificate in {}: {e}", dir.display())))
+}
+
+/// Issue the leaves of `dir`, whose own signer is in `local`, with the signer of the shared runtime `shared` when it has
+/// one or `establish` makes it.
+fn sign(dir: &Path, local: &Path, shared: Option<PathBuf>, establish: bool, rotating: bool) -> io::Result<()> {
+    let shared = shared
+        .map(|s| s.join("cert/dev-ca"))
+        .filter(|s| s != local && s.parent().and_then(|p| p.canonicalize().ok()).as_deref() != Some(dir));
+    if let Some(shared) = shared.filter(|s| establish || s.join("signer").is_dir()) {
+        let parent = shared
+            .parent()
+            .ok_or_else(|| io::Error::other("missing shared runtime"))?;
+        let _shared = lock(parent)?;
+        if establish {
+            promote(local, &shared)?;
+        }
+        if rotating {
+            rotate(&shared)?;
+        }
+        return issue(dir, &shared, SystemTime::now());
+    }
+    if rotating {
+        rotate(local)?;
+    }
+    issue(dir, local, SystemTime::now())
 }
 
 #[cfg(test)]

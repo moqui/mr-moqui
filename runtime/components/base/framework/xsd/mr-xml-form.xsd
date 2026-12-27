@@ -1049,16 +1049,18 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:complexType></xs:element>
 
     <xs:element name="status-chip" substitutionGroup="StandaloneFields"><xs:annotation><xs:documentation>
-        A state shown as a chip: a text in a color, or a status whose description and color are read. In a
-        field (a form-list cell) or among the widgets. In qvt a q-chip dense square, tonal in its color, with the status id as
-        data-status; in a server-static screen the same with the attributes bound over the scope; in html a span.status-chip with
-        the color in data-color; in tui a strong text with the color as its tone; in html-print, text, csv, xml and xlsx the text
-        alone (csv, xml and xlsx write it only in a field). Nothing when there is no text, or the condition is false.
+        A state shown as a chip: a text in a color, or a status whose description and color are read; with
+        look="filled", a record's key. In a field (a form-list cell) or among the widgets. In qvt a q-chip dense square, tonal in
+        its color, with the status id as data-status; in a server-static screen the same with the attributes bound over the scope;
+        in html a span.status-chip with the color in data-color; in tui a strong text with the color as its tone; in html-print,
+        text, csv, xml and xlsx the text alone (csv, xml and xlsx write it only in a field). Nothing when there is no text, or the
+        condition is false.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>The chip's id in qvt and html, and the
             terminal node's id.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="text" type="xs:string"><xs:annotation><xs:documentation>The words, expanded and localized as a
-            label's (${statusText}, Overdue). With a status-id and no text, the StatusItem's description, localized.</xs:documentation></xs:annotation></xs:attribute>
+            label's (${statusText}, Overdue): the text written here is what is localized, never the value of a ${}, so an id
+            (${invoiceId}) is shown as it is. With a status-id and no text, the StatusItem's description, localized.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="color" type="xs:string"><xs:annotation><xs:documentation>A Quasar color name: grey-7, primary, info,
             positive, warning or negative as a rule (style-guide §5.2), or a ${} expression of one; anything that is not a color
             name is grey-7. With a status-id and no color, org.moqui.ui.StatusServices.get#StatusColors: the StatusItem's
@@ -1073,6 +1075,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="size" default="sm"><xs:annotation><xs:documentation>sm, a dense chip (the list's), or md, the
             chip of a record header.</xs:documentation></xs:annotation>
             <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="sm"/><xs:enumeration value="md"/></xs:restriction></xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="look" default="tonal"><xs:annotation><xs:documentation>tonal, a state in its color, or filled, the
+            plain grey chip of a record's key before its name (text="${invoiceId}" style="q-mr-sm text-mono"), which takes no
+            color: data-look="filled" in html, a strong text with no tone in tui.</xs:documentation></xs:annotation>
+            <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="tonal"/><xs:enumeration value="filled"/></xs:restriction></xs:simpleType>
         </xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the chip.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>

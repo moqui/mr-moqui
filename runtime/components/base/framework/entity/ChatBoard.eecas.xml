@@ -5,7 +5,7 @@
         <actions><script><![CDATA[
             const id = originalValue?.wikiSpaceId
             if (!id) return
-            const find = (name, keys) => ec.entity.find(name).condition(keys).disableAuthz()
+            const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const space = find('moqui.resource.wiki.WikiSpace',{wikiSpaceId:id}).one()
             if (!space) return
             const prefix = 'dbresource://WikiSpace/' + id

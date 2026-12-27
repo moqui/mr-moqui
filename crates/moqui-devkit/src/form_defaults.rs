@@ -13,7 +13,7 @@
  */
 
 //! The form defaults of Big-Reviews1 4.3 across the screen files ([`moqui_lib::form_defaults`], "How a default is
-//! changed safely", plans/Big-Reviews1.md): `moqui lint --report-defaults` lists each site where the old answer and the
+//! changed safely", plans/archive/Big-Reviews1.md): `moqui lint --report-defaults` lists each site where the old answer and the
 //! new differ, for the sweep that writes the old value where it must stay, and the screen lint counts the written values
 //! equal to the default under both answers ([`written_defaults`]) and the form-list attributes that contradict each other
 //! ([`contradictions`]). A file walk: nothing is rendered.
@@ -451,7 +451,7 @@ pub fn written_defaults(root: &MNode) -> Vec<(u32, String)> {
     out
 }
 
-/// Form-list attributes that contradict each other (plans/big-reviews1/Framework.md, "How to prove a default flip",
+/// Form-list attributes that contradict each other (plans/archive/big-reviews1/Framework.md, "How to prove a default flip",
 /// step 3(b)), as (line, detail): `skip-form="true"` on a list with a `transition`, whose rows then post nowhere, and
 /// `multi="true"` with `skip-form="true"`, which draws no form to post the rows in. A warning: an explicit `true` still
 /// wins, and a list may mean it.

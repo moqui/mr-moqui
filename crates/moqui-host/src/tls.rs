@@ -1263,13 +1263,31 @@ pub(crate) fn ensure_dev_cert(dir: &Path) -> Result<(), Error> {
     ensure_dev_cert_with(dir, shared)
 }
 
-/// [`ensure_dev_cert`] with the shared runtime `shared` (none: the checkout's own CA in `dir/dev-ca`).
+/// [`ensure_dev_cert`] with the shared runtime `shared` (none: the checkout's own CA in `dir/dev-ca`). A self-signed pair
+/// an earlier build made is moved aside when there is a shared CA to sign its successor, which `trust-dev-cert` has the
+/// browsers trust; without one, and for any other unmanaged pair, what is there is served as it is.
 pub(crate) fn ensure_dev_cert_with(dir: &Path, shared: Option<PathBuf>) -> Result<(), Error> {
     if !dir.join("dev-ca/managed-leaves").exists() && has_any_pair(dir) {
         let names: Vec<_> = ["localhost", "default"]
             .into_iter()
             .filter(|stem| find_pair(dir, stem).is_some())
             .collect();
+        let shared_signer = shared.as_ref().is_some_and(|s| s.join("cert/dev-ca/signer").is_dir());
+        if shared_signer && dev_issuer::only_own_self_signed(dir) {
+            let options = DevCertOptions {
+                replace: true,
+                ..DevCertOptions::default()
+            };
+            if let Some(aside) = dev_issuer::ensure_with(dir, shared, options)? {
+                tracing::info!(
+                    "Replaced the self-signed development certificate of an earlier build with one signed by the shared \
+                     development CA; the old one is in {}. If a browser still warns, run {}",
+                    aside.display(),
+                    crate::TRUST_DEV_CERT
+                );
+            }
+            return Ok(());
+        }
         if !names.is_empty() {
             tracing::warn!(
                 "Unmanaged TLS identities {} in {} (an older self-signed development certificate): they are served as \
@@ -1315,7 +1333,10 @@ pub(crate) fn prepare_dev_cert(dir: &Path, options: DevCertOptions) -> Result<()
     } else {
         moqui_lib::shared_runtime::directory().map_err(|e| Error::new(e.to_string()))?
     };
-    dev_issuer::ensure_with(dir, shared_dir, options)
+    if let Some(aside) = dev_issuer::ensure_with(dir, shared_dir, options)? {
+        eprintln!("Moved the unmanaged TLS identities aside into {}", aside.display());
+    }
+    Ok(())
 }
 
 /// Write a private key to `path` as a new file of mode `0600` (`moqui_lib::private_fs`). A file or a symbolic link

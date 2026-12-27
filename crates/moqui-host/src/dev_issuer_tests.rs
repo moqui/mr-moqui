@@ -147,6 +147,126 @@ fn an_older_self_signed_pair_is_refused_naming_replace_and_replace_moves_it_asid
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A self-signed certificate as the builds before the dev issuer made them, with `names` beside `localhost`, and its key.
+fn old_self_signed(names: &[SanType]) -> (String, String) {
+    let key = KeyPair::generate().unwrap();
+    let mut params = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    params.subject_alt_names.extend(names.iter().cloned());
+    params.distinguished_name = DistinguishedName::new();
+    params.distinguished_name.push(DnType::CommonName, "localhost");
+    let cert = params.self_signed(&key).unwrap();
+    (
+        super::super::pem("CERTIFICATE", cert.der()),
+        key_pem(&key).as_str().to_string(),
+    )
+}
+
+/// The names those certificates had beside `localhost`.
+fn loopback() -> Vec<SanType> {
+    vec![
+        SanType::IpAddress(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        SanType::IpAddress(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+    ]
+}
+
+fn write_stems(runtime: &Path, (cert, key): &(String, String)) {
+    fs::create_dir_all(runtime).unwrap();
+    for stem in STEMS {
+        fs::write(runtime.join(format!("{stem}.crt")), cert).unwrap();
+        fs::write(runtime.join(format!("{stem}.key")), key).unwrap();
+    }
+}
+
+fn replaced(runtime: &Path) -> Vec<PathBuf> {
+    fs::read_dir(runtime)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("replaced-"))
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// A dev server's start (`ensure_dev_cert_with`) replaces the pair an earlier build made, once there is a shared issuer.
+#[test]
+fn a_dev_start_replaces_the_pair_an_earlier_build_made_when_there_is_a_shared_issuer() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-old").unwrap();
+    let runtime = dir.join("checkout/cert");
+    let shared = dir.join("shared");
+    let old = old_self_signed(&loopback());
+    write_stems(&runtime, &old);
+
+    // nothing would trust a certificate of this checkout's own issuer either: the pair stays
+    crate::tls::ensure_dev_cert_with(&runtime, Some(shared.clone())).unwrap();
+    assert_eq!(fs::read_to_string(runtime.join("localhost.crt")).unwrap(), old.0);
+
+    ensure(&dir.join("other/cert"), Some(shared.clone()), true).unwrap();
+    crate::tls::ensure_dev_cert_with(&runtime, Some(shared.clone())).unwrap();
+    let issuer = fs::read_to_string(shared.join("cert/dev-ca/signer/issuer.crt")).unwrap();
+    for stem in STEMS {
+        let leaf = fs::read_to_string(runtime.join(format!("{stem}.crt"))).unwrap();
+        assert!(leaf.ends_with(&issuer), "{stem}: a managed leaf");
+    }
+    let aside = replaced(&runtime);
+    assert_eq!(aside.len(), 1);
+    assert_eq!(fs::read_to_string(aside[0].join("default.key")).unwrap(), old.1);
+
+    // the next start finds a managed pair and moves nothing
+    crate::tls::ensure_dev_cert_with(&runtime, Some(shared)).unwrap();
+    assert_eq!(replaced(&runtime).len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A certificate someone made is theirs, however like an earlier build's it is.
+#[test]
+fn a_dev_start_leaves_a_pair_that_is_not_an_earlier_builds() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-theirs").unwrap();
+    let shared = dir.join("shared");
+    ensure(&dir.join("other/cert"), Some(shared.clone()), true).unwrap();
+    let old = old_self_signed(&loopback());
+
+    let mut more_names = loopback();
+    more_names.push(SanType::DnsName("dev.example".try_into().unwrap()));
+    let other = dir.join("names/cert");
+    write_stems(&other, &old_self_signed(&more_names));
+
+    // one of the two pairs is theirs
+    let mixed = dir.join("mixed/cert");
+    write_stems(&mixed, &old);
+    fs::write(mixed.join("default.crt"), old_self_signed(&[]).0).unwrap();
+
+    // theirs is there in mkcert's layout beside the old one
+    let beside = dir.join("beside/cert");
+    write_stems(&beside, &old);
+    fs::write(beside.join("localhost.pem"), "theirs").unwrap();
+
+    for runtime in [other, mixed, beside] {
+        let before = fs::read_to_string(runtime.join("localhost.crt")).unwrap();
+        crate::tls::ensure_dev_cert_with(&runtime, Some(shared.clone())).unwrap();
+        assert_eq!(fs::read_to_string(runtime.join("localhost.crt")).unwrap(), before);
+        assert!(replaced(&runtime).is_empty(), "{}", runtime.display());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A shared issuer that cannot sign leaves the server the pair it had, not none.
+#[test]
+fn a_pair_is_put_back_when_its_successor_cannot_be_issued() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-putback").unwrap();
+    let runtime = dir.join("checkout/cert");
+    let shared = dir.join("shared");
+    ensure(&dir.join("other/cert"), Some(shared.clone()), true).unwrap();
+    fs::write(shared.join("cert/dev-ca/signer/issuer.key"), "not a key").unwrap();
+    let old = old_self_signed(&loopback());
+    write_stems(&runtime, &old);
+    assert!(crate::tls::ensure_dev_cert_with(&runtime, Some(shared)).is_err());
+    for stem in STEMS {
+        assert_eq!(fs::read_to_string(runtime.join(format!("{stem}.crt"))).unwrap(), old.0);
+        assert_eq!(fs::read_to_string(runtime.join(format!("{stem}.key"))).unwrap(), old.1);
+    }
+    assert!(replaced(&runtime).is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The mode of a file, on unix.
 #[cfg(unix)]
 fn mode(path: &Path) -> u32 {

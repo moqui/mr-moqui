@@ -12,14 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The form attributes whose default Big-Reviews1 4.3 and 4.4 change (plans/big-reviews1/Framework.md A1-1, A1-5 to
+//! The form attributes whose default Big-Reviews1 4.3 and 4.4 change (plans/archive/big-reviews1/Framework.md A1-1, A1-5 to
 //! A1-7, A1-11): one rule for each, under the old answers and the new. The screen renderers read the same rules from
 //! `formDefaults` in ScreenSupport.js, the Rust readers (core's options and server-static templates, the screen lint and
 //! `moqui lint --report-defaults`) from here, and the browser's m-drop-down takes [`FORM_DEFAULTS_V2`] for what opening a
 //! server search chooses (4.4).
 //!
 //! [`FORM_DEFAULTS_V2`] says which answers are in force: the new ones, since the sweep that wrote the old value on the
-//! sites that must keep it ("How a default is changed safely", plans/Big-Reviews1.md 4.3). `mr-xml-form.xsd` documents
+//! sites that must keep it ("How a default is changed safely", plans/archive/Big-Reviews1.md 4.3). `mr-xml-form.xsd` documents
 //! each rule, and plans/Parity-Diffs.md each difference from Moqui Java.
 
 use crate::node::MNode;

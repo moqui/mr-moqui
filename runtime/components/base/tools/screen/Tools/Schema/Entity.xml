@@ -169,7 +169,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <!-- hemp: tools:outline/SchemaAndTables#euv9g -->
-        <form-list name="FieldList" list="fieldInfos" list-entry="fieldInfo" skip-form="false">
+        <form-list name="FieldList" list="fieldInfos" list-entry="fieldInfo">
             <field name="fieldName" from="fieldInfo.deprecated ? fieldInfo.name + ' (deprecated)' : fieldInfo.name"><default-field><display/></default-field></field>
             <field name="type" from="fieldInfo.type"><default-field><display/></default-field></field>
             <field name="column" from="entityDefinition.getColumnName(fieldInfo.name)"><default-field><display/></default-field></field>
@@ -181,7 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="description" from="fieldInfo.fieldNode.first('description')?.text || ''"><default-field><display/></default-field></field>
         </form-list>
         <!-- hemp: tools:outline/SchemaAndTables#euv9g -->
-        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo" skip-form="false">
+        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo">
             <field name="prettyName"><default-field><display/></default-field></field>
             <field name="shortAlias"><default-field><display/></default-field></field>
             <field name="title"><default-field><display/></default-field></field>

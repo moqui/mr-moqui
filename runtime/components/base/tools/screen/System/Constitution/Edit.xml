@@ -337,7 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="expectedHash"><default-field><hidden/></default-field></field>
                     <field name="locale" from="cons.defaultLocale"><default-field title="Default language"
                             tooltip="Every text needs a translation in the new default language before it can be saved">
-                        <drop-down allow-empty="false"><list-options list="docLocaleOptions" key="${code}" text="${code}"/></drop-down></default-field></field>
+                        <drop-down><list-options list="docLocaleOptions" key="${code}" text="${code}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Set default"><submit confirmation="Make this the default language? Every text must already have it."/></default-field></field>
                     <field-layout><field-row-big><field-ref name="locale"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>

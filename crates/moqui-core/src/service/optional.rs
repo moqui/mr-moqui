@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The optional call: a read a page can do without (Big-Reviews1 4.6, plans/big-reviews1/Framework.md A2-1). It runs in
+//! The optional call: a read a page can do without (Big-Reviews1 4.6, plans/archive/big-reviews1/Framework.md A2-1). It runs in
 //! a transaction of its own; when it refuses or fails its errors are taken back, its caller gets none of its results and
 //! goes on, and the answer says what kind of failure it was: a refusal, a sign-in or an authorization refusal, a fault,
 //! or a call not run because errors stood before it. `<service-call optional="true" failure-field="...">` and

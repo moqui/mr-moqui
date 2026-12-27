@@ -41,7 +41,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.typeList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             types = Array.from(found?.typeList || []).map(row => Object.assign({}, row, {
                 handlerText: [row.sendHandlerText ? 'Send: ' + row.sendHandlerText : '', row.consumeHandlerText ? 'Consume: ' + row.consumeHandlerText : '']
                     .filter(Boolean).join(' · ') || 'None',

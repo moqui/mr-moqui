@@ -326,7 +326,7 @@ fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_envi
     assert!(super::refuse_retired(&current).is_ok());
 }
 
-/// The times MR Moqui added that gave no unit name it now (plans/Big-Reviews1.md 4.1, with no alias): a conf that still
+/// The times MR Moqui added that gave no unit name it now (plans/archive/Big-Reviews1.md 4.1, with no alias): a conf that still
 /// sets an old name is refused at boot, naming the new one on the same element, a keyed one (each `ban`, each LLM
 /// `endpoint`) by its own key; a ban that uses the new names is not.
 #[test]

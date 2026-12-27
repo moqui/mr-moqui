@@ -30,7 +30,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.topicList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             topics = Array.from(found?.topicList || []).map(row => Object.assign({}, row, {
                 kindText: [row.isPrivate ? 'Private' : 'Open', row.inboxText, row.actionable ? 'asks for a decision' : ''].filter(Boolean).join(' · '),
                 defaultsText: ['In app: ' + row.receiveText, 'Email: ' + row.emailText, 'Push: ' + row.pushText, 'Digest: ' + row.digestText].join(' · '),

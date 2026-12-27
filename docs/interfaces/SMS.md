@@ -52,8 +52,8 @@ with a messaging bridge and no trunk texts.
    group's number) send from it.
 5. **The server.** `moqui_conf__channels__webhooks_enabled=true`; `channels@public-url` the https base the provider reaches this server
    at (an MMS that goes out is refused, `mediaUnreachable`, without it); System, Voice, Fraud: the SMS limits (people's
-   texts a day each and in all; the system's own texts a day; promotional texts a day per number) and the system's
-   number (sign-in codes).
+   texts a day each and in all; the system's own texts a day; promotional texts a day per number, which is also the limit
+   of a number's notices) and the system's number (sign-in codes).
 
 **Behind an edge node** ([Run-Deploy](../Run-Deploy.md#a-local-server-with-an-edge-node), [plan](../../plans/archive/Edge-Node.md)
 §5.4). A local server that providers cannot reach takes its texts through its edge node:
@@ -254,7 +254,7 @@ A user writes in the pair's room; the delivery layer sends it. Before the provid
 | `emergency` | An emergency number: texts to them are not sent from here |
 | `optedOut` | The person sent STOP to our number and not START since |
 | `consentRequired` | A promotional text (`send#SmsMessage` `isPromotional`) with no `sms-consent` provider saying yes, or one saying no or failing: an app root's (asked as the sender, of the apps they may open) or one a component registers in its conf (asked for every sender, the system included; [Comms](../tools/Comms.md)) |
-| `dailyLimit` | The sender's (`smsMaxPerUserPerDay`, 200) or all people's (`smsMaxPerDay`, 2000) texts of the day, counted in `BucketCounter`; the system's own texts (sign-in codes) have a budget of their own (`smsSystemMaxPerDay`, 500, counted apart), so people's texts cannot use up what sign-in codes need. The check and the count are one step (`reserve`) under the lock of the day's count (all people's, or the system's), so sends at once cannot pass a limit together; a text that does not reach the provider (refused, retried, unreachable) is taken off again (`release#SmsSend`), and one whose answer was lost still counts. A promotional text also counts for its number (`smsMaxPromotionalPerNumber`, 1000, counted as `promo:<number>`); one with no user (a campaign's) counts there alone, not against the system's budget, so a campaign never uses up what sign-in codes need |
+| `dailyLimit` | The sender's (`smsMaxPerUserPerDay`, 200) or all people's (`smsMaxPerDay`, 2000) texts of the day, counted in `BucketCounter`; the system's own texts (sign-in codes) have a budget of their own (`smsSystemMaxPerDay`, 500, counted apart), so people's texts cannot use up what sign-in codes need. The check and the count are one step (`reserve`) under the lock of the day's count (all people's, or the system's), so sends at once cannot pass a limit together; a text that does not reach the provider (refused, retried, unreachable) is taken off again (`release#SmsSend`), and one whose answer was lost still counts. A promotional text also counts for its number (`smsMaxPromotionalPerNumber`, 1000, counted as `promo:<number>`); one with no user (a campaign's) counts there alone, not against the system's budget, so a campaign never uses up what sign-in codes need. A notice with no user from another number than the system's counts for that number too, apart (`notice:<number>`), with the same limit. Counts that name a number are kept under a hash of it |
 | `textTooLong`, `tooManyFiles`, `mediaTooLarge`, `mediaUnreachable` | The bridge's limits, or no `channels@public-url` for a file |
 
 The text goes to `POST /v2/messages` with the delivery's idempotency key in `Idempotency-Key`; Telnyx does not dedupe
@@ -354,10 +354,21 @@ provider (`send#BridgeDirect`: no room, no delivery row, no retry), so a sign-in
 is seen by nobody else. `check#SystemSender` answers whether there is such a number, on a bridge that is on; the account
 screens offer a factor by text only then. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
 `userId` is empty: the people's texts do not count toward it, nor it toward theirs. A promotional text with no user
-counts for its number's day of promotional texts instead (`smsMaxPromotionalPerNumber`). A refusal or a failure is an
-error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPromotional`, sent as the system from the
+counts for its number's day of promotional texts instead (`smsMaxPromotionalPerNumber`), and one that is not promotional
+but goes from another number than `smsSystemNumber` for that number's day of notices, with the same limit. A refusal
+or a failure is an error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPromotional`, sent as the system from the
 sending profile's number, and Mantle answers the `sms-consent` hook from its consent records, registered in its
 `MoquiConf.xml` so the system's sends are asked too.
+
+**Notices by text** (Mantle). A customer hears by text that an order shipped, beside the store's email, once a shipment.
+It is off until the store's organization has a ready sending profile for texts whose purpose is Transactional (BOSS,
+Sending profiles): the profile gives the number, the quiet hours (a text waits for their end), the throttle and the cost.
+The number is one of the organization's messaging numbers. Give the notices another number than the system's: from the same
+one they count with the sign-in codes, and a STOP to them stops the person's codes too. The customer needs a mobile number
+and a recorded consent to texts with the organization, for that number or for none by name; a STOP, or a withdrawal for any
+number, ends them all. A text whose shipment was taken back to Packed while it waited is not sent; it goes when the shipment
+ships again. One whose profile has ended or is not ready is tried five times in about half an hour, then fails. No other notice
+goes by text, and none to staff.
 
 A text of the system may be a rich message (`rich`: words with buttons, or a card, as `ChatRichServices.send#Rich` takes
 it; [RCS, Rich messages](RCS.md#rich-messages)). It is checked first by `normalize#Rich` as an app's (its own postbacks

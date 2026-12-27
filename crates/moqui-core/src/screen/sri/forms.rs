@@ -313,7 +313,7 @@ const LIST_WARN_ROWS: usize = 500;
 
 /// A list that draws more than `screen-facade@list-warn-rows` rows (0 is never) with no page keys
 /// (`{list}Count`, `{list}PageMaxIndex`) is logged as a warning, once for each screen's form in the process (Big-Reviews1
-/// 4.8, plans/big-reviews1/Framework.md A1-3): a list that grows with its table is slow to draw, and one its service cuts
+/// 4.8, plans/archive/big-reviews1/Framework.md A1-3): a list that grows with its table is slow to draw, and one its service cuts
 /// says so. Not for a csv or xlsx document, nor with `pageNoLimit`, which ask for every row; a streamed list is drawn
 /// from its cursor and not counted here.
 fn warn_unpaged_rows(state: &RenderState, form: &FormInstance, count: usize) {

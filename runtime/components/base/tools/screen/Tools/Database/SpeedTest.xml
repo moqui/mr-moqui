@@ -164,7 +164,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-single>
         <section name="Results" condition="totalTimeText"><widgets>
             <!-- hemp: tools:outline/DatabaseServer#eptpa -->
-            <form-list name="PerformanceResults" list="performanceList" skip-form="false">
+            <form-list name="PerformanceResults" list="performanceList">
                 <field name="operation"><default-field><display/></default-field></field>
                 <field name="entity"><default-field><display/></default-field></field>
                 <field name="calls"><default-field><display/></default-field></field>

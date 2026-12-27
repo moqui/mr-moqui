@@ -19,12 +19,7 @@ const ANSWER = 'moqui.screen.form.FormResponseAnswer'
 const OPERATORS = ['equals', 'not-equals', 'empty', 'not-empty']
 const EFFECTS = ['show', 'require']
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
+const {toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const dateOf = (value, fallback) => new Date(ms(value) ?? fallback)
 
 /**

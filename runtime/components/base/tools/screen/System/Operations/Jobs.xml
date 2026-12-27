@@ -35,7 +35,6 @@ along with this software (see the LICENSE.md file). If not, see
                 in-map="{state:(state || null), ownerApp:(ownerApp || null), term:(term || null), pageIndex:(pageIndex || 0), pageSize:50}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.jobList"/>
-        <script>ec.message.clearErrors()</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <if condition="mount.raw">
             <set field="jobRunner" from="ec.service.getJobRunner()"/>

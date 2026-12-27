@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="Instructions" condition="instructionText"><widgets><label type="p" text="${instructionText}" style="text-caption"/></widgets></section>
                 <section name="Notes" condition="noteText"><widgets><label type="p" text="${noteText}" style="text-body2"/></widgets></section>
                 <!-- hemp: basic-comms:outline/ChatApps#eobip -->
-                <form-list name="CommandFields" list="fieldRows" transition="stepCommand" multi="true" skip-form="false" paginate="false">
+                <form-list name="CommandFields" list="fieldRows" transition="stepCommand" multi="true" paginate="false">
                     <field name="chatBridgeId" from="chatBridgeId"><default-field><hidden/></default-field></field>
                     <field name="stepAction" from="stepAction"><default-field><hidden/></default-field></field>
                     <field name="var"><default-field><hidden/></default-field></field>
