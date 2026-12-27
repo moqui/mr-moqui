@@ -133,6 +133,10 @@ Which forms:
 - One whose map a script makes names its entity, `co-edit="mantle.request.Request"`: its key fields are taken from the map or
   the context, and all its fields are shared. While a key field has no value (a form that adds a record) it is its user's
   alone.
+- Its user must have been given the record as the page was made, or see it by the app's rule: a find with their own authorization gave
+  it, or the screen's script named it with `ec.entity.watchRecord(entityName, pk)`, or `check#RecordVisible` says yes. An id in the address
+  of a page is not enough: the form of a record that a filter or a check kept from the user is that user's alone. A page whose
+  record a service reads with authorization disabled, by a rule of its own, calls `watchRecord` once that gave it.
 - The entity must be watched, with those who have it open shown ([What is watched](#what-is-watched)). A form of a cached entity that
   does not say `watch="true"`, such as Mantle's `ProductStore`, is its user's alone, also when it names the entity.
 - Its page must say [what it is about](#what-a-screen-is-about), with a `<context>` that names a record: the window that offers
@@ -307,7 +311,8 @@ A write with SQL of your own is told only when the code says so, with `ec.entity
 The record of a screen's `<context record-entity="..." record-id="..."/>` is what the screen is about: those who have it
 open may see each other. `viewers="false"` on it leaves them out (an HR case, a confidential issue). A script says the
 same with `ec.entity.watchRecord(entityName, pk, {focus: true, viewers: false})`, after the screen's own check that the
-user may see the record. The functions are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
+user may see the record. Without `focus` it says only that the page shows the record and the user was given it. The functions
+are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
 
 ## Settings
 

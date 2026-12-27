@@ -18,7 +18,8 @@
 //! ```text
 //! ec.entity.watchRecord(entityName, pk, {focus, viewers}) -> whether it is watched. The part of the tab's page being
 //!     made now shows the record. `focus`: it is what the screen is about, so those who have it open see each other,
-//!     unless `viewers` is false.
+//!     unless `viewers` is false. It is the script's word that the user may see the record, so a form of it may be filled in
+//!     with others.
 //! ec.entity.noteChanged(entityName, pk, fieldNames) -> the record was changed by code with its own SQL
 //! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing, read, mark}] of the tabs whose screen is about it;
 //!     tabId is null for a user at another member of the cluster; read says that the page had the record to show, by a find of
