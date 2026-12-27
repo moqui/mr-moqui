@@ -549,7 +549,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label text="Tarpit Locks (Velocity Limits Reached)" type="h5"/>
         <label text="Showing ${artifactTarpitLockList?.length || ''} most recent, user has a history of ${allTarpitLocksCount} locks"/>
         <!-- hemp: tools:outline/UserAccounts#esqpd -->
-        <form-list name="ArtifactTarpitLockList" list="artifactTarpitLockList" skip-form="false">
+        <form-list name="ArtifactTarpitLockList" list="artifactTarpitLockList">
             <field name="artifactTypeEnumId"><default-field><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
             <field name="artifactName"><default-field><display/></default-field></field>
             <field name="releaseDateTime"><default-field><display/></default-field></field>

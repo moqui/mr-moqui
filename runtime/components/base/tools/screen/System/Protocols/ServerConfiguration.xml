@@ -54,7 +54,6 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="available" from="!!found?.protocolList"/>
         <service-call name="org.moqui.admin.ConfigurationServices.get#EffectiveSettings" out-map="effective" transaction="force-new" ignore-error="true"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {ready: 'positive', failing: 'negative', untrusted: 'warning', notStarted: 'info', disabled: 'grey-7', absent: 'grey-6'}
             const all = Array.from(found?.protocolList || [])
             const chosen = all.find(row => row.protocolKey === protocolKey) || null

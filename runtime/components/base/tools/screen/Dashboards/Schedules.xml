@@ -133,7 +133,7 @@
             <section name="ScreenScheduledListSection" condition="scheduleList.length">
                 <widgets>
                     <!-- hemp: tools:outline/ReportDelivery#epc8j -->
-                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false" skip-form="false">
+                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false">
                         <row-selection id-field="screenScheduledId" parameter="screenScheduledIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected schedules"/>

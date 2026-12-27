@@ -131,7 +131,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="recordFound" from="!!found?.job"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {failing: 'negative', late: 'deep-orange', invalid: 'negative', running: 'info', requested: 'info', due: 'info', scheduled: 'positive'}
             job = found?.job || {}
             stateColor = colors[job.state] || 'grey-7'
