@@ -24,9 +24,9 @@
 //!
 //! What a page is to see is kept beside its socket's queue ([`Latest`]), the newest in place of what was not sent yet, so
 //! positions never fill the queue its notifications and calls share. What it says is taken without waiting for the lock of
-//! the places ([`page`]), which a turn holds while it decides what everyone sees. All of it is in memory alone, and nothing here writes a
-//! person with a place to the log above debug. The members of a cluster with people in the same place tell each other of them
-//! on the topic `room-presence` ([`cluster`]).
+//! the places ([`page`]), which a turn holds while it decides what everyone sees. All of it is in memory alone, and nothing
+//! here writes a person with a place to the log above debug. The members of a cluster with people in the same place tell
+//! each other of them on the topic `room-presence` ([`cluster`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
