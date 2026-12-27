@@ -8,7 +8,9 @@
 // `target/`, `node_modules/` and `libs/` (as `moqui lint --scripts` does for its script-lib-copy rule). A copy runs with the
 // names it uses bound to its own file's definitions (the nearest one before it), modules it loads read from their files, and
 // a stub `ec` that records what is asked of it: an entity find as its entity, conditions, authorization and cache; a service
-// call as its name, parameters and authorization; side effects (a log line, an error frame) in order. Times are read in a
+// call as its name, parameters and authorization; side effects (a log line, an error frame) in order. condition(field, value)
+// is recorded apart from the entry of a map, and never equal to it: one() applies the first beside a whole key and leaves out
+// a map's other fields, so a copy that sets its fields one by one may be the check of an owner. Times are read in a
 // session zone of Asia/Kolkata while JavaScript's own zone is America/Chicago, so a copy that parses local text itself
 // differs; text it does not read itself goes to a model of ec.user.timestampMillis (epoch text, yyyy-MM-dd, and ISO-8601
 // with or without an offset). Each input runs in four worlds: a find's row is there, is not, or has every field empty, and
@@ -16,14 +18,15 @@
 //
 // The classes, the cautious one when in doubt:
 // - equal: it declares no more parameters than the library's function; every answer, side effect and thrown error was the
-//   same in every world; and what it reads from outside itself is ec, the decimal globals, a constant, the library, or a
-//   copy proved equal itself (of its file or of a module it loads). It can go, imported under its own name
-//   (`const {textOrNull: text} = lib`).
+//   same for every input tried (INPUTS) in every world; and what it reads from outside itself is ec, the decimal globals, a
+//   constant, the library, or a copy proved equal itself (of its file or of a module it loads). It can go, imported under its
+//   own name (`const {textOrNull: text} = lib`).
 // - near: each difference is one of the RULES below, an input no caller gives. Read its callers before it goes.
 // - keeps-authorization: a read or a call it makes keeps the caller's authorization. It is never compared with a function
 //   that turns authorization off, so the library's function named for it, if any, is a checked one (`call` and `probe` are);
 //   what differs starts with the class it has beside that one.
-// - stays: it means something else, or the harness cannot tell.
+// - stays: it means something else, or the harness cannot tell: also a copy whose source has a find or a call that no run
+//   reached, for its authorization was not seen (no library function is named for it).
 // A copy with authorization off is likewise never compared with a checked function. `const ms = other.ms`, which takes
 // another module's function, is no copy: it goes with that one.
 process.env.TZ = "America/Chicago"
@@ -233,17 +236,24 @@ class Find {
         this.entity = String(entity)
         // an input's own find, which says nothing of the copy it is given to
         this.given = given
-        this.conditions = {}
+        this.conditions = []
         this.authz = true
         this.cache = null
         this.other = []
     }
+    // As the host keeps them (docs/dev/JS-Core-API.md, EntityFind): each is ANDed, one set on its own replaces those of its
+    // field but a comparison's, and null adds none.
     condition(field, operator, value) {
-        if (field != null && typeof field === "object" && !(field instanceof Find)) {
-            for (const [name, item] of Object.entries(field)) this.conditions[name] = shown(item)
-        } else if (arguments.length === 2) this.conditions[field] = shown(operator)
-        else if (arguments.length >= 3) this.conditions[field] = operator + ":" + shown(value)
-        else this.other.push("condition(" + shown(field) + ")")
+        const add = (name, form, text) => {
+            if (!this.conditions.some(each => each.text === text)) this.conditions.push({name, form, text})
+        }
+        if (arguments.length >= 3) add(field, "compared", `${field} ${operator} ${shown(value)}`)
+        else if (arguments.length === 2) {
+            this.conditions = this.conditions.filter(each => each.name !== field || each.form === "compared")
+            add(field, "own", `${field}(own)=${shown(operator)}`)
+        } else if (field != null && typeof field === "object" && !(field instanceof Find)) {
+            for (const [name, item] of Object.entries(field)) add(name, "map", name + "=" + shown(item))
+        } else if (field != null) this.other.push("condition(" + shown(field) + ")")
         return this
     }
     disableAuthz() {
@@ -258,9 +268,9 @@ class Find {
     }
     sig() {
         if (!this.given) authorizations.add(this.authz ? "on" : "off")
-        const conditions = Object.keys(this.conditions)
+        const conditions = this.conditions
+            .map(each => each.text)
             .sort()
-            .map(name => name + "=" + this.conditions[name])
             .join(",")
         return `find(${this.entity}){${conditions}}${this.authz ? "" : "[authz off]"}${this.cache == null ? "" : "[cache " + this.cache + "]"}${this.other.join("")}`
     }
@@ -286,6 +296,7 @@ for (const name of [
     "limit",
     "offset",
     "forUpdate",
+    "forNoKeyUpdate",
     "distinct",
     "ignoreCase",
     "having"
@@ -297,18 +308,21 @@ for (const name of [
 class Service {
     constructor() {
         this.parts = {}
+        this.values = {}
         this.authz = true
     }
     name(name) {
         this.parts.name = String(name)
         return this
     }
+    // each adds to those given before, null none
     parameters(parameters) {
-        this.parts.parameters = shown(parameters)
+        if (typeof parameters === "function") this.parts.context = shown(parameters)
+        else if (typeof parameters === "object") Object.assign(this.values, parameters)
         return this
     }
     parameter(name, value) {
-        this.parts["parameter " + name] = shown(value)
+        this.values[name] = value
         return this
     }
     disableAuthz() {
@@ -324,7 +338,8 @@ class Service {
         return this
     }
     call() {
-        const sig = `service(${Object.entries(this.parts)
+        const {name, ...options} = this.parts
+        const sig = `service(${Object.entries({name, parameters: shown(this.values), ...options})
             .map(([key, value]) => key + "=" + value)
             .join(",")})${this.authz ? "" : "[authz off]"}`
         authorizations.add(this.authz ? "on" : "off")
@@ -332,6 +347,23 @@ class Service {
         return {out: sig}
     }
 }
+// the other options, none of which the library's calls use
+for (const name of [
+    "throwOnError",
+    "optional",
+    "softValidate",
+    "multi",
+    "generic",
+    "distribute",
+    "ignoreTransaction",
+    "transactionTimeout",
+    "useTransactionCache",
+    "noRememberParameters"
+])
+    Service.prototype[name] = function (on) {
+        this.parts[name] = shown(on)
+        return this
+    }
 
 // what anything else of ec gives: a value named by its path, which records its calls
 function recorder(trace) {
@@ -615,14 +647,15 @@ const INPUTS = {
     },
     quantityText: {...single, fraction: ["1234.56789"], small: [new Dec("-0.25")]},
     nowMillis: {now: []},
-    find: {map: ["app.Thing", {thingId: "T1"}], none: ["app.Thing"]},
-    one: {map: ["app.Thing", {thingId: "T1"}]},
-    rows: {map: ["app.Thing", {typeId: "X"}], none: ["app.Thing"]},
+    find: {map: ["app.Thing", {thingId: "T1"}], none: ["app.Thing"], nullMap: ["app.Thing", null]},
+    one: {map: ["app.Thing", {thingId: "T1"}], nullMap: ["app.Thing", null]},
+    rows: {map: ["app.Thing", {typeId: "X"}], none: ["app.Thing"], nullMap: ["app.Thing", null]},
     rowsIn: {
         two: ["app.Thing", "thingId", ["T1", "T2"]],
         repeated: ["app.Thing", "thingId", ["T1", "T2", "T1", "T3"]],
         conditions: ["app.Thing", "thingId", ["T1", "T2", "T3"], {typeId: "X"}],
-        none: ["app.Thing", "thingId", []]
+        none: ["app.Thing", "thingId", []],
+        nullMap: ["app.Thing", "thingId", ["T1", "T2"], null]
     },
     oneWith: {match: ["app.Thing", {thingId: "T1"}, {ownerId: "O1"}]},
     map: {null: [null], plain: [{a: 1}], row: [rowOf("row")]},
@@ -633,6 +666,9 @@ const INPUTS = {
         later: [{fromDate: at(1000)}],
         ended: [{thruDate: at(0)}],
         atDate: [{fromDate: at(1000)}, at(2000)],
+        // no date is now, where a copy may take it for 1970: a caller's date can be a row's empty field
+        nullDate: [{fromDate: at(-1000), thruDate: null}, null],
+        emptyDate: [{fromDate: at(-1000), thruDate: null}, ""],
         badRow: [{fromDate: "xyz"}],
         badDate: [{fromDate: null}, "xyz"]
     },
@@ -640,7 +676,9 @@ const INPUTS = {
         latest: [effective],
         none: [[effective[2], effective[3]]],
         ranked: [effective, at(0), row => (row.id === "b" ? 1 : 0)],
-        atDate: [effective, at(2000), () => 0]
+        atDate: [effective, at(2000), () => 0],
+        nullDate: [effective, null],
+        emptyDate: [effective, ""]
     },
     refusal: {two: ["CODE", "Reason"], extra: ["CODE", "Reason", {rowCount: 0}], nullExtra: ["CODE", "Reason", null]},
     page: {
@@ -690,8 +728,8 @@ const INPUTS = {
         ]
     },
     errorsError: {none: []},
-    call: {params: ["app.Svc.do#Thing", {a: 1}], none: ["app.Svc.do#Thing"]},
-    probe: {params: ["app.Svc.do#Thing", {a: 1}]},
+    call: {params: ["app.Svc.do#Thing", {a: 1}], none: ["app.Svc.do#Thing"], nullMap: ["app.Svc.do#Thing", null]},
+    probe: {params: ["app.Svc.do#Thing", {a: 1}], nullMap: ["app.Svc.do#Thing", null]},
     json: {
         null: [null],
         empty: [""],
@@ -793,7 +831,7 @@ function skipToken(text, at, regexAllowed) {
 }
 const regexAfter = previous =>
     !previous || /[(,=:[!&|?{};+\-*%<>~^]$/.test(previous) || /\b(return|typeof|case|in|of)$/.test(previous)
-// the index of the closer `close` at depth 0 from `at`
+// the index of the first of the characters `close` at depth 0 from `at`
 function scanTo(text, at, close) {
     let depth = 0
     let previous = ""
@@ -805,7 +843,7 @@ function scanTo(text, at, close) {
             continue
         }
         const char = text[index]
-        if (char === close && depth === 0) return index
+        if (depth === 0 && close.includes(char)) return index
         if ("([{".includes(char)) depth++
         else if (")]}".includes(char)) depth--
         if (!/\s/.test(char)) previous = (previous + char).slice(-12)
@@ -1015,8 +1053,9 @@ function masked(source) {
 function argumentCount(source, open) {
     let count = 0
     for (let at = open + 1; at < source.length;) {
-        const end = expressionEnd(source, at)
-        const argument = source.slice(at, end).trim()
+        // to the comma or the closer, over any line breaks and without the comments before it
+        const end = scanTo(source, at, ",)")
+        const argument = source.slice(at, end).replace(/^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/, "")
         if (argument.startsWith("...")) return null
         if (argument) count++
         if (source[end] !== ",") return count
@@ -1266,7 +1305,7 @@ function parameterCount(source) {
     else return /^[A-Za-z_$][\w$]*\s*=>/.test(text) ? 1 : -1
     let count = 0
     for (let at = 0; at < list.length;) {
-        const end = expressionEnd(list, at)
+        const end = scanTo(list, at, ",")
         if (list.slice(at, end).trim()) count++
         at = end + 1
     }
@@ -1299,6 +1338,8 @@ const UNCHECKED = new Set([
 const CHECKED = new Set(["call", "probe", ...Object.keys(library).filter(name => name.startsWith("checked"))])
 const CLASSES = ["equal", "near", "stays"]
 
+// a find or a service call in a source, over line breaks too
+const ASKS = /\bec\s*\.\s*(entity\s*\.\s*find|service\s*\.\s*a?sync)/
 // The class of a definition beside the library's functions its name may mean, and what differs (the header has the classes).
 const verdicts = new Map()
 function judge(file, def) {
@@ -1316,6 +1357,9 @@ function judged(file, def) {
     if (typeof local !== "function" || local.__trace) return {result: "not run", candidate: "", detail: "not run"}
     const compared = candidates.map(candidate => compare(file, def, local, candidate))
     const authorization = new Set(compared.flatMap(each => [...each.authorization]))
+    // a find or a call in the source that no run reached (each threw or refused its input before): on or off, nobody saw
+    if (!authorization.size && compared.some(each => each.asks))
+        return {result: "stays", candidate: "", detail: "authorization not seen: no run reached its find or call"}
     // authorization turned off around a read is off, but in a way of its own: no library function takes its place
     const keeps = authorization.has("on") && !authorization.has("around")
     const fits = compared.filter(
@@ -1375,6 +1419,7 @@ function compare(file, def, local, candidate) {
     world = WORLDS[0]
     const reads = accessed
     accessed = saved
+    const asks = [def, ...reads.map(each => each.def)].some(each => each && ASKS.test(each.code))
     for (const {name, def: used, location} of reads) {
         if (location) {
             taken(loadModule(location)[name])
@@ -1411,7 +1456,7 @@ function compare(file, def, local, candidate) {
         else if (result !== "equal") differ(`calls ${name}, not a proved copy`)
     }
     const result = !differences.length ? "equal" : differences.every(({rule}) => rule) ? "near" : "stays"
-    return {candidate, result, differences, authorization}
+    return {candidate, result, differences, authorization, asks}
 }
 
 // what differs: of a near copy each rule with its inputs, of another the first differences no rule covers
