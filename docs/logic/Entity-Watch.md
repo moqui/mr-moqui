@@ -172,7 +172,16 @@ the text of a Knowledge page or a note.
   changed, or saved with **Keep mine where someone changed the same lines**. Lines that both took out, or changed alike, are no
   question. A section is found again by its heading and the lines under it, not by its place; when that tells no one section, nothing is
   written. Esc or closing the dialog changes nothing, and the text typed is there when it is opened again, also when the section is gone
-  from the page by then. Carets, formatted editing, history, reviews and files are the browser's.
+  from the page by then.
+- **New page**, **Tags**, **Pin**, the page's files with **Download**, and **History** are there too. A link to a page nobody has written
+  offers **Create this page**. The history lists the newest 100 versions; **See the change** shows what one changed against the version before,
+  with **Restore** and **Publish** under it. A note has the same but for files and Publish.
+- **A review is decided beside its change only.** The reviews that wait are above the page's text, and **Approve and publish**, **Request
+  changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that was published when the review was
+  asked for. When the change cannot be shown (a whiteboard, a version that is gone) they are not offered. The lists of the terminal that
+  approve other things (Notifications, its tab in the tray, the reviews of Knowledge) open the page for a page review; there
+  **Request changes** and **Refuse** stay, as they publish nothing. **Approve selected** refuses a page review in a browser as well.
+- Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
 - A page that is not edited together (a file that Knowledge keeps no record of, or one that is not Markdown) is saved whole. When it is
   not as the user read it any more nothing is written, whatever its version, and the choice is **Replace the whole page with mine**.
 - **Rows of a list** that move as the screen is read again take what was typed in them along, and an open editor. A row is known by the
