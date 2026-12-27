@@ -407,6 +407,11 @@ The conf is merged in this order:
 2. each component's `MoquiConf.xml`, in component order;
 3. the runtime conf, on top.
 
+Of an element that a conf has one of, a file's first is read: a second `screen-facade`, `webapp-list` or `session-config` in
+the same place of the same file does nothing, with all that is in it. The start logs a warning with the file and the line of
+each. An element with a key (a `webapp`, a `screen`, a `tool-factory`) and a component's own settings element may be there
+more than once; each is merged.
+
 The runtime conf is the first of these that is found:
 
 1. the file `MOQUI_CONF` names, relative to the runtime directory or absolute (`./moq run -c FILE` and `moqui --conf

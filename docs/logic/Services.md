@@ -49,9 +49,10 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   `ec.message.errorMark()`, taken before the clear, which keeps their class); an entity-auto status change the status flow does not allow; a tool this package leaves out). A body
   that throws after it recorded refusals is refusing only when its throw restates them: each of them is a whole line
   of it, its whitespace collapsed, a validation error also as `errorsString` writes it (`if (ec.message.hasError())
-  throw new Error(ec.message.errorsString)`). A rollback-only transaction is a refusal only when the body recorded
-  refusals and no fault before it. The same request would be refused again, so a client does not retry it: a
-  chat send the outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+  throw new Error(ec.message.errorsString)`). This holds for a service's body and for a transition's own script. A
+  rollback-only transaction is a refusal only when the body recorded refusals and no fault before it. The same request
+  would be refused again, so a client does not retry it: a chat send the outbox holds shows "Not sent" with Retry and
+  Delete (`WebrootChat.js` and `moqui-client` `classify`).
 - **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
   transaction marked rollback-only with no refusal recorded (the deadline, a statement error the body caught, a fault
   taken back), a throw after a refusal that does not restate it, a remote service's 5xx, 408, 429, 401 or 403 (this
@@ -100,6 +101,9 @@ a JSON answer has the codes in a field of its own, `reasonCodes`: a list with ea
 - **A thrown error is told once.** A service that stops on an error of a service it called throws the same text again, and
   both are recorded. Of `errors` (its items too, when it is a list) and of the saved errors, a line goes when it says the
   same as one before it and one of the two was thrown. Equal lines that nobody threw stay: they may be two rows of a list.
+  So do two refusals in the same words whose codes name different fields (`VALUE_INVALID[fromDate]`,
+  `VALUE_INVALID[thruDate]`). A validation error that a thrown `errorsString` has written out is told once too, and with its
+  field in `validationErrors`.
 - **What keeps the text as it is:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
   tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
 - **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or

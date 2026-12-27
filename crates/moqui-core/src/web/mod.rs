@@ -2343,7 +2343,20 @@ pub(crate) fn error_status() -> u16 {
 
 fn message_errors() -> Vec<String> {
     // Java's `errorsString`: a validation error written with its field, form and service.
-    ExecutionContext::with_current(|ec| ec.message().errors_text()).unwrap_or_default()
+    let (mut errors, fields) = ExecutionContext::with_current(|ec| {
+        let facade = ec.message();
+        (facade.errors_text(), facade.validation_errors().len())
+    })
+    .unwrap_or_default();
+    if page_transition() && fields > 0 {
+        let of_fields = errors.split_off(errors.len().saturating_sub(fields));
+        errors = errors
+            .into_iter()
+            .filter_map(|error| refusal_codes::without_lines(error, &of_fields))
+            .collect();
+        errors.extend(of_fields);
+    }
+    errors
 }
 
 /// Parsed inputs for one request. A JSON list stays beside the parameter map.

@@ -144,7 +144,9 @@ pub use recent_auth::{
     ask_for_sign_in, asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool,
     require_recent_auth, undefined_recent_auth_jobs, Answered, OpenedTool, SavedSql,
 };
-pub(crate) use recent_auth::{assert_job_change, assert_recent_auth, job_asks, StartConfirmed};
+pub(crate) use recent_auth::{
+    asked_for_sign_in, assert_job_change, assert_recent_auth, job_asks, keep_asking, StartConfirmed,
+};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{

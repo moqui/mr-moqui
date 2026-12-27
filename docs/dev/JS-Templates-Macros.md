@@ -282,7 +282,7 @@ Fields:
 | `hasCustomFields(entityName, record, screenPath, mayChange)` | Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at `screenPath`; with `mayChange`, whether they may change one |
 | `customFieldText(entityName, key, value)` | The value of a custom list or yes/no field as people read it: the labels of its options, joined with commas |
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
-| `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |
+| `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value, which it gets as `term` and as `selected`: that of the option whose value it is, never another's (a `display` takes the first option), else null |
 | `getFieldValidation(sub)` | `{classes, regexp?, message?}` for a field sub-node |
 | `getFieldValidationJsRules(sub, numberInput)` | `[{expr, message}]`: the checks a browser runs. With `numberInput` they read the plain number of an `<input type="number">`, else one as the user's locale writes it |
 | `getFieldValidationRules(sub)` | The same checks as data, `[{kind, ..., message}]`, for a client that runs no JavaScript |

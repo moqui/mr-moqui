@@ -61,7 +61,57 @@ const TRANSITIONS: &str = r#"
     <transition name="thrown" require-session-token="false">
         <actions><script>const error = new Error('ORDER_CLOSED: The order is closed'); error.moquiErrorKind = 'Conflict'; throw error</script></actions>
         <default-response url="."/>
+    </transition>
+    <transition name="passed" require-session-token="false">
+        <service-call name="place#Order"/>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="thrownOn" require-session-token="false">
+        <actions><script><![CDATA[
+            ec.service.sync().name('place#Order').call()
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+        ]]></script></actions>
+        <default-response url="."/>
+    </transition>
+    <transition name="faultOn" require-session-token="false">
+        <actions><script><![CDATA[
+            ec.service.sync().name('break#Order').call()
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+        ]]></script></actions>
+        <default-response url="."/>
+    </transition>
+    <transition name="confirmed" require-session-token="false">
+        <actions><script><![CDATA[
+            try { UserSecurityChecks.assertRecentAuth() } catch (refused) { ec.message.addError(refused.message) }
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+        ]]></script></actions>
+        <default-response url="."/>
     </transition>"#;
+
+/// A service that refuses, one that throws its refusal on, and one with a fault.
+const SERVICES: &str = r#"<services>
+    <service verb="check" noun="Budget" authenticate="false" transaction="ignore"><actions><script><![CDATA[
+        ec.message.addValidationError('Edit', 'amount', 'check#Budget', 'VALUE_INVALID[amount]: Write a lower amount')
+        const refused = new Error('BUDGET_EXCEEDED: The order is over the budget')
+        refused.moquiErrorKind = 'Conflict'
+        throw refused
+    ]]></script></actions></service>
+    <service verb="place" noun="Order" authenticate="false" transaction="ignore"><actions><script><![CDATA[
+        ec.service.sync().name('check#Budget').call()
+        if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+    ]]></script></actions></service>
+    <service verb="break" noun="Order" authenticate="false" transaction="ignore"><actions><script>null.x</script></actions></service>
+</services>"#;
+
+/// The services of [`SERVICES`], known to `world`.
+fn with_services(site: &Site, world: &World) {
+    let services = site.dir.join("OrderServices.xml");
+    std::fs::write(&services, SERVICES).unwrap();
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+}
 
 impl Site {
     fn new(name: &str) -> Self {
@@ -207,5 +257,57 @@ fn a_rest_answer_and_an_agents_render_keep_the_code_in_the_text() {
             "{text}"
         );
         assert!(answer.get("reasonCodes").is_none(), "{text}");
+    }
+}
+
+/// The refusal of a service that the one calling it threw on is told once, at its field too, by the client and on the page
+/// that a form without one goes to.
+#[test]
+fn a_refusal_passed_up_through_two_services_is_told_once() {
+    let site = Site::new("passed");
+    let world = World::open("");
+    with_services(&site, &world);
+    let answer = posted(&world, &site.page, "/passed", "application/json");
+    let refused = json_of(&answer);
+    assert_eq!(
+        refused["errors"],
+        "The order is over the budget\nWrite a lower amount(for field Amount on form Edit of service Check Budget"
+    );
+    assert_eq!(refused["validationErrors"][0]["message"], "Write a lower amount");
+
+    let mut jar = Vec::new();
+    let answer = posted(&world, &site.page, "/passed", "text/html");
+    assert_eq!(answer.status, 302, "{}", answer.body_text());
+    cookies(&answer, &mut jar);
+    let page = serve_at(&world.factory, with_cookies(request("GET", "/"), &jar), &site.page).body_text();
+    for text in ["The order is over the budget", "Write a lower amount"] {
+        assert_eq!(page.matches(text).count(), 1, "{text}: {page}");
+    }
+}
+
+/// A transition's script that throws a refusal on answers as one that leaves it: the request was refused. A fault stays one.
+#[test]
+fn a_refusal_that_a_transition_throws_on_has_a_refusals_status() {
+    let site = Site::new("thrown-on");
+    let world = World::open("");
+    with_services(&site, &world);
+    for (path, status) in [("/passed", 400), ("/thrownOn", 400), ("/faultOn", 500)] {
+        let answer = posted(&world, &site.page, path, "application/json");
+        assert_eq!(answer.status, status, "{path}: {}", answer.body_text());
+    }
+    let refused = json_of(&posted(&world, &site.page, "/thrownOn", "application/json"));
+    let errors = refused["errors"].as_str().unwrap_or_default();
+    assert_eq!(errors.matches("The order is over the budget").count(), 1, "{refused}");
+}
+
+/// The page's form asks who the user is and sends again by the header of the answer.
+#[test]
+fn an_answer_that_asks_for_a_recent_sign_in_says_so_in_its_header() {
+    let site = Site::new("confirmed");
+    let world = World::open("");
+    for accept in ["application/json", "text/html"] {
+        let answer = posted(&world, &site.page, "/confirmed", accept);
+        assert_eq!(answer.status, 400, "{accept}: {}", answer.body_text());
+        assert_eq!(answer.header("X-Moqui-Reauth"), Some("required"), "{accept}");
     }
 }

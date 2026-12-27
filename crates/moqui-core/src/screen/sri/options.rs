@@ -15,7 +15,7 @@
 //! The options of a drop-down, radio or check, and the label a transition gives for a value.
 
 use indexmap::IndexMap;
-use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::object::{to_plain_string, Value, ValueMap};
 
 use super::fields::node_parameters_checked;
 use super::NodeLit;
@@ -227,8 +227,11 @@ fn field_option_in(field_name: &str, option: &NodeLit, item: &Value) -> Result<O
 }
 
 /// `sri.getFieldTransitionValue(transition, node, term, labelField, alwaysGet)`: the label a transition gives for a
-/// value, as the widget's options would show it, by a test render of the transition with `term` and the node's
-/// parameters. None with no term (unless `alwaysGet`) or while a `depends-on` field is empty.
+/// value, as the widget's options would show it, by a test render of the transition with the node's parameters and the
+/// value as both `term` and `selected`, as the browser's widget asks for the same: some transitions find a value by what
+/// is searched, others give the selected one beside what they find. Of the options it answers only the one of that value
+/// counts. A `display` takes the first, as in the browser: its transition works out the value too, from what it depends on.
+/// None with no term (unless `alwaysGet`), while a `depends-on` field is empty, or when no option has the value.
 ///
 /// # Errors
 ///
@@ -250,19 +253,62 @@ pub fn field_transition_value(
         return Ok(None);
     }
     parameters.insert("term".to_string(), Value::string(term));
+    parameters.insert("selected".to_string(), Value::string(term));
     let rendered = render_transition(state, transition, parameters)?;
-    let first_label = |item: &Value| match item {
-        Value::Map(entry) => entry.get(label_field).map(to_plain_string),
-        other => Some(to_plain_string(other)),
+    let answer = Answer {
+        value: term,
+        value_field: Some(node.attr("value-field"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("value"),
+        label_field,
+        any: node.name == "display",
     };
     Ok(match rendered.json_value() {
-        Ok(Value::List(items)) => items.first().and_then(first_label),
+        Ok(Value::List(items)) => answer.label_among(&items),
         Ok(Value::Map(entries)) => match entries.get("options") {
-            Some(Value::List(items)) if !items.is_empty() => items.first().and_then(first_label),
-            _ => entries.get(label_field).map(to_plain_string),
+            Some(Value::List(items)) if !items.is_empty() => answer.label_among(items),
+            _ => answer.label_of_one(&entries),
         },
         Ok(Value::Null) => None,
         Ok(other) => Some(to_plain_string(&other)),
         Err(_) => Some(rendered.text()),
     })
+}
+
+/// What [`field_transition_value`] looks for in the options a transition answers.
+struct Answer<'a> {
+    value: &'a str,
+    value_field: &'a str,
+    label_field: &'a str,
+    /// The first option counts, whatever its value.
+    any: bool,
+}
+
+impl Answer<'_> {
+    /// The label of the option of the value; with no value to look for, the first one's. An option without a value has its
+    /// label for one, and one without a label its value, as in the browser (`m-drop-down` `processOptionList`).
+    fn label_among(&self, items: &[Value]) -> Option<String> {
+        items.iter().find_map(|item| {
+            let (value, label) = match item {
+                Value::Map(entry) => self.value_and_label(entry),
+                other => (None, Some(to_plain_string(other))),
+            };
+            let is_it = self.any
+                || self.value.is_empty()
+                || value.as_ref().or(label.as_ref()).is_some_and(|it| it == self.value);
+            is_it.then(|| label.or(value)).flatten()
+        })
+    }
+
+    /// The label of an answer that is one option and not a list: it is of the value unless it names another.
+    fn label_of_one(&self, entry: &ValueMap) -> Option<String> {
+        let (value, label) = self.value_and_label(entry);
+        let is_it = self.any || self.value.is_empty() || value.is_none_or(|value| value == self.value);
+        label.filter(|_| is_it)
+    }
+
+    fn value_and_label(&self, entry: &ValueMap) -> (Option<String>, Option<String>) {
+        let text = |name: &str| entry.get(name).map(to_plain_string).filter(|text| !text.is_empty());
+        (text(self.value_field), text(self.label_field))
+    }
 }

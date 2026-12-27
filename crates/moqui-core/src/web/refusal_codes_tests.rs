@@ -105,6 +105,20 @@ fn a_refusal_thrown_again_is_told_once() {
         ("Row: no price\nRow: no price", "Row: no price\nRow: no price"),
         ("Two are held:\n\n  A 1\n\n  B 2", "Two are held:\n\n  A 1\n\n  B 2"),
         ("Error: Give a reason\nError: Give a date", "Give a reason\nGive a date"),
+        // the same words of two fields are two refusals, each of them told once
+        (
+            "Error: VALUE_INVALID[fromDate]: Write a date\nError: VALUE_INVALID[thruDate]: Write a date",
+            "Write a date\nWrite a date",
+        ),
+        (
+            "VALUE_INVALID[fromDate]: Write a date\nVALUE_INVALID[thruDate]: Write a date\n\
+             Error: VALUE_INVALID[fromDate]: Write a date\nVALUE_INVALID[thruDate]: Write a date",
+            "Write a date\nWrite a date",
+        ),
+        (
+            "VALUE_INVALID[fromDate]: Write a date\nError: Write a date",
+            "Write a date",
+        ),
     ] {
         assert_eq!(in_words(text), words, "{text}");
     }

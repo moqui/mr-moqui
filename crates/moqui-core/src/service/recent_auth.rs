@@ -215,6 +215,20 @@ pub fn ask_for_sign_in() {
     crate::web::set_header(REAUTH_HEADER, Some("required"));
 }
 
+/// The [`REAUTH_HEADER`] of the answer begun, read before the answer of an error takes that one's place.
+pub(crate) fn asked_for_sign_in() -> Option<(String, String)> {
+    crate::web::response_header_values(REAUTH_HEADER)
+        .pop()
+        .map(|value| (REAUTH_HEADER.to_string(), value))
+}
+
+/// Puts what [`asked_for_sign_in`] read on the answer of the error, so that the page's form asks and sends again also when
+/// a script threw the refusal on.
+pub(crate) fn keep_asking(headers: &mut Vec<(String, String)>, asked: Option<(String, String)>) {
+    let known = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(REAUTH_HEADER));
+    headers.extend(asked.filter(|_| !known));
+}
+
 /// Whether the caller has a recent sign-in, for a call it waits for on another thread.
 pub(super) fn is_confirmed() -> bool {
     START_CONFIRMED.with(std::cell::Cell::get) || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000)

@@ -14,13 +14,16 @@
 
 //! Conf merge. Key rules follow `ExecutionContextFactoryImpl.mergeConfigNodes`.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use moqui_lib::node::MNode;
+use moqui_lib::sync::lock;
 
 use super::conf_env::{self, Override};
-use super::conf_schema::merge_keys as keys;
+use super::conf_schema::{merge_keys as keys, Key, Unit, CATALOG};
 use super::Error;
 
 const WEBAPP_LIST: &str = "webapp-list";
@@ -90,6 +93,7 @@ pub fn load_merged_conf_with(framework_dir: &Path, runtime_dir: &Path) -> Result
     if let Some(runtime_conf) = runtime_conf(runtime_dir)? {
         tracing::info!("Merging runtime conf {}", runtime_conf.display());
         let over = MNode::parse_file(&runtime_conf)?;
+        warn_given_again(&runtime_conf, &over);
         merge_conf(&base, &over);
     }
     let overrides = conf_env::apply_overrides(&base, Some(&runtime_dir.join(".env")));
@@ -268,12 +272,21 @@ pub fn merge_files_with(
     let Some((first, rest)) = files.split_first() else {
         return Err(Error::new("no conf files to merge"));
     };
+    // not of a text that is being edited, which is told of once it is saved
+    let check = |file: &ConfFile, conf: &MNode| {
+        if replace.is_none_or(|(path, _)| path != file.path) {
+            warn_given_again(&file.path, conf);
+        }
+    };
     let base = parse(first)?;
+    check(first, &base);
     for file in rest {
         if file.role.component().is_some() {
             tracing::info!("Merging component conf {}", file.path.display());
         }
-        merge_conf(&base, &parse(file)?);
+        let over = parse(file)?;
+        check(file, &over);
+        merge_conf(&base, &over);
     }
     let overrides = conf_env::apply_overrides(&base, env_file);
     Ok((base, overrides))
@@ -283,6 +296,73 @@ fn component_name(dir: &Path) -> String {
     dir.file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// An element of a conf file that is not read, as its parent has one of the name before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GivenAgain {
+    /// The names from below the root (`screen-facade`, `webapp-list/webapp/session-config`).
+    path: String,
+    line: u32,
+    /// The line of the one that is read.
+    first_line: u32,
+}
+
+/// The elements of a conf file that a conf has one of, and that the file gives again in the same parent. The merge takes the
+/// first of the name, for every such element ([`merge_conf`]), so a second `screen-facade` with the screens it mounts does
+/// nothing. An element with a key (a `webapp`, a `screen`) may be given again: each is merged. So may a component's own
+/// settings element, which the schema does not know ([`merge_component_elements`]).
+fn given_again(root: &MNode) -> Vec<GivenAgain> {
+    fn walk(node: &MNode, units: &'static [Unit], above: &str, found: &mut Vec<GivenAgain>) {
+        let mut first_lines: HashMap<String, u32> = HashMap::new();
+        for child in node.children() {
+            let name = child.name();
+            let Some(unit) = units.iter().find(|unit| unit.name == name) else {
+                continue;
+            };
+            let path = format!("{above}{name}");
+            // of the lists of components, whose entries are kept in order, the first is read too
+            let has_one = matches!(unit.key, Key::Single) || (above.is_empty() && name == "component-list");
+            match first_lines.get(&name) {
+                Some(first_line) if has_one => {
+                    found.push(GivenAgain {
+                        path,
+                        line: child.line(),
+                        first_line: *first_line,
+                    });
+                    continue;
+                }
+                Some(_) => {}
+                None => {
+                    first_lines.insert(name, child.line());
+                }
+            }
+            walk(&child, unit.children, &format!("{path}/"), found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, CATALOG, "", &mut found);
+    found
+}
+
+/// Log each of [`given_again`] of the conf file `path`, once in the process: a boot merges the runtime conf twice, and a
+/// reload and the pages that show the conf merge the files again.
+fn warn_given_again(path: &Path, conf: &MNode) {
+    static TOLD: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    for GivenAgain {
+        path: element,
+        line,
+        first_line,
+    } in given_again(conf)
+    {
+        let text = format!(
+            "The conf file {} gives {element} again on line {line}, which is not read: put what is in it into the one on line {first_line}",
+            path.display()
+        );
+        if lock(TOLD.get_or_init(Mutex::default)).insert(text.clone()) {
+            tracing::warn!("{text}");
+        }
+    }
 }
 
 /// Merge `over` into `base`. `component-list` children are appended.

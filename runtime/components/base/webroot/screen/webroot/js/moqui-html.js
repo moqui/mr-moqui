@@ -487,10 +487,11 @@
 
     const readValue = (id) => { const field = doc.getElementById(id); return field ? field.value : ""; };
 
-    const fetchOptions = (node, term) => {
+    // selected: the value whose label is asked for, with it as the term too, as the server's own render does (getFieldTransitionValue).
+    const fetchOptions = (node, term, selected) => {
         const params = dependsParams(parseJson(node.dataset.depends, []), readValue, node.hasAttribute("data-optional"));
         if (!params) return Promise.resolve(null);
-        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }))
+        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }, selected ? { selected } : null))
             .then((data) => optionList(data, node.dataset.value, node.dataset.label === "load" ? "label" : node.dataset.label));
     };
 
@@ -668,7 +669,7 @@
                 instance.on("change", (value) => { if (note) note.textContent = instance.options[value] ? instance.options[value].text : value; });
                 // The text of the value the page started with comes from the transition when the page did not give it.
                 if (select.dataset.label === "load" && select.value) {
-                    fetchOptions(select, select.value).then((options) => {
+                    fetchOptions(select, select.value, select.value).then((options) => {
                         const hit = (options || []).find((item) => item.value === select.value);
                         if (hit) { instance.updateOption(hit.value, { value: hit.value, text: hit.text }); if (note) note.textContent = hit.text; }
                     });
