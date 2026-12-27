@@ -1817,7 +1817,7 @@ An agent that works with others on one document, or follows a record, need not r
 
 | `action` | |
 |---|---|
-| `start` | Watches a wiki `page` or board (its id, or `space/path`), a CalcGrid `sheet`, a screen `path`, or one record (`entity` with `id`). `hours` says how long, 24 without it. `wake` lets a change start a turn, and the answer says when none ever starts one of this conversation. The same target again answers the watch there is |
+| `start` | Watches a wiki `page` or board (its id, or `space/path`), a CalcGrid `sheet`, a screen `path`, or one record (`entity` with `id`). `hours` says how long, 24 without it. `wake` lets a change start a turn, and the answer, like the list, says when none ever starts one of this conversation. The same target again answers the watch there is |
 | `wait` | Pauses the run until something watched changed, at most `minutes` (60). A message of the user's ends it too, and so does the end of all that is watched |
 | `list`, `stop` | The conversation's watches; end one (`watch`) or all |
 

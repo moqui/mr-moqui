@@ -266,20 +266,10 @@ fn start(place: &Place, args: &Json) -> ToolOutcome {
         Err(error) => return error.outcome(),
     };
     let again = if begun.known { "still watched" } else { "watched" };
-    let woken = match wakes.then(|| wake::may_wake(&place.facade, &place.conversation_id)) {
-        None => "",
-        Some(Ok(true)) => " A change starts a turn when you are not at work.",
-        Some(Ok(false)) => {
-            " No change starts a turn of this conversation, so do not say that one will: what changes when you are not at work is \
-             told to you at the next turn."
-        }
-        Some(Err(error)) => {
-            tracing::warn!(
-                "whether a change may start a turn of conversation {} was not read: {error}",
-                place.conversation_id
-            );
-            " It is not known now whether a change starts a turn when you are not at work."
-        }
+    let woken = match wakes.then(|| no_turn(place)) {
+        None => String::new(),
+        Some(None) => " A change starts a turn when you are not at work.".to_string(),
+        Some(Some(why)) => format!(" {why}"),
     };
     ToolOutcome::text(format!(
         "{} is {again} as {} for {hours} hours. A change is told to you before your next step.{woken} Read it now if you have \
@@ -287,6 +277,24 @@ fn start(place: &Place, args: &Json) -> ToolOutcome {
         begun.what, begun.watch_id
     ))
     .with_brief(begun.watch_id)
+}
+
+/// What an agent that asks for a turn at a change is told where none comes, or where that is not known; none where one may.
+fn no_turn(place: &Place) -> Option<&'static str> {
+    match wake::may_wake(&place.facade, &place.conversation_id) {
+        Ok(true) => None,
+        Ok(false) => Some(
+            "No change starts a turn of this conversation, so do not say that one will: what changes when you are not at work is \
+             told to you at the next turn.",
+        ),
+        Err(error) => {
+            tracing::warn!(
+                "whether a change may start a turn of conversation {} was not read: {error}",
+                place.conversation_id
+            );
+            Some("It is not known now whether a change starts a turn when you are not at work.")
+        }
+    }
 }
 
 /// The hours a watch is asked for.
@@ -478,7 +486,7 @@ fn wait(place: &Place, args: &Json) -> ToolOutcome {
     ToolOutcome::Pause(waits::for_watch(now_millis() + minutes * MINUTE))
 }
 
-fn list(place: &Place) -> ToolOutcome {
+pub(crate) fn list(place: &Place) -> ToolOutcome {
     let watches = match place.watches() {
         Ok(watches) => watches,
         Err(error) => return unread(&error).outcome(),
@@ -486,6 +494,9 @@ fn list(place: &Place) -> ToolOutcome {
     if watches.is_empty() {
         return ToolOutcome::text("You watch nothing.");
     }
+    // one that ended starts no turn
+    let asks = |watch: &WatchRow| watch.wake && watch.ended.is_none();
+    let why = watches.iter().any(asks).then(|| no_turn(place)).flatten();
     let now = now_millis();
     let lines = watches.iter().map(|watch| {
         let state = match (&watch.ended, watch.has_news()) {
@@ -494,7 +505,11 @@ fn list(place: &Place) -> ToolOutcome {
             (None, false) => "no change to tell".to_string(),
         };
         let left = ((watch.expires - now).max(0) + HOUR - 1) / HOUR;
-        let wakes = if watch.wake { ", wakes you" } else { "" };
+        let wakes = match (asks(watch), why) {
+            (false, _) => "",
+            (true, None) => ", wakes you",
+            (true, Some(_)) => ", asks to wake you",
+        };
         format!(
             "{}: {}, {state}, {left} h left{wakes}",
             watch.watch_id,
@@ -502,7 +517,8 @@ fn list(place: &Place) -> ToolOutcome {
         )
     });
     let lines: Vec<String> = lines.collect();
-    ToolOutcome::text(lines.join("\n")).with_brief(format!("{} watched", lines.len()))
+    let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
+    ToolOutcome::text(format!("{}{why}", lines.join("\n"))).with_brief(format!("{} watched", lines.len()))
 }
 
 fn stop(place: &Place, watch_id: &str) -> ToolOutcome {
