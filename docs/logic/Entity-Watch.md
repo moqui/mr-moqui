@@ -107,12 +107,15 @@ Which forms:
   **Edit together** is of the people at that record. It may be another record than the form's: an order's page has the form of one of its parts.
 - `co-edit="false"` on a form turns it off, and on a field leaves the field out: what is about this user alone, such as a
   private note or their hours, and a field whose choices or value depend on who looks, such as a list of the user's own calendars or
-  projects, or a payment method that some users are not shown.
+  projects, or a payment method or financial account that some users are not shown. A field stays shared when only a few of its
+  choices are one user's own, such as a request's customer, who may be a private contact: the others then see the id.
+- A drop-down keeps what another chose, also when none of the choices this user is offered is that one. It asks its transition for the label, with the
+  value as `term` and as `selected`; a search that finds nothing by that shows the id.
 - Not in a server-static screen, for a user from outside, nor where the record hides who has it open.
 
 An application's spec can check the forms that name an entity without a render: `checkAll("mr-boss")` of
 `component://mr-mantle/test/CoEditForms.js` finds an entity that is missing or not watched, a key field that is neither in the form nor a
-parameter of its screen, and a page that names no record (`CoEditForms.spec.js` in mr-boss and mr-marble).
+parameter of its screen, and a page that names no record or says `viewers="false"` (`CoEditForms.spec.js` in mr-boss and mr-marble).
 
 **What the server lets through.** It keeps for each tab which fields the user's own page let them edit, as it was drawn with
 their authorization, takes a value from a tab for no other field, and passes it on only to those whose page lets them edit

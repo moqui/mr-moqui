@@ -1814,7 +1814,7 @@ keeps what the user is writing. A screen that asks nothing is left alone, as one
 A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
 `co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when
 another field changes asks `moqui.together.others(fields, name)` first: true when another person set that field, whose value
-of this one comes too.
+of this one comes too. One that clears a value its choices do not have asks the same of its own field, as `m-drop-down` does.
 
 Who else has the record of the page's `<context>` open is shown by `moqui.watch` too, asked of `/watchPeople` as the user.
 A component with a document of its own says that its user writes in it with `moqui.watch.wrote(key)`, which holds for two
