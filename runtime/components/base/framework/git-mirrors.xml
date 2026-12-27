@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
     </mirror-set>
 
     <mirror-set name="rust-crates" title="Rust crates" fetch-interval-minutes="10080"
-            description="The source of every crate the server, the mobile and desktop apps and the GPL helper lock: several hundred repositories, more than 11 GB.">
+            description="The source of every crate the server, the mobile and desktop apps and the GPL helper lock: nearly 700 repositories, about 13 GB.">
         <generated from="cargo" manifests="Cargo.toml,crates/moqui-mobile/Cargo.toml,crates/moqui-desktop/Cargo.toml,crates/moqui-client-tauri/Cargo.toml,helpers/mr-gpl-helper/Cargo.toml"/>
         <repository url="https://codeberg.org/cesarb/constant_time_eq" for="constant_time_eq"/>
         <repository url="https://codeberg.org/commons-rs/unit-prefix" for="unit-prefix"/>
@@ -732,7 +732,7 @@ along with this software (see the LICENSE.md file). If not, see
     </mirror-set>
 
     <mirror-set name="javascript" title="JavaScript libraries" fetch-interval-minutes="10080"
-            description="The source of every npm package that the browser libraries and the whiteboard are built from.">
+            description="The source of every npm package that the browser libraries and the whiteboard are built from, about 16 GB.">
         <generated from="npm" locks="runtime/components/base/webroot/build/libs/package-lock.json,runtime/components/base/webroot/build/whiteboard/package-lock.json" none="@excalidraw/laser-pointer,@excalidraw/mermaid-to-excalidraw,reference-spec-reader"/>
         <repository url="https://code.haverbeke.berlin/codemirror/autocomplete" for="@codemirror/autocomplete"/>
         <repository url="https://code.haverbeke.berlin/codemirror/commands" for="@codemirror/commands"/>
@@ -1069,7 +1069,7 @@ along with this software (see the LICENSE.md file). If not, see
     </mirror-set>
 
     <mirror-set name="llvm" title="LLVM" fetch-interval-minutes="10080"
-            description="LLVM as the Rust compiler is built with it, about 3.4 GB.">
+            description="LLVM as the Rust compiler is built with it, about 3.8 GB.">
         <repository url="https://github.com/rust-lang/llvm-project"/>
     </mirror-set>
 </git-mirrors>
