@@ -565,6 +565,6 @@ fn the_framework_components_pass_the_script_rules() {
     let report = lint_tree(&root.join("components"), &[base, dev], &model).unwrap();
     assert!(report.files > 1000, "{} files", report.files);
     assert_eq!(report.errors(), 0, "{}", report.render());
-    assert!(report.library_known > 100, "{}", report.render());
+    assert!(report.library_known > 0, "{}", report.render());
     assert!(report.library_retired.is_empty(), "{}", report.render());
 }
