@@ -935,8 +935,8 @@ IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/C
 
 People who have the same place open see each other move there, wave, and say short things. A place is a component's: a room
 of a 3D page, a floor plan, a board game. The framework carries who is where, decides by the component's answer who sees
-whom, and keeps nothing: no row, no line of the log and no statistic has a person with a place. These rooms are not chat
-rooms.
+whom, and keeps nothing: no row, no line of the log above debug and no statistic has a person with a place. These rooms are
+not chat rooms.
 
 A component names a service in its `MoquiConf.xml`, and its places are then `<name>/<whatever it calls them>`:
 
@@ -948,7 +948,9 @@ A component names a service in its `MoquiConf.xml`, and its places are then `<na
 
 The service implements `org.moqui.comms.ProviderInterfaces.socket#Room`. It runs as the user with authorization on, unlike the
 other providers of a conf, so the user needs a grant to it (for all actions, unless its `authz-action` or verb says view);
-without one they are refused. It answers for this user alone:
+without one they are refused, and the refusal is kept as every missing grant is, with the user and the service and not the
+place. A call of it is not recorded: it has no trace, and what it logs, or the framework logs of it, its errors too, is at debug
+whatever its level. Above debug the log says only that the provider failed. The service answers for this user alone:
 
 | Out | |
 |---|---|
@@ -961,11 +963,16 @@ without one they are refused. It answers for this user alone:
 
 **An answer lasts.** It is asked again every 35 seconds, and what is another then holds at once: a zone the user lost is one
 they are not in and do not see into, a refusal puts them out. A failure lengthens nothing: 60 seconds after the last good answer
-was asked, the user is out.
+was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
+time of those who are in a place run out. Of joins four are asked at once, one a person, and only the last one of a page, if it
+still stands by then: one who opens several pages in slow places waits for one after the other.
 
 **Veiled**: those who see a zone so are told, once a second, where somebody is and whether they move, and not who. The
 id is random, another one at each change of zone, and never told beside that person's own: one who walks from a zone seen in full
-into a veiled one goes, and a mark appears a second later at the earliest.
+into a veiled one goes, and a mark appears a second later at the earliest; one who comes out is told of a second after their mark
+went at the earliest. A mark hides who somebody is, not that they are there and where. **Whoever watches the border can often
+tell**: the mark that appears by the door just after Ann walked in is hers, and Ann who comes out of it was the mark that went
+there, along the way it was seen to take. Where that is too much, give the zone as `none`.
 
 **The frames** are JSON text on the notification socket, `room` the first member. How a page speaks them is in
 [Qvt-Client](../ui/Qvt-Client.md#people-in-one-place).
@@ -982,13 +989,15 @@ into a veiled one goes, and a mark appears a second later at the earliest.
 | `joined` `{place, no, me, full, veiled, shown, people}` | `me` is the user's own id of this visit, `full` and `veiled` the zones they see so. It comes again when those change |
 | `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId}`; `name` null for one who is not named to this user), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
-| `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled. A `text` said to one person goes to them alone |
-| `left` `{place, why}` | `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
+| `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
+| `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
 
 Names are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together.
 
 **A slow client** never loses a notification or a call to them, nor its socket: positions are not in the socket's queue. The
-newest waits beside it in place of the one before, and while the client has more than 16 kB of them unread it is sent none.
+newest waits beside it in place of the one before, and while the client has more than 16 kB of them unread it is sent none. Nor
+does a notification wait for a place: what a page says is left for the next turn, which works out what everyone sees on a
+thread of its own.
 
 **On a cluster** the members that have people in the same place tell each other of them ([what they believe of one
 another](../security/Attack-Surface-Cluster-Edge.md)). With the `notify` transport they do not, as that goes through the
@@ -998,10 +1007,18 @@ database: people then see those on their own server.
 `false` puts everyone out), `rooms-open` (200 places on a server), `room-people` (200 pages in a place), `room-frame-bytes` (512)
 and `room-moves-per-second` (10).
 
-**What it takes.** Fifty people who walk in one place, ten positions a second each: 5% of one core of an Apple M1 Pro in a
-debug build, 7 kB a second to each page and 345 kB a second in all, five frames a second a page. That is the deciding and the
-JSON, without the sockets' own writes and TLS (`room_tests.rs` `fifty_who_walk_in_one_place`, by hand). The bytes grow with the
-square of the people up to 50 in sight, then with their number.
+**What it takes.** People who walk in one place, ten positions a second each, on one core of an Apple M1 Pro in a debug build:
+
+| People | Of the core | A turn | To a page | In all |
+|---|---|---|---|---|
+| 50 | 5% | 5 ms | 7 kB/s, 5 frames/s | 345 kB/s |
+| 200 | 29% | 36 ms (68 at most) | 8 kB/s, 7 frames/s | 1.5 MB/s |
+
+That is the deciding and the JSON, without the sockets' own writes and TLS (`room_tests.rs` `a_crowd_that_walks_in_one_place`,
+by hand). The bytes grow with the square of the people up to 50 in sight, then with their number. The places of a server take
+their turns one after the other, five times a second: when all of them together need more than 200 ms, positions and joins come
+later, and nothing else on the sockets waits. All that the settings allow at first, 200 places of 200 people, was not measured,
+and is by these numbers more than one server does at that pace.
 
 ### Invite-only rooms
 

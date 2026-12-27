@@ -17,6 +17,11 @@
 
 use super::*;
 
+thread_local! {
+    /// The system has no random number to give.
+    pub(super) static NO_RANDOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A place of two zones, the front that everyone sees in full and may enter and the back of [`staff`], with a wall of half a
 /// metre between them that is in no zone, and a cellar nobody is shown in.
 fn answer(back: &str, enters: bool) -> Json {
@@ -46,7 +51,7 @@ fn with(mut answer: Json, name: &str, value: Json) -> Json {
 }
 
 fn rights(answer: &Json) -> Result<Option<Rights>, String> {
-    let Value::Map(map) = moqui_lib::json::from_json(answer) else {
+    let moqui_lib::object::Value::Map(map) = moqui_lib::json::from_json(answer) else {
         panic!("{answer}")
     };
     Rights::of(&map.into_iter().collect())
@@ -98,7 +103,19 @@ impl World {
     }
 
     fn send(&mut self, page: &Page, message: &Json) {
-        let todo = take_message(&self.factory, &self.rooms, &self.limits, &page.slot, message, self.now);
+        page::receive(
+            &self.factory,
+            &self.rooms.inbox,
+            &self.limits,
+            &page.slot,
+            message,
+            self.now,
+        );
+        self.take();
+    }
+
+    fn take(&mut self) {
+        let todo = take_words(&self.rooms, &self.limits, self.now);
         self.keep(todo);
     }
 
@@ -116,8 +133,21 @@ impl World {
     /// The service answers the oldest ask.
     fn answer(&mut self, right: Result<&Json, &str>) {
         let ask = self.asks.remove(0);
+        self.answer_to(ask, right);
+    }
+
+    fn answer_to(&mut self, ask: Ask, right: Result<&Json, &str>) {
         let right = right.map_err(str::to_string).and_then(rights);
-        lock(&self.rooms.held).answered(&self.limits, &ask, self.now, right, self.now);
+        let asked = self.now;
+        self.rooms.inbox.put(Word::Answer { ask, asked, right });
+        self.take();
+    }
+
+    /// The service says yes to all it was asked, and is asked next.
+    fn answer_all(&mut self, answer: &Json) {
+        while !self.asks.is_empty() {
+            self.answer(Ok(answer));
+        }
     }
 
     fn turn(&mut self) {
@@ -308,9 +338,7 @@ fn who_is_not_shown_is_not_sent_and_sees_nobody() {
     let _ = [&ada, &bob, &all].map(|page| world.told(page));
     // shown again: at the next answer, with no new join
     world.pass(35_000);
-    for _ in 0..world.asks.len() {
-        world.answer(Ok(&guest()));
-    }
+    world.answer_all(&guest());
     world.pass(400);
     assert_eq!(len(&snap(&world.told(&ada))["at"]), 2);
     let told = world.told(&bob);
@@ -395,7 +423,7 @@ fn who_is_seen_veiled_is_a_mark_and_no_person() {
 
     // moving about in the back he keeps the mark, told once a second
     let mut frames = 0;
-    for step in 0..10 {
+    for step in 1..=10 {
         world.stand(&bob, [3.0 + f64::from(step) * 0.1, 11.0]);
         world.pass(200);
         let told = world.told(&ada);
@@ -419,13 +447,151 @@ fn who_is_seen_veiled_is_a_mark_and_no_person() {
     let (at, again) = again.expect("a mark");
     assert_ne!(again[0], mark[0], "another crossing, another mark");
     assert!(at >= 5, "a second later, also of one she was not told of: {at}");
+    // coming out the mark goes at once, and he is told of a second later at the earliest
     world.stand(&bob, [3.0, 9.0]);
     world.pass(200);
     let told = world.told(&ada);
     assert_eq!(
-        (&of(&told, "people")[0]["in"][0]["id"], &snap(&told)["veiled"]),
-        (&his, &json!([]))
+        (told.len(), &snap(&told)["veiled"], &snap(&told)["at"]),
+        (1, &json!([]), &json!([]))
     );
+    world.pass(800);
+    assert!(world.told(&ada).is_empty());
+    world.pass(200);
+    let told = world.told(&ada);
+    assert_eq!(
+        (&of(&told, "people")[0]["in"][0]["id"], &snap(&told)["at"][0][0]),
+        (&his, &his)
+    );
+}
+
+/// The marks are told on a beat of their own: when one is told says nothing of somebody who moves where the viewer sees
+/// nothing.
+#[test]
+fn when_a_mark_is_told_says_nothing_of_those_one_does_not_see() {
+    let steps = |walks: bool| {
+        let mut world = World::new();
+        let ada = world.join("beat-ada", [1.0, 2.0], &guest());
+        let bob = world.join("beat-bob", [3.0, 11.0], &staff());
+        let cy = world.join("beat-cy", [3.0, 19.0], &staff());
+        world.pass(3000);
+        let _ = world.told(&ada);
+        let mut told_after = Vec::new();
+        for step in 0..8_u32 {
+            // at another time within the second each time
+            world.pass(1000 + 200 * u64::from(step % 4));
+            let _ = world.told(&ada);
+            world.stand(&bob, [3.0 + f64::from(step) * 0.5, 11.0]);
+            let mut turns = 0;
+            while world.told(&ada).is_empty() {
+                if walks {
+                    world.stand(&cy, [3.0 + f64::from(turns % 7) * 0.5, 19.0]);
+                }
+                world.pass(200);
+                turns += 1;
+            }
+            told_after.push(turns);
+        }
+        told_after
+    };
+    let still = steps(false);
+    assert!(still.iter().any(|turns| *turns != still[0]), "{still:?}");
+    assert_eq!(steps(true), still);
+}
+
+/// One who came out of the back and is not told of yet, or went there just now, is not given away by a word either; nor is
+/// one the viewer sees nothing of by what is said to them.
+#[test]
+fn a_word_gives_nobody_away() {
+    let mut world = World::new();
+    let ada = world.join("word-ada", [1.0, 2.0], &guest());
+    let bob = world.join("word-bob", [3.0, 9.0], &staff());
+    let dee = world.join("word-dee", [4.0, 9.0], &staff());
+    let cy = world.join("word-cy", [3.0, 19.0], &staff());
+    // the service gives those who work there the cellar too
+    let below = |page: &Page, world: &World| world.member(page, |member| member.person.id);
+    let (hers, his) = (below(&cy, &world), below(&bob, &world));
+    world.pass(1000);
+    let _ = world.told(&ada);
+    // he crosses and rings, and she is told of it before the turn, with it, and in the second after it
+    world.stand(&bob, [3.0, 11.0]);
+    world.say(&bob, "bell", &json!({}));
+    assert!(of(&world.told(&ada), "say").is_empty(), "before she knows that he went");
+    world.pass(200);
+    let told = world.told(&ada);
+    assert_eq!(
+        (of(&told, "people")[0]["out"][0].clone(), of(&told, "say").len()),
+        (json!(his), 0)
+    );
+    world.now += Duration::from_millis(600);
+    lock(&world.rooms.held).said.clear();
+    world.say(&bob, "bell", &json!({}));
+    assert!(of(&world.told(&ada), "say").is_empty(), "within the second");
+    world.pass(2000);
+    lock(&world.rooms.held).said.clear();
+    let _ = world.told(&ada);
+    world.say(&bob, "bell", &json!({}));
+    assert_eq!(of(&world.told(&ada), "say")[0]["from"], Json::Null);
+    // out again: his id is told with himself, not before with a word
+    world.stand(&bob, [3.0, 9.0]);
+    world.say(&bob, "wave", &json!({}));
+    world.pass(200);
+    world.say(&dee, "wave", &json!({ "to": his }));
+    let told = world.told(&ada);
+    assert!(!json!(told).to_string().contains(&his.to_string()), "{told:?}");
+    // to somebody in the cellar: she hears nothing of it, and what is said to all she does
+    let seen = |world: &mut World| {
+        lock(&world.rooms.held).places.values_mut().for_each(|place| {
+            place.of_socket(dee.slot.id).unwrap().near.insert(hers);
+        })
+    };
+    seen(&mut world);
+    world.say(&dee, "note", &json!({ "text": "down there", "to": hers }));
+    world.say(&dee, "note", &json!({ "text": "to all" }));
+    let told = world.told(&ada);
+    let said = of(&told, "say");
+    assert_eq!((said.len(), &said[0]["text"]), (1, &json!("to all")), "{told:?}");
+}
+
+/// Where somebody is and the zone they are found in are of the same rounded place, so a renewed answer moves nobody over a
+/// border they stand at; and a crossing is taken whole or not at all.
+#[test]
+fn a_zone_goes_with_the_place_it_was_found_for() {
+    let mut world = World::new();
+    let meet = |back: &str, enters: bool| {
+        let mut answer = answer(back, enters);
+        answer["zones"][0]["boxes"] = json!([[0, 0, 20, 10]]);
+        answer["zones"][1]["boxes"] = json!([[0, 10, 20, 18]]);
+        answer
+    };
+    let ada = world.join("border-ada", [1.0, 2.0], &meet("veiled", false));
+    let bob = world.join("border-bob", [3.0, 10.004], &meet("full", true));
+    let zone = |world: &World| {
+        world.member(&bob, |member| {
+            (member.person.zone.to_string(), member.person.spot.unwrap().z)
+        })
+    };
+    let before = zone(&world);
+    world.pass(35_000);
+    while let Some(ask) = world.asks.first() {
+        let answer = match &*ask.user {
+            "border-ada" => meet("veiled", false),
+            _ => with(meet("full", true), "status", json!("busy")),
+        };
+        world.answer(Ok(&answer));
+    }
+    world.pass(400);
+    assert_eq!(zone(&world), before);
+
+    world.stand(&bob, [3.0, 9.0]);
+    world.pass(1600);
+    let _ = world.told(&ada);
+    NO_RANDOM.set(true);
+    world.stand(&bob, [3.0, 12.0]);
+    world.pass(400);
+    NO_RANDOM.set(false);
+    assert_eq!(zone(&world), ("front".to_string(), 900), "no mark, so no crossing");
+    assert!(world.told(&ada).is_empty());
 }
 
 /// The marks of several are in an order that is random, not in that in which they came.
@@ -493,9 +659,7 @@ fn a_client_that_reads_nothing_is_sent_no_more_positions() {
         if step % 100 == 0 {
             world.send(&ada, &json!({ "room": "at", "at": [1.0, 2.0], "turn": 0, "gait": 0 }));
         }
-        for _ in 0..world.asks.len() {
-            world.answer(Ok(&guest()));
-        }
+        world.answer_all(&guest());
         for frame in ada.slot.latest.take(world.now) {
             last = step;
             match frame {
@@ -599,15 +763,20 @@ fn the_last_join_counts_and_a_closed_socket_is_out() {
     for place in ["test/hall", "test/other", "test/hall"] {
         world.send(&ada, &join(place));
     }
-    let first = world.asks.remove(0);
+    let first = world.asks[0].clone();
+    assert_eq!(world.asks.len(), 1, "one at a time");
     world.answer(Ok(&json!({ "admitted": false })));
     assert!(
         !world.is_in(&ada) && world.told(&ada).is_empty(),
         "an answer to a join before the last one"
     );
+    assert_eq!(
+        (world.asks.len(), &*world.asks[0].place),
+        (1, "test/hall"),
+        "then the last one"
+    );
     world.answer(Ok(&guest()));
-    world.asks.push(first);
-    world.answer(Ok(&json!({ "admitted": false })));
+    world.answer_to(first, Ok(&json!({ "admitted": false })));
     world.pass(200);
     let told = world.told(&ada);
     assert_eq!((told.len(), &told[0]["place"]), (1, &json!("test/hall")), "{told:?}");
@@ -625,7 +794,7 @@ fn the_last_join_counts_and_a_closed_socket_is_out() {
     let bob = world.join("race-bob", [3.0, 4.0], &guest());
     let _ = world.told(&ada);
     // his session ended, so the socket's loop did: what it does then
-    lock(&world.rooms.held).leave(bob.slot.id, None);
+    world.rooms.inbox.put(Word::Leave { socket: bob.slot.id });
     world.pass(200);
     let told = world.told(&ada);
     assert_eq!(len(&of(&told, "people")[0]["out"]), 1);
@@ -636,6 +805,189 @@ fn the_last_join_counts_and_a_closed_socket_is_out() {
     drop(rx);
     world.answer(Ok(&guest()));
     assert!(!lock(&world.rooms.held).at.contains_key(&slot.id));
+}
+
+/// A crowd of joins asks for one at a time a person, only for what still stands, and holds up nobody who is in a place.
+#[test]
+fn a_flood_of_joins_holds_up_nobody() {
+    let mut world = World::new();
+    let join = |place: &str| json!({ "room": "join", "place": place, "at": [1, 2], "turn": 0, "no": 1 });
+    let ada = world.join("flood-ada", [1.0, 2.0], &guest());
+    world.pass(34_400);
+    assert!(world.asks.is_empty());
+    let pages: Vec<Page> = (0..12).map(|at| World::page(&format!("flood-{}", at / 2))).collect();
+    for _ in 0..20 {
+        for page in &pages {
+            world.send(page, &join("test/slow"));
+        }
+    }
+    let asked: Vec<String> = world.asks.iter().map(|ask| ask.user.to_string()).collect();
+    assert_eq!(
+        asked,
+        ["flood-0", "flood-1", "flood-2", "flood-3"],
+        "four at once, each of another"
+    );
+    // none of them is answered, and she is asked for as if there were none
+    world.pass(1000);
+    let hers = world.asks.iter().position(|ask| ask.again).expect("asked again");
+    let hers = world.asks.remove(hers);
+    assert_eq!(&*hers.user, "flood-ada");
+    world.answer_to(hers, Ok(&guest()));
+    world.pass(30_000);
+    assert!(world.is_in(&ada));
+    // of those that wait half left or closed: nobody asks for them
+    for (at, page) in pages.iter().enumerate().skip(4) {
+        if at % 4 == 0 {
+            world.send(page, &json!({ "room": "leave" }));
+        } else if at % 4 == 1 {
+            world.rooms.inbox.put(Word::Leave { socket: page.slot.id });
+        }
+    }
+    let mut asks = 0;
+    while !world.asks.is_empty() {
+        asks += 1;
+        world.answer(Ok(&json!({ "admitted": false })));
+    }
+    // each page once, and once more those that joined again while the first of theirs was asked
+    assert!(asks <= 4 + 8, "{asks} for {} joins", 20 * pages.len());
+}
+
+/// While a turn decides what everyone sees, nothing a page sends waits for it.
+#[test]
+fn no_frame_waits_for_a_turn() {
+    let mut world = World::new();
+    let ada = world.join("wait-ada", [1.0, 2.0], &guest());
+    let rooms = rooms(&world.factory);
+    let turning = lock(&rooms.held);
+    let (done, finished) = std::sync::mpsc::channel();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _entered = runtime.enter();
+            for frame in [
+                "{\"room\":\"join\",\"place\":\"test/hall\",\"at\":[1,2]}",
+                "{\"room\":\"at\",\"at\":[2,2]}",
+                "{\"room\":\"say\",\"what\":\"wave\"}",
+                "{\"room\":\"leave\"}",
+            ] {
+                assert!(handle(&world.factory, &ada.slot, frame));
+            }
+            socket_closed(&world.factory, ada.slot.id);
+            done.send(()).unwrap();
+        });
+        let waited = finished.recv_timeout(Duration::from_secs(10));
+        drop(turning);
+        assert!(waited.is_ok(), "a socket's task waited for the lock of the places");
+    });
+}
+
+/// A join that is not taken changes nothing: the page is told so, stays where it was, and is told of who goes there and
+/// where the others are as before.
+#[test]
+fn a_join_that_is_not_taken_changes_nothing() {
+    let mut world = World::new();
+    let ada = world.join("not-ada", [1.0, 2.0], &guest());
+    let bob = world.join("not-bob", [3.0, 9.0], &staff());
+    let his = snap(&world.told(&ada))["at"][0][0].clone();
+    world.stand(&bob, [3.0, 11.0]);
+    world.pass(200);
+    let mut limits = world.limits;
+    limits.on = false;
+    let other = json!({ "room": "join", "place": "test/other", "at": [7, 2], "no": 9 });
+    page::receive(
+        &world.factory,
+        &world.rooms.inbox,
+        &limits,
+        &ada.slot,
+        &other,
+        world.now,
+    );
+    world.take();
+    assert!(world.is_in(&ada) && world.asks.is_empty());
+    let told = world.told(&ada);
+    assert_eq!(
+        (&of(&told, "left")[0]["place"], why(&told)),
+        (&json!("test/other"), vec!["off"])
+    );
+    assert_eq!(of(&told, "people")[0]["out"], json!([his]), "{told:?}");
+    world.pass(800);
+    assert!(
+        world.told(&ada).is_empty(),
+        "the second she waits is counted from there"
+    );
+    world.pass(1200);
+    assert_eq!(len(&snap(&world.told(&ada))["veiled"]), 1);
+    // and where she is in the place she asks for is not taken for where she is in this one
+    page::receive(
+        &world.factory,
+        &world.rooms.inbox,
+        &world.limits,
+        &ada.slot,
+        &other,
+        world.now,
+    );
+    let waits = world.rooms.inbox.take();
+    world.turn();
+    assert_eq!(
+        (waits.len(), world.member(&ada, |member| member.person.spot.unwrap().x)),
+        (1, 100)
+    );
+}
+
+/// What the client was told of somebody counts through a new answer and a new join of the page: who went is no mark, and
+/// whose mark went is no person, within the second.
+#[test]
+fn a_second_between_a_person_and_a_mark_holds_whatever_comes_between() {
+    for again in ["answer", "join"] {
+        let mut world = World::new();
+        let ada = world.join(&format!("between-ada-{again}"), [1.0, 2.0], &guest());
+        let bob = world.join(&format!("between-bob-{again}"), [3.0, 9.0], &staff());
+        world.pass(1000);
+        let _ = world.told(&ada);
+        let anew = |world: &mut World| match again {
+            "join" => {
+                world.send(
+                    &ada,
+                    &json!({ "room": "join", "place": "test/hall", "at": [1, 2], "no": 8 }),
+                );
+                world.answer(Ok(&guest()));
+            }
+            _ => {
+                let mut held = lock(&world.rooms.held);
+                let place = held.places.get_mut("test/hall").unwrap();
+                place.of_socket(ada.slot.id).unwrap().tell_joined("test/hall");
+                place.touch();
+            }
+        };
+        let seconds = |world: &mut World, kind: &str| {
+            let mut turns = 0;
+            loop {
+                let told = world.told(&ada);
+                if len(&snap(&told)[kind]) == 1 {
+                    return turns;
+                }
+                turns += 1;
+                assert!(turns < 20, "{again} {kind}");
+                world.pass(200);
+            }
+        };
+        // he went long ago, and she reads it only now
+        world.stand(&bob, [3.0, 11.0]);
+        world.pass(3000);
+        assert_eq!(of(&world.told(&ada), "people").len(), 1);
+        anew(&mut world);
+        world.pass(200);
+        assert!(seconds(&mut world, "veiled") >= 4, "{again}: a mark");
+        world.stand(&bob, [3.0, 9.0]);
+        world.pass(200);
+        assert_eq!(snap(&world.told(&ada))["veiled"], json!([]));
+        anew(&mut world);
+        world.pass(200);
+        assert!(seconds(&mut world, "at") >= 4, "{again}: a person");
+    }
 }
 
 /// A place, a server and a person each hold so many pages; one more is told so, or takes the place of the person's oldest.
@@ -673,13 +1025,12 @@ fn everyone_is_out_when_it_is_switched_off_and_who_is_silent_goes() {
     let bob = world.join("off-bob", [1.0, 2.0], &guest());
     for _ in 0..91 {
         world.pass(1000);
-        for _ in 0..world.asks.len() {
-            world.answer(Ok(&guest()));
-        }
+        world.answer_all(&guest());
     }
     assert_eq!(why(&world.told(&bob)), ["gone"]);
     world.pass(200);
-    assert!(!lock(&world.rooms.held).running, "nobody is anywhere, so the turns end");
+    let todo = turn(&world.rooms, &world.limits, &world.reach, world.now);
+    assert!(todo.idle, "nobody is anywhere, so the turns end");
 }
 
 /// A short message goes where the sender's position goes. One that crosses says that it was said and by nobody; what
@@ -833,6 +1184,7 @@ fn frames_of_every_wrong_shape_are_not_taken() {
     for step in 0..30 {
         world.stand(&bob, [3.0 + f64::from(step) * 0.1, 4.0]);
     }
+    world.turn();
     assert_eq!(world.member(&bob, |member| member.person.spot.unwrap().x), 390);
 
     // as text: one that is too long, and one that is no JSON, are taken for nothing; another family's is not taken
@@ -947,6 +1299,11 @@ fn members_of_a_cluster_share_a_place() {
 
     // of two messages the later counts, whichever comes first
     two.stand(&bob, [4.0, 4.0]);
+    for _ in 0..2 {
+        both(&mut one, &mut two, 6);
+        let _ = one.told(&ada);
+    }
+    two.stand(&bob, [4.5, 4.0]);
     two.pass(200);
     two.stand(&bob, [5.0, 4.0]);
     two.pass(200);
@@ -954,12 +1311,29 @@ fn members_of_a_cluster_share_a_place() {
     one.pass(200);
     assert_eq!(snap(&one.told(&ada))["at"][0][1], json!(500));
 
+    // nor does one that comes late, or twice, bring back who is gone
+    two.stand(&bob, [6.0, 4.0]);
+    two.pass(200);
+    let born = lock(&two.rooms.held).places["test/hall"].born;
+    let mut late = vec![json!({ "from": "two", "n": born + 1, "places": { "test/hall": born } })];
+    late.extend(two.posts.iter().map(|post| post.body.clone()));
+    assert!(late.iter().any(|body| len(&body["people"]) == 1), "{late:?}");
+    pass(&mut two, &mut one, false);
+    one.pass(200);
+    let _ = one.told(&ada);
+
     // the last one there goes, and the other member is told of nobody any more
     two.send(&bob, &json!({ "room": "leave" }));
     two.send(&hidden, &json!({ "room": "leave" }));
     both(&mut one, &mut two, 2);
     let told = one.told(&ada);
     assert_eq!(len(&of(&told, "people")[0]["out"]), 1, "{told:?}");
+    two.posts.clear();
+    for body in &late {
+        lock(&one.rooms.held).hear(&one.limits, body, one.now);
+    }
+    one.pass(200);
+    assert!(one.told(&ada).is_empty(), "he is gone");
     one.stand(&ada, [2.0, 2.0]);
     one.pass(200);
     assert!(one.posts.is_empty(), "nobody is there to be told");
@@ -968,28 +1342,41 @@ fn members_of_a_cluster_share_a_place() {
     both(&mut one, &mut two, 3);
     assert_eq!(len(&snap(&two.told(&bob))["at"]), 1);
     // a member that says nothing any more has nobody there
-    for _ in 0..one.asks.len() {
-        one.answer(Ok(&guest()));
-    }
+    one.answer_all(&guest());
     let _ = one.told(&ada);
     one.pass(31_000);
     assert_eq!(len(&of(&one.told(&ada), "people")[0]["out"]), 1);
 }
 
-/// By hand (`cargo test -p moqui-host --lib -- room::tests::fifty --ignored --nocapture`): fifty who walk in one place, ten
-/// positions a second each; what a minute of it takes of a processor, and the bytes sent. The numbers are in
-/// docs/tools/Comms.md.
+/// By hand (`cargo test -p moqui-host --lib -- room::tests::a_crowd --ignored --nocapture`): fifty and two hundred who walk in
+/// one place, ten positions a second each; what a minute of it takes of a processor, how long a turn is, and the bytes sent. The
+/// numbers are in docs/tools/Comms.md.
 #[test]
-#[ignore = "a measurement: fifty people walking for a minute"]
-fn fifty_who_walk_in_one_place() {
+#[ignore = "a measurement: people walking for a minute"]
+fn a_crowd_that_walks_in_one_place() {
+    walk(50);
+    walk(200);
+}
+
+fn walk(people: i32) {
     let mut world = World::new();
-    let pages: Vec<Page> = (0..50)
-        .map(|at| world.join(&format!("walk-{at}"), [f64::from(at) * 0.3, 1.0], &guest()))
+    let pages: Vec<Page> = (0..people)
+        .map(|at| {
+            let page = World::page(&format!("walk-{at}"));
+            let at = [f64::from(at % 60) * 0.3, 1.0];
+            world.send(
+                &page,
+                &json!({ "room": "join", "place": "test/hall", "at": at, "no": 1 }),
+            );
+            world.answer(Ok(&guest()));
+            page
+        })
         .collect();
+    world.pass(400);
     for page in &pages {
         let _ = page.slot.latest.take(world.now);
     }
-    let (mut bytes, mut frames) = (0, 0);
+    let (mut bytes, mut frames, mut turns) = (0, 0, Vec::new());
     let began = Instant::now();
     for step in 0..300_i32 {
         for _ in 0..2 {
@@ -1002,10 +1389,10 @@ fn fifty_who_walk_in_one_place() {
                 world.send(page, &message);
             }
         }
+        let turn = Instant::now();
         world.turn();
-        for _ in 0..world.asks.len() {
-            world.answer(Ok(&guest()));
-        }
+        turns.push(turn.elapsed());
+        world.answer_all(&guest());
         for page in &pages {
             for frame in page.slot.latest.take(world.now) {
                 match frame {
@@ -1020,11 +1407,15 @@ fn fifty_who_walk_in_one_place() {
         }
     }
     let took = began.elapsed().as_secs_f64();
+    let kilobytes = f64::from(u32::try_from(bytes).unwrap()) / 60.0 / 1000.0;
+    turns.sort_unstable();
     println!(
-        "fifty walk for 60 s: {took:.2} s of one processor ({:.1}%), {:.0} kB/s in all, {:.1} kB/s and {:.1} frames/s a page",
+        "{people} walk for 60 s: {took:.2} s of one processor ({:.1}%), a turn {:.1} ms and {:.1} ms at most, {kilobytes:.0} kB/s \
+         in all, {:.1} kB/s and {:.1} frames/s a page",
         took / 60.0 * 100.0,
-        f64::from(u32::try_from(bytes).unwrap()) / 60.0 / 1000.0,
-        f64::from(u32::try_from(bytes).unwrap()) / 60.0 / 1000.0 / 50.0,
-        f64::from(frames) / 60.0 / 50.0,
+        turns[turns.len() / 2].as_secs_f64() * 1000.0,
+        turns[turns.len() - 1].as_secs_f64() * 1000.0,
+        kilobytes / f64::from(people),
+        f64::from(frames) / 60.0 / f64::from(people),
     );
 }

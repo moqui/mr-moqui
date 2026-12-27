@@ -16,7 +16,7 @@
 //! that comes meanwhile takes the place of the one before, and who came and went is worked out as it is sent, so none of it is
 //! lost.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -24,6 +24,7 @@ use axum::extract::ws::Message;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
+use super::page::Claims;
 use super::{Spot, VEILED_EVERY};
 
 /// The short messages that wait; past it the first goes.
@@ -51,6 +52,8 @@ pub(super) struct Veiled {
 #[derive(Clone, Debug, Default)]
 pub(super) struct View {
     pub(super) place: Arc<str>,
+    /// The page's own user.
+    pub(super) me: u32,
     /// Each as the frame has them, by their ids.
     pub(super) people: BTreeMap<u32, Arc<str>>,
     pub(super) at: Vec<(u32, Spot)>,
@@ -62,6 +65,8 @@ pub(super) struct View {
 #[derive(Clone, Debug)]
 pub(super) struct Say {
     pub(super) from: Option<u32>,
+    /// Who said it, which is never sent where `from` is not.
+    pub(super) of: u32,
     pub(super) what: String,
     pub(super) to: Option<u32>,
     pub(super) at: Option<[i32; 2]>,
@@ -75,10 +80,13 @@ struct Out {
     joined: Option<Json>,
     view: Option<View>,
     says: VecDeque<Say>,
-    /// What the client was sent: the people, where they are, and when one it was sent went.
+    /// What the client was sent: the people, where they are, whose marks, and when a person or a mark it was sent went. The
+    /// first and the last two stay when the page leaves: it still knows of them when it joins again.
     people: HashMap<u32, Arc<str>>,
     snap: String,
+    marks: HashSet<u32>,
     gone: HashMap<u32, Instant>,
+    unmarked: HashMap<u32, Instant>,
     /// Something was held back that is to be sent with no other change.
     held_back: bool,
     sent: u64,
@@ -90,6 +98,8 @@ struct Out {
 pub(crate) struct Latest {
     out: Mutex<Out>,
     ready: tokio::sync::Notify,
+    /// The other way: where the page says its user is.
+    pub(super) claims: Mutex<Claims>,
 }
 
 impl Latest {
@@ -109,11 +119,13 @@ impl Latest {
     pub(super) fn left(&self, place: &str, why: &str) {
         let mut out = lock(&self.out);
         out.empty();
-        if out.notes.len() >= NOTES {
-            out.notes.pop_front();
-        }
-        out.notes
-            .push_back(json!({ "room": "left", "place": place, "why": why }).to_string());
+        out.note_left(place, why);
+        self.ready.notify_one();
+    }
+
+    /// A join was not taken: the page is told so, and is still in the place it was in, with all it is to be told of that.
+    pub(super) fn not_joined(&self, place: &str, why: &str) {
+        lock(&self.out).note_left(place, why);
         self.ready.notify_one();
     }
 
@@ -175,63 +187,63 @@ impl Latest {
 }
 
 impl Out {
+    fn note_left(&mut self, place: &str, why: &str) {
+        if self.notes.len() >= NOTES {
+            self.notes.pop_front();
+        }
+        self.notes
+            .push_back(json!({ "room": "left", "place": place, "why": why }).to_string());
+    }
+
     /// Nothing of a place is left to send.
     fn empty(&mut self) {
         self.joined = None;
         self.view = None;
         self.says.clear();
-        self.people.clear();
         self.snap.clear();
-        self.gone.clear();
         self.held_back = false;
     }
 
+    /// What to send of the view. Nobody is a person and a mark within one second of each other, by what the client was
+    /// sent and when: neither one who walked from a zone it sees in full into a veiled one, nor one who came out.
     fn frames(&mut self, now: Instant) -> Vec<String> {
         self.held_back = false;
         let mut frames: Vec<String> = self.notes.drain(..).collect();
-        let Some(view) = &self.view else {
+        let Some(view) = self.view.take() else {
             return frames;
         };
+        let late = |went: &mut Instant| now.saturating_duration_since(*went) < VEILED_EVERY;
+        self.gone.retain(|_, went| late(went));
+        self.unmarked.retain(|_, went| late(went));
+        let (waits, people): (Vec<_>, Vec<_>) = view
+            .people
+            .iter()
+            .map(|(id, person)| (*id, Arc::clone(person)))
+            .partition(|(id, _)| self.marks.contains(id) || self.unmarked.contains_key(id));
+        self.held_back |= !waits.is_empty();
+        let people: BTreeMap<u32, Arc<str>> = people.into_iter().collect();
+        let went: Vec<u32> = {
+            let went = self.people.keys().filter(|id| !people.contains_key(id));
+            let mut went: Vec<u32> = went.copied().collect();
+            went.sort_unstable();
+            went
+        };
+        self.gone.extend(went.iter().map(|id| (*id, now)));
         if let Some(mut frame) = self.joined.take() {
-            self.gone.clear();
-            // whom it was sent before and is not any more it is not told of by a mark at once either
-            let went = self.people.keys().filter(|id| !view.people.contains_key(id));
-            self.gone.extend(went.map(|id| (*id, now)));
-            frame["people"] = view.people.values().filter_map(|person| parsed(person)).collect();
+            frame["people"] = people.values().filter_map(|person| parsed(person)).collect();
             frames.push(frame.to_string());
-            self.people = view
-                .people
-                .iter()
-                .map(|(id, person)| (*id, Arc::clone(person)))
-                .collect();
             self.snap.clear();
         } else {
-            let came = view
-                .people
-                .iter()
-                .filter(|(id, person)| self.people.get(id) != Some(person));
-            let came: Vec<(u32, Arc<str>)> = came.map(|(id, person)| (*id, Arc::clone(person))).collect();
-            let mut went: Vec<u32> = self
-                .people
-                .keys()
-                .filter(|id| !view.people.contains_key(id))
-                .copied()
-                .collect();
-            went.sort_unstable();
+            let came = people.iter().filter(|(id, person)| self.people.get(id) != Some(person));
+            let came: Vec<Json> = came.filter_map(|(_, person)| parsed(person)).collect();
             if !came.is_empty() || !went.is_empty() {
-                let list: Vec<Json> = came.iter().filter_map(|(_, person)| parsed(person)).collect();
-                frames.push(json!({ "room": "people", "place": &*view.place, "in": list, "out": went }).to_string());
+                frames.push(json!({ "room": "people", "place": &*view.place, "in": came, "out": went }).to_string());
             }
-            for id in went {
-                self.people.remove(&id);
-                self.gone.insert(id, now);
-            }
-            self.people.extend(came);
         }
+        self.people = people.into_iter().collect();
         let place = &*view.place;
-        for say in self.says.drain(..) {
-            // of one who went meanwhile, or is not among the nearest, there is nobody to show it at
-            if say.from.is_some_and(|from| !self.people.contains_key(&from)) {
+        for say in std::mem::take(&mut self.says) {
+            if !self.may_hear(&say, view.me) {
                 continue;
             }
             let mut frame = json!({ "room": "say", "place": place, "from": say.from, "what": say.what, "to": say.to, "at": say.at });
@@ -240,20 +252,22 @@ impl Out {
             }
             frames.push(frame.to_string());
         }
-        let late = |went: &Instant| now.saturating_duration_since(*went) < VEILED_EVERY;
-        self.gone.retain(|_, went| late(went));
+        let mut marks = HashSet::new();
         let mut veiled: Vec<[i64; 4]> = Vec::new();
         for one in &view.veiled {
-            if self.people.contains_key(&one.of) || self.gone.contains_key(&one.of) {
+            if self.gone.contains_key(&one.of) {
                 self.held_back = true;
                 continue;
             }
             let [x, z, moving] = one.at.map(i64::from);
             veiled.push([i64::from(one.mark), x, z, moving]);
+            marks.insert(one.of);
         }
-        let at: Vec<[i64; 5]> = view
-            .at
-            .iter()
+        let unmarked = self.marks.difference(&marks).map(|of| (*of, now));
+        self.unmarked.extend(unmarked);
+        self.marks = marks;
+        let at = view.at.iter().filter(|(id, _)| self.people.contains_key(id));
+        let at: Vec<[i64; 5]> = at
             .map(|(id, spot)| {
                 [
                     i64::from(*id),
@@ -271,7 +285,18 @@ impl Out {
             frames.push(snap.clone());
             self.snap = snap;
         }
+        self.view = Some(view);
         frames
+    }
+
+    /// Whether the client may be told a short message now: of one who said it, or to whom, only when it knows them as a
+    /// person. One said by nobody not when it knows, or knew just now, who that is.
+    fn may_hear(&self, say: &Say, me: u32) -> bool {
+        let known = |id: u32| self.people.contains_key(&id);
+        match say.from {
+            Some(from) => known(from) && say.to.is_none_or(|to| to == me || known(to)),
+            None => !known(say.of) && !self.gone.contains_key(&say.of),
+        }
     }
 }
 

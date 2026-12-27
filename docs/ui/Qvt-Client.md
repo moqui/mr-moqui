@@ -1822,7 +1822,8 @@ const leave = () => { stops.forEach((stop) => stop()); if (client.isOpen()) clie
   go out at the next open, before the join.
 - `room` is the first member of what is sent: the server knows the frame by it.
 - A socket that opened again is in no place until the page joins again. After `left` with `refused`, `elsewhere` or `off` do
-  not join again by yourself, and after `full` wait.
+  not join again by yourself, and after `full` wait. A `left` that names another place than the page's is of a join that was not
+  taken: the page is still in its place.
 - `name` and `text` are other people's words: show them as text.
 
 ## Changes made elsewhere

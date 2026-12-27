@@ -46,6 +46,8 @@ pub(super) struct Elsewhere {
 /// Where another member has people, each place with which opening of it that is.
 struct Other {
     places: HashMap<Arc<str>, u64>,
+    /// The number of the message that said so. All numbers of a member grow, those of its openings too.
+    number: u64,
     heard: Instant,
 }
 
@@ -135,7 +137,7 @@ impl Others {
             todo.posts.push(Post {
                 to: None,
                 key: "places".to_string(),
-                body: json!({ "from": own, "places": mine.iter().map(|(name, born)| (&**name, *born)).collect::<BTreeMap<_, _>>() }),
+                body: json!({ "from": own, "n": number(), "places": mine.iter().map(|(name, born)| (&**name, *born)).collect::<BTreeMap<_, _>>() }),
             });
             // what was lost on its way is told again with it
             places.values_mut().for_each(|place| place.changed_here = true);
@@ -303,7 +305,10 @@ impl Held {
             }
             return;
         }
-        let Some(from) = body.get("from").and_then(Json::as_str) else {
+        let (Some(from), Some(number)) = (
+            body.get("from").and_then(Json::as_str),
+            body.get("n").and_then(Json::as_u64),
+        ) else {
             return;
         };
         if let Some(places) = body.get("places").and_then(Json::as_object) {
@@ -312,6 +317,9 @@ impl Held {
                 .filter_map(|(name, born)| Some((Arc::from(name.as_str()), born.as_u64()?)))
                 .collect();
             let before = self.others.members.get(from);
+            if before.is_some_and(|before| before.number >= number) {
+                return;
+            }
             for (name, place) in &mut self.places {
                 let now_there = places.get(name);
                 if now_there.is_none() {
@@ -322,18 +330,26 @@ impl Held {
                     place.told.remove(from);
                 }
             }
-            self.others
-                .members
-                .insert(from.to_string(), Other { places, heard: now });
+            let other = Other {
+                places,
+                number,
+                heard: now,
+            };
+            self.others.members.insert(from.to_string(), other);
             return;
         }
-        let (Some(name), Some(number), Some(people)) = (
-            place,
-            body.get("n").and_then(Json::as_u64),
-            body.get("people").and_then(Json::as_array),
-        ) else {
+        let (Some(name), Some(people)) = (place, body.get("people").and_then(Json::as_array)) else {
             return;
         };
+        // not from before it opened the place, nor from before it said that it has nobody there
+        let since = self
+            .others
+            .members
+            .get(from)
+            .map(|other| other.places.get(name).copied().unwrap_or(other.number));
+        if since.is_none_or(|since| number <= since) {
+            return;
+        }
         let Some(place) = self.places.get_mut(name) else {
             return;
         };

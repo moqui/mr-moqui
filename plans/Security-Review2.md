@@ -785,7 +785,8 @@ left:
   release.
 - **Built after the reading, for the last pass to read:** people in one place on the notification socket (`moqui-host`
   `notws/room.rs` and `notws/room/`, the branch of `run_socket` that sends what is not queued, `ask_room` in `moqui-core`
-  `screen/shell.rs`, the conf hook that runs with authorization on; `cluster/latest.rs` and the topic `room-presence`): that one
+  `screen/shell.rs`, the conf hook that runs with authorization on, and that what its service says of a person and a place is not
+  recorded, `telemetry::unrecorded`; `cluster/latest.rs` and the topic `room-presence`): that one
   who is not shown is sent to nobody, that a mark of a veiled zone tells no person, and what one member of a cluster believes
   of another ([Routes](../docs/security/Attack-Surface-Routes.md), [Cluster-Edge](../docs/security/Attack-Surface-Cluster-Edge.md)).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
