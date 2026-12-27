@@ -132,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="rootId"><default-field><hidden/></default-field></field>
                             <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                             <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
-                            <field name="kind" from="'gap'"><default-field title="The existing system has"><drop-down allow-empty="false">
+                            <field name="kind" from="'gap'"><default-field title="The existing system has"><drop-down>
                                 <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                             <field name="text" from="''"><default-field title="Description" tooltip="An overlap's instructions for an end user, what a gap misses, or why no system is involved">
                                 <text-area rows="4" cols="60"/></default-field></field>
@@ -182,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="itemId" from="id"><default-field><hidden/></default-field></field>
-                                <field name="kind"><default-field title="The existing system has"><drop-down allow-empty="false">
+                                <field name="kind"><default-field title="The existing system has"><drop-down>
                                     <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                                 <field name="text"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
                                 <field name="activityIds"><default-field title="Activities"><drop-down allow-multiple="true">
@@ -197,7 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="reference"><default-field><hidden/></default-field></field>
-                                <field name="artifact" from="''"><default-field title="Screen or service"><drop-down allow-empty="false">
+                                <field name="artifact" from="''"><default-field title="Screen or service"><drop-down>
                                     <dynamic-options transition="artifactChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single>
@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="reference"><default-field><hidden/></default-field></field>
-                                <field name="artifact" from="''"><default-field title="Named now"><drop-down allow-empty="false">
+                                <field name="artifact" from="''"><default-field title="Named now"><drop-down>
                                     <list-options list="existingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                                 <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
                             </form-single>

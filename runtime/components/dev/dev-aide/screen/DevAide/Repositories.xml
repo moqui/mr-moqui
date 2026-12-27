@@ -195,7 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="HostedForm" condition="hostedOptions.length"><widgets>
                 <!-- hemp: dev-aide:outline/Repositories#ep3k3 -->
                 <form-single name="AddHostedRootForm" transition="addHostedRoot">
-                    <field name="hostedBranch"><default-field title="Repository and branch"><drop-down allow-empty="false">
+                    <field name="hostedBranch"><default-field title="Repository and branch"><drop-down>
                         <list-options list="hostedOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="hostedLabel"><default-field title="Label (the repository and branch when empty)"><text-line size="30"/></default-field></field>
                     <field name="submitButton"><default-field title="Add hosted root"><submit/></default-field></field>
@@ -208,7 +208,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="MoqSection" condition="found.moqAvailable"><widgets>
                     <!-- hemp: dev-aide:outline/Repositories#egqcx -->
                     <form-single name="GetComponentForm" transition="getComponent">
-                        <field name="name"><default-field title="Component (addons.xml)"><drop-down allow-empty="false">
+                        <field name="name"><default-field title="Component (addons.xml)"><drop-down>
                             <list-options list="addonOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                         <field name="dev"><default-field title="Into runtime/components/dev (dev only)"><check><option key="true" text=" "/></check></default-field></field>
                         <field name="test"><default-field title="Into runtime/components/test (test only)"><check><option key="true" text=" "/></check></default-field></field>

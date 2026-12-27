@@ -44,7 +44,7 @@
                 <form-single name="StateForm" transition="updateFinding">
                     <field name="selfAuditId"><default-field><hidden/></default-field></field>
                     <field name="findingSeqId"><default-field><hidden/></default-field></field>
-                    <field name="statusId" from="finding.statusId"><default-field title="State"><drop-down allow-empty="false"><entity-options key="${statusId}" text="${description}"><entity-find entity-name="moqui.basic.StatusItem" cache="true">
+                    <field name="statusId" from="finding.statusId"><default-field title="State"><drop-down><entity-options key="${statusId}" text="${description}"><entity-find entity-name="moqui.basic.StatusItem" cache="true">
                         <econdition field-name="statusTypeId" value="AgentSelfAuditFinding"/><order-by field-name="sequenceNum"/></entity-find></entity-options></drop-down></default-field></field>
                     <field name="statusNote" from="finding.statusNote"><default-field title="Note"><text-area rows="2" cols="80"/></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit text="Save"/></default-field></field>
@@ -57,7 +57,7 @@
                 <form-single name="ProjectForm" transition="updateFinding">
                     <field name="selfAuditId"><default-field><hidden/></default-field></field>
                     <field name="findingSeqId"><default-field><hidden/></default-field></field>
-                    <field name="toUpstream" from="finding.toUpstream || 'Y'"><default-field title="In the report"><drop-down allow-empty="false"><option key="Y" text="When the checks let it"/><option key="N" text="Keep it out"/></drop-down></default-field></field>
+                    <field name="toUpstream" from="finding.toUpstream || 'Y'"><default-field title="In the report"><drop-down><option key="Y" text="When the checks let it"/><option key="N" text="Keep it out"/></drop-down></default-field></field>
                     <field name="componentName" from="finding.componentName"><default-field title="Component"><text-line size="30"/></default-field></field>
                     <field name="upstreamTitle" from="finding.upstreamTitle"><default-field title="Title"><text-line size="80"/></default-field></field>
                     <field name="upstreamText" from="finding.upstreamText"><default-field title="What happened"><text-area rows="6" cols="80"/></default-field></field>

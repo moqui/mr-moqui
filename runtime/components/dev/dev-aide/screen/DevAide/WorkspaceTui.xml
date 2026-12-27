@@ -532,7 +532,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col md="4">
                 <form-single name="WorkspaceRoot" transition="../Workspace" map="rootValues">
                     <field name="rootId"><default-field title="Root">
-                        <drop-down allow-empty="false" submit-on-select="true"><list-options list="rootOptions" key="${id}" text="${label}"/></drop-down>
+                        <drop-down submit-on-select="true"><list-options list="rootOptions" key="${id}" text="${label}"/></drop-down>
                     </default-field></field>
                     <field name="tab"><default-field><hidden/></default-field></field>
                     <!-- another root opens with no file -->
@@ -553,7 +553,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <form-single name="WorkspaceSwitchBranchForm" transition="switchBranch">
                             <field name="rootId"><default-field><hidden/></default-field></field>
                             <field name="branch"><default-field title="Branch">
-                                <drop-down allow-empty="false"><list-options list="branchOptions" key="${name}" text="${label}"/></drop-down>
+                                <drop-down><list-options list="branchOptions" key="${name}" text="${label}"/></drop-down>
                             </default-field></field>
                             <field name="submitButton"><default-field title="Switch"><submit/></default-field></field>
                         </form-single>

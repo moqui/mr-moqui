@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="DrawSketch" transition="drawSketch">
                     <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
-                    <field name="outline"><default-field title="Screen Outline"><drop-down allow-empty="false">
+                    <field name="outline"><default-field title="Screen Outline"><drop-down>
                         <list-options list="outlineOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Draw sketch"><submit/></default-field></field>
                 </form-single>
@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="StoryBoard" transition="storyBoard">
                     <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
-                    <field name="story"><default-field title="Process Story"><drop-down allow-empty="false">
+                    <field name="story"><default-field title="Process Story"><drop-down>
                         <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
                             parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Open as board"><submit/></default-field></field>
