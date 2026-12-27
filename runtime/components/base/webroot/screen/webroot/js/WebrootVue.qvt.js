@@ -9955,7 +9955,7 @@
                 dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false, held: null, asks: 0, turns: 0, slow: false };
         },
         template:
-            '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
+            '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}" :data-moves="canMove ? (flat ? \'list\' : \'tree\') : null">' +
                 '<div v-if="saving" class="m-lanes-saving" role="status"><div class="row items-center no-wrap"><q-spinner size="14px" class="q-mr-xs"></q-spinner>{{labels.saving}}</div></div>' +
                 '<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat"' +
                         ' :class="{\'q-table--dark\': $q.dark.isActive, \'q-table__card--dark\': $q.dark.isActive, \'q-dark\': $q.dark.isActive}">' +
@@ -10048,7 +10048,7 @@
                     const indent = lt.indent(entry.level, this.phone);
                     const drop = this.dropAt && this.dropAt.key === entry.key ? this.dropAt.zone : "";
                     return Object.assign(entry, { id: "row:" + entry.key, row, index, muted: node.muted, parent, open, selected,
-                        classes: { "m-tree-row--parent": parent, "m-tree-row--muted": node.muted, selected, "m-tree-row--focus": entry.key === this.focusKey,
+                        classes: { "m-tree-row--parent": parent, "m-tree-row--muted": node.muted, "m-tree-row--moves": this.canMove && !node.muted, selected, "m-tree-row--focus": entry.key === this.focusKey,
                             "m-tree-row--dragged": entry.key === this.dragKey, ["m-tree-drop-" + drop]: !!drop },
                         t: { key: entry.key, level: entry.level, parent, open, loading: !!this.loading[entry.key], indent: indent.px, deep: indent.deep,
                             openLabel: this.labels.open, closeLabel: this.labels.close, toggle: () => this.toggle(entry.key) } });
@@ -11318,7 +11318,7 @@
                 linking: { open: false, key: "", to: "", label: "", names: {}, drawn: false }, dialog: { open: false, change: null, refused: false, title: "", initial: {}, url: "" } };
         },
         template:
-            '<div class="m-list-lanes" :class="{\'m-list-lanes--phone\': phone, \'m-list-lanes--moving\': !!lifted, \'m-list-lanes--linking\': !!line}">' +
+            '<div class="m-list-lanes" :class="{\'m-list-lanes--phone\': phone, \'m-list-lanes--moving\': !!lifted, \'m-list-lanes--linking\': !!line}" :data-moves="canMove ? \'lanes\' : null">' +
                 '<span :id="uid + \'_keys\'" hidden>{{keysText}}</span>' +
                 '<div v-if="saving" class="m-lanes-saving"><div class="row items-center no-wrap"><q-spinner size="14px" class="q-mr-xs"></q-spinner>{{labels.saving}}</div></div>' +
                 '<div v-if="canCreate || (lifted && !lifted.drag)" class="m-lanes-bar row items-center no-wrap">' +
@@ -13819,8 +13819,9 @@
             }).map((entry) => ({ scope: entry.scope, keys: keymap.format(entry.keys), label: entry.binding.label }));
             // a list's row keys (moqui.listKeys), while the page shows a list that has them
             const vm = rootVm();
-            if (!listKeys.onPage(keymap.screenDoc)) return described;
-            return described.concat(listKeys.describe(vm && vm.labels).map((entry) => ({ scope: "list", keys: entry.keys, label: entry.label })));
+            const labels = vm && vm.labels;
+            const listed = listKeys.onPage(keymap.screenDoc) ? listKeys.describe(labels).map((entry) => ({ scope: "list", keys: entry.keys, label: entry.label })) : [];
+            return described.concat(listed, moveKeys.describe(keymap.screenDoc, labels));
         },
         // Handle a keydown event: run the binding the key completes, or keep it as the start of a chord. True when the key
         // was used, and then its default is prevented.
@@ -14256,6 +14257,26 @@
     };
     moqui.listKeys = listKeys;
 
+    // The keys that move a row of a tree (m-list-tree) or a card of the lanes (m-list-lanes), for the ? list while the page shows one
+    // whose rows move (data-moves: list for a tree of one level, tree, lanes), under labels (the shell's): [{scope, keys, label}]
+    const moveKeys = {
+        describe(doc, labels) {
+            if (!doc || !doc.querySelectorAll) return [];
+            const l = labels || {};
+            const layers = doc.querySelectorAll(".q-dialog");
+            const top = layers.length ? layers[layers.length - 1] : null;
+            const kinds = Array.from((top || doc).querySelectorAll("[data-moves]")).filter((el) => (el.closest(".q-dialog") || null) === top).map((el) => el.getAttribute("data-moves"));
+            const out = [];
+            if (kinds.includes("tree") || kinds.includes("list")) out.push({ scope: "tree", keys: "Alt+↑  Alt+↓", label: l.treeUpDown || "Move the row up or down" });
+            if (kinds.includes("tree")) out.push({ scope: "tree", keys: "Tab  Shift+Tab", label: l.treeInOut || "Put the row under the one before it, or out of it" });
+            if (kinds.includes("lanes")) {
+                out.push({ scope: "lanes", keys: "M", label: l.lanesMove || "Move the card: the arrow keys choose the place, Enter puts it there" },
+                    { scope: "lanes", keys: "Alt+↑ ↓ ← →", label: l.lanesArrows || "Move the card up, down or to the lane beside it" });
+            }
+            return out;
+        }
+    };
+
     // The palette (design §1.5): a dialog at the top with one input and grouped results. The groups are palette.groups over
     // the root's shell data and the shellSearch answer, which is asked 250 ms after the text stops changing; the arrow keys
     // move, Enter opens the selected row (the first by default) and Ctrl+Enter or Cmd+Enter opens it in a new tab.
@@ -14590,7 +14611,8 @@
                     let group = out.find((item) => item.scope === entry.scope);
                     if (!group) {
                         group = { scope: entry.scope, title: entry.scope === "global" ? this.$root.labels.keysEverywhere
-                            : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope === "list" ? this.$root.labels.keysList : entry.scope, entries: [] };
+                            : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope === "list" ? this.$root.labels.keysList
+                            : entry.scope === "tree" ? this.$root.labels.keysTree : entry.scope === "lanes" ? this.$root.labels.keysLanes : entry.scope, entries: [] };
                         out.push(group);
                     }
                     group.entries.push(entry);
@@ -15025,6 +15047,8 @@
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
+        keysTree: "A row that moves", treeUpDown: "Move the row up or down", treeInOut: "Put the row under the one before it, or out of it",
+        keysLanes: "A card of the lanes", lanesMove: "Move the card: the arrow keys choose the place, Enter puts it there", lanesArrows: "Move the card up, down or to the lane beside it",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
         recordPrevious: "Previous record", recordNext: "Next record", recordOf: "{n} of {total}", recordFirst: "This is the list's first record",
         recordLast: "This is the list's last record", recordFirstOfPage: "This is the first record of the list's page; the page before is on the list",

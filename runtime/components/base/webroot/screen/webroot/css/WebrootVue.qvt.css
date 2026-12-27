@@ -1091,7 +1091,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-tree-label .form-group { margin:0; padding:0; }
 .m-tree-row--parent .m-tree-label { font-weight:500; }
 .m-tree-row--muted .td { color:var(--m-text-muted); }
-.m-tree-row[draggable=true] { cursor:grab; }
+.m-tree-row--moves { cursor:grab; }
 .m-tree-row--dragged { opacity:0.5; }
 .q-table .tbody .m-tree-drop-before .td { box-shadow:inset 0 2px 0 var(--q-primary); }
 .q-table .tbody .m-tree-drop-after .td { box-shadow:inset 0 -2px 0 var(--q-primary); }
