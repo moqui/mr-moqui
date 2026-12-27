@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerList.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/WatchList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml"/>
     <section id="s18dc" title="Triggers">
         <element id="ey43k" kind="table" label="Triggers">
             <shows>each trigger with its agent, what starts it, whether it is paused and whether it stopped after
@@ -86,6 +87,30 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/FollowAgents#aw7tc" pin="4680edf9"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WatchList.xml#WatchList"/>
             <link type="implements" artifact="transition:component://tools/screen/System/Llm/Triggers/WatchList.xml#stopWatch:post"/>
+        </element>
+    </section>
+    <section id="swe4q" title="Wake endpoints">
+        <element id="ewl7e" kind="table" label="Wake endpoints">
+            <shows>for whom and over which connection an outside agent is woken, at which address, whether that is on,
+                paused after failures or its connection has ended, when it was last woken and why the last try failed;
+                never the token or the key of the connection</shows>
+            <interaction>Edit or Delete chosen on one</interaction>
+            <response>with Delete the agent is woken no more; its watches go on</response>
+            <link type="designs" ref="story/FollowAgents#aw9pf" pin="173d8796"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml#EndpointList"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml#deleteEndpoint:post"/>
+        </element>
+        <element id="ewn2c" kind="form" label="Wake endpoint">
+            <shows>beside it, a prompt that a routine may begin with</shows>
+            <interaction>a user and one of the ways they are connected chosen, then the kind, the address and its token
+                given; later the kind, the address, the token or whether it is on changed</interaction>
+            <response>a change that a watch of that connection asks to be woken for is sent there; the token is kept
+                encrypted and never shown again; a pause is over</response>
+            <link type="designs" ref="story/SetUpAgents#aw6kn" pin="1b62889d"/>
+            <link type="designs" ref="story/FollowAgents#aw9pf" pin="173d8796"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml#NewEndpoint"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml#EditEndpoint"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Triggers/WakeEndpoints.xml#storeEndpoint:post"/>
         </element>
     </section>
 </screen-outline>

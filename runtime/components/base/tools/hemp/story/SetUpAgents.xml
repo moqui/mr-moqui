@@ -58,6 +58,10 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If an outside agent is to take part in chat rooms</condition>
         <action>records where it is woken and whether it may ask for changes</action>
     </activity>
+    <activity id="aw6kn" actors="framework:Administrator">
+        <condition>If an outside agent is to act on what changes while it is not at work</condition>
+        <action>records where it is woken, for one of the ways its user is connected</action>
+    </activity>
     <activity id="ass2k" actors="framework:Administrator">
         <condition>If users let outside assistants work for them</condition>
         <action>reviews what they allowed and ends it</action>

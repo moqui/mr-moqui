@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="userId"><header-field title="For"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
             <field name="targetType"><header-field title="Kind"/><default-field><display/></default-field></field>
-            <field name="wake"><header-field title="Starts Turns"/><default-field><display/></default-field></field>
+            <field name="wake"><header-field title="Wakes"/><default-field><display/></default-field></field>
             <field name="fromDate"><header-field title="Since" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="expireDate"><header-field title="Until" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="changeSeq"><header-field title="Changes" show-order-by="true"/><default-field><display/></default-field></field>

@@ -1,8 +1,10 @@
 // System › LLM › Triggers › Watches (what agents watch for changes; docs/ai/Assist.md "Watching for changes"): the list shows a
-// watch that is on, and End ends it, for a holder of AgentAdmin alone.
+// watch that is on, and End ends it, for a holder of AgentAdmin alone. Wake Endpoints (docs/ai/MCP.md "Being woken"): what the
+// page sends of an endpoint, and never its token or the hash of the key it is of.
 // Run: ./moq test tools --spec LlmWatches
 const WATCH = "SPEC_WATCH"
 const STOP = "org.moqui.agent.AgentAdminServices.stop#AgentWatch"
+const WAKE = "moqui.agent.AgentWakeEndpoint"
 const row = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().one()
 const remove = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().deleteAll()
 const stop = () => {
@@ -27,6 +29,36 @@ spec({
         ec.message.clearErrors()
         login("john.doe")
         remove()
+        ec.entity.find(WAKE).condition("url", "like", "https://agents.example.com/spec-%").disableAuthz().deleteAll()
+    }
+})
+
+feature("the wake endpoints are shown with their state, without the token or the key's hash", {
+    when() {
+        login("john.doe")
+        ec.artifactExecution.disableAuthz()
+        const key = ec.user.getLoginKey(1)
+        const hash = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).orderBy("-fromDate").list()[0].loginKey
+        const make = fields => ec.entity.makeValue(WAKE).setAll({userId: ec.user.userId, kindEnumId: "ArekRoutine", token: "spec-shown-never", ...fields}).create()
+        make({wakeEndpointId: "SPEC_WAKE_OFF", callerId: "key:" + hash, url: "https://agents.example.com/spec-live", disabled: "Y"})
+        make({wakeEndpointId: "SPEC_WAKE_ENDED", callerId: "key:spec-ended-hash", url: "https://agents.example.com/spec-ended",
+            failureCount: 3, lastError: "the receiver answered 401"})
+        const connection = ec.service.sync().name("org.moqui.agent.RemoteAgentServices.find#AgentWakeEndpoint").call()
+            .endpointList.find(row => row.wakeEndpointId === "SPEC_WAKE_OFF")
+        const errors = ec.message.getErrorsString()
+        ec.artifactExecution.enableAuthz()
+        const page = screenTest("apps/system").render("Llm/Triggers/WakeEndpoints", {}, null)
+        return {errors, key, hash, connection: connection.connection, connectedBy: connection.connectedBy, failed: page.errorMessages, text: page.output}
+    },
+    then({errors, key, hash, connection, connectedBy, failed, text}) {
+        errors == ""
+        connectedBy == "key"
+        failed.length == 0
+        text.includes("spec-live") && text.includes("spec-ended")
+        text.includes("Connection ended") && text.includes("the receiver answered 401")
+        !text.includes("spec-shown-never")
+        !text.includes(hash) && !text.includes("spec-ended-hash") && !text.includes(key)
+        !hash.includes(connection)
     }
 })
 
