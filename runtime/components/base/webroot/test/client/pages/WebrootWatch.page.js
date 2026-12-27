@@ -70,8 +70,10 @@ const client = {
 let number = 0;
 const news = (part, extra) => client.hear({ watch: "news", number: ++number, scopes: [Object.assign({ scope: part.id, load: part.load, changed: true, own: false, lapsed: false, documents: [], records: [] }, extra)] });
 
-// no waiting between checks, and none spread
+// no waiting between checks, none spread, and a short one for what comes together; dialogs open at once
 watch.random = () => 0;
+Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
+Quasar.QDialog.props.transitionDuration.default = 0;
 let shift = 0;
 watch.now = () => Date.now() + shift;
 const later = (ms) => { shift += ms; };
@@ -485,7 +487,7 @@ test("a page not in use asks who is there when it is used again", async () => {
     const before = count();
     watch.usedAt = watch.now() - 10 * 60000;
     client.hear({ watch: "people", records: [["moqui.Order", "O2"]] });
-    await sleep(400);
+    await sleep(watch.LOOK + 80);
     assert.equal(count(), before);
     watch.used();
     await until("the question", () => count() === before + 1);
