@@ -57,6 +57,9 @@ impl Form {
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub form: Arc<Form>,
+    /// The record whose people the tab is told of, where its user is known by a mark: the form's own, else, for a form of
+    /// something that belongs to what the screen is about, that.
+    pub about: u64,
     /// How long ago it was drawn, in milliseconds.
     pub age: u64,
     /// The loads of the parts it is in whose record nobody else changed since: what such a part shows is what that has.
@@ -126,9 +129,13 @@ impl Tabs {
             .map(|(form, set)| (form, set.made))
             .max_by_key(|(_, made)| *made)?;
         let current = with_form().filter(|(_, set)| !set.old).map(|(_, set)| set.load);
-        let hidden = sets().any(|set| set.focus.iter().any(|focus| focus.key == form.record && !focus.viewers));
+        let focuses = || sets().flat_map(|set| set.focus.iter());
+        let hidden = focuses().any(|focus| focus.key == form.record && !focus.viewers);
+        let people = || focuses().filter(|focus| focus.viewers).map(|focus| focus.key);
+        let own = people().any(|key| key == form.record);
         (!hidden).then(|| Shown {
             form: Arc::clone(form),
+            about: people().min().filter(|_| !own).unwrap_or(form.record),
             age: now().saturating_sub(made),
             current: current.collect(),
         })

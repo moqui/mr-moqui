@@ -697,8 +697,16 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         };
         held.old = !key.is_some_and(own);
     }
-    let held = &*held;
-    let focus = key.and_then(|key| held.focus.iter().find(|focus| focus.key == key));
+    let Some(held) = tabs.sets.get(set) else {
+        return false;
+    };
+    // the part that names the record its screen is about may be another than this one, which shows it
+    let of_tab = tabs.tabs.get(held.tab).into_iter().flat_map(|tab| tab.sets.iter());
+    let others = of_tab
+        .filter_map(|other| tabs.sets.get(*other))
+        .flat_map(|other| other.focus.iter());
+    let mut all = held.focus.iter().chain(others);
+    let focus = key.and_then(|key| all.find(|focus| focus.key == key));
     let focused = focus.map(|focus| focus.key);
     let Some(tab) = tabs.tabs.get_mut(held.tab) else {
         return false;

@@ -67,6 +67,11 @@ impl Server {
     }
 
     fn load(&self, page: &Page, load: u64, fields: &[(&str, &str)]) {
+        self.load_about(page, load, fields, RECORD);
+    }
+
+    /// The page's screen is about the record `about`.
+    fn load_about(&self, page: &Page, load: u64, fields: &[(&str, &str)], about: u64) {
         let watches = self.facade.watches();
         let key = TabKey {
             user: Arc::from(page.slot.user_id.as_str()),
@@ -75,7 +80,7 @@ impl Server {
         let focus = Focus {
             entity: Arc::from("test.Thing"),
             id: Arc::from("T1"),
-            key: RECORD,
+            key: about,
             viewers: true,
             read: true,
         };
@@ -100,7 +105,8 @@ impl Server {
         } else {
             vec![Arc::new(form)]
         };
-        assert!(watches.register(part, watches.seen_now(vec![(RECORD, 1)], vec![focus]).with_forms(forms)));
+        let seen = watches.seen_now(vec![(RECORD, 1), (about, 1)], vec![focus]);
+        assert!(watches.register(part, seen.with_forms(forms)));
         let live = Live {
             visible: true,
             scopes: vec![(Arc::from("s1"), load)],
@@ -355,6 +361,22 @@ fn a_page_shares_the_fields_it_can_write() {
     server.say(&old, "join", json!({}));
     let told = old.told();
     assert_eq!(told.last().unwrap()["values"], json!({}));
+}
+
+/// Who fills in the form of a part of an order is known by the mark they have among the people at the order, which is what the
+/// page is told of.
+#[test]
+fn the_marks_are_those_of_the_record_the_page_is_about() {
+    let server = Server::open();
+    let (ada, mut bob) = (server.page("ada", &[NAME]), server.page("bob", &[NAME]));
+    for page in [&ada, &bob] {
+        server.load_about(page, 2, &[NAME], 9);
+        server.say(page, "join", json!({}));
+    }
+    let peers = bob.all().into_iter().rfind(|frame| frame["form"] == "peers").unwrap();
+    let at_order = form_text(server.facade.watches().mark_of("ada", 9).unwrap());
+    assert!(peers["peers"].to_string().contains(&at_order), "{peers}");
+    assert!(!peers["peers"].to_string().contains(&server.mark("ada")), "{peers}");
 }
 
 /// A tab is out of the room once its page no longer shows the form, or no longer lets its user edit it.

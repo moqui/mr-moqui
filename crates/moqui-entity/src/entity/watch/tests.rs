@@ -688,7 +688,7 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
         read: true,
     });
     watches.register(part(&key, "main", 1), seen);
-    watches.show(key, session("s1"), 1, live(&[("main", 1)], 1));
+    watches.show(key.clone(), session("s1"), 1, live(&[("main", 1)], 1));
     let change = |user: &str, tab: &str, document: Option<&str>| {
         let change = Arc::new(super::Change {
             origin: super::Origin {
@@ -715,6 +715,15 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
     assert!(!document.changed);
     assert_eq!(document.documents, [Arc::from("WIKI:1")]);
     assert_eq!(watches.watchers_of(record).len(), 1);
+    // a part that shows the record in the screen that names it is told whose change it is too
+    watches.register(part(&key, "within", 2), made_up(&watches, 5, 1));
+    watches.show(key.clone(), session("s1"), 1, live(&[("main", 1), ("within", 2)], 2));
+    let _ = watches.take_news();
+    let change = Arc::new(super::Change::default());
+    watches.publish(&[(super::Record::Key(record), change)]);
+    let news = watches.take_news();
+    let told = news[0].scopes.iter().map(|scope| (&*scope.scope, scope.focus.len()));
+    assert_eq!(told.collect::<Vec<_>>(), [("main", 1), ("within", 1)]);
 }
 
 #[test]
@@ -1243,6 +1252,18 @@ fn a_form_is_shared_while_its_page_shows_it() {
     assert_eq!(at(&bob, 2).unwrap().kind("pay"), Some("number"));
     assert!(at(&ada, 2).is_none() && watches.form_of(&ada, 1, 71).is_none());
     assert_eq!(watches.tabs_with_form(70), [(ada.clone(), 1), (bob.clone(), 2)]);
+
+    // the record whose people the tab hears of: the form's own, else what the screen is about
+    let about = |record: u64| {
+        let of_part = Form {
+            key: 71,
+            record,
+            ..form(&[("name", "text")])
+        };
+        show(&ada, 1, 1, true, vec![of_part]);
+        watches.form_of(&ada, 1, 71).map(|shown| shown.about)
+    };
+    assert_eq!((about(7), about(8)), (Some(7), Some(7)));
 
     show(&ada, 2, 1, false, vec![form(&[("name", "text")])]);
     assert!(at(&ada, 1).is_none(), "nobody is shown there");
