@@ -3304,8 +3304,13 @@ itself: a person does, or automation the operator adds, such as a monitor of the
 The conf, the `.env` names and the commands are in
 [runtime/conf/local-failover](../runtime/conf/local-failover/README.md).
 
-- **The standby** has the same runtime and `.env` (the pairing's key, the edge node's address and pin, the crypt pass)
-  and an instance id and member key of its own (never copy `runtime/db`). Its data is one of: the same external
+- **The standby** has the same runtime and `.env` (the settings, with the edge node's address and pin) and an instance id
+  and member key of its own (never copy `runtime/db`). The secrets are not in `.env`: the crypt pass, and the keys that open
+  those in the database, the pairing's key among them, come with the first machine's recovery bundle (`moqui operator init
+  --from FILE`). A standby restored from it waits [sealed](#sealed-start) for the first machine's recovery shares (`moqui
+  operator unseal --recovery`), unless `moqui operator rekey --method ... --recovery` gave it a method of its own before,
+  which needs the shares and no server. Automation that starts it needs an automatic method (`tpm`, `kms`, `transit`).
+  Its data is one of: the same external
   database; a replica that is promoted before it starts; or the last backup restored (`moqui load-save`), mirrored off
   the first machine ([Backups](#backups)).
 - **Taking over.** With none of the pairing's members linked, the edge node admits the standby: it gets every name of
