@@ -7,6 +7,7 @@ spec({ server: false, timeout: 60 })
 // And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
 // The button of a heading stays in the heading, Space opens it too, and beside a field's label it has the label in its name. A
 // refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
+// What is typed before the value of now comes stays, too.
 // A text area with a default by the drop-down's choice takes it while it is empty or has the one before, never over what was typed.
 // The priority stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
 feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused; a text area keeps what was typed over its default", {
@@ -35,7 +36,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 if(String(url)==='/about'&&abouts.push(sent.project))return new Response({SUPP:'Which page?',IRON:'What for?'}[sent.project]||'',{status:200,headers:{'Content-Type':'text/plain'}});
                 if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
                 if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)',screenUrl:'/again'});}
-                if(String(url)==='/loadTitle')return answer({value:window.savedTitle||'Old title'});
+                if(String(url)==='/loadTitle'){if(window.slow)await new Promise(resolve=>{window.come=resolve;});return answer({value:window.savedTitle||'Old title'});}
                 if(String(url)==='/title'){
                     requests.push(sent);
                     if(window.held)await new Promise(resolve=>{window.release=resolve;});
@@ -119,6 +120,26 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         save()
         page.waitFor(() => document.getElementById('title').textContent === 'My title' && !document.querySelector('.q-popup-edit'))
         assert.deepEqual(page.evaluate(() => requests.slice(2).map(sent => sent.currentValue)), ['Old title', 'Bob title', 'Ann title'])
+        // on a slow line what is typed before the value of now is there stays, and is saved as a change of that value
+        page.evaluate(() => { window.savedTitle = 'Eve title'; window.slow = true; document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
+        page.waitFor(() => !!window.come && !!document.querySelector('.q-popup-edit input'))
+        page.locator(field).fill('Our title')
+        page.evaluate(() => { window.slow = false; window.come(); return true })
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-popup-edit input').value), 'Our title')
+        save()
+        page.waitFor(() => document.getElementById('title').textContent === 'Our title' && !document.querySelector('.q-popup-edit'))
+        assert.equal(page.evaluate(() => requests[requests.length - 1].currentValue), 'Eve title')
+        // and what was typed and not saved is gone when it is opened again
+        page.evaluate(() => { window.savedTitle = 'Our title'; document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
+        page.waitFor(() => !!document.querySelector('.q-popup-edit input') && !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        page.locator(field).fill('No title')
+        page.locator('.q-popup-edit').getByText('Cancel', {exact: true}).click()
+        page.waitFor(() => !document.querySelector('.q-popup-edit'))
+        page.keyboard.press('Space')
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Our title')
     },
 })
 

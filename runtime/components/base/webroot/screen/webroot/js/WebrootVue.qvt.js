@@ -2957,8 +2957,8 @@
     // (m-field-text) the button's name is the label and the text. The widget type is textarea or text-line; select (the options given,
     // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
     // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
-    // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
-    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
+    // editor opens, and what is typed before it comes stays; its answer {value, allowEmpty: true} adds Clear. A save posts what the
+    // editor started from as currentValue, shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
     // the answer's screenUrl is shown, for a save that changes more of the page than the text. The editor
     // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
@@ -3016,14 +3016,18 @@
             this.$refs.button.setAttribute("aria-labelledby", label.id + " " + this.id);
         },
         methods: {
-            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it
+            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it, and what was typed
+            // before the value of now came
             start(value, mayClear) {
+                const typed = String(this.editValue ?? "") !== this.startValue;
                 this.startValue = value === null || value === undefined ? "" : String(value);
-                if (!this.refused) this.editValue = this.startValue;
+                if (!this.refused && !typed) this.editValue = this.startValue;
                 this.mayClear = mayClear === true;
             },
             beforeShow() {
                 this.open = true;
+                // what was typed the last time and not saved is given up
+                if (!this.refused) this.editValue = this.startValue;
                 this.start(this.current);
                 if (!this.loadUrl || !this.loadUrl.length) return;
                 this.loading = true;
