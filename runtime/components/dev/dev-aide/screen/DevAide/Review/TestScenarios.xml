@@ -235,7 +235,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Spec: ${shown.specText || 'not saved as a spec yet'}" style="text-caption" id="TestScenarioSpec"/>
             <label type="p" text="Last runs: ${shown.resultsText}" condition="found.resultsShown &amp;&amp; specCommands.length" id="TestScenarioResults"/>
             <label type="p" text="${resultsNote}" condition="resultsNote" style="text-caption m-muted" id="TestScenarioNoResults"/>
-            <label type="p" text="Run them: ${specCommands.join(' ; ')}" condition="specCommands.length" style="text-caption m-muted" id="TestScenarioCommands"/>
+            <label type="p" text="Run them: ${specCommands.join(' ; ')}" condition="specCommands.length &amp;&amp; !resultsNote" style="text-caption m-muted" id="TestScenarioCommands"/>
             <!-- hemp: dev-aide:outline/TestScenarios#e6hz4, dev-aide:outline/TestScenarios#e9rsl -->
             <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
