@@ -1824,7 +1824,7 @@ nothing is left alone, as one with live updates of its own (Chat) should be.
   goes and they had asked for different things, the other's callback runs without a change, so that what it shows is watched
   again.
 - The callback runs beside what the user is doing, so a load that fails leaves the screen as it is: say so with
-  `moqui.handleAjaxError`, and take nothing away.
+  `moqui.handleAjaxError`, and take nothing away. The changes are then offered again, when there was no answer (no network, 429, 5xx).
 
 A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
 `co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when

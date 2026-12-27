@@ -461,6 +461,44 @@ test("a screen that names what is to be watched is told of that alone, and of no
     watch.follows = watch.follows.filter((follow) => follow.vm !== one);
 });
 
+test("changes whose load gets no answer are offered again, and not when the load is refused", async () => {
+    const one = {};
+    let shown = 0;
+    pages["/apps/Late/rows"] = pages["/apps/Data/rows"];
+    const load = () => moqui.request("/apps/Late/rows").then((result) => { shown = result.json.rows.length; }, () => {});
+    watch.follow(one, "/apps/Late", load, ["rows"]);
+    await load();
+    const late = Array.from(watch.parts.values()).find((found) => found.path === "/apps/Late/rows");
+    const before = shown;
+    order.lines.push(["L14", "14"]);
+    await checked(() => news(late));
+    const answer = globalThis.fetch;
+    // the server's answer to the loads of an Apply, not to a check
+    const applied = async (respond) => {
+        globalThis.fetch = async (url, init) => (new Headers(init.headers).get("X-Moqui-Watch-Check") ? answer(url, init) : respond());
+        try { await press("lists"); await until("the load", () => !watch.flying.size); } finally { globalThis.fetch = answer; }
+        return [shown, watch.state.lists];
+    };
+    assert.deepEqual(await applied(() => new Response("", { status: 503 })), [before, 1]);
+    assert.deepEqual(await applied(() => { throw new TypeError("no network"); }), [before, 1]);
+    // told of once more, it is still another than what is shown
+    await checked(() => news(late));
+    assert.equal(watch.state.lists, 1);
+    await press("lists");
+    await until("the rows", () => shown === order.lines.length);
+    assert.deepEqual([watch.state.lists, late.taking], [0, null]);
+    // a load of the page's own that fails later brings nothing back
+    globalThis.fetch = async () => new Response("", { status: 503 });
+    try { await load(); } finally { globalThis.fetch = answer; }
+    assert.equal(watch.state.lists, 0);
+    // a refusal is the screen's to say
+    order.lines.push(["L15", "15"]);
+    await checked(() => news(late));
+    assert.deepEqual(await applied(() => new Response("", { status: 403 })), [before + 1, 0]);
+    watch.follows = watch.follows.filter((follow) => follow.vm !== one);
+    watch.drop(late);
+});
+
 test("a screen shown twice takes the changes in both places, also in the dialog that is open over the page", async () => {
     vm.activeContainers.dialog.isShown = true;
     const dialog = await until("the dialog", () => { const at = vm.activeContainers.dialog.watchPart_; return at && at.live && vm.activeContainers.dialog; });

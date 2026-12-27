@@ -47,6 +47,8 @@
     const same = (a, b) => !moqui.fieldChanged({ v: a }, { v: b }, "v");
     const copy = (value) => (Array.isArray(value) ? value.slice() : value);
     const isFile = (value) => !!root.File && value instanceof root.File;
+    // no answer came (no network, a busy server), unlike a refusal and a request that was given up
+    const unanswered = (err) => !err.aborted && err.name !== "AbortError" && (!err.status || err.status === 429 || err.status >= 500);
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
@@ -253,7 +255,8 @@
             const had = vm.watchPart_;
             if (had && watch.parts.get(had.id) === had) return had;
             const part = raw({ id: "p" + (++watch.partNo), vm, owner: owner || vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
-                due: 0, checkedAt: 0, step: 0, at: 0,
+                // what a follower is loading after an Apply, until the load is answered: {pending, text, textAt} as they were, and the last load before it
+                taking: null, due: 0, checkedAt: 0, step: 0, at: 0,
                 // it may show what the record had before the user's own save; "asked": and is to be looked at for that
                 passed: false });
             vm.watchPart_ = part;
@@ -359,7 +362,9 @@
         answered(asked, result) {
             const { part, load } = asked;
             watch.flying.delete(load);
-            if (watch.parts.get(part.id) !== part || load < part.load) return;
+            if (watch.parts.get(part.id) !== part) return;
+            if (part.taking && load > part.taking.after) part.taking = null;
+            if (load < part.load) return;
             const mark = result.headers.get(WATCHED);
             Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, at: watch.now(), passed: !!part.passed });
             part.text = part.live && !part.once ? result.text : null;
@@ -367,7 +372,16 @@
             watch.showNotice();
             watch.say();
         },
-        failed(asked) { watch.flying.delete(asked.load); },
+        // err: the refusal, or the error of a request with no answer
+        failed(asked, err) {
+            const { part, load } = asked;
+            watch.flying.delete(load);
+            const { taking } = part;
+            if (!taking || load <= taking.after || watch.parts.get(part.id) !== part || !unanswered(err)) return;
+            // the changes that were applied did not come, so the page shows what it did: they are offered again, or those since
+            Object.assign(part, { taking: null, text: taking.text, textAt: taking.textAt, pending: part.pending || taking.pending });
+            watch.showNotice();
+        },
 
         // ---- the socket ----
 
@@ -603,7 +617,7 @@
             }
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
-            if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
+            if (failed && unanswered(failed)) {
                 watch.still(part, told, Math.max(WAITS[part.step], 15 * SECOND));
                 watch.say();
                 return;
@@ -1075,9 +1089,12 @@
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
             parts.forEach((part) => {
-                const { text, textAt, result, reload } = part.pending;
+                const { pending } = part;
+                const { text, textAt, result, reload } = pending;
                 part.pending = null;
                 if (part.follow) {
+                    const { text: shown, textAt: shownAt } = part.taking || part;
+                    part.taking = { pending, text: shown, textAt: shownAt, after: watch.loadNo };
                     Object.assign(part, { text, textAt });
                     watch.followersOf(part.path).forEach((follow) => followed.set(follow, (followed.get(follow) || []).concat(part.path)));
                 } else if (reload) part.vm.watchReload();
