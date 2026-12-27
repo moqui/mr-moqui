@@ -319,7 +319,8 @@ struct Flying {
 struct Owed {
     value: Json,
     flying: Option<Json>,
-    /// What the others had been told by then: when that is all still, what was typed since is made of `value`.
+    /// What the others had been told by then: when that is all still, what was typed since is made of `value`. None once they
+    /// told more: the draft may have this text again, which is no change of theirs to what was saved.
     base: Option<Json>,
 }
 
@@ -355,6 +356,8 @@ enum Tell {
     Read,
     /// That it has the text the user's own changes are made in, which bring what is new with them.
     Own,
+    /// What it has when the screen was read again: the server takes this one for an older one.
+    Next,
 }
 
 /// A field that is shared, as the user and the others have it (see the module).
@@ -388,7 +391,7 @@ struct Field {
     chosen: bool,
     /// The room is to be told of that, after what the user typed and once their own save was answered.
     tell: Option<Tell>,
-    /// What the record had before that, while the room was not told.
+    /// What the record had when the user's text was made of it, until a text came from the room with what it has since.
     untold: Option<Json>,
     owed: Option<Owed>,
 }
@@ -450,6 +453,11 @@ impl Field {
             let known = self.version.as_ref().filter(|(at, _)| at == version);
             self.saved = Some((version.to_string(), known.map(|(_, value)| value.clone())));
         }
+    }
+
+    /// Whether another's text is to be shown with the answer to a change that is still to be sent.
+    fn waits(&self) -> bool {
+        self.later.is_some() && self.flying.is_none()
     }
 
     /// Whether `now`, what the form shows, is what another put there.
@@ -733,9 +741,13 @@ impl Room {
                 field.stands_on(first.clone());
                 continue;
             }
-            if field.unsaved().is_some_and(|value| is_new || value == first) || (is_new && field.flying.is_some()) {
+            let is_next = field.tell == Some(Tell::Next);
+            if field.unsaved().is_some_and(|value| is_new || is_next || value == first)
+                || (is_new && field.flying.is_some())
+            {
                 field.tell = Some(Tell::Read);
-                field.untold = field.untold.take().or(before);
+                let lacks_it = field.kind == Kind::Long && field.base.as_ref().is_none_or(|base| lacks(base, first));
+                field.untold = field.untold.take().or(before).filter(|_| lacks_it);
             } else if is_new && field.kind == Kind::Long && field.unsaved().is_none() && values.edited.contains(name) {
                 changed.push((name.clone(), field.base.clone().unwrap_or_default(), first.clone()));
             }
@@ -939,6 +951,10 @@ impl Room {
         let old = anothers || self.sent.is_some();
         let draft = text_of(message.get("draft"));
         let gone = !self.draft.is_empty() && !draft.is_empty() && self.draft != draft;
+        if gone {
+            // the versions of another draft say nothing of this one's
+            self.saves.clear();
+        }
         let mut before = std::mem::take(&mut self.fields);
         let mut over = std::mem::take(&mut self.over);
         *self = Self {
@@ -989,7 +1005,7 @@ impl Room {
             let nothing_since = owed.as_ref().is_some_and(|owed| is_known(&owed.base));
             // the text of the record that the user's own was made in, which is another by now
             let made_in = if drafted && gone {
-                record
+                record.clone()
             } else {
                 agreed.clone().filter(|_| !drafted)
             };
@@ -1014,9 +1030,13 @@ impl Room {
                 None => edited,
             };
             let shown = mine.clone().unwrap_or_default();
+            // the draft may not have it yet, and be gone before it does
+            let has_not = |(value, _): &(Json, String)| kind == Kind::Long && base != first && lacks(value, &first);
+            let untold = record.filter(|record| *record != first && unsaved.as_ref().is_some_and(has_not));
             field = Field {
                 theirs: field.theirs.filter(|_| theirs),
                 record: Some(first.clone()),
+                untold,
                 ..Field::new(kind)
             };
             let Some((value, version)) = unsaved else {
@@ -1047,7 +1067,8 @@ impl Room {
                     }
                     continue;
                 }
-                // the record has another text by now than the user's was made in, which they did not see beside theirs
+                // the record has another text by now than the user's was made in: theirs goes in that, also when they kept it over that
+                // (only what they took of another is `chosen`)
                 let made_in = made_in.filter(|_| kind == Kind::Long && users && owed.is_none() && !chosen);
                 if let Some(made_in) = made_in {
                     self.enter_field(name.clone(), field, now);
@@ -1115,8 +1136,10 @@ impl Room {
                 continue;
             }
             // made in what the record has, which may be new to the draft: the server puts both in that, and answers with it
-            let stands = kind == Kind::Long && !anothers && mine.is_some() && base == first && base != value;
-            if stands && (changed || lacks(&value, &first)) {
+            // also when the record is another by the user's own save, which is on its way
+            let stands = kind == Kind::Long && mine.is_some() && base == first && base != value;
+            let lacks_it = stands && (!anothers || self.sent.is_some()) && lacks(&value, &first);
+            if lacks_it || (stands && !anothers && changed) {
                 (field.base, field.due) = (Some(base), true);
                 // which the form does not show before
                 field.later = Some((version, value));
@@ -1243,7 +1266,9 @@ impl Room {
             let known = field.record.as_ref().filter(|_| field.unsaved().is_none()).cloned();
             let known = known.filter(|known| lacks(&value, known));
             let is_base = field.version.is_none() && known.is_some() && known == field.base;
-            if is_base && field.flying.is_none() && values.now.contains_key(name) {
+            // one waits for that already
+            let waits = field.waits() && field.base.as_ref().is_some_and(|base| lacks(&value, base));
+            if waits || (is_base && field.flying.is_none() && values.now.contains_key(name)) {
                 field.later = Some((version, value));
                 self.typed(name, now);
                 return;
@@ -1255,6 +1280,7 @@ impl Room {
             if field.flying.is_some() {
                 field.later = Some((version, value));
             } else {
+                field.later = None;
                 let base = field.base.clone().unwrap_or_default();
                 self.now_is(name, (&base, None), (value, version), values, now);
             }
@@ -1293,6 +1319,7 @@ impl Room {
         let mine = values.text(name);
         let theirs = text_of(Some(&value));
         let via = via.cloned().or_else(|| field.saved_of(base));
+        let made_of = base.clone();
         let mut base = text_of(Some(base));
         let all = if let Some(via) = via {
             let saved = text_of(Some(&via));
@@ -1304,6 +1331,12 @@ impl Room {
         };
         // a text the user typed in stays theirs, whatever another puts beside that
         let own = mine != base || (values.edited.contains(name) && !field.is_theirs(values.now.get(name)));
+        if let Some(owed) = &mut field.owed {
+            owed.base.take_if(|known| *known != made_of || *known != value);
+        }
+        // the room has what the record had since
+        let has_all = |record: &Json| !lacks(&value, record);
+        field.untold.take_if(|_| field.record.as_ref().is_some_and(has_all));
         field.base = Some(value.clone());
         field.version = Some((version, value));
         if all != mine {
@@ -1324,6 +1357,7 @@ impl Room {
 
     fn acked(&mut self, name: &str, message: &Json, values: &mut Values, now: Instant) {
         let no = message.get("no").and_then(Json::as_u64);
+        let saves = self.saves();
         let Some(field) = self.fields.get_mut(name) else {
             return;
         };
@@ -1347,12 +1381,22 @@ impl Room {
         match version {
             Some(version) if field.kind != Kind::Long => field.version = Some((version, flying.value)),
             Some(version) => {
+                let value = message.get("value").cloned().unwrap_or_else(|| flying.value.clone());
                 // refused with the text there is: the change is made again in that, which lacks what the record had
-                if refused {
+                if refused && field.version.is_none() {
+                    // made in the text of a screen that is older than the record by now. When that may be by the user's own save,
+                    // what the draft lacks nobody took out: the change is sent again after the answer
+                    if saves && lacks(&value, &flying.base) {
+                        let newest = next.filter(|(one, _)| later(one, &version));
+                        field.later = newest.or(Some((version, value)));
+                        (field.base, field.refused) = (Some(flying.base), Some(flying.value));
+                        return;
+                    }
+                    field.tell = Some(Tell::Next);
+                } else if refused {
                     field.tell = Some(Tell::Read);
                 }
                 let base = if refused { &flying.base } else { &flying.value };
-                let value = message.get("value").cloned().unwrap_or_else(|| flying.value.clone());
                 self.now_is(name, (base, None), (value, version), values, now);
             }
             None => {
@@ -1423,10 +1467,11 @@ impl Room {
         if self.send_at.is_some_and(|at| at <= now) {
             out.extend(self.flush(values, false));
         }
-        // a save of the user's own that is on its way makes the record another
-        for (name, field) in self.fields.iter_mut().filter(|_| self.sent.is_none()) {
-            let tell = if field.due { None } else { field.tell.take() };
-            field.untold = field.untold.take().filter(|_| tell.is_none());
+        // a save of the user's own makes the record another
+        let saves = self.saves();
+        for (name, field) in self.fields.iter_mut().filter(|_| !saves) {
+            let waits = field.due || field.tell == Some(Tell::Next);
+            let tell = if waits { None } else { field.tell.take() };
             if let (Some(tell), Some(record)) = (tell, &field.record) {
                 let own = tell == Tell::Own;
                 out.push(if own {
@@ -1444,7 +1489,10 @@ impl Room {
         let changed = |(name, field): &(&String, &Field)| {
             let value = values.now.get(*name);
             let known = |one: &Option<Json>| one.is_some() && alike(one.as_ref(), value);
-            value.is_some() && field.base.is_some() && !field.due && !known(&field.base) && !known(&field.refused)
+            // another's text waits for the answer to a change, which was not taken before (acked)
+            let asks = field.waits() && field.refused.is_none();
+            let is_new = asks || (!known(&field.base) && !known(&field.refused));
+            value.is_some() && field.base.is_some() && !field.due && is_new
         };
         let names = self.fields.iter().filter(changed).map(|(name, _)| name.clone());
         for name in names.collect::<Vec<_>>() {
@@ -1464,7 +1512,7 @@ impl Room {
             let next = last && field.kind == Kind::Long && field.flying.is_some();
             let before = field.base.clone().unwrap_or_default();
             // the answer is to bring the others' text, whether there is something to send or not
-            let asks = field.later.is_some() && field.flying.is_none();
+            let asks = field.waits();
             let is_new = |value: &&Json| asks || !alike(Some(value), Some(&before));
             let Some(value) = values.now.get(name).filter(is_new) else {
                 continue;
@@ -1543,8 +1591,21 @@ impl Room {
     /// The save that was told of does not go: a field is not filled in right.
     pub fn not_sent(&mut self) -> Option<Json> {
         self.hurry = false;
+        self.asks();
         self.joined
             .then(|| json!({ "form": "saved", "ok": false, "fields": {} }))
+    }
+
+    /// Whether a save of the user's own is on its way, or about to go.
+    fn saves(&self) -> bool {
+        self.hurry || self.sent.is_some()
+    }
+
+    /// That is over, so the server takes the screen for one of the record as it is again: what it refused meanwhile is sent.
+    fn asks(&mut self) {
+        for field in self.fields.values_mut().filter(|field| field.waits()) {
+            field.refused = None;
+        }
     }
 
     /// Whether the draft has all that the form shows, or is not to be waited for: the first answer to a join is.
@@ -1620,6 +1681,7 @@ impl Room {
         let Some(sent) = self.sent.take() else {
             return Vec::new();
         };
+        self.asks();
         let mut told = serde_json::Map::new();
         let mut owns = Vec::new();
         // of the short fields what was saved, and the version of the draft the user had seen
@@ -1672,7 +1734,7 @@ impl Room {
                 continue;
             };
             // the draft that came as the user joined is to be shown in the answer to their change, which is still to be sent
-            let came = field.later.is_some() && field.flying.is_none();
+            let came = field.waits();
             // with nothing else in the draft the others have what was saved, and what was typed since is new to them
             let nothing = !came && field.flying.is_none() && field.unsaved().is_none();
             // unless another's saved text came in it meanwhile: the screen says which was saved last
@@ -1691,6 +1753,7 @@ impl Room {
             }
             let had = field.tell == Some(Tell::Read) && field.record.as_ref() == Some(&owed.value);
             field.record = Some(owed.value.clone());
+            field.untold = None;
             if ahead && field.kind == Kind::Long {
                 // with nothing in the draft that the user knows of, what another put there now is to get it, and so it is when
                 // the record had it before, as the user came
@@ -2276,14 +2339,23 @@ mod tests {
         room.turn(&form, now);
         let sent = room.turn(&form, at(now, 250));
         let ack = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "version": "2-1" });
-        // the draft that is gone had it, or not
-        for arrives in [false, true] {
+        // the draft that is gone had it, or not, and the room was told of the record or not, which it did not answer
+        for (arrives, told) in [(false, false), (true, false), (true, true)] {
             let mut room = room.clone();
             if arrives {
                 room.hear(&ack, &mut form, now);
             }
             let mut form = note("One two mine", "One big two");
             room.reread(&mut form, now);
+            if told {
+                assert_eq!(room.turn(&form, now)[0]["form"], "record");
+                // the draft comes once more, still without it
+                room.lost(now);
+                room.joins(now);
+                let same = joined_to("1", json!({ "note": ["One two mine", "2-1"] }));
+                room.hear(&same, &mut form, now);
+                assert_eq!(room.turn(&form, now)[0]["form"], "record");
+            }
             room.lost(now);
             room.joins(now);
             room.hear(&joined_to("2", json!({})), &mut form, now);
@@ -2292,6 +2364,146 @@ mod tests {
             assert_eq!(sent[0]["from"], "One big two");
             assert_eq!(sent[0]["edit"], json!([[11, 0, " mine"]]));
         }
+
+        // the answer brought it, and the user took it out: that is theirs
+        room.hear(&ack, &mut form, now);
+        let mut form = note("One two mine", "One big two");
+        room.reread(&mut form, now);
+        room.turn(&form, now);
+        let set = json!({ "form": "set", "field": "note", "value": "One big two mine", "version": "3-1" });
+        room.hear(&set, &mut form, now);
+        let mut form = note("One two mine", "One big two");
+        room.lost(now);
+        room.joins(now);
+        room.hear(&joined_to("2", json!({})), &mut form, now);
+        assert_eq!(form.now["note"], "One two mine");
+    }
+
+    /// The draft has the text again that it had before the user saved: what another types in it then is theirs, though the user
+    /// had saved the same words.
+    #[test]
+    fn what_another_types_in_a_text_that_is_back_stays() {
+        let now = Instant::now();
+        let mut room = joining(now);
+        room.hear(&joined_to("1", json!({})), &mut note("One", "One"), now);
+        let form = note("One two", "One");
+        room.turn(&form, now);
+        let no = room.turn(&form, at(now, 250))[0]["no"].clone();
+        let mut form = note("One two three", "One");
+        room.posted(&form);
+        room.saved(true, &mut form);
+        let mut form = note("One two three", "One two three");
+        let ack = json!({ "form": "ack", "field": "note", "no": no, "version": "2-1", "value": "One two x" });
+        room.hear(&ack, &mut form, now);
+        let sent = room.turn(&form, at(now, 500));
+        assert_eq!(sent[0]["base"], "2-1", "{sent:?}");
+        let no = sent[0]["no"].clone();
+        room.hear(
+            &json!({ "form": "ack", "field": "note", "no": no, "version": "3-1" }),
+            &mut form,
+            now,
+        );
+        // both take theirs out, and the other types on
+        for (value, version) in [("One two", "4-2"), ("One two three four", "5-2")] {
+            let set = json!({ "form": "set", "field": "note", "value": value, "version": version });
+            room.hear(&set, &mut form, now);
+            assert_eq!(form.now["note"], value);
+        }
+        let sent = room.turn(&form, at(now, 900));
+        assert!(!sent.iter().any(|one| one["form"] == "set"), "{sent:?}");
+    }
+
+    /// The versions of a draft that is gone are not those of the next, which may have the same.
+    #[test]
+    fn what_was_saved_of_a_draft_that_is_gone_says_nothing_of_the_next() {
+        let now = Instant::now();
+        let mut room = joining(now);
+        let mut form = note("One two", "One two");
+        let draft = |text: &str| json!({ "note": [text, "5-1"] });
+        room.hear(&joined_to("1", draft("One two three")), &mut form, now);
+        room.posted(&form);
+        room.saved(true, &mut form);
+        let mut form = note("One two three", "One two three");
+        room.lost(now);
+        room.joins(now);
+        room.hear(&joined_to("2", draft("One two three four")), &mut form, now);
+        assert_eq!(form.now["note"], "One two three four");
+    }
+
+    /// The user's own save is on its way, and the server takes their screen for one older than the record: what the draft lacks
+    /// of what they saved before nobody took out, and their change goes again after the answer.
+    #[test]
+    fn a_change_refused_while_the_user_saves_takes_nothing_out_that_was_saved() {
+        let now = Instant::now();
+        for (ok, old, waits) in [
+            (true, false, false),
+            (false, false, false),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            let mut room = joining(now);
+            let mut form = note("mine One two new", "One two new");
+            if old {
+                // the save was written before the user joined
+                room.posted(&form);
+            }
+            let mut message = joined_to("1", json!({ "note": ["One two three", "4-1"] }));
+            message["old"] = json!(old);
+            room.hear(&message, &mut form, now);
+            let sent = room.save(&form, now);
+            assert_eq!(sent[0]["from"], "One two new");
+            if !waits {
+                room.posted(&form);
+            }
+            let refused = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "refused": true, "version": "5-1", "value": "One two three." });
+            room.hear(&refused, &mut form, now);
+            assert!(form.puts.is_empty(), "{:?}", form.puts);
+            if waits {
+                assert!(room.settled());
+                room.posted(&form);
+            }
+            assert!(room.turn(&form, at(now, 250)).is_empty());
+            assert!(room.turn(&form, at(now, 900)).is_empty(), "not before the answer");
+            room.saved(ok, &mut form);
+            let mut sent = room.turn(&form, at(now, 1000));
+            assert!(
+                sent.is_empty(),
+                "the change goes before what is told of the record: {sent:?}"
+            );
+            sent = room.turn(&form, at(now, 1500));
+            assert_eq!(sent[0]["from"], "One two new");
+            assert_eq!(sent[0]["edit"], json!([[0, 0, "mine "]]));
+            assert_eq!(sent.get(1).map(|own| own["own"] == true), ok.then_some(true));
+            let ack = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "version": "6-1", "value": "mine One two new three." });
+            room.hear(&ack, &mut form, now);
+            assert_eq!(form.now["note"], "mine One two new three.");
+        }
+    }
+
+    /// What an older screen has is told to the room when that was read again, not with the user's own save in between.
+    #[test]
+    fn what_a_screen_older_than_the_record_has_is_not_told() {
+        let now = Instant::now();
+        let mut room = joining(now);
+        room.hear(&joined_to("1", json!({})), &mut note("One two", "One two"), now);
+        let mut form = note("One", "One two");
+        room.notice(&form, now);
+        let sent = room.turn(&form, at(now, 250));
+        let refused = json!({ "form": "ack", "field": "note", "no": sent[0]["no"], "refused": true, "version": "5-2", "value": "Another" });
+        room.hear(&refused, &mut form, now);
+        let told = |sent: &[Json]| sent.iter().filter(|one| one["form"] == "record").count();
+        assert_eq!(told(&room.turn(&form, at(now, 250))), 0);
+        room.reread(&mut form, now);
+        assert_eq!(told(&room.save(&form, now)), 0);
+        let no = room.no;
+        room.hear(
+            &json!({ "form": "ack", "field": "note", "no": no, "version": "6-2" }),
+            &mut form,
+            now,
+        );
+        assert_eq!(told(&room.turn(&form, at(now, 900))), 0, "the save is about to go");
+        room.not_sent();
+        assert_eq!(told(&room.turn(&form, at(now, 900))), 1);
     }
 
     /// What the user typed on in what they saved goes in the others' text as a change of that, not of what the draft had before.

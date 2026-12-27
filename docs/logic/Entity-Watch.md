@@ -82,11 +82,14 @@ field they are in, until they choose **Stop editing together** or leave the page
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
 - **A save from outside**, by someone who does not edit the form together with them: what it changed in a text area is put in the
-  text of those who do, once for all of them, and nobody is asked. When the others' text lacks what the record has, the form
-  shows it only when the server has put both together, so a save pressed meanwhile takes nothing out. In another field the
-  draft's value stands until one of them saves. When such a save was sent before the user could see a value that the others
-  saved meanwhile, and so put the older one back, the others' value is in the draft again and goes with the next save. A value
-  the form was made with the user has seen, and what they save over it stands.
+  text of those who do, once for all of them, and nobody is asked. When the others' text lacks what the record has, the form of
+  who joins, or has a field in which nothing was unsaved yet, shows it only when the server has put both together, so a save
+  pressed meanwhile takes nothing out. Who is in the room with an unsaved text keeps that until the server's text with what was
+  saved arrives (below). In another field the draft's value stands until one of them saves. When such a save was sent before the
+  user could see a value that the others saved meanwhile, and so put the older one back, the others' value is in the draft again
+  and goes with the next save. A value the form was made with the user has seen, and what they save over it stands.
+- **Keep mine**, chosen in a text area when the changed page is read, keeps the user's words. The others' saved words come in
+  again, beside the user's, when they edit the form together after that; only what the user takes out then stays out.
 - **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
   others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
   A save made without a connection is told to the others when there is one again, so no older value goes over it.
@@ -96,15 +99,21 @@ field they are in, until they choose **Stop editing together** or leave the page
 - **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told once that the others do not see it. They can save it.
 - A date and time shows in each user's own time zone, a number with their own separators.
 - **What may still go wrong.** Seldom, and nearly always when a connection was lost, the server was started again, or somebody
-  saved while others joined:
+  saved while others joined. Text can be lost in the first two:
+  - What somebody saved is gone from the record when another saves a form that does not have it yet. Of two saves sent before
+    either user was told of the other's the later one stands, as for people who do not edit together, also when both edit together
+    but one has no connection or is only just joining. The same happens when one of those in the room presses Save in the moment
+    before the server's text with what was saved from outside arrived, and when a screen that was read before another's save
+    arrives after it, and is saved.
+  - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
   - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
-    common, and are not when each user changed most of theirs alone and then kept their own or saved it. Nothing is lost.
+    common, and are not when each user changed most of theirs alone and then kept their own or saved it.
   - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
     its way.
-  - Of two saves sent before either user was told of the other's the later one stands, as for people who do not edit together, also
-    when both edit together but one has no connection or is only just joining. What somebody saved from outside is likewise gone
-    when one of those in the room pressed Save in the moment before the server's text with it arrived.
+  - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
+    saved it at once, or when one was asked about it and took a value that the other had left the form with.
   - Who presses Save and closes the page before the answer leaves the others with the values from before that save in their form.
+    The others' own save then waits for up to 20 seconds, as it does when the one who saves stops editing together meanwhile.
 
 Which forms:
 
