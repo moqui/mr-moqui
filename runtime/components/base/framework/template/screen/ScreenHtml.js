@@ -409,7 +409,8 @@
             const byDefault = at(n, "default-transition") ? Object.assign(remote(n, at(n, "default-transition")), { "data-default": true }) : null;
             w("<textarea" + A(Object.assign({
                 name: fnm(n), id: fid(n), cols: at(n, "cols") || null, rows: at(n, "rows") || "3", "data-wide": at(n, "cols") ? null : true,
-                readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, title: tip(n), form: owner()
+                readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, required: validate(n.parent).required || null,
+                title: tip(n), form: owner()
             }, byDefault)) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
         };
 

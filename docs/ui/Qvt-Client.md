@@ -74,6 +74,9 @@ with the `default`, language and locale entries merged.
 screen) with the extra path and query, and gives `callback` a component. It returns an object with `abort()`.
 
 - `205` and `X-Redirect-To`: the shell goes to that address (a redirect of a render that is always standalone).
+- `403` and `404`: `callback` gets a component that says why where the screen would be (`moqui.refusalWords`): the errors the answer has,
+  without their codes, else that the user may not open the page or that there is none. The shell shows the same when the menu data of a page
+  is refused. Any other failure is a notice (`moqui.handleLoadError`).
 - `.qvue`: the text is a component file: `<template>`, `<script>` (`module.exports =`, `export default` or `define(...)`) and `<style>`.
 - **Bundled qvue.** A page on the runtime build of Vue (no template compiler, so a policy without `unsafe-eval`: a PASS island) whose
   `qvt.handles` lists `bundled-qvue` loads a `.qvue` as `<url>?_qvt=bundle` with a script element (`moqui.loadBundledQvue`,
@@ -188,7 +191,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-form-list` | a list drawn by the client from rows it fetches, with sort, pages, selection (the `m-sel` column) and sub rows (see below); the page buttons are written again under a list of more than one page, after the table |
 | `m-form-paginate`, `m-form-go-page`, `m-form-column-config` | page buttons, jump to a page, the column picker |
 | `m-scope`, `m-static-form-list` | written by `ScreenQvtStatic.js` only: a scope over a form-single's map, and the form-list of a server-static screen (see Server-static screens) |
-| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
+| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`). Both take `required`, refused at the field while it is empty (a text area with `editor-type` `html`, `rich`, `rich-light` or `code` does not: the server refuses it). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
 | `m-rich-text` | the Tiptap editor (see Rich text below): the `m-*` model contract (`v-model` or `model-value`, `name`, the change tint and field errors in an `m-form`, a hidden input), `light`, `placeholder`, `rows`, `enter` (`newline`, or `submit`: Enter submits the form and emits `submit`, Shift+Enter is a line break; Ctrl+Enter always submits), `mention-url`, `mention-parameters`, `record-url`, `record-parameters`, `plain` (`v-model:plain`, the plain-text toggle), `plain-toggle`, `autofocus`, `disable`, `readonly`, `ai-opt-out` (no Assist text actions; also inside any `[data-ai-opt-out]`, [Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); emits `mention` with the `{id, label}` picked |
 | `m-coedit` | `m-rich-text` on a shared Yjs document (see Collaborative editing below): `doc-key` (required, `WikiPage:100023`), `placeholder`, `rows`, `light`, `readonly`, `user-name` (the page's `userFullName`), `user-color` (`#rrggbb`, else one of the user id); other attributes go to the editor. Emits `status`, `saved` and `fallback`; `html()` is the editor's HTML |
 | `m-scan-input` | the `scan-input` element (see Scan input below): `resolve-url` (the screen's `scanResolve`), `resolve-parameters`, `depends-on`, `allowed-types`, `scan-id-field`, `auto-submit`, `confirm`, `placeholder`; in an `m-form` it fills `name`, `name_type`, `name_scanText` and the scan id field; emits `update:modelValue` and `resolved` (`{match, parsed, scanId, scanText}`) |
@@ -292,9 +295,9 @@ A reload in place that no form asked for, or a change made elsewhere that the pa
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
 as it closes. The page does not scroll to it.
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
-while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on its
-button again; in a form with a `focus-field` it goes to the field with the error, else to the `focus-field`, its text selected, so
-the correction is typed at once (`m-form` `focusRefused`).
+while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
+field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`
+`focusRefused`), and on its button again when there is neither.
 
 **A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it, by the screen that holds the
 box and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`. The macros write the holding

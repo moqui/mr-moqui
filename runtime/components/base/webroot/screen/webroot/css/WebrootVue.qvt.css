@@ -1144,6 +1144,8 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-lanes-linked .q-item { padding:6px 0; }
 .m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
 .m-lanes-sheet { min-width:100%; position:relative; }
+/* no lanes, so no columns to be as wide as */
+.m-lanes-empty { white-space:nowrap; }
 .m-lanes-heads { display:grid; position:sticky; top:0; z-index:4; background:var(--m-lanes-bg); }
 .m-lanes-head { font-weight:500; line-height:1.25; padding:4px 4px 4px 10px; min-height:36px; min-width:0; border-radius:6px 6px 0 0; background:color-mix(in srgb, var(--m-text) 7%, var(--m-lanes-bg)); }
 .m-lanes-head--target { box-shadow:inset 0 -2px 0 var(--q-primary); }

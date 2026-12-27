@@ -449,6 +449,41 @@ test("a qvt answer goes where its JSON says only when it is application/json, an
     }
 });
 
+test("a screen the server refuses says why in its place, in words without the code, and any other failure stays a notice", async () => {
+    const original = moqui.request;
+    const originalError = moqui.handleAjaxError;
+    const failures = [];
+    moqui.handleAjaxError = (err) => failures.push(err.status);
+    const answers = {
+        "/apps/Closed.qvt": { status: 403, text: '<div class="alert m-screen-errors" role="alert"><div>Error: ORGANIZATION_DENIED: Not this &lt;b&gt;organization&lt;/b&gt;</div><div>Note: ask for it</div></div>' },
+        "/apps/Hidden.qvt": { status: 403, text: "", json: { errors: 'View not permitted for path ["apps", "Hidden"]' } },
+        "/apps/Gone.qvt": { status: 404, text: "" }, "/apps/Broken.qvt": { status: 500, text: "" } };
+    moqui.request = (url) => Promise.reject(answers[url]);
+    const shown = async (path) => {
+        const comp = await new Promise((resolve) => moqui.loadComponent({ path }, resolve));
+        const drawn = comp.render();
+        assert.equal(drawn.props.role, "alert");
+        return drawn.children.map((line) => line.children);
+    };
+    // the page has no Vue: a render function asks it only for h
+    const originalVue = window.Vue;
+    window.Vue = { h: (tag, props, children) => Array.isArray(props) || typeof props === "string" ? { tag, props: {}, children: props } : { tag, props, children } };
+    try {
+        assert.deepEqual(await shown("/apps/Closed"), ["Not this <b>organization</b>", "Note: ask for it"]);
+        assert.deepEqual(await shown("/apps/Hidden"), ["You may not open this page"]);
+        assert.deepEqual(await shown("/apps/Gone"), ["There is no page at this address"]);
+        assert.deepEqual(failures, []);
+        moqui.loadComponent({ path: "/apps/Broken" }, () => assert.fail("a server error gives no component"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.deepEqual(failures, [500]);
+    } finally {
+        moqui.request = original;
+        moqui.handleAjaxError = originalError;
+        if (originalVue === undefined) delete window.Vue;
+        else window.Vue = originalVue;
+    }
+});
+
 test("an m-form sends the values of its number inputs as the server reads them in the user's locale", async () => {
     const formOptions = qvt.components["m-form"];
     const originalFetch = globalThis.fetch;

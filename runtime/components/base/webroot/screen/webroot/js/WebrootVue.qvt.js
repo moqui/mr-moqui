@@ -1122,7 +1122,7 @@
     moqui.notifyGrowl = (jsonObj) => {
         if (!jsonObj) return;
         const options = Object.assign({}, moqui.notifyOptsInfo, { type: moqui.getQuasarColor(jsonObj.type) || "info", message: jsonObj.title });
-        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, "View")];
+        if (jsonObj.link) options.actions = [moqui.linkNotifyAction(jsonObj.link, locText("View"))];
         notify(options);
         addNotify(jsonObj.title, jsonObj.type, jsonObj.link, jsonObj.icon);
     };
@@ -1135,6 +1135,20 @@
     moqui.NotFound = markRaw({ name: "mNotFound", render() {
         const h = root.Vue.h;
         return h("div", { id: "current-page-root" }, [h("h4", "Screen not found at " + root.Vue.toDisplayString(this.$root.currentPath))]);
+    } });
+    // Why the server refused a page, in words: the errors its answer has (write_errors of the server's sections.rs), without the code
+    // of each, else what the status says. "" when it is no refusal.
+    moqui.refusalWords = (err) => {
+        if (!err || (err.status !== 403 && err.status !== 404)) return "";
+        const text = moqui.isString(err.text) && err.text.indexOf("m-screen-errors") >= 0 ? err.text : "";
+        const lines = text ? Array.from(new root.DOMParser().parseFromString(text, "text/html").querySelectorAll(".m-screen-errors > div"), (line) =>
+            line.textContent.trim().replace(/^(?:Error: )?(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?:\[[^\]]*\])?: )?/, "")).filter((line) => line) : [];
+        return lines.join("\n") || locText(err.status === 403 ? "You may not open this page" : "There is no page at this address");
+    };
+    // in the place of a page, dialog or container that the server refused: why
+    moqui.refusedPage = (words) => markRaw({ name: "mRefusedPage", render() {
+        const h = root.Vue.h;
+        return h("div", { id: "current-page-root", class: "q-pa-md", role: "alert" }, words.split("\n").map((line) => h("p", line)));
     } });
     moqui.EmptyComponent = markRaw({ name: "mEmptyComponent", render() {
         const h = root.Vue.h;
@@ -1450,7 +1464,11 @@
                 console.error(err);
                 moqui.notifyMessages(null, err.message);
                 if (rootVm()) rootVm().loading = 0;
-            } else moqui.handleLoadError(err);
+                return;
+            }
+            const words = moqui.refusalWords(err);
+            if (words) callback(moqui.refusedPage(words));
+            else moqui.handleLoadError(err);
         }).finally(() => { controller.over = true; });
         return controller;
     };
@@ -3778,14 +3796,14 @@
                 if (this.mWizard) this.mWizard.stepRefused(this);
                 this.focusRefused();
             },
-            // After a refusal the cursor of a form with a focus-field goes to the field to be corrected, its text selected: the one
-            // with an error, else the focus-field. A submit by Enter leaves the focus on the button (Quasar's own does), where what
+            // After a refusal the cursor goes to the field to be corrected, its text selected: the one with an error, else the
+            // focus-field of a form that has one. A submit by Enter leaves the focus on the button (Quasar's own does), where what
             // is typed or scanned next is lost. A user who has gone elsewhere meanwhile stays there.
             focusRefused() {
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 const at = root.document.activeElement;
-                if (!this.focusField || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const failed = Object.keys(this.fieldErrors);
+                if ((!this.focusField && !failed.length) || !el || (at && at !== root.document.body && at !== this.pressed && !(at.contains && at.contains(this.pressed)))) return;
                 const wanted = failed.length && !failed.includes(this.focusField) ? failed : [this.focusField];
                 const field = wanted.map((name) => formFocus.target(el, name)).find(Boolean) || formFocus.target(el, this.focusField);
                 if (!field || !field.focus) return;
@@ -5257,7 +5275,8 @@
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
-            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String },
+            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, required: Boolean,
+            requiredMessage: { type: String, default: "Required" } },
         emits: ["update:modelValue"],
         data() {
             return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
@@ -5279,15 +5298,21 @@
             '</div>' +
             '<div v-else-if="editorType === \'md\'" class="m-text-area-editor">' +
                 '<q-input type="textarea" dense outlined stack-label hide-bottom-space :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
-                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow v-bind="errorAttrs">' +
+                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow :rules="requiredRules" v-bind="errorAttrs">' +
                     '<template v-slot:after><q-btn flat round dense size="sm" :icon="preview ? \'edit\' : \'visibility\'" :aria-label="preview ? \'Edit\' : \'Preview\'" :aria-pressed="preview ? \'true\' : \'false\'" @click="togglePreview"><q-tooltip>{{preview ? \'Edit\' : \'Preview\'}}</q-tooltip></q-btn></template>' +
                 '</q-input>' +
                 '<div v-if="preview" class="q-pa-sm markdown-preview" v-html="previewHtml"></div>' +
             '</div>' +
             '<q-input v-else type="textarea" dense outlined stack-label hide-bottom-space no-error-icon :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
-                ' :cols="cols" :readonly="readonly" :autogrow="autogrow" :maxlength="maxlength" :disable="disable" :form="form" :bg-color="bg" v-bind="errorAttrs">' +
+                ' :cols="cols" :readonly="readonly" :autogrow="autogrow" :maxlength="maxlength" :disable="disable" :form="form" :bg-color="bg" :rules="requiredRules" v-bind="errorAttrs">' +
                 '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip>' +
             '</q-input>',
+        computed: {
+            // of the two plain editors; an empty formatted text or code is refused by the server
+            requiredRules() {
+                return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
+            }
+        },
         created() {
             if (this.editorType !== "code" || this.codeReady) return;
             moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
@@ -15243,7 +15268,15 @@
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
                 }, (err) => {
-                    if (menuGeneration === this.menuLoadGeneration) moqui.handleAjaxError(err);
+                    if (menuGeneration !== this.menuLoadGeneration) return;
+                    // a page the user may not open, or none: said where it would be, until the next one
+                    const words = moqui.refusalWords(err);
+                    const top = this.activeSubscreens[0];
+                    if (!words || !top) { moqui.handleAjaxError(err); return; }
+                    this.activeSubscreens.splice(1);
+                    top.pathName = null;
+                    top.activeComponent = moqui.refusedPage(words);
+                    top.useKey++;
                 });
 
                 if (pushState) root.history.pushState(null, this.ScreenTitle, url);

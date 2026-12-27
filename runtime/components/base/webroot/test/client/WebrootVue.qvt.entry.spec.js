@@ -306,7 +306,7 @@ feature("an add row comes back to its field after its save, and the screen's key
     },
 })
 
-// A refused save of a form with a focus-field (m-form focusRefused): the cursor is in the field to be corrected, with its text
+// A refused save (m-form focusRefused): the cursor is in the field to be corrected, with its text
 // selected, so what is typed or scanned next takes its place; a user who has gone elsewhere stays there.
 feature("after a refusal the cursor is in the field with the error, else in the focus-field, and what is typed takes its place", {
     expect() {
@@ -317,7 +317,11 @@ feature("after a refusal the cursor is in the field with the error, else in the 
               <m-form id="Count" action="/count" focus-field="quantity" :fields-initial="{quantity:'',reason:'r'}" v-slot="form">
                 <m-text-line id="Count_quantity" name="quantity" label="Counted" v-model="form.fields.quantity"></m-text-line>
                 <m-text-line id="Count_reason" name="reason" label="Reason" v-model="form.fields.reason"></m-text-line>
-                <q-btn id="Count_enter" type="submit" label="Enter"></q-btn></m-form></div>
+                <q-btn id="Count_enter" type="submit" label="Enter"></q-btn></m-form>
+              <m-form id="Plain" action="/plain" :fields-initial="{note:'n',reason:'r'}" v-slot="form">
+                <m-text-line id="Plain_note" name="note" label="Note" v-model="form.fields.note"></m-text-line>
+                <m-text-line id="Plain_reason" name="reason" label="Reason" v-model="form.fields.reason"></m-text-line>
+                <q-btn id="Plain_enter" type="submit" label="Enter"></q-btn></m-form></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.refusal={status:400,body:{errors:['No']}};
@@ -344,6 +348,10 @@ feature("after a refusal the cursor is in the field with the error, else in the 
         page.evaluate(() => { window.refusal = {status: 200, body: {validationErrors: [{field: 'reason', message: 'Give another'}], errors: ['Give another']}}; return true })
         page.keyboard.press("Enter")
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Count_reason')
+        // the field with the error of a form that has no focus-field
+        page.locator('#Plain_note').click()
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Plain_reason')
         // gone elsewhere while it was sent
         page.locator('#Count_quantity').click()
         page.evaluate(() => { hold = true; return true })
