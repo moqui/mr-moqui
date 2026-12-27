@@ -631,3 +631,41 @@ fn a_default_property_in_a_later_conf_reaches_the_refusal() {
         "{err}"
     );
 }
+
+/// The merge reads the first of an element that a conf has one of, whichever it is, so the file is told of the others. What
+/// has a key or is a component's own may be there twice.
+#[test]
+fn an_element_a_conf_file_gives_twice_is_told_of() {
+    let conf = MNode::parse_text(
+        "MoquiConf.xml",
+        r#"<moqui-conf>
+    <screen-facade><screen location="a"><subscreens-item name="A" location="x"/></screen></screen-facade>
+    <webapp-list>
+        <webapp name="webroot"><session-config timeout="60"/><session-config timeout="90"/></webapp>
+        <webapp name="other"><session-config timeout="30"/></webapp>
+    </webapp-list>
+    <pass backend-url="a"/>
+    <pass backend-url="b"/>
+    <screen-facade><screen location="b"/></screen-facade>
+</moqui-conf>"#,
+    )
+    .unwrap();
+    let again = |path: &str, line, first_line| super::GivenAgain {
+        path: path.to_string(),
+        line,
+        first_line,
+    };
+    assert_eq!(
+        super::given_again(&conf),
+        [
+            again("webapp-list/webapp/session-config", 4, 4),
+            again("screen-facade", 9, 2)
+        ]
+    );
+    // and only the first is merged
+    let base = MNode::parse_text("base", "<moqui-conf><screen-facade/></moqui-conf>").unwrap();
+    super::merge_conf(&base, &conf);
+    let screens = base.first_named("screen-facade").unwrap().children_named("screen");
+    assert_eq!(screens.len(), 1);
+    assert_eq!(screens[0].attribute("location").as_deref(), Some("a"));
+}
