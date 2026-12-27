@@ -535,6 +535,14 @@ test("a text changed in many places goes as one, and one the server does not tak
     moqui.notifyMessages = notify;
     await type("note", "short");
     await until("the next", () => room.draft.note[0] === "short");
+    // two words that have the letters of the one in whose place they came are not letters put in that
+    before = sets().length;
+    await type("note", "shot and port");
+    await until("both words", () => setsOf("note", before).length && room.draft.note[0] === "shot and port");
+    assert.deepEqual(setsOf("note", before)[0].edit, [[0, 5, "shot and port"]]);
+    await type("note", "short");
+    await until("the one again", () => room.draft.note[0] === "short");
+    assert.deepEqual(setsOf("note", before)[1].edit, [[0, 13, "short"]]);
 });
 
 test("what the others saved while the user was out is taken once, and what the user saved without a connection is not undone", async () => {

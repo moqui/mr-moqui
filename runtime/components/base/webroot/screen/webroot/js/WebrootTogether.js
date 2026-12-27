@@ -179,13 +179,16 @@
             if (steps[step] === "out") { one[1] += from[i].length; place += from[i++].length; } else one[2] += to[j++];
         }
         // within a word that got longer or shorter, only what was put in it or taken out; of a word in another's place nothing is
-        // kept, or two such by two users would mix
+        // kept, nor of one in the place of two, or two such by two users would mix
         return list.map((change) => {
             if (!change[1] || !change[2]) return change;
-            const [at, out, put] = changeOf(a.slice(change[0], change[0] + change[1]), change[2]);
-            return out && put ? change : [change[0] + at, out, put];
+            const old = a.slice(change[0], change[0] + change[1]);
+            const [at, out, put] = changeOf(old, change[2]);
+            return (out && put) || isMixed(put || old.slice(at, at + out)) ? change : [change[0] + at, out, put];
         });
     };
+    // Whether a part of a text has some of a word and something else.
+    const isMixed = (part) => /[\p{L}\p{N}\p{M}_]/u.test(part) && /[^\p{L}\p{N}\p{M}_]/u.test(part);
     // The words, not the spaces, that are in each of the two once are what both have, in the longest order they have in common, and
     // the shortest way is found between them. A word stays itself then, wherever a user put others around it (patience).
     const shortest = (from, to) => {
