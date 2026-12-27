@@ -368,6 +368,21 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
             keys(&["telemetry", "operations", "operation"]),
             None,
         );
+        // A component declares its client events, and its case entities, beside the framework's.
+        base_telemetry.merge_child_with_child_key(
+            &over_telemetry,
+            "client",
+            "event",
+            keys(&["telemetry", "client", "event"]),
+            None,
+        );
+        base_telemetry.merge_child_with_child_key(
+            &over_telemetry,
+            "cases",
+            "case",
+            keys(&["telemetry", "cases", "case"]),
+            None,
+        );
     }
     merge_server_stats(base, over);
     merge_webapps(base, over);

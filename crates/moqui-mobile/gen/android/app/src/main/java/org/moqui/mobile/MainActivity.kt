@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
@@ -113,6 +114,8 @@ class MainActivity : TauriActivity() {
     ScreenSecurity.attach(this)
     networkWatch.register(applicationContext)
     SiteSignIn.appStarted()
+    // the shell's own telemetry at the server's level: read after the first frame, started off the main thread
+    Measure.start(this)
     // the native code's library and context, then push (FCM, when the build has Firebase)
     Native.work {
       Native.ensure(applicationContext)
@@ -215,6 +218,13 @@ class MainActivity : TauriActivity() {
     ContactsSync.askHeld(this)
     askForCallsOnce()
     tellForceStopOnce()
+    // the telemetry level again: it may have changed while the app was away
+    Native.work { Measure.refresh(application) }
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    Measure.touched(this, event)
+    return super.dispatchTouchEvent(event)
   }
 
   override fun onPause() {

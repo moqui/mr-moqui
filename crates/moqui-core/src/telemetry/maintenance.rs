@@ -213,10 +213,246 @@ pub fn rollup_metrics(factory: &ExecutionContextFactory) -> Result<Document, Err
             cursor += width;
         }
     }
+    match rollup_client(&facade, now) {
+        Ok(count) => written += count,
+        Err(error) => {
+            failed += 1;
+            tracing::error!("client telemetry rollup failed: {error}");
+        }
+    }
     Ok(Document::from_iter([
         ("written".into(), Value::I64(written)),
         ("failed".into(), Value::I64(failed)),
     ]))
+}
+
+/// The client rollup metrics (telemetry/client.rs, C5.3): hour documents that outlive the 7-day client events and
+/// attempts, by service, version and event or task, outcome and reason.
+pub const CLIENT_EVENTS: &str = "moqui.client.events";
+pub const ATTEMPT_COUNT: &str = "moqui.attempt.count";
+pub const ATTEMPT_COST: &str = "moqui.attempt.cost_ms";
+pub const ATTEMPT_INPUTS: &str = "moqui.attempt.inputs";
+/// Bucket bounds of an attempt's time, in milliseconds, and of its inputs.
+const COST_BOUNDS: &[f64] = &[
+    100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10_000.0, 30_000.0, 60_000.0, 120_000.0, 300_000.0,
+];
+const INPUT_BOUNDS: &[f64] = &[0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+
+/// Roll the completed hours since the last client rollup (at most the last 24) up from `otel_logs` events and
+/// `otel_spans` attempts. Each hour's documents have fixed ids, so an hour done again replaces itself.
+fn rollup_client(facade: &SearchFacade, now: i64) -> Result<i64, Error> {
+    let end = now.div_euclid(HOUR) * HOUR;
+    let mut latest = SearchRequest::new(Query::all(vec![
+        Query::eq("granularity", Value::string("hour")),
+        Query::is_in("name", vec![Value::string(CLIENT_EVENTS), Value::string(ATTEMPT_COUNT)]),
+    ]));
+    latest.limit = 1;
+    latest.sort.push(SortField {
+        field: "bucket_start".into(),
+        descending: true,
+    });
+    let last = facade
+        .search(&Target::Index("otel_metrics".into()), &latest)?
+        .hits
+        .first()
+        .map(|hit| bucket_time(&hit.body))
+        .transpose()?;
+    // the last hour done is done again, for the records that came after it
+    let mut cursor = last.unwrap_or(end - 24 * HOUR).max(end - 24 * HOUR);
+    let mut written = 0;
+    while cursor < end {
+        let logs = scan(
+            facade,
+            crate::search::telemetry::LOGS,
+            Query::all(vec![
+                Query::exists("event_name"),
+                Query::range("timestamp", Some(Value::I64(cursor)), Some(Value::I64(cursor + HOUR))),
+            ]),
+            "timestamp",
+        )?;
+        let spans = scan(
+            facade,
+            crate::search::telemetry::SPANS,
+            Query::all(vec![
+                Query::eq("name", Value::string(super::client::ATTEMPT)),
+                Query::range("start", Some(Value::I64(cursor)), Some(Value::I64(cursor + HOUR))),
+            ]),
+            "start",
+        )?;
+        let documents = client_rollups(&logs, &spans, cursor, HOUR);
+        if !documents.is_empty() {
+            written += facade.index_entries("otel_metrics", documents)? as i64;
+        }
+        cursor += HOUR;
+    }
+    Ok(written)
+}
+
+/// Every record of `index` that matches `filter`, in pages by `time` (at most 200,000).
+fn scan(facade: &SearchFacade, index: &str, filter: Query, time: &str) -> Result<Vec<Document>, Error> {
+    let mut request = SearchRequest::new(filter);
+    request.limit = 1000;
+    request.sort = vec![
+        SortField {
+            field: time.into(),
+            descending: false,
+        },
+        SortField {
+            field: "__cursor".into(),
+            descending: false,
+        },
+    ];
+    let mut out = Vec::new();
+    loop {
+        let page = facade.search(&Target::Index(index.into()), &request)?;
+        let complete = page.hits.len() < request.limit;
+        if let Some(last) = page.hits.last() {
+            request.search_after = Some(vec![
+                last.body.get(time).cloned().unwrap_or(Value::Null),
+                Value::string(format!("{}:{}", last.document_id, last.id)),
+            ]);
+        }
+        out.extend(page.hits.into_iter().map(|hit| hit.body));
+        if complete || out.len() >= 200_000 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// One client rollup series: its dimensions and the values of its records.
+type Series = (Vec<(&'static str, String)>, Vec<f64>);
+
+/// The client rollup documents of one period from its client events and attempt spans: `moqui.client.events` (a
+/// count by service, version and event name), and by service, version, task, outcome and reason
+/// `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of the attempts' times) and `moqui.attempt.inputs` (of
+/// their input counts).
+pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width: i64) -> Vec<Document> {
+    let attribute = |document: &Document, key: &str| -> Option<Value> {
+        document.get(key).cloned().or_else(|| match document.get("attributes") {
+            Some(Value::Map(attributes)) => attributes.get(key).cloned(),
+            _ => None,
+        })
+    };
+    let text = |document: &Document, key: &str| {
+        attribute(document, key)
+            .map(|value| moqui_lib::object::to_plain_string(&value))
+            .unwrap_or_default()
+    };
+    // series key -> (dimensions, values)
+    let mut series: BTreeMap<(String, String), Series> = BTreeMap::new();
+    let mut add = |name: &'static str, dimensions: Vec<(&'static str, String)>, value: f64| {
+        let key = dimensions
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        series
+            .entry((name.to_string(), key))
+            .or_insert_with(|| (dimensions, Vec::new()))
+            .1
+            .push(value);
+    };
+    for log in logs {
+        let event = text(log, "event_name");
+        if event.is_empty() {
+            continue;
+        }
+        add(
+            CLIENT_EVENTS,
+            vec![
+                ("service.name", text(log, "service.name")),
+                ("service.version", text(log, "service.version")),
+                ("event_name", event),
+            ],
+            1.0,
+        );
+    }
+    for span in spans {
+        let dimensions = vec![
+            ("service.name", text(span, "service.name")),
+            ("service.version", text(span, "service.version")),
+            ("moqui.attempt.task", text(span, "moqui.attempt.task")),
+            ("moqui.attempt.outcome", text(span, "moqui.attempt.outcome")),
+            ("moqui.attempt.reason", text(span, "moqui.attempt.reason")),
+        ];
+        add(ATTEMPT_COUNT, dimensions.clone(), 1.0);
+        let nanos = super::number(span, "duration_nano");
+        add(ATTEMPT_COST, dimensions.clone(), (nanos / 1_000_000.0).max(0.0));
+        let inputs = attribute(span, "moqui.input.count")
+            .and_then(|value| moqui_lib::object::to_plain_string(&value).parse::<f64>().ok())
+            .filter(|count| count.is_finite() && *count >= 0.0);
+        if let Some(inputs) = inputs {
+            add(ATTEMPT_INPUTS, dimensions, inputs);
+        }
+    }
+    series
+        .into_iter()
+        .map(|((name, key), (dimensions, values))| {
+            use sha2::Digest as _;
+            let fingerprint = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(format!("{name}\n{key}").as_bytes()));
+            let mut document = Document::default();
+            document.insert("_id".into(), Value::string(format!("{fingerprint}:hour:{bucket}")));
+            document.insert("name".into(), Value::string(&name));
+            document.insert("series_fingerprint".into(), Value::String(fingerprint));
+            document.insert("bucket_start".into(), Value::I64(bucket));
+            document.insert("bucket_end".into(), Value::I64(bucket + width));
+            document.insert("granularity".into(), Value::string("hour"));
+            document.insert("source.name".into(), Value::string("rollup"));
+            document.insert("source.id".into(), Value::string("rollup"));
+            let count = values.len() as i64;
+            let sum: f64 = values.iter().sum();
+            document.insert("count".into(), Value::I64(count));
+            document.insert("sum".into(), Value::F64(sum));
+            let bounds = match name.as_str() {
+                ATTEMPT_COST => Some(COST_BOUNDS),
+                ATTEMPT_INPUTS => Some(INPUT_BOUNDS),
+                _ => None,
+            };
+            match bounds {
+                Some(bounds) => {
+                    document.insert("aggregation".into(), Value::string("histogram"));
+                    document.insert(
+                        "unit".into(),
+                        Value::string(if name == ATTEMPT_COST { "ms" } else { "1" }),
+                    );
+                    let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    document.insert("min".into(), Value::F64(min));
+                    document.insert("max".into(), Value::F64(max));
+                    let mut buckets = vec![0_i64; bounds.len() + 1];
+                    for value in &values {
+                        let index = bounds.iter().position(|bound| value <= bound).unwrap_or(bounds.len());
+                        buckets[index] += 1;
+                    }
+                    document.insert(
+                        "bounds".into(),
+                        Value::List(bounds.iter().copied().map(Value::F64).collect()),
+                    );
+                    document.insert(
+                        "buckets".into(),
+                        Value::List(buckets.into_iter().map(Value::I64).collect()),
+                    );
+                }
+                None => {
+                    document.insert("aggregation".into(), Value::string("sum"));
+                    document.insert("unit".into(), Value::string("1"));
+                    document.insert("monotonic".into(), Value::Bool(true));
+                    document.insert("bounds".into(), Value::List(Vec::new()));
+                    document.insert("buckets".into(), Value::List(Vec::new()));
+                }
+            }
+            let mut attributes = Document::default();
+            for (key, value) in dimensions {
+                if !value.is_empty() {
+                    document.insert(key.into(), Value::string(&value));
+                    attributes.insert(key.into(), Value::String(value));
+                }
+            }
+            document.insert("attributes".into(), Value::Map(attributes));
+            document
+        })
+        .collect()
 }
 
 fn boundary(facade: &SearchFacade, granularity: &str, descending: bool) -> Result<Option<i64>, Error> {
