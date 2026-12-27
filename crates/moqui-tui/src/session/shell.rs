@@ -847,6 +847,7 @@ impl Session {
             form: String::new(),
             keys: Vec::new(),
             submit_message: String::new(),
+            stays_with: None,
             background_hide_id: String::new(),
             background_reload_id: String::new(),
             then: None,

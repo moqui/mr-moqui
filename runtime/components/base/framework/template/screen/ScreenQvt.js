@@ -1274,6 +1274,7 @@
 
         // The background-* attributes of a link that posts through a form, as a form-single's: the m-form's submit-* properties.
         const linkBackground = (n, isForm) => (isForm ? {
+            "submit-stay": at(n, "background-submit") === "true" ? true : null,
             "submit-message": at(n, "background-message") ? x(at(n, "background-message")) : null,
             "submit-reload-id": xn(at(n, "background-reload-id")) || null, "submit-hide-id": xn(at(n, "background-hide-id")) || null
         } : {});
@@ -1535,6 +1536,7 @@
                 name: formId, id: formId, action: url.path,
                 method: isForm && url.getTransitionMethod() === "get" ? "GET" : null, "read-only": isForm && url.isReadOnly() ? true : null,
                 "focus-field": xn(at(n, "focus-field")) || null, ":body-parameter-names": bodyParameters ? arr(bodyParameters) : null,
+                "submit-stay": isForm && at(n, "background-submit") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? xn(at(n, "background-reload-id")) || null : null,
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,

@@ -588,6 +588,13 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET. A component's own
   spec reads its screens with the same reader (`component://framework/test/TransitionReader.js`; mr-marble's
   `test/TransitionMethods.spec.js` is one).
+- **A save that need not load the page again**: `background-submit="true"` on the form-single, with the transition's answer left at
+  `url="."`. The page stays, with other forms' edits and the place on it. Only when all of these hold, since nothing draws what else
+  changed: no title, header, status, list, total, history or other form of the page (its parent screens included) shows what is saved;
+  the save does not change which fields, choices or buttons there are; the service stores the values as typed (no default for an empty
+  one, no rounding); and the form posts no version of its record or key of the operation (`lastUpdatedStamp`, `expectedRevision`,
+  `operationKey`), which the next save would send again. Settings and preferences are the usual case. When what changes is in one
+  `dynamic-container`, name it in `background-reload-id`: it loads, and not the page.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

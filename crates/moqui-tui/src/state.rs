@@ -205,6 +205,9 @@ pub struct Edits {
     /// The values the client chose for the screen to start with ([`Self::set_start`]), by key: the server's value it
     /// replaced and the chosen one. A reload that keeps the edits keeps them while the server still sends that value.
     starts: BTreeMap<String, (String, String)>,
+    /// The values saved while the screen stayed ([`Self::saved_here`]), as `starts`: the model still has the one before,
+    /// until the screen comes again.
+    saved: BTreeMap<String, (String, String)>,
 }
 
 impl Edits {
@@ -250,7 +253,8 @@ impl Edits {
     /// someone changed it meanwhile. Not one where the same was typed.
     pub fn changed_under(&self, fresh: &BTreeMap<String, String>) -> Vec<String> {
         let was = |key: &str| {
-            let chosen = self.starts.get(key).map(|(replaced, _)| replaced);
+            let chosen = self.saved.get(key).or_else(|| self.starts.get(key));
+            let chosen = chosen.map(|(replaced, _)| replaced);
             chosen.or_else(|| self.originals.get(key))
         };
         let changed = |key: &&String| {
@@ -290,12 +294,15 @@ impl Edits {
             // a start the client chose stays while the server still sends the value it replaced
             self.starts
                 .retain(|key, (replaced, _)| self.originals.get(key).is_some_and(|value| value == replaced));
-            for (key, (_, value)) in &self.starts {
+            self.saved
+                .retain(|key, (replaced, _)| self.originals.get(key).is_some_and(|value| value == replaced));
+            for (key, (_, value)) in self.starts.iter().chain(&self.saved) {
                 self.originals.insert(key.clone(), value.clone());
                 self.buffers.insert(key.clone(), value.clone());
             }
         } else {
             self.starts.clear();
+            self.saved.clear();
         }
         if keep {
             for key in old_dirty {
@@ -313,6 +320,20 @@ impl Edits {
         } else {
             self.marks.clear();
         }
+    }
+
+    /// What a field was submitted with is saved and the screen stays: it is what the field came with, over a model that
+    /// still has the value before. What was typed since stays an edit.
+    pub fn saved_here(&mut self, key: &str, value: String) {
+        let before = self.saved.remove(key).or_else(|| self.starts.get(key).cloned());
+        let replaced = before.map_or_else(|| self.original(key).to_string(), |(replaced, _)| replaced);
+        self.came_with(key, value.clone());
+        self.saved.insert(key.to_string(), (replaced, value));
+    }
+
+    /// The screen comes again: what it sends is what was saved, or what another saved since.
+    pub fn forget_saved(&mut self) {
+        self.saved.clear();
     }
 
     /// What a field shows is saved: it is what the field came with, and no edit.
@@ -354,6 +375,7 @@ impl Edits {
         renamed(&mut self.originals, new);
         renamed(&mut self.marks, new);
         renamed(&mut self.starts, new);
+        renamed(&mut self.saved, new);
         let dirty = std::mem::take(&mut self.dirty).into_iter();
         self.dirty = dirty.map(|key| new(&key).unwrap_or(key)).collect();
     }

@@ -748,6 +748,28 @@ archived plan:
   keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
   (230 KB) by the same lines.
 
+- **Saves that draw only what they changed.** A form's save posts in the background, then most load the whole page again (a transition's
+  `url="."`). `background-submit` leaves the page as it is, for a form whose save changes nothing else on it; the 18 forms that met the
+  rule ([Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens)) have it since 2026-12-27. The rest need the parts that show what was
+  saved drawn again.
+  - **How many** (2026-12-27, by a script over the screen files, so the kinds are approximate): 2,323 form-singles (1,646 in dialogs, 677
+    in the page), 207 lists with their own save and 1,184 links that post are answered with their page. Another 843 forms, 655 of
+    them mr-boss's, have a transition in another file and were not looked into.
+  - **By component** (forms, lists, links): mr-boss 1,306, 27, 435; mr-marble 541, 117, 220; tools 280, 41, 303; dev-aide 96, 17, 86;
+    basic-comms 77, 4, 114; the others 23, 1, 26.
+  - **By what has to be drawn** (forms, lists and links together): the list the button or row is in 1,471; another form or list of the page
+    806; a list that gets a new row 668; the status, header and actions 353; a title or header text 313; other parts 103. The script did not
+    count parent screens apart: a record's header is often in the screen over its tabs.
+  - **802 of them post a version or an operation key**, mostly `lastUpdatedStamp`, `expectedRevision` and `operationKey`. If they stayed, the next save would
+    be refused as stale or taken for a repeat, so the answer has to bring the new one.
+  - **The way to look at first:** after such a save let Entity Watch's quiet check (`WebrootWatch.js`, `session/watch.rs`) read the page and
+    merge what changed in place, as Apply does for another's change. It now takes the user's own save as seen. That would do for most
+    forms with no change to their screens, renew the hidden versions, and keep focus, scroll and other edits. It needs an answer for users who
+    turned Entity Watch off, for entities it does not watch (`cache="true"`, configuration) and for new rows, which it does not tell of. Where
+    one part of a page holds all that changes, a `dynamic-container` with `background-reload-id` is enough.
+  - **Dialogs to look at by hand:** one whose form should stay open after a save (mr-marble's Change Password: Send code closes it and drops the
+    passwords typed).
+
 - **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
   with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
   element, not across page loads; the `+n` cell stands in the header row only, so the body rows' separators stop short of

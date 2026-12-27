@@ -283,6 +283,9 @@ struct Submitted {
     form: String,
     keys: Vec<String>,
     submit_message: String,
+    /// For a form with `background-submit`, what its fields were submitted with, by edit key: the screen stays when the
+    /// answer is this screen again, or none.
+    stays_with: Option<Vec<(String, String)>>,
     background_hide_id: String,
     background_reload_id: String,
     then: Option<Then>,
@@ -2178,6 +2181,7 @@ impl Session {
                 form: String::new(),
                 keys: Vec::new(),
                 submit_message: String::new(),
+                stays_with: None,
                 background_hide_id: String::new(),
                 background_reload_id: String::new(),
                 then: None,
@@ -2382,6 +2386,7 @@ impl Session {
             Vec::new()
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
+        self.edits.forget_saved();
         self.check_walk();
         self.note_recent_record();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame

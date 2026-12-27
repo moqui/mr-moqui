@@ -3615,7 +3615,8 @@
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
             mAnswer: { default: null }, mDialog: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
+            // submitStay (background-submit): the screen stays as it is when the answer is this screen again (staysAfter)
+            submitStay: Boolean, submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3787,7 +3788,7 @@
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
                         if (shared) shared(!moqui.responseHasErrors(answer));
-                        if (button && moqui.responseHasErrors(answer)) enableButton(button);
+                        if (button && (moqui.responseHasErrors(answer) || this.staysAfter(answer))) enableButton(button);
                         this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
@@ -3826,6 +3827,17 @@
                 field.focus();
                 if (field.select) field.select();
             },
+            // Whether the screen stays as it is after this answer: a good one that is the form's screen again (screenAgain: a
+            // transition's url="."), of a form with submit-stay, or with a submit-reload-id, which loads that container alone.
+            staysAfter(resp) {
+                return !!resp && resp.screenAgain === true && !moqui.responseHasErrors(resp) && !(this.mWizard && this.mWizard.isStepForm(this)) &&
+                    (this.submitStay || !!(this.submitReloadId && this.submitReloadId !== "_screen"));
+            },
+            // The form stays with the values it sent, which are what it goes on from. What was typed meanwhile stays an edit.
+            settle(sent) {
+                if (moqui.watch) moqui.watch.settling(this, sent);
+                this.fieldsOriginal = Object.assign({}, this.fieldsOriginal, sent);
+            },
             // sent: the values the form was submitted with
             handleResponse(resp, sent) {
                 let rest = null;
@@ -3833,16 +3845,20 @@
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
                 // in a keep-open dialog a good answer leaves the dialog open, its form started again (moqui.keepOpen)
                 const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) && keepOpen.applies(this) ? this.mKeepOpen : null;
+                const stays = !keep && this.staysAfter(resp);
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
                     const again = resp.screenAgain === true || formFocus.shown(this.$root, resp.screenUrl);
-                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && (again || this.submitReloadId))
+                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && ((again && !stays) || this.submitReloadId))
                         focusBack.keep(this.mDialog ? this.mDialog.openerNow() : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
-                    if (!wizard && !keep && resp.screenAgain === true && sent && this.coEdit && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.goesOn(this, sent);
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
+                    if (!wizard && !keep && !stays && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
+                    if (!wizard && !keep && !stays && resp.screenAgain === true && sent && this.coEdit && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.goesOn(this, sent);
+                    if (stays) {
+                        // the page would have closed the dialog as it loaded
+                        if (this.mDialog) this.mDialog.$emit("update:modelValue", false);
+                    } else if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
                         if (!moqui.responseHasErrors(resp)) laneQueues.forEach((queue) => queue.savedHere(this));
                         if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl);
                     }
@@ -3853,7 +3869,8 @@
                 if (this.submitHideId && this.submitHideId.length > 0) { if (!keep || this.submitHideId !== keep.id) this.$root.hideContainer(this.submitHideId); }
                 else if (this.mSubmitHide && !keep && !moqui.responseHasErrors(resp)) hidden = this.mSubmitHide.hide();
                 if (this.submitReloadId && this.submitReloadId.length > 0) this.$root.reloadContainer(this.submitReloadId);
-                if (keep) keepOpen.submitted(keep, this, !(this.submitReloadId && this.submitReloadId.length > 0));
+                if (sent && !keep && (stays || (this.submitStay && !wizard && !moqui.responseHasErrors(resp) && !(resp && (resp.screenUrl || resp.redirectUrl))))) this.settle(sent);
+                if (keep) keepOpen.submitted(keep, this, !(this.submitStay || (this.submitReloadId && this.submitReloadId.length > 0)));
                 else if (sent && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.saved(this, sent);
                 const showMessages = () => {
                     const notified = rest && moqui.notifyMessages(rest.messageInfos, rest.errors, rest.validationErrors);

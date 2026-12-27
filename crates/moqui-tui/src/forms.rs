@@ -95,6 +95,8 @@ pub struct FormInfo {
     pub method: String,
     pub hidden: Vec<(String, String)>,
     pub submit_message: String,
+    /// The screen stays as it is after a good submit that answers with it, or with nothing.
+    pub background_submit: bool,
     pub background_reload_id: String,
     pub background_hide_id: String,
     /// Field ids in document order.
@@ -360,6 +362,7 @@ impl Index {
                     method,
                     hidden,
                     submit_message,
+                    background_submit,
                     background_reload_id,
                     background_hide_id,
                     dom_id,
@@ -396,6 +399,7 @@ impl Index {
                                 .map(|item| (item.name.clone(), item.value.clone()))
                                 .collect(),
                             submit_message: submit_message.clone(),
+                            background_submit: *background_submit,
                             background_reload_id: background_reload_id.clone(),
                             background_hide_id: background_hide_id.clone(),
                             fields,
@@ -1148,6 +1152,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         method: "post".to_string(),
         hidden,
         submit_message: String::new(),
+        background_submit: false,
         background_reload_id: String::new(),
         background_hide_id: String::new(),
         fields,
