@@ -738,6 +738,30 @@ pub(crate) fn path_of(factory: &ExecutionContextFactory, location: &str) -> Opti
     None
 }
 
+/// The location of the screen that the file at `location` is shown as: its own, and for a `screen-extend` that of the
+/// screen it extends.
+///
+/// # Errors
+///
+/// Returns an error when a `screen-extend` extends no screen, and when its short path fits those of several components,
+/// naming them.
+pub(crate) fn shown_screen(factory: &ExecutionContextFactory, location: &str) -> Result<String, LibError> {
+    if !location.contains("/screen-extend/") {
+        return Ok(location.to_string());
+    }
+    match moqui_core::screen::extended_screens(&factory.components(), location).as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(LibError::new(format!(
+            "{location} extends no screen: none is at its path, or a screen-extend at the screen's full path is read in \
+             its place"
+        ))),
+        several => Err(LibError::new(format!(
+            "{location} extends more than one screen, {}: open the one you mean",
+            several.join(", ")
+        ))),
+    }
+}
+
 /// `get#ScreenView`: a screen as the builder opens it, from its file (`rootId` and `path`, a screen or a
 /// `screen-extend`) or an app page (`page`, its path and query): the base screen's location and file, where it renders
 /// and with what parameters, whether it is upstream, and where its edits go (the base file in place, or the site's
@@ -776,11 +800,7 @@ fn get_screen_view(
         let relative = text(parameters, "path");
         let location =
             location_of(root, &relative).ok_or_else(|| LibError::new(format!("{relative} is in no component")))?;
-        // a screen-extend file opens on the screen it extends
-        match location.split_once("/screen-extend/") {
-            Some((_, rest)) => format!("component://{rest}"),
-            None => location,
-        }
+        shown_screen(&context.factory, &location)?
     };
     if url_path.is_empty() {
         url_path = path_of(&context.factory, &location).unwrap_or_default();

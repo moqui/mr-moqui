@@ -26,8 +26,9 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="children" type="List"/></out-parameters>
     </service>
     <service verb="get" noun="ScreenView" type="rust" location="dev_aide::screens::get_screen_view" allow-remote="false" read-only="true">
-        <description>A screen as the builder opens it, from its file (a screen or a screen-extend) or an app page: its
-            location and file, where it renders, its parameters, and where its edits go.</description>
+        <description>A screen as the builder opens it, from its file (a screen, or a screen-extend, whose short path must fit
+            one screen only) or an app page: its location and file, where it renders, its parameters, and where its edits
+            go.</description>
         <in-parameters>
             <parameter name="rootId"/>
             <parameter name="path"/>

@@ -878,10 +878,11 @@ with its source. A click selects the element; the Outline (the block tree) and P
 it. An upstream screen opens in **extension mode**: every edit goes into the site's `screen-extend` of it, the file the
 render reads (`screen-extend/<component>/screen/<path>`, or `screen-extend/<path>` where only that is there): form
 merges with `after=`, widgets after, before or inside a named container, Replace section, Override transition, Actions
-before and after. The Extension points list names its anchors; an unnamed anchor is reported with the nearest named one,
-and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add column, Add field (placed in the
-form's `field-layout` or columns), Add filter, Add section, Add button (a transition calling a service and its link) and
-Add row action. A double click edits a label's or link's text in place.
+before and after. Such a file opened itself is shown on the screen it extends; one whose short path fits screens of
+several components is refused, naming them. The Extension points list names its anchors; an unnamed anchor is reported
+with the nearest named one, and a full-tier user with upstream editing on gets Add an anchor here. The intents: Add
+column, Add field (placed in the form's `field-layout` or columns), Add filter, Add section, Add button (a transition
+calling a service and its link) and Add row action. A double click edits a label's or link's text in place.
 
 A **`.qvue` screen** is one tab of its two files: Design (the page framed, rendered from both unsaved buffers, an
 element selected by its stamp and edited, moved, removed or inserted beside), Text .qvue and Text .xml, saved together.
