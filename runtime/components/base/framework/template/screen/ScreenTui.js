@@ -878,8 +878,10 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
 
     // A status-chip's {text, color, statusId} as an expression, null when its condition fails or it has no text (Big-Reviews1 5.1).
     const chipValue = (widget) => S.statusChipValue(widget);
+    // A status-chip's tone as a property of its text node: its color, none for a filled one (a record's key).
+    const chipTone = (widget, chip) => (S.statusChipFilled(widget) ? "" : `,tone:${chip}.color`);
     // A status-chip as a text node: strong, its color the tone the terminal draws it in (an older terminal ignores the tone).
-    const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong",tone:c.color} : ""))(${chipValue(widget)})`;
+    const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong"${chipTone(widget, "c")}} : ""))(${chipValue(widget)})`;
 
     const cellText = (widget) => {
         if (widget.name === "password") return '""';
@@ -2071,7 +2073,7 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
             ? `{\n    const $text = $htmlPlain(${S.labelTextExpr(node)}, false);\n    if (!$blank($text)) $emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$text${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n}\n`
             : `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:${S.labelTextExpr(node)}${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n`)),
         // a status-chip: a strong text in the chip's color as its tone (Big-Reviews1 5.1)
-        "status-chip": stmt((node) => S.statusChipCode(node, `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$chip.text,style:"strong",tone:$chip.color});`)),
+        "status-chip": stmt((node) => S.statusChipCode(node, `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$chip.text,style:"strong"${chipTone(node, "$chip")}});`)),
         // a click-to-edit text in a container (Task Summary's status, name and description); in a field it is the field's widget
         "editable": stmt((node) => {
             if (fieldNodeOf(node)) return "";

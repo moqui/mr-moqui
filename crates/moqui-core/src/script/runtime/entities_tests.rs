@@ -259,7 +259,8 @@ fn a_field_reads_and_writes_as_a_property() {
 }
 
 /// As Java's `get` and `getMap`: a script reads a localized field in the user's locale; the stored value is what
-/// an update writes.
+/// an update writes. An expanded text is localized as it is written, never the value of its `${}`, so an id that is
+/// also a text with a translation is shown as it is.
 #[test]
 fn a_script_reads_localized_fields_and_writes_the_stored_ones() {
     let context = enumerations();
@@ -285,6 +286,10 @@ fn a_script_reads_localized_fields_and_writes_the_stored_ones() {
                     && map.description === "premier" && json.description === "premier"
                     && stored.sequenceNum === 9 && stored.description === "premier";
             })()"#,
+    );
+    holds(
+        r#"ec.resource.expand("first") === "premier"
+                && ec.resource.expand("${recordId}", "", {recordId: "first"}) === "first""#,
     );
     crate::user::session::set_locale(Some("de"));
     holds(
