@@ -966,6 +966,17 @@ The service's answer:
 | `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one person. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
 | `userIds` | whether the page gets the user id of those this user may start a chat with |
 
+**Nobody watches unseen.** Besides `shown`, a user is told of another, and hears them, only if the other's answer has the zone the
+user is in as `full` or `veiled`: one who stands in a zone that the other's answer has as `none`, or not at all, sees nobody who is not to know
+that somebody can be there. `sees` `all` is without this rule too.
+
+**One user is one person** in a place, however many of their pages are in it: at the page they used last. The id they have there is random and
+says nothing of them; it stays through a renewal, a reload and a connection that was lost, and is another when they come back after more than ten
+seconds.
+
+**A block of the chat** between two people, whichever of them made it, holds in a place: neither is told of the other in a zone they see in
+full, nor hears them. It holds within two minutes of being set or lifted. In a zone seen veiled a mark is still told of, as it names nobody.
+
 **An answer lasts.** It is asked again every 35 seconds, and what is another then holds at once: a zone the user lost is one
 they are not in and do not see into, a refusal puts them out. A failure lengthens nothing: 60 seconds after the last good answer
 was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
@@ -977,27 +988,30 @@ id is random, another one at each change of zone, and never told beside that per
 into a veiled one goes, and a mark appears a second later at the earliest; one who comes out is told of a second after their mark
 went at the earliest. A mark hides who somebody is, not that they are there and where. **Whoever watches the border can often
 tell**: the mark that appears by the door just after Ann walked in is hers, and Ann who comes out of it was the mark that went
-there, along the way it was seen to take. Where that is too much, give the zone as `none`.
+there, along the way it was seen to take. So does whoever sees her in another place at the same time, on a second page: the mark that appears here
+as she leaves there is hers. Where that is too much, give the zone as `none`.
 
 **The frames** are JSON text on the notification socket, `room` the first member. How a page speaks them is in
 [Qvt-Client](../ui/Qvt-Client.md#people-in-one-place).
 
 | From the page | |
 |---|---|
-| `{"room":"join","place":"acme/hall","at":[x,z],"turn":0,"no":1}` | in metres and degrees; `no` comes back in the answer. A socket is in one place: the join leaves the one before |
+| `{"room":"join","place":"acme/hall","at":[x,z],"turn":0,"no":1}` | in metres and degrees; `no` comes back in the answer. A socket is in one place: the join leaves the one before. A join of the same place asks the service anew at once, as when what it says of the user is another, and they are there as they were until it answers |
 | `{"room":"at","at":[x,z],"turn":90,"gait":1}` | `gait` 0 stands, 1 walks, 2 runs, 3 sits. One that is out of bounds, in no zone or in one the user may not enter is not taken, and they stay where they were. At least every 20 seconds, also when they stand: after 90 seconds of nothing they are out |
 | `{"room":"say","what":"wave","to":id,"at":[x,z],"text":"..."}` | the last three optional; `to` is one the page is told of |
 | `{"room":"leave"}` | |
 
 | To the page | |
 |---|---|
-| `joined` `{place, no, me, full, veiled, shown, people}` | `me` is the user's own id of this visit, `full` and `veiled` the zones they see so. It comes again when those change |
-| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId}`; `name` null for one who is not named to this user), and the ids of who went |
+| `joined` `{place, no, me, full, veiled, shown, people}` | `me` is the user's own id there, `full` and `veiled` the zones they see so. It comes again when those change |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username}`; `name` null for one who is not named to this user; `username` with a `userId`, where it is not the name), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
 | `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
 
-Names are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together.
+Names are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together, and nobody is told of before theirs
+was asked for. A name is what its owner typed: line breaks, control characters, those that turn the direction of text and those without a width are
+taken out, and it is cut at 60 characters. Two people can have the same name, so a page shows the username where it offers to write or call.
 
 **A slow client** never loses a notification or a call to them, nor its socket: positions are not in the socket's queue. The
 newest waits beside it in place of the one before, and while the client has more than 16 kB of them unread it is sent none. Nor

@@ -19,8 +19,9 @@
 //! Who may be in a place, where in it, how the others see them and what they see is the answer of a component's service
 //! ([`moqui_core::screen::shell::ask_room`]), asked as the socket's user when they join and again within each minute. A frame
 //! never says who somebody is, only where they are, and that is checked. One who is not shown is sent to nobody and is sent
-//! nobody. In a zone that one sees veiled the others are marks with no name, no look and an id that is no person's
-//! ([`Person::veil`]).
+//! nobody, and nobody is told of one who may not know that they are there ([`Member::is_told_of`]). In a zone that one sees
+//! veiled the others are marks with no name, no look and an id that is no person's ([`Person::veil`]). A user is one person
+//! to the others, however many pages they have there ([`figures`]).
 //!
 //! What a page is to see is kept beside its socket's queue ([`Latest`]), the newest in place of what was not sent yet, so
 //! positions never fill the queue its notifications and calls share. What it says is taken without waiting for the lock of
@@ -69,7 +70,11 @@ const QUIET: Duration = Duration::from_secs(90);
 const NEAREST: usize = 50;
 /// The pages one person may have in one place.
 const PAGES: usize = 4;
+/// Who is in a place again so soon after they left it, as after a lost connection, is the one they were to the others.
+const SAME_AGAIN: Duration = Duration::from_secs(10);
 const TEXT: usize = 80;
+/// The letters of a name that are told.
+const NAME: usize = 60;
 /// What anyone in a place may say; other words are the service's to allow.
 const WORDS: [&str; 8] = ["wave", "nod", "shrug", "point", "follow", "unfollow", "knock", "bell"];
 
@@ -85,7 +90,7 @@ struct Spot {
 /// One who is in a place, here or on another member of the cluster.
 #[derive(Clone)]
 struct Person {
-    /// Of this visit, on this socket: another one the next time.
+    /// Of this visit, on each of the user's pages there: another one the next time.
     id: u32,
     user: Arc<str>,
     look: Arc<Look>,
@@ -97,6 +102,10 @@ struct Person {
     veil: u32,
     crossed: Instant,
     moved: Instant,
+    /// When they last did something on this page: came, moved or said a word.
+    used: Instant,
+    /// The zones they see in full or veiled.
+    sees: Arc<[Arc<str>]>,
 }
 
 impl Person {
@@ -104,6 +113,33 @@ impl Person {
     fn is_there(&self) -> bool {
         self.shown && self.spot.is_some()
     }
+}
+
+/// Those `people` who are there, each user once: as on the page they used last.
+fn figures<'a>(people: impl Iterator<Item = &'a Person>) -> Vec<&'a Person> {
+    let mut last: HashMap<&str, &Person> = HashMap::new();
+    for person in people.filter(|person| person.is_there()) {
+        let one = last.entry(&person.user).or_insert(person);
+        if person.used > one.used {
+            *one = person;
+        }
+    }
+    last.into_values().collect()
+}
+
+/// A name as others are told it: its first letters, and nothing that turns the text around it or cannot be seen.
+fn plain(name: &str) -> String {
+    let odd = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut letters = name.trim().chars().filter(|c| !odd(*c));
+    let mut plain: String = letters.by_ref().take(NAME).collect();
+    if letters.next().is_some() {
+        plain.push('…');
+    }
+    plain
 }
 
 /// What a viewer was last told of a person, and what it was made of.
@@ -145,6 +181,12 @@ impl Member {
         self.person.is_there() || self.rights.sees_unshown
     }
 
+    /// Whether they may be told of somebody at all: only of one who sees the zone they are in, if only veiled, so that nobody
+    /// watches unseen.
+    fn is_told_of(&self, person: &Person) -> bool {
+        self.rights.sees_unshown || person.sees.contains(&self.person.zone)
+    }
+
     /// Stand at the claimed place, when it is one its user may be in. False leaves the last good one.
     fn stand(&mut self, spot: Spot, now: Instant) -> bool {
         let zone = self.rights.zone_at(metres(spot.x), metres(spot.z));
@@ -161,6 +203,7 @@ impl Member {
         if self.person.spot != Some(spot) {
             self.person.spot = Some(spot);
             self.person.moved = now;
+            self.person.used = now;
         }
         true
     }
@@ -266,6 +309,8 @@ struct Held {
     /// The place each socket is in.
     at: HashMap<u64, Arc<str>>,
     joining: HashMap<u64, Joining>,
+    /// Who left a place just now, with the id they had there and when: for [`SAME_AGAIN`].
+    lately: HashMap<(Arc<str>, Arc<str>), (u32, Instant)>,
     asking: Asking,
     /// When a person last said a word that has a time of its own (`seconds`).
     said: HashMap<(Arc<str>, String), Instant>,
@@ -428,8 +473,15 @@ impl Held {
         match word {
             Word::Join { slot, join, place, no } => {
                 let socket = slot.id;
-                let elsewhere = self.at.get(&socket).is_some_and(|at| *at != place);
-                self.leave(socket, elsewhere.then_some("elsewhere"));
+                let at = self.at.get(&socket).cloned();
+                if at.as_ref() == Some(&place) {
+                    // asked anew, as what the service says of them may be another: they stay, as they are, until it answers
+                    if let Some(member) = self.places.get_mut(&place).and_then(|at| at.of_socket(socket)) {
+                        (member.join, member.no) = (join, no.clone());
+                    }
+                } else {
+                    self.leave(socket, at.is_some().then_some("elsewhere"), now);
+                }
                 self.visits += 1;
                 let joining = Joining {
                     visit: self.visits,
@@ -442,7 +494,7 @@ impl Held {
                 self.asking.join(socket);
             }
             Word::Say { socket, message } => self.say(socket, &message, now, todo),
-            Word::Leave { socket } => self.leave(socket, None),
+            Word::Leave { socket } => self.leave(socket, None, now),
             Word::Answer { ask, asked, right } => self.answered(limits, &ask, asked, right, now),
         }
     }
@@ -452,7 +504,7 @@ impl Held {
     }
 
     /// The socket is in no place any more and joins none, told `why` when it does not know.
-    fn leave(&mut self, socket: u64, why: Option<&str>) {
+    fn leave(&mut self, socket: u64, why: Option<&str>, now: Instant) {
         self.joining.remove(&socket);
         let Some(name) = self.at.remove(&socket) else {
             return;
@@ -466,6 +518,10 @@ impl Held {
                 Some(why) => member.slot.latest.left(&name, why),
                 None => member.slot.latest.clear(),
             }
+            let Person { id, user, .. } = member.person;
+            if place.members.iter().all(|other| other.person.user != user) {
+                self.lately.insert((name, user), (id, now));
+            }
             place.touch();
         }
     }
@@ -477,8 +533,10 @@ impl Held {
         let Some(place) = self.places.get_mut(&name) else {
             return;
         };
-        // it is said where they are now
-        if place.of_socket(socket).is_some_and(|member| member.follow(now)) {
+        // it is said where they are now, and that is the page they are at
+        if let Some(member) = place.of_socket(socket) {
+            member.follow(now);
+            member.person.used = now;
             place.touch();
         }
         let Some(member) = place.of_socket(socket).filter(|member| member.person.is_there()) else {
@@ -541,6 +599,10 @@ impl Held {
             .is_some_and(|joining| joining.visit == ask.visit)
         {
             if let Some(joining) = self.joining.remove(&ask.socket) {
+                if self.at.get(&ask.socket) == Some(&joining.place) {
+                    self.answered_again(limits, &joining, asked, right, now);
+                    return;
+                }
                 match right {
                     Ok(Some(rights)) if limits.on => self.admit(limits, joining, rights, asked, now),
                     Ok(Some(_)) => joining.slot.latest.left(&joining.place, "off"),
@@ -557,16 +619,57 @@ impl Held {
         };
         member.asking = false;
         match right {
+            // one that was asked before the answer they stand on says nothing new
+            Ok(Some(_)) if asked < member.good => {}
             Ok(Some(rights)) => {
                 member.good = asked;
                 if member.take_rights(&ask.place, rights, now) {
                     place.touch();
                 }
             }
-            Ok(None) => self.leave(ask.socket, Some("refused")),
+            Ok(None) => self.leave(ask.socket, Some("refused"), now),
             // the answer before it stands for as long as it would have
             Err(_) => {}
         }
+    }
+
+    /// Take the answer for a page that asked to join the place it is in.
+    fn answered_again(&mut self, limits: &Limits, joining: &Joining, asked: Instant, right: Right, now: Instant) {
+        let socket = joining.slot.id;
+        let Some(place) = self.places.get_mut(&joining.place) else {
+            return;
+        };
+        let Some(member) = place.of_socket(socket) else {
+            return;
+        };
+        match right {
+            Ok(Some(rights)) if limits.on => {
+                member.good = asked;
+                member.take_rights(&joining.place, rights, now);
+            }
+            Ok(answer) => {
+                self.leave(socket, Some(if answer.is_some() { "off" } else { "refused" }), now);
+                return;
+            }
+            // the answer before it stands no longer than it would have, and another is asked for soon
+            Err(_) => {
+                let due = now.checked_sub(ASK_AFTER).unwrap_or(member.good);
+                member.good = member.good.min(due);
+                member.tried = now;
+            }
+        }
+        member.tell_joined(&joining.place);
+        place.touch();
+    }
+
+    /// The id of `user` in the place: that of their other pages there, or the one they had until just now.
+    fn id_of(&self, name: &Arc<str>, place: &Place, user: &Arc<str>, now: Instant) -> Option<u32> {
+        let mine = place.members.iter().find(|member| member.person.user == *user);
+        mine.map(|member| member.person.id).or_else(|| {
+            let (id, left) = self.lately.get(&(Arc::clone(name), Arc::clone(user)))?;
+            let is_free = place.people().all(|person| person.id != *id && person.veil != *id);
+            (is_free && now.saturating_duration_since(*left) < SAME_AGAIN).then_some(*id)
+        })
     }
 
     fn admit(&mut self, limits: &Limits, joining: Joining, rights: Rights, asked: Instant, now: Instant) {
@@ -591,7 +694,7 @@ impl Held {
             .map(|member| member.socket)
             .collect();
         if mine.len() >= PAGES {
-            self.leave(mine[0], Some("elsewhere"));
+            self.leave(mine[0], Some("elsewhere"), now);
         }
         let open = self.places.len();
         let full = |place: &Place| place.count() >= limits.people;
@@ -599,11 +702,14 @@ impl Held {
             slot.latest.left(&name, "full");
             return;
         }
-        let place = self
-            .places
+        self.places
             .entry(Arc::clone(&name))
             .or_insert_with(|| Place::new(cluster::number(), now));
-        let (Some(id), Some(veil)) = (place.free_id(), place.free_id()) else {
+        let ids = self.places.get(&name).and_then(|place| {
+            let id = self.id_of(&name, place, &user, now).or_else(|| place.free_id())?;
+            Some((id, place.free_id()?))
+        });
+        let (Some((id, veil)), Some(place)) = (ids, self.places.get_mut(&name)) else {
             slot.latest.left(&name, "refused");
             return;
         };
@@ -623,6 +729,8 @@ impl Held {
                 veil,
                 crossed: now,
                 moved: now,
+                used: now,
+                sees: rights.seen(),
             },
             rights,
             no,
@@ -664,6 +772,7 @@ impl Member {
         let sees = seen(&self.rights) != seen(&rights);
         self.person.look = Arc::clone(&rights.look);
         self.person.shown = rights.shown;
+        self.person.sees = rights.seen();
         self.rights = rights;
         // where they are has to be a place they may still be in
         if let Some(spot) = self.person.spot {
@@ -697,8 +806,11 @@ impl Place {
     /// that crosses, those who see it veiled are told that it was said. A page is sent it only as it knows, or does not know,
     /// those whom it is of ([`Latest`]).
     fn hear_say(&self, said: &Said) {
+        let Some(speaker) = self.people().find(|person| person.id == said.id) else {
+            return;
+        };
         for viewer in &self.members {
-            if !viewer.sees_anyone() || viewer.person.user == said.user {
+            if !viewer.sees_anyone() || viewer.person.user == said.user || !viewer.is_told_of(speaker) {
                 continue;
             }
             let say = match viewer.rights.sees(&said.zone) {
@@ -751,7 +863,7 @@ impl Place {
         let mut members = std::mem::take(&mut self.members);
         let seen: Vec<Person> = members.iter().map(|member| member.person.clone()).collect();
         let there = self.elsewhere.values().flat_map(|there| there.people.iter());
-        let seen: Vec<&Person> = seen.iter().chain(there).filter(|person| person.is_there()).collect();
+        let seen = figures(seen.iter().chain(there));
         for member in &mut members {
             let view = member.view(name, &seen, veiled_now, now, todo);
             member.slot.latest.show(view);
@@ -765,15 +877,29 @@ impl Member {
     fn view(&mut self, place: &Arc<str>, seen: &[&Person], veiled_now: bool, now: Instant, todo: &mut Todo) -> View {
         let mut near: Vec<(f64, &Person, Spot)> = Vec::new();
         let mut veiled: Vec<(f64, &Person, Spot)> = Vec::new();
+        let mut lacking: Vec<Arc<str>> = Vec::new();
         let from = self
             .person
             .spot
             .map_or((0.0, 0.0), |spot| (f64::from(spot.x), f64::from(spot.z)));
         if self.sees_anyone() {
-            for person in seen.iter().copied().filter(|person| person.user != self.person.user) {
+            let others = seen.iter().copied().filter(|person| person.user != self.person.user);
+            for person in others.filter(|person| self.is_told_of(person)) {
                 let Some(spot) = person.spot else { continue };
+                let sees = self.rights.sees(&person.zone);
+                if sees == Sees::Full {
+                    match self.names.get(&person.user) {
+                        // told as soon as it is known what they are called, and whether they are told of each other at all
+                        None => {
+                            lacking.push(Arc::clone(&person.user));
+                            continue;
+                        }
+                        Some(known) if known.apart => continue,
+                        Some(_) => {}
+                    }
+                }
                 let far = (f64::from(spot.x) - from.0).hypot(f64::from(spot.z) - from.1);
-                match self.rights.sees(&person.zone) {
+                match sees {
                     // one who is told of stays before one a little nearer, so that two do not take turns
                     Sees::Full if self.near.contains(&person.id) => near.push((far * 0.8, person, spot)),
                     Sees::Full => near.push((far, person, spot)),
@@ -795,11 +921,6 @@ impl Member {
         veiled.sort_by_key(|(_, person, _)| person.veil);
 
         self.near = near.iter().map(|(_, person, _)| person.id).collect();
-        let lacking: Vec<Arc<str>> = near
-            .iter()
-            .filter(|(_, person, _)| !self.names.contains_key(&person.user))
-            .map(|(_, person, _)| Arc::clone(&person.user))
-            .collect();
         let waits = self
             .naming
             .is_some_and(|since| now.saturating_duration_since(since) < ASK_AGAIN);
@@ -867,12 +988,16 @@ impl Member {
     fn card(&self, person: &Person) -> Arc<str> {
         let known = self.names.get(&person.user).cloned().unwrap_or_default();
         let mut card = json!({
-            "id": person.id, "name": Some(known.name).filter(|name| !name.is_empty()),
+            "id": person.id, "name": Some(plain(&known.name)).filter(|name| !name.is_empty()),
             "figure": person.look.figure, "status": person.look.status,
         });
         // only where they may start a chat with them, whose people search gives it to them as well
         if self.rights.user_ids && known.may_chat {
             card["userId"] = json!(&*person.user);
+            // a full name is whatever its owner typed; this one is theirs alone
+            if !known.username.is_empty() && known.username != known.name {
+                card["username"] = json!(plain(&known.username));
+            }
         }
         Arc::from(card.to_string())
     }
@@ -886,6 +1011,8 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
         held.take(limits, word, now, &mut todo);
     }
     held.said.retain(|_, until| *until > now);
+    held.lately
+        .retain(|_, (_, left)| now.saturating_duration_since(*left) < SAME_AGAIN);
     let mut out: Vec<(u64, Option<&str>)> = Vec::new();
     let Held { places, asking, .. } = &mut *held;
     for (name, place) in places {
@@ -924,7 +1051,7 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
         }
     }
     for (socket, why) in out {
-        held.leave(socket, why);
+        held.leave(socket, why, now);
     }
     held.ask_next(&mut todo);
     let Held { places, others, .. } = &mut *held;
@@ -934,7 +1061,7 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
     }
     others.share(places, reach, now, &mut todo);
     places.retain(|_, place| !place.members.is_empty());
-    if places.is_empty() && held.joining.is_empty() && held.others.is_quiet() {
+    if places.is_empty() && held.joining.is_empty() && held.lately.is_empty() && held.others.is_quiet() {
         rooms.running.store(false, Ordering::Release);
         todo.idle = true;
     }

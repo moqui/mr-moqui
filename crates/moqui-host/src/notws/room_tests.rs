@@ -276,9 +276,241 @@ fn two_who_are_shown_see_each_other() {
     assert_eq!(of(&told, "people")[0]["out"], json!([his]));
     assert_eq!(snap(&told)["at"], json!([]));
     assert!(world.told(&bob).is_empty(), "who left by their own word is not told so");
-    // another visit is another id
+    // back within some seconds, as after a lost connection, he is who he was; another visit is another id
+    world.pass(8000);
+    let bob = world.join("two-bob", [3.0, 4.0], &guest());
+    assert_eq!(&world.told(&bob)[0]["me"], his);
+    world.send(&bob, &json!({ "room": "leave" }));
+    world.pass(10_000);
     let bob = world.join("two-bob", [3.0, 4.0], &guest());
     assert_ne!(&world.told(&bob)[0]["me"], his);
+}
+
+/// A page that joins the place it is in is asked for anew, and is there all the while: the others are told what is another
+/// of its user and not that they went. A failure puts nobody out and lengthens nothing, and a refusal holds at once.
+#[test]
+fn who_joins_the_same_place_again_does_not_leave_it() {
+    let mut world = World::new();
+    let ada = world.join("again-ada", [1.0, 2.0], &guest());
+    let bob = world.join("again-bob", [3.0, 4.0], &guest());
+    let me = world.told(&bob)[0]["me"].clone();
+    let _ = world.told(&ada);
+    let again = |world: &mut World, no: u32| {
+        world.send(
+            &bob,
+            &json!({ "room": "join", "place": "test/hall", "at": [3, 4], "turn": 0, "no": no }),
+        );
+        world.pass(400);
+        let told = world.told(&bob);
+        assert!(told.is_empty(), "there is no answer yet: {told:?}");
+    };
+    again(&mut world, 8);
+    // he walks on meanwhile
+    world.stand(&bob, [3.5, 4.0]);
+    world.pass(200);
+    assert_eq!(snap(&world.told(&ada))["at"], json!([[me, 350, 400, 90, 1]]));
+    world.answer(Ok(&with(guest(), "status", json!("busy"))));
+    world.pass(200);
+    let told = world.told(&ada);
+    let people = of(&told, "people");
+    assert_eq!(
+        (
+            people.len(),
+            &people[0]["out"],
+            &people[0]["in"][0]["id"],
+            &people[0]["in"][0]["status"]
+        ),
+        (1, &json!([]), &me, &json!("busy"))
+    );
+    let told = world.told(&bob);
+    assert_eq!(
+        (&told[0]["no"], &told[0]["me"], len(&told[0]["people"])),
+        (&json!(8), &me, 1)
+    );
+    // no answer: he is there with the one before, and by that no longer than he was
+    again(&mut world, 9);
+    let _ = world.told(&ada);
+    world.answer(Err("no answer"));
+    world.pass(200);
+    assert_eq!(world.told(&bob)[0]["no"], 9);
+    assert!(world.told(&ada).is_empty());
+    world.pass(6000);
+    assert_eq!(world.asks.iter().filter(|ask| &*ask.user == "again-bob").count(), 1);
+    world.answer_all(&with(guest(), "status", json!("away")));
+    world.pass(200);
+    let _ = world.told(&bob);
+    // an answer that was asked for before the last one says nothing new
+    world.pass(36_000);
+    let old = world.asks.iter().position(|ask| &*ask.user == "again-bob").unwrap();
+    let old = world.asks.remove(old);
+    let asked = world.now;
+    world.answer_all(&guest());
+    world.pass(400);
+    let _ = world.told(&bob);
+    again(&mut world, 10);
+    world.answer(Ok(&with(guest(), "status", json!("busy"))));
+    let right = rights(&with(guest(), "status", json!("call")));
+    world.rooms.inbox.put(Word::Answer { ask: old, asked, right });
+    world.take();
+    world.pass(200);
+    assert_eq!(world.member(&bob, |member| member.person.look.status.clone()), "busy");
+    let _ = world.told(&bob);
+    // and refused he is out
+    again(&mut world, 11);
+    world.answer(Ok(&json!({ "admitted": false })));
+    assert_eq!(why(&world.told(&bob)), ["refused"]);
+    assert!(!world.is_in(&bob));
+}
+
+/// A user with two pages in a place is one person there, as on the page they used last, and is that person still when one of
+/// the two is closed.
+#[test]
+fn two_pages_of_one_user_are_one_person() {
+    let mut world = World::new();
+    let ada = world.join("pages-ada", [1.0, 2.0], &guest());
+    let first = world.join("pages-bob", [3.0, 4.0], &staff());
+    let me = world.told(&first)[0]["me"].clone();
+    let second = world.join("pages-bob", [5.0, 4.0], &staff());
+    let told = world.told(&second);
+    assert_eq!((&told[0]["me"], len(&told[0]["people"])), (&me, 1));
+    let at = |world: &World| {
+        let told = world.told(&ada);
+        assert!(
+            of(&told, "people").iter().all(|frame| len(&frame["out"]) == 0),
+            "{told:?}"
+        );
+        snap(&told)["at"].clone()
+    };
+    assert_eq!(at(&world), json!([[me, 500, 400, 0, 0]]), "the page that came last");
+    world.stand(&first, [3.5, 4.0]);
+    world.pass(200);
+    assert_eq!(at(&world), json!([[me, 350, 400, 90, 1]]));
+    // what is said to them is told on both, and what they say is said where they are
+    world.say(&ada, "wave", &json!({ "to": me }));
+    let _ = [&first, &second].map(|page| assert_eq!(of(&world.told(page), "say").len(), 1));
+    world.pass(200);
+    world.say(&second, "wave", &json!({}));
+    world.pass(200);
+    let told = world.told(&ada);
+    assert_eq!(
+        (&of(&told, "say")[0]["from"], &snap(&told)["at"]),
+        (&me, &json!([[me, 500, 400, 0, 0]]))
+    );
+    // behind the glass on the one page, they are a mark and nobody in front
+    world.stand(&first, [3.0, 12.0]);
+    world.pass(200);
+    assert_eq!(of(&world.told(&ada), "people")[0]["out"], json!([me]));
+    world.pass(3000);
+    assert_eq!(len(&snap(&world.told(&ada))["veiled"]), 1);
+    world.send(&first, &json!({ "room": "leave" }));
+    world.pass(200);
+    assert_eq!(snap(&world.told(&ada))["veiled"], json!([]));
+    world.pass(1200);
+    assert_eq!(of(&world.told(&ada), "people")[0]["in"][0]["id"], me);
+}
+
+/// Nobody watches unseen: one in a zone that somebody is told nothing of is told nothing of them, nor hears them. Who may be
+/// there is told of each other, and an answer that says so lets one see all.
+#[test]
+fn who_stands_where_somebody_may_not_know_sees_nothing_of_them() {
+    let mut world = World::new();
+    let ada = world.join("bay-ada", [1.0, 2.0], &guest());
+    let bob = world.join("bay-bob", [3.0, 12.0], &staff());
+    let mut inside = staff();
+    inside["zones"][2]["sees"] = json!("full");
+    let cy = world.join("bay-cy", [3.0, 19.0], &inside);
+    let guard = world.join("bay-guard", [4.0, 19.0], &with(inside.clone(), "sees", json!("all")));
+    world.say(&ada, "wave", &json!({}));
+    world.say(&bob, "wave", &json!({}));
+    world.pass(2000);
+    let told = world.told(&cy);
+    assert_eq!(
+        (len(&snap(&told)["at"]), &snap(&told)["more"]),
+        (1, &json!(0)),
+        "the guard alone: {told:?}"
+    );
+    assert!(of(&told, "say").is_empty() && !json!(told).to_string().contains("bay-ada"));
+    let told = world.told(&guard);
+    assert_eq!((len(&snap(&told)["at"]), of(&told, "say").len()), (3, 2));
+    // out of there they see each other
+    world.stand(&cy, [5.0, 12.0]);
+    world.pass(2000);
+    assert_eq!(len(&snap(&world.told(&cy))["at"]), 3);
+    assert_eq!(len(&snap(&world.told(&bob))["at"]), 2);
+}
+
+/// Two of whom one blocked the other in the chat are not told of each other, and one who is not known yet is not told of
+/// before that is.
+#[test]
+fn two_with_a_block_between_them_are_not_told_of_each_other() {
+    let mut world = World::new();
+    let pair = [("block-ada", "block-bob"), ("block-bob", "block-ada")];
+    for (viewer, other) in pair {
+        names::put_person_for_test(viewer, other, "Bo", false);
+        names::put_apart_for_test(viewer, other, "bo", true);
+    }
+    let ada = world.join("block-ada", [1.0, 2.0], &guest());
+    let bob = world.join("block-bob", [3.0, 4.0], &guest());
+    let cy = world.join("block-cy", [5.0, 4.0], &guest());
+    world.say(&bob, "wave", &json!({}));
+    world.say(
+        &bob,
+        "wave",
+        &json!({ "to": world.member(&ada, |member| member.person.id) }),
+    );
+    world.pass(400);
+    for (page, says) in [(&ada, 0), (&bob, 0), (&cy, 1)] {
+        let told = world.told(page);
+        assert_eq!((len(&snap(&told)["at"]), &snap(&told)["more"]), (1 + says, &json!(0)));
+        assert_eq!(of(&told, "say").len(), says, "{told:?}");
+    }
+    for (viewer, other) in pair {
+        names::put_apart_for_test(viewer, other, "bo", false);
+    }
+    // taken with the next answer
+    world.pass(36_000);
+    let users = ["block-ada", "block-bob", "block-cy"].map(Arc::from);
+    for page in [&ada, &bob] {
+        let mut held = lock(&world.rooms.held);
+        let place = held.places.get_mut("test/hall").unwrap();
+        place.of_socket(page.slot.id).unwrap().name(users.clone());
+        place.changed = true;
+    }
+    world.pass(400);
+    assert_eq!(len(&snap(&world.told(&ada))["at"]), 2);
+    assert_eq!(len(&snap(&world.told(&bob))["at"]), 2);
+}
+
+/// A name is whatever its owner typed: it is told with nothing that turns the text around it, and not all of a long one; beside
+/// it, for who may start a chat, the username, which is theirs alone.
+#[test]
+fn a_name_is_told_plain_and_short_with_the_username() {
+    let mut world = World::new();
+    let typed = format!("John Doe \u{202e}eod\u{7} CEO, {}", "A".repeat(90));
+    names::put_person_for_test("name-ada", "name-bob", &typed, true);
+    names::put_apart_for_test("name-ada", "name-bob", "bob.lin", false);
+    names::put_person_for_test("name-bob", "name-ada", "Ada", false);
+    names::put_apart_for_test("name-bob", "name-ada", "ada", false);
+    let ada = world.join("name-ada", [1.0, 2.0], &guest());
+    let _ = world.told(&ada);
+    let bob = world.join("name-bob", [3.0, 4.0], &guest());
+    let told = world.told(&ada);
+    let person = &of(&told, "people")[0]["in"][0];
+    let name = person["name"].as_str().unwrap();
+    assert!(
+        name.starts_with("John Doe eod CEO, AAA") && name.ends_with("A…"),
+        "{name}"
+    );
+    assert_eq!(
+        (name.chars().count(), &person["username"]),
+        (NAME + 1, &json!("bob.lin"))
+    );
+    let ada = &world.told(&bob)[0]["people"][0];
+    assert_eq!(
+        (&ada["name"], &ada["username"]),
+        (&json!("Ada"), &Json::Null),
+        "whom he may not write to"
+    );
 }
 
 /// Without `userIds` in the answer nobody's user id is given, and a page of one's own is not somebody else.
@@ -1033,8 +1265,11 @@ fn everyone_is_out_when_it_is_switched_off_and_who_is_silent_goes() {
     }
     assert_eq!(why(&world.told(&bob)), ["gone"]);
     world.pass(200);
-    let todo = turn(&world.rooms, &world.limits, &world.reach, world.now);
-    assert!(todo.idle, "nobody is anywhere, so the turns end");
+    let idle = |world: &World| turn(&world.rooms, &world.limits, &world.reach, world.now).idle;
+    assert!(!idle(&world), "who left just now is kept in mind for some seconds");
+    world.pass(10_000);
+    assert!(idle(&world), "nobody is anywhere, so the turns end");
+    assert!(lock(&world.rooms.held).lately.is_empty());
 }
 
 /// A short message goes where the sender's position goes. One that crosses says that it was said and by nobody; what
@@ -1273,7 +1508,7 @@ fn members_of_a_cluster_share_a_place() {
         said.contains("cluster-bob") && !said.contains("cluster-hidden"),
         "{said}"
     );
-    both(&mut one, &mut two, 3);
+    both(&mut one, &mut two, 4);
     let told = one.told(&ada);
     assert_eq!(
         (len(&told[0]["people"]), &snap(&told)["at"][0][1]),
@@ -1345,7 +1580,7 @@ fn members_of_a_cluster_share_a_place() {
     assert!(one.posts.is_empty(), "nobody is there to be told");
     // back again, he sees her without her moving
     let bob = two.join("cluster-bob", [3.0, 4.0], &staff());
-    both(&mut one, &mut two, 3);
+    both(&mut one, &mut two, 4);
     assert_eq!(len(&snap(&two.told(&bob))["at"]), 1);
     // a member that says nothing any more has nobody there
     one.answer_all(&guest());

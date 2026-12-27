@@ -17,7 +17,7 @@
 //! was not sent yet ([`moqui_core::cluster::send_latest`]), and never through the database.
 //!
 //! Each member decides itself what its own pages are sent, by the answers it has for them. Of the others it believes who is
-//! where, in which zone, how they look, and that they are shown.
+//! where, in which zone, which zones they see, how they look, and that they are shown.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,8 +28,8 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{self, TopicMessage, ROOM_PRESENCE};
 use serde_json::{json, Value as Json};
 
-use super::rights::Look;
-use super::{valid_place, Held, Limits, Person, Place, Said, Spot, Todo};
+use super::rights::{Look, ZONES};
+use super::{figures, valid_place, Held, Limits, Person, Place, Said, Spot, Todo};
 
 /// How often a member says where it has people, and how long that holds.
 const SAY_EVERY: Duration = Duration::from_secs(10);
@@ -156,8 +156,8 @@ impl Others {
                     continue;
                 }
                 place.told.insert(member.clone());
-                let people = place.members.iter().map(|member| &member.person);
-                let people: Vec<Json> = people.filter_map(person_json).collect();
+                let people = figures(place.members.iter().map(|member| &member.person));
+                let people: Vec<Json> = people.into_iter().filter_map(person_json).collect();
                 todo.posts.push(Post {
                     to: Some(member.clone()),
                     key: name.to_string(),
@@ -227,6 +227,7 @@ fn person_json(person: &Person) -> Option<Json> {
     Some(json!({
         "id": person.id, "user": &*person.user, "zone": &*person.zone, "veil": person.veil,
         "at": [spot.x, spot.z, spot.turn, spot.gait], "figure": person.look.figure, "status": person.look.status,
+        "sees": person.sees.iter().map(|zone| &**zone).collect::<Vec<_>>(),
     }))
 }
 
@@ -253,6 +254,10 @@ fn person_of(one: &Json, before: Option<&Person>, now: Instant) -> Option<Person
     };
     let (zone, veil) = (text("zone")?, number("veil")?);
     let stayed = before.filter(|before| *before.zone == *zone && before.veil == veil);
+    let moved = before
+        .filter(|before| before.spot == Some(spot))
+        .map_or(now, |before| before.moved);
+    let sees = one.get("sees")?.as_array()?.iter().take(ZONES);
     Some(Person {
         id: number("id")?,
         user: Arc::from(text("user")?),
@@ -265,9 +270,9 @@ fn person_of(one: &Json, before: Option<&Person>, now: Instant) -> Option<Person
         zone: Arc::from(zone),
         veil,
         crossed: stayed.map_or(now, |before| before.crossed),
-        moved: before
-            .filter(|before| before.spot == Some(spot))
-            .map_or(now, |before| before.moved),
+        moved,
+        used: moved,
+        sees: sees.filter_map(Json::as_str).map(Arc::from).collect(),
     })
 }
 

@@ -24,7 +24,7 @@ use serde_json::{json, Value as Json};
 use super::FAR;
 
 /// The parts of an answer, more of which make it no answer.
-const ZONES: usize = 100;
+pub(super) const ZONES: usize = 100;
 const BOXES: usize = 100;
 const RULES: usize = 50;
 /// The bytes of how somebody looks.
@@ -185,6 +185,12 @@ impl Rights {
     pub(super) fn sees(&self, zone: &str) -> Sees {
         let zone = self.zones.iter().find(|one| *one.id == *zone);
         zone.map_or(Sees::Nothing, |zone| zone.sees)
+    }
+
+    /// The zones they see in full or veiled.
+    pub(super) fn seen(&self) -> Arc<[Arc<str>]> {
+        let zones = self.zones.iter().filter(|zone| zone.sees != Sees::Nothing);
+        zones.map(|zone| Arc::clone(&zone.id)).collect()
     }
 
     /// The ids of the zones they see so.

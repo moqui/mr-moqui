@@ -1815,6 +1815,7 @@ const stops = [
     client.onState((state) => { inPlace = false; if (state === "open") join(); })
 ];
 if (client.isOpen()) join();
+// what the service answers of the user is another: join() again without a leave, and they are there meanwhile
 // ten times a second at most while the user moves, and every 20 seconds
 const tell = () => { if (inPlace && client.isOpen()) client.send({ room: "at", at: me.at, turn: me.turn, gait: me.gait }); };
 // as the page goes

@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::object::{to_plain_string, Value, ValueMap};
 use moqui_lib::sync::lock;
 use serde_json::Value as Json;
 
@@ -41,8 +41,17 @@ const ASKED_AT_ONCE: usize = 200;
 /// The most names kept; past it all are forgotten and asked again. A room of two hundred people needs forty thousand.
 const MOST: usize = 100_000;
 
-struct Name {
+#[derive(Default)]
+struct Who {
     name: String,
+    /// Empty for one whose username they are not told.
+    username: String,
+    /// One of the two blocked the other in the chat.
+    apart: bool,
+}
+
+struct Name {
+    who: Who,
     at: Instant,
     /// Whether the viewer may start a chat with them, when that was asked, and when.
     chat: Option<(bool, Instant)>,
@@ -53,6 +62,11 @@ struct Name {
 pub struct Known {
     /// Empty for one who is not named to them.
     pub name: String,
+    /// The username of one they may be told it of, when that was asked ([`ask_people`]).
+    pub username: String,
+    /// One of the two blocked the other in the chat: neither is told of the other where they would meet. It stays so when it
+    /// cannot be asked again.
+    pub apart: bool,
     /// They may start a chat with the other, so they may be given the other's user id.
     pub may_chat: bool,
 }
@@ -113,7 +127,9 @@ pub fn known(viewer: &str, other: &str) -> Option<Known> {
     let kept = lock(kept());
     let name = kept.get(&(viewer.to_string(), person(other).to_string()))?;
     Some(Known {
-        name: for_agent(other, name.name.clone()),
+        name: for_agent(other, name.who.name.clone()),
+        username: name.who.username.clone(),
+        apart: name.who.apart,
         may_chat: name.chat.is_some_and(|(may, at)| may && at.elapsed() < CHAT_HOLDS),
     })
 }
@@ -150,12 +166,16 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
         let _unrecorded = chat.then(crate::telemetry::unrecorded);
         sync_checked(NAMES, &parameters, &CallOptions::default())
     });
-    let mut reached = BTreeSet::new();
+    let (mut reached, mut apart) = (BTreeSet::new(), BTreeSet::new());
+    let mut usernames = None;
     let names = match answer {
         Some(Ok(mut out)) => {
-            if let Some(Value::List(users)) = out.get("chatUserIdList") {
-                reached.extend(users.iter().map(to_plain_string));
+            for (users, name) in [(&mut reached, "chatUserIdList"), (&mut apart, "apartUserIdList")] {
+                if let Some(Value::List(list)) = out.get(name) {
+                    users.extend(list.iter().map(to_plain_string));
+                }
             }
+            usernames = out.remove("usernameMap");
             out.remove("nameMap")
         }
         Some(Err(err)) => {
@@ -177,35 +197,53 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
     if kept.len() + wanted.len() > MOST {
         kept.clear();
     }
+    let usernames = match usernames {
+        Some(Value::Map(usernames)) => usernames,
+        _ => Default::default(),
+    };
     for other in wanted {
-        let name = names.get(other).map(to_plain_string).unwrap_or_default();
-        let at = Instant::now();
+        let text = |map: &ValueMap| map.get(other).map(to_plain_string).unwrap_or_default();
+        let (name, at) = (text(&names), Instant::now());
         let key = (viewer.to_string(), other.to_string());
-        let before = kept.get(&key).and_then(|known| known.chat);
-        let chat = if chat {
-            Some((reached.contains(other), at))
+        let before = kept.remove(&key);
+        let (who, chat) = if chat {
+            let (username, apart) = (text(&usernames), apart.contains(other));
+            (Who { name, username, apart }, Some((reached.contains(other), at)))
         } else {
-            before
+            let (who, chat) = before.map(|before| (before.who, before.chat)).unwrap_or_default();
+            (Who { name, ..who }, chat)
         };
-        kept.insert(key, Name { name, at, chat });
+        kept.insert(key, Name { who, at, chat });
     }
 }
 
 /// Let `viewer` be told that `other` is called `name`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn put_for_test(viewer: &str, other: &str, name: &str) {
+    put(viewer, other, name, None);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn put(viewer: &str, other: &str, name: &str, may_chat: Option<bool>) {
     let (name, at) = (name.to_string(), Instant::now());
+    let who = Who { name, ..Who::default() };
     let key = (viewer.to_string(), other.to_string());
-    lock(kept()).insert(key, Name { name, at, chat: None });
+    let chat = may_chat.map(|may| (may, at));
+    lock(kept()).insert(key, Name { who, at, chat });
+}
+
+/// Let one of the two have blocked the other in the chat, for people named by [`put_person_for_test`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn put_apart_for_test(viewer: &str, other: &str, username: &str, apart: bool) {
+    if let Some(name) = lock(kept()).get_mut(&(viewer.to_string(), other.to_string())) {
+        (name.who.username, name.who.apart) = (username.to_string(), apart);
+    }
 }
 
 /// [`put_for_test`], with whether `viewer` may start a chat with `other`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn put_person_for_test(viewer: &str, other: &str, name: &str, may_chat: bool) {
-    let (name, at) = (name.to_string(), Instant::now());
-    let key = (viewer.to_string(), other.to_string());
-    let chat = Some((may_chat, at));
-    lock(kept()).insert(key, Name { name, at, chat });
+    put(viewer, other, name, Some(may_chat));
 }
 
 /// Make what `viewer` is told of `other` so much older.
@@ -229,7 +267,7 @@ pub fn told(viewer: &str, message: &Json) -> Option<Json> {
             return None;
         }
         let key = (viewer.to_string(), person(user_id).to_string());
-        let name = lock(kept()).get(&key).map(|known| known.name.clone())?;
+        let name = lock(kept()).get(&key).map(|known| known.who.name.clone())?;
         let name = for_agent(user_id, name);
         (one.get("name").and_then(Json::as_str) != Some(name.as_str())).then_some(name)
     };
