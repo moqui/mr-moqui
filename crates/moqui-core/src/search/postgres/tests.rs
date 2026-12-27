@@ -706,6 +706,10 @@ fn stale_registry_entry_for_missing_telemetry_table_recreates_the_table() {
         },
     );
     assert_eq!(backend.registered("otel_logs").unwrap(), None);
+    // a missing table is remembered, so that each search does not look it up, and a write still makes it
+    let looked_up = lock(&seen).len();
+    assert_eq!(backend.registered("otel_logs").unwrap(), None);
+    assert_eq!(lock(&seen).len(), looked_up);
     backend.ensure_index(&logs).unwrap();
     let statements = lock(&seen).clone();
     assert!(

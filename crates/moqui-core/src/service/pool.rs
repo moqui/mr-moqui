@@ -52,6 +52,8 @@ const DEFAULT_JOB_POOL_CORE: usize = 2;
 const DEFAULT_JOB_POOL_MAX: usize = 8;
 /// How long a stop waits for job runs in progress before it leaves their threads (HL-026).
 const JOB_JOIN_WAIT: Duration = Duration::from_secs(30);
+/// What the threads still running get to end in when draining the queue took a stop's time.
+const JOIN_MIN_WAIT: Duration = Duration::from_secs(5);
 /// The job worker threads' name prefix.
 const JOB_THREAD: &str = "moqui-job-";
 /// The stack of a service, job, scheduler or reserved worker, declared to the script engine
@@ -945,9 +947,7 @@ impl ServicePools {
         let join_wait = if limit.is_zero() {
             JOB_JOIN_WAIT
         } else {
-            limit
-                .saturating_sub(started.elapsed())
-                .max(Duration::from_millis(200))
+            limit.saturating_sub(started.elapsed()).max(limit.min(JOIN_MIN_WAIT))
         };
         join_all_within(handles, join_wait);
     }

@@ -33,14 +33,15 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::compile::{column, ident, literal};
 use super::{ddl_transaction, insert_columns, lock, PostgresBackend};
 use crate::search::mapping::DocumentMapping;
+use crate::search::telemetry;
 
+/// Whether a telemetry table is there, and split by day.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum PartitionState {
     Missing,
     Unpartitioned,
     Partitioned,
 }
-use crate::search::telemetry;
 
 /// The partitioning option.
 #[derive(Clone, Copy, Debug)]

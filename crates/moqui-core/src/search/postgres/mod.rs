@@ -720,7 +720,8 @@ impl PostgresBackend {
         bounded_query(&self.tx, sql, settings)
     }
 
-    /// The signature the table of `document_id` was made with, `None` when there is no table. A
+    /// The signature the table of `document_id` was made with, `None` when there is no table (also when the registry
+    /// still names one that is gone, which the next write makes again). A
     /// missing table is remembered for [`ABSENT_TTL`], so a search over a type that was never
     /// indexed does not take a reserve connection each time.
     fn registered(&self, document_id: &str) -> Result<Option<String>, Error> {
@@ -752,11 +753,7 @@ impl PostgresBackend {
                 lock(&self.known).insert(document_id.to_string(), signature.clone());
             }
             None => {
-                if rows.is_empty() {
-                    lock(&self.absent).insert(document_id.to_string(), Instant::now());
-                } else {
-                    lock(&self.absent).remove(document_id);
-                }
+                lock(&self.absent).insert(document_id.to_string(), Instant::now());
             }
         }
         Ok(found)
