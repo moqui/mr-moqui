@@ -48,8 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError()"><return/></if>
             <entity-find entity-name="moqui.security.UserGroup" list="groupList" limit="20">
                 <econditions combine="or">
-                    <econdition field-name="userGroupId" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
-                    <econdition field-name="description" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
+                    <econdition field-name="userGroupId" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="description" operator="contains" value="${term ?? ''}" ignore-case="true"/>
                 </econditions>
                 <order-by field-name="userGroupId"/>
             </entity-find>

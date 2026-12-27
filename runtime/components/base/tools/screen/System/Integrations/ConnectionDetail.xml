@@ -67,9 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find entity-name="moqui.basic.EnumerationAndType" list="matches" limit="20">
                 <econditions combine="or">
-                    <econdition field-name="enumId" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
-                    <econdition field-name="typeDescription" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
-                    <econdition field-name="description" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
+                    <econdition field-name="enumId" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="typeDescription" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="description" operator="contains" value="${term ?? ''}" ignore-case="true"/>
                 </econditions>
                 <order-by field-name="typeDescription,sequenceNum,description,enumId"/>
             </entity-find>
