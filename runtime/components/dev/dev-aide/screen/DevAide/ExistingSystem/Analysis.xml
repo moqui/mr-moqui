@@ -78,8 +78,13 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- a read only set's actions are shown disabled with why (Practices-App-Dev 5), and the services refuse them -->
         <set field="readOnlyMessage" from="analysis.readOnlyReason || 'This component is read only for you'"/>
         <set field="analysisHash" from="analysis.hash || ''"/>
-        <set field="activityRows" from="analysis.rows || []"/>
-        <set field="itemRows" from="analysis.items || []"/>
+        <!-- the activities by their numbers in the story: 1, and 1a in the alternate flow after it -->
+        <script><![CDATA[
+            const numbers = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').rowNumbers(analysis.rows)
+            activityRows = (analysis.rows || []).map(row => Object.assign({}, row, {number: numbers.get(row.id)}))
+            itemRows = (analysis.items || []).map(item => Object.assign({}, item, {
+                activityNumbers: (item.activities || []).map(activity => numbers.get(activity.id)).filter(Boolean).join(', ')}))
+            ]]></script>
         <set field="anyChanged" from="activityRows.some((row) => row.changed)" type="Boolean"/>
         <set field="anyItemChanged" from="itemRows.some((row) => row.changed)" type="Boolean"/>
         <!-- the story's live activities, and those a description still names that were deleted since, so an edit keeps them -->

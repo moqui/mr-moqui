@@ -100,6 +100,12 @@ feature("the story editor's tree makes an alternate flow, and its lanes change t
         const branched = story()
         const row = id => branched.rows.find(row => row.id == id)
         row("agxzp").after == "a3wcn" && row("agxzp").depth == 1
+        // its number says the flow it is in, also in the rows that a filter leaves
+        const lib = ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+        const all = lib.rowNumbers(branched.rows)
+        all.get("agxzp") == all.get("a3wcn") + "a"
+        const found = service("get#HempStory", {story: STORY, text: row("agxzp").action})
+        lib.editorRows(found, true, true, null, branched).map(row => row.number) == [all.get("agxzp")]
         // its arrows: into the alternate flow and back to where the story goes on
         row("a3wcn").leads == [
             {key: "afw62", alternate: false},

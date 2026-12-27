@@ -259,7 +259,10 @@ along with this software (see the LICENSE.md file). If not, see
             filtered = !!(findActor || findText || findState || findChanged || focusActivity)
             // the commits naming each activity, from every root's history (H21): a list on the row, never a state
             storyCommits = hasStory ? lib.commitsOf(storyRead.reference) : {commits: {}, truncated: false}
-            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
+            // a row that passes the filters keeps its number in the story
+            const whole = hasStory && (findActor || findText || findState || findChanged)
+                ? lib.read('get#HempStory', {component: pick.component, rootId: pick.rootId, story: storyName}) : storyRead
+            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits, whole) : []
             const focused = focusActivity ? lib.activityRows(editRows, focusActivity) : null
             if (focused) editRows = focused.rows
             filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added, pasted and dragged with no filter.'
