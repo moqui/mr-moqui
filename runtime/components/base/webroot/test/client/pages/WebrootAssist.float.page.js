@@ -152,6 +152,7 @@ test("Mod+J and the header button show and hide whichever form is current; a hid
     assist.toggle(true);
     await settle();
     assert.equal(s.open, true);
+    assert.equal(document.activeElement, textarea(), "the composer has the keys");
     textarea().focus();
     assist.toggle(true);
     assert.equal(s.open, false);
@@ -170,6 +171,8 @@ test("Mod+J and the header button show and hide whichever form is current; a hid
     $("#PageForm input").focus();
     assist.toggle(true);
     assert.equal(floats.shown(floats.get(id)), true, "from the page it stays shown, and takes the keys");
+    await settle();
+    assert.equal(document.activeElement, textarea());
     assist.toggle(false);
     assert.equal(floats.get(id).hidden, true, "the header button hides it");
     assist.openDrawer(true);

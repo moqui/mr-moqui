@@ -703,9 +703,13 @@ test("what a component shows is told by itself while the agent works, by the tab
     Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });
     assert.deepEqual(await told("1"), [], "no agent works: the next message says it");
     s.convo.activeRunId = "R1";
+    // the answer says which version of the page the agent has now, and which tab it follows
+    answers.context = () => ({ follow: { clientId: "tab-a", contextVersion: 6 } });
     assert.deepEqual(await told("2"), [[true, 4]]);
-    s.convo.follow.clientId = "tab-b";
-    assert.deepEqual(await told("3"), []);
+    answers.context = () => ({ follow: { clientId: "tab-b", contextVersion: 7 } });
+    assert.deepEqual(await told("3"), [[true, 6]]);
+    assert.deepEqual([s.convo.follow.clientId, s.convo.follow.following], ["tab-b", false]);
+    assert.deepEqual(await told("4"), []);
     app.unmount();
     at.remove();
 });
