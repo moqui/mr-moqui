@@ -132,14 +132,18 @@ feature("the story editor's tree makes an alternate flow, and its lanes change t
     }
 })
 
-feature("a detailed story's title written as a sentence says who does the high-level activity, and an action typed on two lines is one", {
+feature("a sentence typed as a new activity or as a detailed story's title says who does it and when, and an action typed on two lines is one", {
     expect() {
         const first = story()
         post("/saveActivity", {hash: first.hash, key: "afw62", actorIds: "GroupManager", conditionText: "", actionText: "reviews the plan\nwith the group"}) == ""
         const saved = story()
         saved.rows.find(row => row.id == "afw62").action == "reviews the plan with the group"
         read(STORY).includes("<action>reviews the plan with the group</action>")
-        post("/splitRows", {hash: saved.hash, keys: "afw62", detailTitle: "If a task is late, Contributor and Group Manager review the plan", detailName: "ReviewThePlan"}) == ""
+        post("/saveActivity", {hash: saved.hash, actionText: "If a task is late, Group Manager calls Contributor."}) == ""
+        const typed = story()
+        const called = typed.rows.find(row => row.action == "calls Contributor")
+        called.actors == "GroupManager" && called.condition == "If a task is late"
+        post("/splitRows", {hash: typed.hash, keys: "afw62", detailTitle: "If a task is late, Contributor and Group Manager review the plan", detailName: "ReviewThePlan"}) == ""
         const parent = story().rows.find(row => row.detail && String(row.detail).includes("ReviewThePlan"))
         parent.condition == "If a task is late"
         parent.actors == "Contributor GroupManager"

@@ -49,7 +49,16 @@ along with this software (see the LICENSE.md file). If not, see
             const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: line(conditionText), action: line(actionText), phase: phase || ''}
             if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
             else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
-            else lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            else {
+                // a sentence typed whole in the action, with no actor picked, says who does it and when
+                if (!values.actors) {
+                    const told = lib.read('get#HempStory', {component, rootId, story})
+                    const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(values.action, told.actors || [])
+                    if (words.actors.length && words.action && !(words.condition && values.condition))
+                        Object.assign(values, {actors: words.actors.join(' '), condition: words.condition || values.condition, action: words.action})
+                }
+                lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            }
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>

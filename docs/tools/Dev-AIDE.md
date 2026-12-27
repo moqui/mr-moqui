@@ -194,7 +194,8 @@ the screens make of the answers).
   (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
   flow).
 - **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
-  phase edited in its row and saved with no dialog, a new one in the last row, and the pages that document it (their
+  phase edited in its row and saved with no dialog, a new one in the last row (a sentence typed whole in its action, with no
+  actor picked, gives the actors and the condition too: `Boards.js` `wordsOf`), and the pages that document it (their
   links are made in Documentation); Move up and down; in a row's More, Add
   below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
   story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
