@@ -13,10 +13,13 @@
  */
 
 use std::cell::RefCell;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 
-use moqui_helper::process::{CommandSpawn, HelperChild, HelperProcess};
+#[cfg(unix)]
+use moqui_helper::process::CommandSpawn;
+use moqui_helper::process::{HelperChild, HelperProcess};
 
 use super::*;
 

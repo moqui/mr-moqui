@@ -35,11 +35,13 @@ pub(crate) fn start(
 }
 
 /// None: no manager replaces this instance's recovery shares.
+#[cfg(unix)] // for the operator, which only Unix has
 pub(crate) fn manager_of(_runtime_dir: &std::path::Path) -> Option<String> {
     None
 }
 
 /// None: no manager gives this instance's recovery shares to holders.
+#[cfg(unix)] // for the operator, which only Unix has
 pub(crate) fn holders_of(_runtime_dir: &std::path::Path) -> Option<String> {
     None
 }
