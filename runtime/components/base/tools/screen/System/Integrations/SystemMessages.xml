@@ -107,7 +107,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.messageList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {failed: 'negative', retrying: 'warning', uncertain: 'deep-orange', settled: 'purple', inProgress: 'info', waiting: 'info', done: 'positive',
                 staged: 'grey-7', rejected: 'grey-7', cancelled: 'grey-7'}
             const when = value => value ? ec.l10n.format(Date.parse(value), 'yyyy-MM-dd HH:mm') : ''

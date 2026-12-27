@@ -128,6 +128,8 @@
         typedAt: 0,
         loadNo: 0,
         flying: new Set(),
+        // how many saves were answered: what was read before one of them may lack what it saved
+        saves: 0,
         partNo: 0,
         heard: null,
         client: null,
@@ -251,7 +253,9 @@
             const had = vm.watchPart_;
             if (had && watch.parts.get(had.id) === had) return had;
             const part = raw({ id: "p" + (++watch.partNo), vm, owner: owner || vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
-                due: 0, checkedAt: 0, step: 0, at: 0 });
+                due: 0, checkedAt: 0, step: 0, at: 0,
+                // it may show what the record had before the user's own save; "asked": and is to be looked at for that
+                passed: false });
             vm.watchPart_ = part;
             watch.parts.set(part.id, part);
             if (vm.$ && !vm.watchHooked_ && root.Vue && root.Vue.onBeforeUnmount) {
@@ -315,7 +319,7 @@
             watch.flying.delete(load);
             if (watch.parts.get(part.id) !== part || load < part.load) return;
             const mark = result.headers.get(WATCHED);
-            Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, at: watch.now() });
+            Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, at: watch.now(), passed: !!part.passed });
             part.text = part.live && !part.once ? result.text : null;
             part.textAt = watch.madeAt(result);
             watch.showNotice();
@@ -502,6 +506,12 @@
             });
             watch.pump();
         },
+        // What a part was told of (told) is still to be looked at, after wait.
+        still(part, told, wait) {
+            const { told: since } = part;
+            part.told = since ? { changed: since.changed || told.changed, own: since.own || told.own, left: since.left || told.left, records: told.records.concat(since.records).slice(-20) } : told;
+            part.due = watch.now() + wait;
+        },
         // A part is looked at again now.
         look(part) {
             if (!part.due) part.due = watch.now();
@@ -533,6 +543,7 @@
             if (told.changed && text && text.includes("<m-page-refresh")) return;
             if (part.once) { if (told.changed) watch.pend(part, { told, reload: true }); return; }
             const load = ++watch.loadNo;
+            const { saves } = watch;
             watch.flying.add(load);
             let result = null;
             let failed = null;
@@ -551,8 +562,7 @@
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
             if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
-                part.told = part.told ? { changed: part.told.changed || told.changed, own: part.told.own || told.own, left: part.told.left || told.left, records: told.records.concat(part.told.records).slice(-20) } : told;
-                part.due = watch.now() + Math.max(WAITS[part.step], 15 * SECOND);
+                watch.still(part, told, Math.max(WAITS[part.step], 15 * SECOND));
                 watch.say();
                 return;
             }
@@ -564,6 +574,8 @@
             }
             Object.assign(part, { load, at: watch.now() });
             watch.say();
+            // a form was saved while this was on its way: it may show what the record had before that
+            if (watch.saves !== saves) { watch.still(part, told, SECOND); return; }
             const base = part.pending ? part.pending.text : text;
             const madeAt = watch.madeAt(result);
             const alike = (one, two) => watch.alike(one, part.pending ? part.pending.textAt : textAt, two, madeAt);
@@ -875,6 +887,16 @@
             if (part) part.passed = true;
             form.watchSaved_ = Object.assign({}, form.watchSaved_);
             Object.keys(values).forEach((name) => { form.watchSaved_[name] = copy(values[name]); });
+            watch.saves++;
+            // the changes that wait to be taken were read before this save: they are read again
+            const late = watch.pendingParts().filter((one) => !one.pending.reload && !one.follow);
+            late.forEach((one) => {
+                watch.still(one, Object.assign({}, one.pending.told, { changed: true }), SECOND);
+                one.pending = null;
+            });
+            if (!late.length) return;
+            watch.showNotice();
+            watch.pump();
         },
 
         // The control of a field, its label and the text it shows.

@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
-    <!-- Co-edited documents (crates/moqui-core/src/collab; docs/data/Revision-Management.md, Co-editing): a Yjs document per
+    <!-- Co-edited documents (crates/moqui-collab; docs/data/Revision-Management.md, Co-editing): a Yjs document per
         record that several people edit at once in m-coedit over the notification WebSocket, kept as
         moqui.resource.CollabDocument and written to its record (a wiki page, documentKey WikiPage:<wikiPageId>) only as a
         version: on Save, after two minutes without an edit on database files, and when its last editor leaves. -->
@@ -172,7 +172,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>result = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').edit(context)</script></actions>
     </service>
     <service verb="merge" noun="CollabPageText" type="rust" location="moqui_collab::service::merge_page_text" allow-remote="false" authenticate="false">
-        <description>Internal: before update#WikiPage writes a Markdown page, whose row the caller holds: mergedText is pageText with
+        <description>Internal: before update#WikiPage writes a page, whose row the caller holds. A whiteboard is refused, with
+            conflict true, while it is open on this server or has changes that are in no version yet, unless this is its own save.
+            Of a Markdown page mergedText is pageText with
             what others wrote since the page's file (at pageLocation, read as it is now) and is in no version yet, and with
             baseText, the text that pageText was made from, what the file has beyond that; none when there is no such change. An
             error names them when they changed the same lines, with conflict true. In the save of the page's own document

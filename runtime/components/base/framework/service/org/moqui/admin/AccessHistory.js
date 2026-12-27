@@ -26,13 +26,7 @@ const KEYS = {
     "moqui.security.UserGroupPermission": ["userGroupPermissionId", "userGroupId", "userPermissionId", "fromDate"]
 }
 
-const ms = value => {
-    if (value == null || value === "") return null
-    if (typeof value === "number") return value
-    if (value instanceof Date) return value.getTime()
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : new Date(value).getTime()
-}
+const {toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // A row as plain data, with no stamp: what the history keeps of it.
 function plain(row) {
@@ -83,7 +77,7 @@ function record(entityName, operation, value, original) {
 // The rows of entityName as they were at `at` (epoch millis), each with `undated` when the history does not reach back to
 // it, from the rows as they are now (`currentRows`, plain maps). At or after now, the rows as they are.
 function asOf(entityName, currentRows, at) {
-    const now = ms(ec.user.nowTimestamp)
+    const now = nowMs()
     const current = Array.from(currentRows || []).map(row => plain(row))
     if (at == null || at >= now) return current.map(row => Object.assign(row, {undated: false}))
     const entries = Array.from(
@@ -117,7 +111,7 @@ function asOf(entityName, currentRows, at) {
 // at `at`. At or after now, the rows as they are.
 function withDeleted(entityName, currentRows, at, conditions = {}) {
     const current = Array.from(currentRows || []).map(row => plain(row))
-    if (at == null || at >= ms(ec.user.nowTimestamp)) return current
+    if (at == null || at >= nowMs()) return current
     const kept = new Set(current.map(row => keyText(entityName, row)))
     const deletes = Array.from(
         ec.entity.find(HISTORY).condition({entityName, changeKind: "delete"}).orderBy(["changeDate", "authzHistoryId"]).disableAuthz().list()

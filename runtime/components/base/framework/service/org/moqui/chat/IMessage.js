@@ -30,9 +30,7 @@ const TYPE = 'CbtIMessage'
 const DEFAULT_MAX_ROOMS = 200
 const GUID = /^[A-Za-z0-9_.-]{1,100}$/
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const {disabledByAdmin, recentAuth} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
 

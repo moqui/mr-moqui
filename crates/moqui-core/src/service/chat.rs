@@ -21,7 +21,8 @@
 //! - `check#RecordVisible` asks the service the user's qapps theme names in `STRT_RECORD_VISIBLE_SERVICE` whether the
 //!   current user may see a record, so a user who is not a member may read and join the room bound to it. The framework
 //!   cannot read an app's records; IronStone BOSS points the theme value at Mantle's
-//!   `mantle.party.CommunicationServices.get#RecordLinkInfo`, which takes `checkOnly` and answers `recordVisible`.
+//!   `mantle.party.CommunicationServices.get#RecordLinkInfo`, which takes `checkOnly` and answers `recordVisible`, and
+//!   `recordTypeKnown` false for a type of record it has no rule for at all.
 //!   `FileServices.check#RecordPaths` asks it too, for the record folders of a records drive. With `userId` (honored
 //!   only with authorization disabled, as `get#RoomAccess` has it) it asks for another user: the hook of that user's
 //!   theme runs as that user, with authorization on, in an execution context of its own on this thread (so in the
@@ -479,7 +480,8 @@ fn first_time(key: &str) -> bool {
 /// mark the caller's transaction for rollback.
 ///
 /// `recordFile`, a name in the record's folder of a records drive, is passed to the service, which then answers for that
-/// file or folder. `fileRule` is the service's own: it has a rule for the record's files and is to be asked for each.
+/// file or folder. `recordTypeKnown` is false only where the service says so beside a `recordVisible` that is not true: it has
+/// no rule for records of this type, which tells that from a refusal. `fileRule` is the service's own: it has a rule for the record's files and is to be asked for each.
 ///
 /// `userId`, another user, is asked for only with authorization disabled (else false, logged): the hook of that user's
 /// theme runs as that user with authorization on ([`crate::user::as_user`]); a user who is not found sees nothing. An external user
@@ -491,6 +493,7 @@ fn check_record_visible(
     let answer = |visible: bool, service: Option<&str>| {
         BTreeMap::from([
             ("recordVisible".to_string(), Value::Bool(visible)),
+            ("recordTypeKnown".to_string(), Value::Null),
             ("fileRule".to_string(), Value::Bool(false)),
             ("hookService".to_string(), service.map_or(Value::Null, Value::string)),
         ])
@@ -549,8 +552,12 @@ fn check_record_visible(
     };
     let flag = |value: &Value| matches!(to_plain_string(value).as_str(), "true" | "Y");
     let mut file_rule = false;
+    let mut type_known = Value::Null;
     let visible = match asked {
         Ok(out) => {
+            if let Some(known) = out.get("recordTypeKnown").filter(|known| !is_empty(known)) {
+                type_known = Value::Bool(flag(known));
+            }
             file_rule = out.get("fileRule").is_some_and(flag);
             match out.get("recordVisible") {
                 Some(value) if !is_empty(value) => flag(value),
@@ -571,6 +578,7 @@ fn check_record_visible(
     };
     let mut out = answer(visible, Some(&service));
     out.insert("fileRule".to_string(), Value::Bool(file_rule));
+    out.insert("recordTypeKnown".to_string(), type_known);
     Ok(out)
 }
 

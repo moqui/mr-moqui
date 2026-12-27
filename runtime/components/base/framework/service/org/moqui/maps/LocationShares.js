@@ -38,10 +38,7 @@ const LINK_ROUTE = "/location/"
 const LINK_SELECTOR_LENGTH = 16
 const LINK_PART = /^[A-Za-z0-9_-]{8,64}$/
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const {blank, text, yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
-const millis = value => (blank(value) ? null : ec.user.timestampMillis(value))
-const nowMillis = () => millis(ec.user.nowTimestamp)
+const {blank, text, yes, find, toMillis: millis, nowMillis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const round6 = value => Math.round(value * 1e6) / 1e6
 
 /** A whole-number setting of the location conf element; the fallback when it is not set or not a whole number. */

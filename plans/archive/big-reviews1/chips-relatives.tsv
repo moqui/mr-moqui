@@ -1,4 +1,4 @@
-# The close relatives of the one chip shape, to read by hand before the sweep; replacement is given where every part maps to status-chip, else note says what does not (plans/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are
+# The close relatives of the one chip shape, to read by hand before the sweep; replacement is given where every part maps to status-chip, else note says what does not (plans/archive/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are
 # the render-mode element's first and last line and the columns (1-based, inclusive) it starts and ends at, so a line
 # it shares with a field is replaced by column; whole is yes when its other texts (html, tui and the text modes) show the chip's text
 # (the tui text exactly the qvt one), so status-chip replaces the whole render-mode, and check when one shows something

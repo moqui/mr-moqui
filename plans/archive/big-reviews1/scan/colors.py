@@ -1,9 +1,9 @@
 # The status colors (Big-Reviews1 5.1, C2-2): the StatusItem rows of the components, the color maps that name their ids
 # in code, which statuses have two or more colors today, and where the framework's word guess differs from them.
 #
-#   python3 plans/big-reviews1/scan/colors.py                 the counts
-#   python3 plans/big-reviews1/scan/colors.py --out DIR       also DIR/status-colors.tsv, the seed table
-#   python3 plans/big-reviews1/scan/colors.py --apply         also write statusColor into the StatusItem rows of the table
+#   python3 plans/archive/big-reviews1/scan/colors.py                 the counts
+#   python3 plans/archive/big-reviews1/scan/colors.py --out DIR       also DIR/status-colors.tsv, the seed table
+#   python3 plans/archive/big-reviews1/scan/colors.py --apply         also write statusColor into the StatusItem rows of the table
 #
 # Run from the repository root. The seed is: a status with one color everywhere takes it (shades of grey are grey-7), the
 # 22 with two or more take the Q8 rule (SETTLED below), and every cancelled status in those and in Mantle is grey-7. A
@@ -65,7 +65,7 @@ print('single-color ids', len(single), 'that the word guess gets wrong', len(sd)
 for i, v in sorted(conf.items()): print(i, 'guess', g(i), {c: [x.replace('service/ironstone/', '') for x in l][:3] for c, l in v.items()})
 print('wrong guess', [(i, list(by[i])[0], g(i)) for i in sd][:60])
 
-# Q8 (plans/Big-Reviews1.md 5.1): waiting on us warning, under way primary, in transit info, finished well positive, rejected
+# Q8 (plans/archive/Big-Reviews1.md 5.1): waiting on us warning, under way primary, in transit info, finished well positive, rejected
 # or written off negative, cancelled or closed with nothing left to do grey-7
 SETTLED = {
     'ApvPending': 'warning', 'InvoiceReceived': 'warning', 'ReqSubmitted': 'warning', 'ReqReviewed': 'warning',
@@ -95,7 +95,7 @@ if out_dir:
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, 'status-colors.tsv')
     with open(path, 'w') as f:
-        f.write('# The statusColor seed of Big-Reviews1 5.1 (plans/big-reviews1/scan/colors.py --out). rule: single (one color in\n'
+        f.write('# The statusColor seed of Big-Reviews1 5.1 (plans/archive/big-reviews1/scan/colors.py --out). rule: single (one color in\n'
                 '# every map), Q8 (two or more colors, settled by the rule), cancelled (cancelled is grey-7). seeded: the statusColor\n'
                 '# the row had before. guess: the framework\'s word guess. colors: the colors of the maps today, with their sites.\n')
         f.write('statusId\tcolor\trule\tseeded\tguess\tdefined\tcolors\n')

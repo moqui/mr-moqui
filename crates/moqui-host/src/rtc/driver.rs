@@ -25,7 +25,8 @@
 //! that is lost puts the leg node's legs on the reconnect path (`mediaLost`); one the origin refused sends them back to
 //! the call's node (`note#MediaEvent` `relayRefused`) the same way; one the origin closed (the call ended) ends them.
 //! Each node keeps which legs of a room are connected, from the `participant` frames, and tells a leg that joins; a
-//! leg node asks the origin too (`participantQuery`), as a leg connected there before the room was linked.
+//! leg node asks the origin too (`participantQuery`), as a leg connected there before the room was linked. As a link goes
+//! down, the legs heard of over it are no longer connected here.
 //!
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
 //! `peer` frames go to the room's other direct leg only ([`peer_frame`]), and the room's frames (`mute`, notices) reach it
@@ -154,9 +155,9 @@ struct Driver<'a> {
     media: Media,
     /// The frames each leg gets when it joins: the rooms' recording and captions notices.
     notices: RoomNotices,
-    /// The legs of each room whose media is connected, here and on the room's other nodes as their `participant`
-    /// frames told: a leg that joins later is told of each.
-    connected: HashMap<String, std::collections::BTreeSet<String>>,
+    /// The legs of each room whose media is connected, here (`None`) and on the room's other nodes as their `participant`
+    /// frames told, with the node whose link told it: a leg that joins later is told of each.
+    connected: HashMap<String, BTreeMap<String, Option<String>>>,
     stages: HashMap<String, Json>,
     follows: HashMap<String, Json>,
     /// The rooms whose host let guests watch the Assist presenter.
@@ -429,21 +430,20 @@ impl Driver<'_> {
             } => {
                 if frame["rtc"] == "participantQuery" {
                     // a leg node's leg joined: the legs connected here and on the other leg nodes
-                    let answer = json!({"rtc":"participantState","leg":frame["leg"],
-                        "connected":self.connected.get(&room).into_iter().flatten().collect::<Vec<_>>()});
+                    let connected: Vec<&String> =
+                        self.connected.get(&room).into_iter().flat_map(BTreeMap::keys).collect();
+                    let answer = json!({"rtc":"participantState","leg":frame["leg"],"connected":connected});
                     self.send_node(&from, room_frame_body(&self.own, &from, &room, None, &answer, None));
                     return;
                 }
                 if frame["rtc"] == "participantState" {
                     let leg = frame["leg"].as_str().unwrap_or_default();
-                    let legs: Vec<String> = frame["connected"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Json::as_str)
-                        .map(str::to_string)
-                        .collect();
-                    self.connected.entry(room.clone()).or_default().extend(legs);
+                    let legs = frame["connected"].as_array().into_iter().flatten();
+                    let connected = self.connected.entry(room.clone()).or_default();
+                    for other in legs.filter_map(Json::as_str) {
+                        // the answer has this node's own legs too
+                        connected.entry(other.to_string()).or_insert_with(|| Some(from.clone()));
+                    }
                     let key = LegKey::new(&room, leg);
                     if let Some(generation) = self.routes.get(&key).map(|r| r.generation) {
                         self.connected_to(&key, generation);
@@ -516,7 +516,7 @@ impl Driver<'_> {
                 if let Some((kind, keep)) = notice {
                     self.notices.set(&room, kind, keep.then(|| frame.clone()));
                 }
-                self.note_participant(&room, &frame);
+                self.note_participant(&room, &frame, Some(&from));
                 self.spread(&room, except.as_deref(), frame, notice, Some(&from));
             }
             Command::Tcp { addr, streams, frames } => {
@@ -540,7 +540,7 @@ impl Driver<'_> {
                     );
                 }
                 let gone = json!({"rtc": "participant", "callLegId": leg, "connected": false});
-                self.note_participant(&room, &gone);
+                self.note_participant(&room, &gone, None);
                 self.spread(&room, None, gone, None, None);
             }
             Command::Keyframes { room } => self.sfu.request_keyframes(Instant::now(), &room),
@@ -890,7 +890,7 @@ impl Driver<'_> {
         let Some(route) = self.routes.get(key).filter(|r| r.generation == generation) else {
             return;
         };
-        for other in self.connected.get(&*key.room).into_iter().flatten() {
+        for other in self.connected.get(&*key.room).into_iter().flat_map(BTreeMap::keys) {
             if other.as_str() != &*key.leg {
                 let frame = json!({"rtc": "participant", "callLegId": other, "connected": true, "to": &*key.leg});
                 self.reply(&route.route, &key.room, frame);
@@ -898,8 +898,9 @@ impl Driver<'_> {
         }
     }
 
-    /// A `participant` frame's leg is connected, or no longer, in the room's [`Self::connected`].
-    fn note_participant(&mut self, room: &str, frame: &Json) {
+    /// A `participant` frame's leg is connected, or no longer, in the room's [`Self::connected`]: a leg of this node, or
+    /// one the node `from` told of.
+    fn note_participant(&mut self, room: &str, frame: &Json, from: Option<&str>) {
         if frame["rtc"] != "participant" {
             return;
         }
@@ -910,12 +911,44 @@ impl Driver<'_> {
             self.connected
                 .entry(room.to_string())
                 .or_default()
-                .insert(leg.to_string());
+                .insert(leg.to_string(), from.map(str::to_string));
         } else if let Some(legs) = self.connected.get_mut(room) {
             legs.remove(leg);
             if legs.is_empty() {
                 self.connected.remove(room);
             }
+        }
+    }
+
+    /// The room's link to `node` is gone: the legs that node told of are no longer connected here, which the legs here
+    /// and on the room's other nodes are told. Not `node` itself, which may have linked again and knows its own.
+    fn forget_legs_of(&mut self, room: &str, node: &str) {
+        let Some(legs) = self.connected.get_mut(room) else {
+            return;
+        };
+        let gone: Vec<String> = legs
+            .extract_if(.., |_, from| from.as_deref() == Some(node))
+            .map(|(leg, _)| leg)
+            .collect();
+        if legs.is_empty() {
+            self.connected.remove(room);
+        }
+        for leg in gone {
+            let frame = json!({"rtc": "participant", "callLegId": leg, "connected": false});
+            self.spread(room, None, frame, None, Some(node));
+        }
+    }
+
+    /// Tells the call's media node of the legs connected here, as this leg node's link to it is up: a new link in the
+    /// place of one still held there has it forget them ([`Self::forget_legs_of`]).
+    fn tell_origin_connected(&self, room: &str, node: &str) {
+        if self.origins.get(room).is_none_or(|origin| origin != node) {
+            return;
+        }
+        let own = self.connected.get(room).into_iter().flatten();
+        for (leg, _) in own.filter(|(_, from)| from.is_none()) {
+            let frame = json!({"rtc": "participant", "callLegId": leg, "connected": true});
+            self.send_node(node, room_frame_body(&self.own, node, room, Some(leg), &frame, None));
         }
     }
 
@@ -1096,7 +1129,7 @@ impl Driver<'_> {
             SfuEvent::Connected { key, generation } => {
                 self.to_leg(&key, generation, json!({"rtc": "connected"}));
                 let connected = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": true});
-                self.note_participant(&key.room, &connected);
+                self.note_participant(&key.room, &connected, None);
                 self.spread(&key.room, Some(&key.leg), connected, None, None);
                 super::note(
                     self.factory,
@@ -1114,7 +1147,7 @@ impl Driver<'_> {
                 if current {
                     self.to_leg(&key, generation, json!({"rtc": "mediaLost"}));
                     let lost = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": false});
-                    self.note_participant(&key.room, &lost);
+                    self.note_participant(&key.room, &lost, None);
                     self.spread(&key.room, Some(&key.leg), lost, None, None);
                 }
             }
@@ -1147,7 +1180,10 @@ impl Driver<'_> {
                 self.to_room(&room, None, json!({"rtc": "activeSpeaker", "speaker": &*leg}));
             }
             SfuEvent::Relay { room, node, message } => self.send_relay(&room, &node, &message),
-            SfuEvent::RelayUp { room, node } => tracing::debug!("call {room}: relay link to {node} connected"),
+            SfuEvent::RelayUp { room, node } => {
+                tracing::debug!("call {room}: relay link to {node} connected");
+                self.tell_origin_connected(&room, &node);
+            }
             SfuEvent::RelayDown { room, node, reason } => self.relay_down(&room, &node, &reason),
             SfuEvent::Estimate { key, kbps } => {
                 let generation = self.routes.get(&key).map_or(0, |r| r.generation);
@@ -1167,15 +1203,17 @@ impl Driver<'_> {
 
     /// A room's link ended. For a leg node: lost, its legs reconnect (and link again), and a room with phone legs here
     /// links again at once; refused or unreachable (it never connected), they go back to the call's node as they
-    /// reconnect; closed by the origin (the call ended), they end. Nothing else is done for the others.
+    /// reconnect; closed by the origin (the call ended), they end. On either side the legs heard of over the link are no
+    /// longer connected; nothing else is done for the others.
     fn relay_down(&mut self, room: &str, node: &str, reason: &str) {
         let leg_node = self.origins.get(room).is_some_and(|origin| origin == node);
         tracing::info!("call {room}: relay link to {node} ended: {reason}");
+        if leg_node && reason == "ended" {
+            return self.command(Command::CloseRoom { room: room.to_string() });
+        }
+        self.forget_legs_of(room, node);
         if !leg_node {
             return;
-        }
-        if reason == "ended" {
-            return self.command(Command::CloseRoom { room: room.to_string() });
         }
         let pinned = reason.starts_with("refused") || reason == "unreachable";
         if reason != "lost" && !pinned {
@@ -1304,6 +1342,8 @@ impl Driver<'_> {
 
     /// A message to another node on `rtc-signal`, to that node only.
     fn send_node(&self, node: &str, body: Json) {
+        #[cfg(test)]
+        tests::sent_node(node, &body);
         let Some(facade) = self.factory.entity() else { return };
         let message = TopicMessage {
             origin_id: moqui_core::notify::origin_id().to_string(),

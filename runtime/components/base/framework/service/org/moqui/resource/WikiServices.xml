@@ -975,8 +975,8 @@ along with this software (see the LICENSE.md file). If not, see
                 pageText. A caller that writes the page again goes on from this text, or gives its own as baseText: a text
                 without what they wrote takes that out.</description></parameter>
             <parameter name="conflict" type="Boolean"><description>True beside the error of a save that is refused for what others
-                wrote (baseVersionName, baseText, or their changes of the same lines in no version yet), and not with any
-                other error</description></parameter>
+                wrote (baseVersionName, baseText, their changes of the same lines in no version yet, or a whiteboard that is open or
+                has such changes), and not with any other error</description></parameter>
             <parameter name="createdRecord" type="Boolean"/>
         </out-parameters>
         <actions>
@@ -1137,10 +1137,10 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- a page people or agents edit together: what they wrote that is in no version yet goes into this text, and one who
                 changed the same lines is not written over. Its document's own save comes here too, and is given the document as
-                it is now that the page is held -->
+                it is now that the page is held. A whiteboard is not put together with another: it is refused while it is open -->
             <set field="coEdited" from="null"/>
             <set field="mergedText" from="null"/>
-            <if condition="!createdRecord &amp;&amp; (wikiType == 'md' || wikiType == 'markdown') &amp;&amp; (baseText != null || ec.entity.find('moqui.resource.CollabDocument')
+            <if condition="!createdRecord &amp;&amp; ['md', 'markdown', 'excalidraw'].includes(wikiType) &amp;&amp; (baseText != null || ec.entity.find('moqui.resource.CollabDocument')
                     .condition('documentKey', 'WikiPage:' + wikiPageId).selectField('documentKey').disableAuthz().one() != null)">
                 <!-- called from a script, as a service-call returns at once on an error, and conflict goes with it -->
                 <script><![CDATA[
@@ -2171,7 +2171,7 @@ along with this software (see the LICENSE.md file). If not, see
             check: internal work only.</description>
         <in-parameters><parameter name="wikiPageId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const find = (name, keys) => ec.entity.find(name).condition(keys).disableAuthz()
+            const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const wiki = 'moqui.resource.wiki.'
             // a child page's record (one without a file) keeps no parent that is not there
             find(wiki+'WikiPage', {parentWikiPageId:wikiPageId}).updateAll({parentWikiPageId:null})

@@ -695,7 +695,7 @@ pub fn declared_secret(selector: &str) -> bool {
 /// (empty when the value carries over): the gRPC listener's port and address moved to the webroot webapp beside the
 /// HTTP and HTTPS ports (`grpc-listen-port`, `grpc-listen-bind`), which every gRPC service shares; the SSH login
 /// dialog's flag became one of the SSH access modes (plans/archive/Runtime-Config.md §3.4); and the times MR Moqui
-/// added that gave no unit name it now (plans/Big-Reviews1.md 4.1), with no alias. Nothing reads the old ones, so a
+/// added that gave no unit name it now (plans/archive/Big-Reviews1.md 4.1), with no alias. Nothing reads the old ones, so a
 /// conf that sets one is refused rather than silently ignored. A step written without its key values (`ban` of
 /// `web-protection/ban@duration`) stands for every element of its list, and a replacement on the same elements is
 /// named on the element that set the old one.

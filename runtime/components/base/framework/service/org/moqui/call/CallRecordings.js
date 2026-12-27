@@ -45,15 +45,7 @@ const MEDIA_NODE_STALE_MS = 60000
 /** Files of a recording that ended this long ago and that no segment names are a partial upload. */
 const ORPHAN_AGE_MS = 3600000
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
+const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))

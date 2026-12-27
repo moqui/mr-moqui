@@ -326,7 +326,8 @@ fn edit_page(
 }
 
 /// `merge#CollabPageText`: what others write in a page's document goes into a text about to be written as the page
-/// (`crate::page::before_write`).
+/// (`crate::page::before_write`), or a whiteboard about to be written is refused while others draw on it
+/// (`crate::page::before_board_write`).
 fn merge_page_text(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -339,14 +340,13 @@ fn merge_page_text(
     };
     let key = text(parameters, "documentKey").unwrap_or_default();
     // the caller holds the page: its file is read now, and not as the caller's transaction read it before
-    let file = crate::file_now(&text(parameters, "pageLocation").unwrap_or_default());
-    let merged = file.and_then(|(file, _)| {
-        crate::page::before_write(
-            &key,
-            &file,
-            whole("baseText").as_deref(),
-            &whole("pageText").unwrap_or_default(),
-        )
+    let location = text(parameters, "pageLocation").unwrap_or_default();
+    let merged = crate::file_now(&location).and_then(|(file, _)| {
+        let page_text = whole("pageText").unwrap_or_default();
+        if location.ends_with(".excalidraw") {
+            return crate::page::before_board_write(&key, &file, &page_text).map(|()| None);
+        }
+        crate::page::before_write(&key, &file, whole("baseText").as_deref(), &page_text)
     });
     let mut out = BTreeMap::new();
     match merged {

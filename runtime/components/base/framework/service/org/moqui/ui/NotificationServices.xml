@@ -148,7 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
             else if (viewed === 'Y') find = find.condition('viewedDate', 'not-equals', null)
             if (fromDate) find = find.condition('sentDate', '>=', fromDate)
             if (thruDate) find = find.condition('sentDate', '<', thruDate)
-            if (text) find = find.condition(cf.makeCondition('titleText', 'like', '%' + text + '%', false, true))
+            if (text) find = find.condition(cf.makeCondition('titleText', 'contains', text, false, true))
             // an agent's search is not answered by the words of a chat message, which may be kept from it
             if (text && ec.user.agentId) find = find.condition(cf.makeCondition([cf.makeCondition('topic', 'not-equals', 'ChatMention'),
                     cf.makeCondition('topic', 'equals', null)], 'or'))

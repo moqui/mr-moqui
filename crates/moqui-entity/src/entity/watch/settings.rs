@@ -17,7 +17,7 @@
 use moqui_lib::node::MNode;
 
 /// What one watch costs in the index and its set, for the limit worked out from the memory limit (measured by the
-/// `watch_speed` test).
+/// `watch_scale` test).
 pub const BYTES_PER_WATCH: u64 = 48;
 /// The bounds of a limit that is worked out (`max-records` empty).
 pub const LEAST_RECORDS: usize = 50_000;
@@ -36,7 +36,7 @@ pub struct Settings {
     pub max_user_tabs: usize,
     /// Rows of one find that are watched; the rest of a longer one are not.
     pub max_find_rows: usize,
-    /// Whether forms and documents are edited together.
+    /// Whether forms are edited together.
     pub co_edit: bool,
 }
 

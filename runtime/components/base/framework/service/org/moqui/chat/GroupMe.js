@@ -30,9 +30,7 @@ const HEARTS = ['❤️', '❤', '♥️', '♥']
 const DEFAULT_MAX_ROOMS = 200
 const DEFAULT_MAX_DIRECT_ROOMS = 50
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, nowMillis: nowMs, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const {disabledByAdmin} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
 

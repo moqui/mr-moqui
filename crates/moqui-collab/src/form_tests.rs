@@ -154,6 +154,36 @@ fn what_two_type_into_one_text_at_once_is_all_kept() {
     }
 }
 
+/// Another saved over a text of the draft that was saved, and a change was made in what they saved: one made in the text
+/// before is not put in this, where it would take out something else.
+#[test]
+fn a_version_of_the_text_before_is_none_of_a_text_that_began_anew() {
+    let mut draft = Draft::new(1);
+    let ours = draft
+        .edit("note", change(0, 0, "two "), None, Some("three four"))
+        .unwrap();
+    draft.saved(&[("note".to_string(), ours.entry.version)]);
+    let anew = draft
+        .edit("note", change(5, 0, " one"), None, Some("three four"))
+        .unwrap();
+    assert!(anew.began);
+    let before = draft.edit("note", change(0, 9, "zero"), Some(ours.entry.version), None);
+    assert_eq!(before.unwrap_err(), NotEdited::Unknown);
+    assert_eq!(text_of(&draft, "note"), "three one four");
+    // with the text it was made in it is known
+    let saved = draft
+        .edit("note", change(0, 5, "3"), Some(anew.entry.version), None)
+        .unwrap();
+    draft.saved(&[("note".to_string(), saved.entry.version)]);
+    draft
+        .edit("note", change(0, 0, "2 "), None, Some("3 one four"))
+        .unwrap();
+    let last = draft
+        .edit("note", change(2, 3, "1"), Some(saved.entry.version), None)
+        .unwrap();
+    assert_eq!(last.entry.value, Some(json!("2 3 1 four")));
+}
+
 #[test]
 fn an_edit_of_a_text_that_is_not_known_or_not_within_it_is_not_made() {
     let mut draft = Draft::new(1);

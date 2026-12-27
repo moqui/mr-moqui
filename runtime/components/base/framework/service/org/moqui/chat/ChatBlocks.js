@@ -41,9 +41,7 @@ const MAX_BLOCKS = 500
 const XMPP_BLOCK = 'moqui.xmpp.XmppBlockedJid'
 const JIDS = 'component://framework/service/org/moqui/chat/XmppJids.js'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const ids = (list) => Array.from(new Set(Array.from(list || []).map((id) => String(id || '').trim()).filter((id) => id)))
 
 function refuse(reasonCode, text) {

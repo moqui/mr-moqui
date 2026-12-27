@@ -40,9 +40,10 @@ const MINUTE: i64 = 60_000;
 const STUBS: &str = r#"<services>
     <service verb="check" noun="Visible">
         <in-parameters><parameter name="recordEntityName"/><parameter name="recordId"/><parameter name="checkOnly" type="Boolean"/></in-parameters>
-        <out-parameters><parameter name="recordVisible" type="Boolean"/></out-parameters>
+        <out-parameters><parameter name="recordVisible" type="Boolean"/><parameter name="recordTypeKnown" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[ recordVisible = checkOnly === true && (String(recordId).startsWith('OPEN')
-                || (String(recordId).split('+').includes(ec.user.userId) && !ec.artifactExecution.authzDisabled())) ]]></script></actions>
+                || (String(recordId).split('+').includes(ec.user.userId) && !ec.artifactExecution.authzDisabled()))
+            if (recordEntityName !== 'test.Silent') recordTypeKnown = recordEntityName !== 'test.NoType' ]]></script></actions>
     </service>
     <service verb="push" noun="ThenFail">
         <in-parameters><parameter name="userId"/></in-parameters>
@@ -498,6 +499,17 @@ fn room_access_for_members_public_readers_strangers_and_record_rooms() {
     );
     assert_eq!(hook.get("recordVisible"), Some(&Value::Bool(true)));
     assert_eq!(out_text(&hook, "hookService"), "test.ChatStub.check#Visible");
+    // that it has no rule for a type of record is told apart from its refusal of one record, and from its saying nothing
+    for (entity, known) in [
+        ("test.Thing", Value::Bool(true)),
+        ("test.NoType", Value::Bool(false)),
+        ("test.Silent", Value::Null),
+    ] {
+        let parameters = [("recordEntityName", text(entity)), ("recordId", text("SECRET1"))];
+        let hook = ok("check#RecordVisible", &parameters);
+        assert_eq!(hook.get("recordVisible"), Some(&Value::Bool(false)), "{entity}");
+        assert_eq!(hook.get("recordTypeKnown"), Some(&known), "{entity}");
+    }
     let record = out_text(
         &ok(
             "create#Room",

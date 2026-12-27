@@ -287,6 +287,8 @@ enum Client {
 struct Seen {
     fields: Row,
     notice: bool,
+    /// The page is to be looked at again, though nothing was told.
+    looks: bool,
     /// The fields asked about, with the user's text and the other's.
     asks: Vec<(String, String, String)>,
 }
@@ -547,6 +549,7 @@ impl<'a> World<'a> {
             id: Arc::from("T1"),
             key: self.key,
             viewers: true,
+            read: true,
         };
         As {
             writes: self.writes,
@@ -690,6 +693,7 @@ impl<'a> World<'a> {
             let seen = Seen {
                 fields: FIELDS.iter().map(value).collect(),
                 notice: session.changed_notice().is_some(),
+                looks: false,
                 asks,
             };
             (seen, session.take_frames())
@@ -770,6 +774,7 @@ impl<'a> World<'a> {
         let seen = Seen {
             fields: fields.map(|(name, value)| (name.clone(), text(value))).collect(),
             notice: shown["notice"] == true,
+            looks: shown["looks"] == true,
             asks: asks.collect(),
         };
         (seen, shown["frames"].as_array().unwrap().clone())
@@ -1444,10 +1449,17 @@ impl<'a> World<'a> {
 
     /// The person is told that the record was changed.
     fn told_of_change(&mut self, at: usize) {
-        if self.people[at].looked == self.writes || self.people[at].socket.is_none() {
+        let person = &self.people[at];
+        let is_told = person.looked != self.writes && person.socket.is_some();
+        if !is_told && !person.seen.looks {
             return;
         }
-        self.say(at, "is told of the change");
+        let what = if is_told {
+            "is told of the change"
+        } else {
+            "looks again"
+        };
+        self.say(at, what);
         let (row, read) = (self.link.row(), self.as_now());
         let person = &mut self.people[at];
         if let Client::Terminal(session) = &mut person.client {

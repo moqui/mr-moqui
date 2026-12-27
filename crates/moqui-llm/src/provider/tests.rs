@@ -1646,6 +1646,9 @@ fn a_canceled_call_frees_its_slot_for_the_next_call() {
 /// to an address that drops what is sent to it fails at the connect timeout, not at the call's limit or the client's.
 #[test]
 fn a_connection_that_does_not_open_ends_at_the_endpoints_connect_timeout() {
+    if !outbound::without_proxy() {
+        return;
+    }
     let _turn = moqui_core::user::session::cookie_property_lock();
     outbound::clear_http_sender();
     let mut target = target("connect-slow", ProtocolId::ChatCompletions, "http://10.255.255.1:81");

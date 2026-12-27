@@ -97,7 +97,7 @@
             <section name="AlertRulesSection" condition="alertList.length">
                 <widgets>
                     <!-- hemp: tools:outline/AlertRules#en7b1 -->
-                    <form-list name="AlertRules" list="alertList" paginate="false" skip-form="false">
+                    <form-list name="AlertRules" list="alertList" paginate="false">
                         <row-selection id-field="definitionId" parameter="definitionIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected alerts"/>

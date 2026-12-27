@@ -96,7 +96,6 @@ along with this software (see the LICENSE.md file). If not, see
                     out-map="previewOut" ignore-error="true" transaction="force-new"/>
             <set field="preview" from="previewOut?.preview"/>
             <set field="previewError" from="ec.message.hasError() ? ec.message.getErrorsString() : null"/>
-            <script>ec.message.clearErrors()</script>
         </if>
         <set field="made" from="recordFound &amp;&amp; !!appInstance.instanceUuid"/>
         <!-- the manager link: what this manager holds of it now, for INSTANCE_ADMIN (the service asks it) -->
@@ -107,7 +106,6 @@ along with this software (see the LICENSE.md file). If not, see
                     out-map="link" ignore-error="true" transaction="force-new"/>
             <set field="linkError" from="ec.message.hasError() ? ec.message.getErrorsString() : null"/>
             <set field="confirmHours" from="Number(ec.factory.getConfValue('manage@address-confirm-hours')) || 0"/>
-            <script>ec.message.clearErrors()</script>
         </if>
     </actions>
     <widgets>

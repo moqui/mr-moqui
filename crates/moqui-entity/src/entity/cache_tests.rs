@@ -1041,12 +1041,10 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentTrigger",
         "moqui.agent.AgentTriggerAndState",
         "moqui.agent.AgentTriggerEvent",
-        // written by the agent's own tool and the keeper of the watches, never by a write that a preview runs
+        // written by the agent's own tool and the keeper of the watches; one that a preview asks for stays the sim's
         "moqui.agent.AgentWatch",
         "moqui.agent.AgentTriggerState",
         "moqui.agent.AgentUserWithhold",
-        // a watch that a preview asks for stays the sim's, and is not made
-        "moqui.agent.AgentWatch",
         "moqui.agent.BrowserWorker",
         "moqui.llm.LlmApiClient",
         "moqui.llm.LlmApiClientAgent",

@@ -59,7 +59,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="recordFound" from="!!found?.topic"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             record = found?.topic || {}
             const fieldList = Array.from(found?.fieldList || [])
             editable = Object.fromEntries(fieldList.map(row => [row.field, row.editable === true]))

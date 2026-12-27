@@ -399,6 +399,7 @@ fn a_tab_is_told_of_a_change_of_what_it_shows() {
             id: Arc::from("WATCHED"),
             key: 5,
             viewers: true,
+            read: true,
         };
         let part = Part {
             key: key.clone(),

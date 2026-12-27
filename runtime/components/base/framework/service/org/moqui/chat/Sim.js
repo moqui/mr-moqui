@@ -59,9 +59,7 @@ const NAMED = /^x:[a-z0-9][a-z0-9 ._&'+-]{0,49}$/
 const GROUP = /^g:[0-9a-f]{32}$/
 const EVENT_ID = /^[sm]:[0-9]{1,19}:[0-9]{1,15}(:[0-9]{1,2})?$/
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {blank, nowMillis: nowMs, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const {disabledByAdmin} = ec.resource.script("component://framework/service/org/moqui/chat/PersonalBridge.js")
 const L = text => ec.l10n.localize(text)
 

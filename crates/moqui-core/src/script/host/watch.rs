@@ -20,8 +20,9 @@
 //!     made now shows the record. `focus`: it is what the screen is about, so those who have it open see each other,
 //!     unless `viewers` is false.
 //! ec.entity.noteChanged(entityName, pk, fieldNames) -> the record was changed by code with its own SQL
-//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing, mark}] of the tabs whose screen is about it;
-//!     tabId is null for a user at another member of the cluster
+//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing, read, mark}] of the tabs whose screen is about it;
+//!     tabId is null for a user at another member of the cluster; read says that the page had the record to show, by a find of
+//!     its user's or by watchRecord, and did not only name it in its <context>
 //! ec.entity.getLastChange(entityName, pk) -> {userId, millisAgo} of the last change those tabs were told of; null when
 //!     there was none, or no user made it
 //! ec.entity.clearWatches({userId, sessionId, tabId, scope}) -> how many tabs were dropped
@@ -59,9 +60,10 @@ fn watch_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let key = record(&facade, &entity, call)?;
     let options = options(call, 2)?;
     let is = |name: &str| options.get(name).map(|value| matches!(value, Value::Bool(true)));
-    let focus = is("focus")
-        .unwrap_or(false)
-        .then(|| is("viewers").unwrap_or(true) && shows_people());
+    let focus = is("focus").unwrap_or(false).then(|| read::About {
+        viewers: is("viewers").unwrap_or(true) && shows_people(),
+        read: true,
+    });
     Ok(Ret::from(read::record(&facade, &entity, &key, focus)))
 }
 
@@ -92,6 +94,7 @@ fn get_watchers(call: &mut Call<'_>) -> Result<Ret, HostError> {
         row.insert("tabId".to_string(), tab.map_or(Value::Null, Value::string));
         row.insert("visible".to_string(), Value::Bool(watcher.visible));
         row.insert("editing".to_string(), Value::Bool(watcher.editing));
+        row.insert("read".to_string(), Value::Bool(watcher.read));
         let mark = mark(&watcher.key.user).map(crate::watch::form_text);
         row.insert("mark".to_string(), mark.map_or(Value::Null, Value::string));
         Value::Map(row)

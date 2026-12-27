@@ -53,11 +53,15 @@ struct Share {
     /// It is on screen, not in a closed dialog.
     shown: bool,
     room: Room,
-    /// What the form's fields showed as its last save was sent, by their ids, and whether that is on its way.
+    /// What the form's fields showed as its last save was sent, by their ids, and what they had come with, and whether that
+    /// save is on its way.
     posted: BTreeMap<String, String>,
+    came: BTreeMap<String, String>,
     saving: bool,
     /// The load of the screen the form showed then.
     load: u64,
+    /// The one it showed as the user asked to be in the room.
+    asked: u64,
 }
 
 /// A save that waits until what was typed is in the draft.
@@ -124,6 +128,7 @@ impl Session {
                 if let Some(join) = share.room.joins(now) {
                     // the server takes a screen's word on what its user may edit for a few minutes
                     self.watch_part_is_fresh(&share.form, now);
+                    share.asked = self.watch_load(&share.form);
                     say.push(join);
                 }
             }
@@ -215,8 +220,10 @@ impl Session {
                 shown: self.form_is_shown(form),
                 room: Room::new(),
                 posted: BTreeMap::new(),
+                came: BTreeMap::new(),
                 saving: false,
                 load: 0,
+                asked: 0,
             };
             // of two that are one form of one record, the one on screen
             if share.shown || !found.contains_key(key) {
@@ -237,11 +244,14 @@ impl Session {
                     let Share {
                         room,
                         posted,
+                        came,
                         saving,
                         load,
+                        asked,
                         ..
                     } = gone;
-                    (share.room, share.posted, share.saving, share.load) = (room, posted, saving, load);
+                    (share.room, share.posted, share.came) = (room, posted, came);
+                    (share.saving, share.load, share.asked) = (saving, load, asked);
                 }
                 None => {
                     // its fields are not here any more, so nothing of them is sent
@@ -409,6 +419,13 @@ impl Session {
         let Some(mut share) = self.together.shares.remove(&key) else {
             return;
         };
+        // what it says of the screen is of one that was read again since: a draft without what that has is not to be shown
+        let is_old = message.get("old").and_then(Json::as_bool) == Some(true);
+        let is_past = text_of(message, "form") == "joined" && is_old && share.asked != self.watch_load(&share.form);
+        if is_past && share.room.asks_again(message, now) {
+            self.together.shares.insert(key, share);
+            return;
+        }
         let kinds = Room::kinds_of(message).unwrap_or_else(|| share.room.kinds());
         let mut values = self.together_values(&share, &kinds);
         let edited = values.edited.clone();
@@ -424,9 +441,13 @@ impl Session {
         if share.saving && text_of(message, "form") == "joined" {
             let mut sent = Values::default();
             for (field, kind) in self.shared_fields(&share, &kinds) {
-                let shown = share.posted.get(&field.id);
-                if let Some(value) = shown.and_then(|shown| self.written(field, kind).out(shown)) {
-                    sent.now.insert(field.name.clone(), value);
+                let written = self.written(field, kind);
+                let value = |of: &BTreeMap<String, String>| of.get(&field.id).and_then(|text| written.out(text));
+                for (values, value) in [
+                    (&mut sent.now, value(&share.posted)),
+                    (&mut sent.first, value(&share.came)),
+                ] {
+                    values.extend(value.map(|value| (field.name.clone(), value)));
                 }
             }
             let is_read = share.load != self.watch_load(&share.form);
@@ -753,14 +774,15 @@ impl Session {
             Vec::new()
         });
         let fields = self.index.forms.get(form).map(|form| form.fields.clone());
-        let posted = fields.into_iter().flatten().map(|id| {
-            let text = self.edits.get(&id).to_string();
-            (id, text)
-        });
+        let fields = || fields.iter().flatten().cloned();
+        let posted = fields().map(|id| (id.clone(), self.edits.get(&id).to_string()));
         let posted = posted.collect();
+        let came = fields().map(|id| (id.clone(), self.edits.original(&id).to_string()));
+        let came = came.collect();
         let load = self.watch_load(form);
         if let Some(share) = self.together.shares.values_mut().find(|share| share.form == form) {
-            (share.posted, share.saving, share.load) = (posted, true, load);
+            (share.posted, share.came) = (posted, came);
+            (share.saving, share.load) = (true, load);
         }
     }
 

@@ -2604,7 +2604,7 @@
         };
         // A status-chip as ScreenQvt.js writes it (Big-Reviews1 5.1), bound over the scope: the text as the q-chip's label, localized
         // as a label's text, the color a bound class beside the chip's own, checked against the color-name pattern in the browser
-        // as the server checks it (grey-7 for anything else), the status id as data-status, an icon only when it is an icon name;
+        // as the server checks it (grey-7 for anything else; a filled chip has none), the status id as data-status, an icon only when it is an icon name;
         // nothing when the text is empty. A literal status-id with no text or color is read as the template is made (StatusItem
         // is configuration, statusChipFn); a status-id expression with no text shows the id, and with no color is grey-7, as the
         // browser holds no StatusItem (noted).
@@ -2612,10 +2612,11 @@
         const ICON_NAME = /^[a-z0-9_-]+$/;
         const statusChip = (n) => {
             const [style, boundStyle] = styleOf(n);
+            const filled = at(n, "look") === "filled";
             const color = at(n, "color");
             const id = at(n, "status-id");
             let resolved = null;
-            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || blank(color))) {
+            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || (blank(color) && !filled))) {
                 try {
                     resolved = statusChipFn(ec, null, null, id);
                 } catch (err) {
@@ -2624,10 +2625,12 @@
             }
             let colorClass = null;
             let boundColor = null;
-            if (!blank(color) && isDynamic(color)) {
+            if (filled) {
+                // Quasar's own grey
+            } else if (!blank(color) && isDynamic(color)) {
                 boundColor = "((c)=>'text-'+(" + COLOR_NAME + ".test(c)?c:'grey-7'))(String(" + exp(color, n, "color", false) + "??'').trim())";
             } else colorClass = "text-" + (!blank(color) ? (COLOR_NAME.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
-            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls("q-ma-none m-tonal", colorClass, style),
+            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls(filled ? "q-ma-none" : "q-ma-none m-tonal", colorClass, style),
                 ":class": boundStyle && boundColor ? "[" + boundStyle + "," + boundColor + "]" : boundStyle || boundColor };
             plainAttr(out, "id", at(n, "id"), n);
             plainAttr(out, "data-status", id, n);
@@ -2641,7 +2644,7 @@
                 note("status-chip-status", n, "status-chip with a status-id expression and no text shows the id");
                 text = exp(id, n, "status-id", false);
             } else return;
-            if (!blank(id) && isDynamic(id) && blank(color)) {
+            if (!blank(id) && isDynamic(id) && blank(color) && !filled) {
                 note("status-chip-status", n, "status-chip with a status-id expression and no color is grey-7");
             }
             out[":label"] = text;

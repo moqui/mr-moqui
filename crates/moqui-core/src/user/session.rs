@@ -2358,6 +2358,7 @@ pub(crate) fn retire_gone(factory: &ExecutionContextFactory) -> Result<usize, Er
         let present: BTreeSet<String> = rows.iter().filter_map(|row| opt_text(row, "sessionId")).collect();
         for id in chunk.iter().filter(|id| !present.contains(*id)) {
             drop_live(factory, id);
+            crate::watch::session_ended(factory, id, None);
             retired += 1;
         }
     }

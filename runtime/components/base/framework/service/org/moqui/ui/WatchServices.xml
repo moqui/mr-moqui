@@ -20,10 +20,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The other people who have a record in view that a screen of the current user's own is about now (their open
             tabs, on every member of the cluster), as this user may see them. Nobody for a record none of the user's tabs is about.
 
-            The others are there because their own page showed them the record, by their own authorization, within the time a watch
+            The others are there because a page of their own was about the record within the time a watch
             lasts. Where the app says who may see a record (org.moqui.chat.ChatServices.check#RecordVisible, kept a minute), it is
-            asked for the user, and a record it does not know shows nobody. An external user (EXTERNAL_USER) sees
-            nobody and is not shown. One who is invisible in chat is not named: only that someone is editing is said.
+            asked for the user, and a record it refuses shows nobody. For a type of record it has no rule for at all
+            only pages that read the record count, the user's and the others': a find with their user's own authorization gave it, or
+            the screen's script named it with ec.entity.watchRecord. Where no app says who may, the user's own page is enough.
+            An external user (EXTERNAL_USER) sees nobody and is not shown. One who is invisible in chat is not named: only that someone is editing is said.
 
             A person of the same organization has their full name and username, as everyone has for the ADMIN group; any other
             has the username, and no name when that is an email address. The same-organization providers say who is of the
@@ -37,7 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="recordList" type="List"><description>Each {entity, id, people, more, changedBy}. people: at most 10 of {key,
                 name, username, editing, chat, userId}, in the order of their names, userId only with chat (the user may start a
-                chat with them); more: how many others there are. A name is null for someone who is not to be named, with
+                chat with them), and after them at most 10 of the agents at a wiki page, each with agent (its name), section and own (it
+                works for the user), named for the user it works for; more: how many other people there are, no agent among them. A name is null for someone who is not to be named, with
                 outside true when that is for their organization.</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('people', context))</script></actions>

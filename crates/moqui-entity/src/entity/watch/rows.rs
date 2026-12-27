@@ -68,6 +68,8 @@ pub(crate) struct RowWatch {
     members: Option<HashSet<String>>,
     /// The rows still to note.
     left: usize,
+    /// The find is held to the user's authorization, which is not disabled.
+    own: bool,
 }
 
 impl RowWatch {
@@ -100,6 +102,7 @@ impl RowWatch {
             of,
             members: None,
             left: read::find_rows(),
+            own: !(crate::hooks::get().authz_disabled)(),
         })
     }
 
@@ -162,7 +165,7 @@ impl RowWatch {
         }
         self.left -= 1;
         match &self.of {
-            Of::Rows(plan) => read::records(plan.entity, plan.maker.key(row).into_iter()),
+            Of::Rows(plan) => read::records(plan.entity, self.own, plan.maker.key(row).into_iter()),
             Of::Members(members) => {
                 for member in members.iter() {
                     if self
@@ -176,7 +179,7 @@ impl RowWatch {
                         let (_, field) = member.fields.iter().find(|(key, _)| key == name)?;
                         row.get(field.as_str())
                     });
-                    read::records(member.plan.entity, key.into_iter());
+                    read::records(member.plan.entity, self.own, key.into_iter());
                 }
             }
         }

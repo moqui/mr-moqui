@@ -65,10 +65,7 @@ const MAX_ALL_CHANGES = 100
 /** The people of other networks as actors and members (ChatExternal.js). */
 const people = (op, p) => ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js').execute(op, p)
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
-const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, find, one, rows} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))

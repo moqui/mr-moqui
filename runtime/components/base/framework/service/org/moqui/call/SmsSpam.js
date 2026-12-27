@@ -57,15 +57,7 @@ const TRUST_VOTES = 3
 /** The rule kinds that make a caller list a reject list, never a list of known numbers. */
 const REJECT_KINDS = ['ChrSelectiveReject', 'ChrAnonymousReject']
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const {blank, yes} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {blank, yes, find, one, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isE164 = (number) => /^\+[0-9]{5,15}$/.test(String(number || ''))
 const message = (err) => (err && err.message ? err.message : String(err))
 

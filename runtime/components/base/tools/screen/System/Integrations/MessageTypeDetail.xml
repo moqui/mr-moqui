@@ -62,7 +62,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="recordFound" from="!!found?.messageType"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             messageType = found?.messageType || {}
             const role = name => Array.from(found?.handlerList || []).find(row => row.handlerRole === name) || {choiceList: []}
             const options = name => Array.from(role(name).choiceList || []).map(row => ({value: row.handlerKey,

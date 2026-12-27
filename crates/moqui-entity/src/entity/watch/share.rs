@@ -122,8 +122,11 @@ impl Watches {
         self.apply(&changes);
     }
 
-    /// Anything may have changed, as after a gap in what other members said: every tab is to look again.
+    /// Anything may have changed, as after a gap in what other members said: every tab is to look again, also one whose
+    /// page is being made now.
     pub fn all_changed(&self) {
+        // before the sets are looked at, as a registration goes into them first and looks here after
+        lock(&self.ring).lose(now());
         let change = Arc::<Change>::default();
         let told = self.with_tabs(|tabs| {
             let sets: Vec<u32> = tabs.sets.iter().map(|(place, _)| place).collect();

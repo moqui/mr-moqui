@@ -1,13 +1,14 @@
-// The framework's script library: the helpers server scripts copy, with one meaning for each name (Big-Reviews1 5.2,
-// plans/big-reviews1/Consolidation.md, Part 1). A script imports what it uses by destructuring, under its own name where
-// that differs, never as globals (a global would hide a service parameter of the same name):
+// The framework's script library: the helpers server scripts copy, with one meaning for each name (Big-Reviews1 5.2).
+// A script imports what it uses by destructuring, under its own name where that differs, never as globals (a global would
+// hide a service parameter of the same name):
 //
 //     const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 //
 // docs/dev/JS-Globals.md, "The script library", has the table. The module imports only Refusals.js and keeps no state, so
 // it is inert: evaluated once for a request or job and kept (crates/moqui-core/src/script/parse.rs, module_is_inert).
-// `moqui lint --scripts` refuses a new local copy of one of these functions (script-lib-copy). Keep `L` local in each
-// file: a label table of `L("...")` is inert only with its own `L`.
+// `moqui lint --scripts` refuses a new local copy of one of these functions (script-lib-copy), and
+// scripts/script-lib-copies.mjs says which of the copies there are answer the same. Keep `L` local in each file:
+// a label table of `L("...")` is inert only with its own `L`.
 //
 // The checked helpers keep the caller's authorization and row filters. Older entity reads disable authorization
 // and require the caller to enforce scope. Use the checked forms for new reads.

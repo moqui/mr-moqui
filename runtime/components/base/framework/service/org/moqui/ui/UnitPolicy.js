@@ -1,8 +1,8 @@
 // Global non-currency unit maintenance. Currency writes belong to the finance entry points.
 const U='moqui.basic.Uom',C='moqui.basic.UomConversion'
-const {find, one, rows, map}=ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-const ms=v=>v==null||v===''?null:Number.isFinite(Number(String(v)))?Number(String(v)):Date.parse(String(v)),iso=v=>new Date(ms(v)).toISOString(),active=(r,d)=>(ms(r.fromDate)??-Infinity)<=ms(d)&&(ms(r.thruDate)??Infinity)>ms(d),pick=(p,fields)=>Object.fromEntries(fields.filter(k=>Object.keys(p).includes(k)).map(k=>[k,p[k]===''?null:p[k]]))
-const call=(n,p)=>{const out=ec.service.sync().name(n).parameters(p).disableAuthz().call()||{};if(ec.message.hasError())throw new Error(ec.message.getErrorsString());return out},revision=r=>ec.user.singleUseCodeHash(JSON.stringify(map(r)))
+const {find, one, rows, map, toMillis: ms, uncheckedCall: call}=ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const iso=v=>new Date(ms(v)).toISOString(),active=(r,d)=>(ms(r.fromDate)??-Infinity)<=ms(d)&&(ms(r.thruDate)??Infinity)>ms(d),pick=(p,fields)=>Object.fromEntries(fields.filter(k=>Object.keys(p).includes(k)).map(k=>[k,p[k]===''?null:p[k]]))
+const revision=r=>ec.user.singleUseCodeHash(JSON.stringify(map(r)))
 function signedIn(){if(!ec.user.userId)throw new Error(ec.l10n.localize('Sign in to read units'))}
 function admin(){signedIn();if(!ec.user.isInGroup('ADMIN'))throw new Error(ec.l10n.localize('Global unit changes require framework ADMIN'))}
 function reason(p){const why=String(p.changeReason||'').trim();if(!why||why.length>255)throw new Error(ec.l10n.localize('Give a change reason of 1–255 characters'));return why}

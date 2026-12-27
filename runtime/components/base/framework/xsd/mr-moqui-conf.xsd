@@ -2451,7 +2451,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="max-find-rows" type="non-neg-int-expandable" default="250"><xs:annotation><xs:documentation>
                         The rows of one find that are watched; those after them are not.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="co-edit" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
-                        False turns off editing one form together, and joining a document another person edits.</xs:documentation></xs:annotation></xs:attribute>
+                        False turns off editing one form together. Pages, whiteboards and sheets are edited together all the same.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element name="embedding-profile" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
                     <xs:annotation><xs:documentation>How the vectors of the entities' type="vector" fields are made and

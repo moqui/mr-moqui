@@ -362,7 +362,7 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.resource\.DocumentServices\.(get#DocumentInfo|read#Document|search#Document)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentDocumentsALL" userGroupId="ALL_USERS" artifactGroupId="AgentDocuments"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
-    <!-- ========== A screen's help pages as an agent's read tool, for Assist and MCP (mr-moqui plans/Big-Reviews1.md B-13): this
+    <!-- ========== A screen's help pages as an agent's read tool, for Assist and MCP (mr-moqui plans/archive/Big-Reviews1.md B-13): this
         server's own documentation of a screen. The service renders each page through the screen's own help transition as the
         caller, so it answers only for a screen the caller may open: its grant does not pass on to that render (no inherit) ========== -->
     <moqui.security.ArtifactGroup artifactGroupId="AgentScreenHelp" description="A screen's help pages for agents"/>

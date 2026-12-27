@@ -154,13 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ({emailAccountId, accountName}), for the Inbox's out-of-office banner</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             accountList = []
             mailboxList = []
             searchList = []
@@ -375,8 +369,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // Needs reply: the newest message of the thread (the row's) is a day old or more, not answered, and nothing was
             // sent in the thread after it
-            const toMillis = (value) => value == null || value === '' ? null : typeof value === 'number' ? value
-                : value instanceof Date ? value.getTime() : (Number.isNaN(Number(value)) ? new Date(String(value)).getTime() : Number(value))
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const cf = ec.entity.conditionFactory
             const dayAgo = toMillis(ec.user.nowTimestamp) - 86400000
             const waiting = (rows) => {
@@ -538,13 +531,6 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="thread" type="Map"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
             const splitAddresses = (text) => {
                 const out = []
                 if (!text) return out
@@ -1004,7 +990,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="detail" type="Map"/></out-parameters>
         <actions><script><![CDATA[
-            const toMillis = (value) => value == null || value === '' ? null : (typeof value === 'number' ? value : (value instanceof Date ? value.getTime() : Number(String(value))))
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const describe = (entityName, field, id) => {
                 if (!id) return null
                 const row = ec.entity.find(entityName).condition(field, id).useCache(true).disableAuthz().one()

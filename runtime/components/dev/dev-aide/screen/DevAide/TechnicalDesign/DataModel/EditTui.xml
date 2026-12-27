@@ -497,7 +497,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-dialog id="AddField" button-text="Add field" type="primary" condition="canEdit">
                     <form-single name="AddFieldForm" transition="addField">
                         <field name="artifact" from="'entity:' + entityName"><default-field><hidden/></default-field></field>
-                        <field name="fieldKind" from="'Text'"><default-field title="Kind"><drop-down allow-empty="false">
+                        <field name="fieldKind" from="'Text'"><default-field title="Kind"><drop-down>
                             <list-options list="kindOptions" key="${kind}" text="${kind}"/></drop-down></default-field></field>
                         <field name="fieldWords"><default-field title="What it holds" tooltip="In words, such as Due date: the name is made from them (dueDate)"><text-line size="40"/></default-field></field>
                         <field name="fieldName"><default-field title="Name" tooltip="Leave empty to make it from the words"><text-line size="30"/></default-field></field>
@@ -529,7 +529,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <form-single name="EditFieldForm" transition="updateField" map="{fieldType: type, isPk: pkFlag, notNull: notNullFlag, defaultValue: defaultStr, description: description}">
                                 <field name="artifact" from="'entity:' + entityName"><default-field><hidden/></default-field></field>
                                 <field name="fieldName" from="name"><default-field><hidden/></default-field></field>
-                                <field name="fieldType"><default-field title="Type"><drop-down allow-empty="false">
+                                <field name="fieldType"><default-field title="Type"><drop-down>
                                     <list-options list="fieldTypeOptions" key="${type}" text="${label}"/></drop-down></default-field></field>
                                 <field name="isPk"><conditional-field condition="editInPlace" title="Primary key"><check><option key="true" text=" "/></check></conditional-field></field>
                                 <field name="notNull"><default-field title="Not null"><check><option key="true" text=" "/></check></default-field></field>
@@ -549,10 +549,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-dialog id="AddRelationship" button-text="Add relationship" condition="canEdit">
                     <form-single name="AddRelationshipForm" transition="addRelationship">
                         <field name="artifact" from="'entity:' + entityName"><default-field><hidden/></default-field></field>
-                        <field name="relationshipType" from="'one'"><default-field title="Type"><drop-down allow-empty="false">
+                        <field name="relationshipType" from="'one'"><default-field title="Type"><drop-down>
                             <option key="one"/><option key="one-nofk"/><option key="many"/></drop-down></default-field></field>
                         <field name="relatedEntity"><default-field title="Related entity">
-                            <drop-down allow-empty="false"><dynamic-options transition="entityChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
+                            <drop-down><dynamic-options transition="entityChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
                         <field name="relationshipTitle"><default-field title="Title"><text-line size="30"/></default-field></field>
                         <field name="keyField"><default-field title="Key field" tooltip="This entity's field; empty when the names match"><text-line size="30"/></default-field></field>
                         <field name="relatedField"><default-field title="Related field"><text-line size="30"/></default-field></field>
@@ -628,7 +628,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="artifact" from="'entity:' + entityName"><default-field><hidden/></default-field></field>
                                     <field name="ddlAction" from="'copy-column'"><default-field><hidden/></default-field></field>
                                     <field name="columnName" from="column"><default-field><hidden/></default-field></field>
-                                    <field name="fieldName"><default-field title="Field"><drop-down allow-empty="false">
+                                    <field name="fieldName"><default-field title="Field"><drop-down>
                                         <list-options list="ddlFieldOptions" key="${name}" text="${name}"/></drop-down></default-field></field>
                                     <field name="submitButton"><default-field title="Plan it"><submit/></default-field></field>
                                 </form-single>
@@ -641,7 +641,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <form-single name="ChangeTypeForm" transition="planDdl">
                             <field name="artifact" from="'entity:' + entityName"><default-field><hidden/></default-field></field>
                             <field name="ddlAction" from="'change-type'"><default-field><hidden/></default-field></field>
-                            <field name="fieldName"><default-field title="Field"><drop-down allow-empty="false">
+                            <field name="fieldName"><default-field title="Field"><drop-down>
                                 <list-options list="ddlFieldOptions" key="${name}" text="${label}"/></drop-down></default-field></field>
                             <field name="submitButton"><default-field title="Plan it"><submit/></default-field></field>
                         </form-single>

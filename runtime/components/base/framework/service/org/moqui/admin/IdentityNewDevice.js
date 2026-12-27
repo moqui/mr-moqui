@@ -23,9 +23,7 @@ const TOPIC = "AccountSignIn"
 const DAY = 86400000
 // the most visits of the window compared: a sign-in checks its client against recent ones, not a whole history
 const VISIT_LIMIT = 500
-const {text, find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
-const ms = value =>
-    value == null || value === "" ? null : value instanceof Date ? value.getTime() : Number(value) || Date.parse(String(value))
+const {text, find, toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // The network of an address: the first three parts of an IPv4 address, the first three groups of an IPv6 one (zeros
 // restored), as it is shown; "" for none.
@@ -71,7 +69,7 @@ function notifyNewDeviceSignIn(p) {
     if (!text(visit.initialUserAgent) && !text(visit.clientIpAddress)) return none("NO_CLIENT")
     const account = find("moqui.security.UserAccount", {userId}).one()
     if (!account) return none("NO_ACCOUNT")
-    const at = ms(p.fromDate) ?? ms(ec.user.nowTimestamp)
+    const at = ms(p.fromDate) ?? nowMs()
     const since = new Date(at - windowDays() * DAY).toISOString()
     // the visits of the window: those the login history names, and the account's own
     const visitIds = new Set()

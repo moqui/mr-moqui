@@ -824,7 +824,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (statuses.length) find = find.condition('statusId', 'in', statuses)
                     if (authorUserId) find = find.condition('authorUserId', authorUserId)
                     if (targetRef) find = find.condition('targetRef', String(targetRef).replace(/^refs\/heads\//, ''))
-                    if (text) find = find.condition(cf.makeCondition('title', 'like', '%' + String(text) + '%').ignoreCase())
+                    if (text) find = find.condition(cf.makeCondition('title', 'contains', String(text)).ignoreCase())
                     if (reviewed) find = find.condition('mergeRequestId', 'in', reviewed)
                     if (waiting) find = find.condition('mergeRequestId', 'in', waiting).condition('statusId', 'GmrOpen')
                     if (!(includeHidden && ec.artifactExecution.authzDisabled())) find = find.condition('hiddenDate', null)

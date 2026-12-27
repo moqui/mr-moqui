@@ -414,7 +414,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
 
-    <entity entity-name="EdgeMemberLinks" package="moqui.edge" runtime="true" use="transactional" cache="never">
+    <entity entity-name="EdgeMemberLinks" package="moqui.edge" watch="false" runtime="true" use="transactional" cache="never">
         <description>On a node that takes links, in an edge cluster (plans/archive/Edge-Node2.md §4.6): the local members each
             edge member holds links of, by pairing (linksJson, an object of pairing to member ids), one row per edge
             member. It is written as a link is admitted (in the transaction that locks the pairing's row), and every

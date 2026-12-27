@@ -396,16 +396,20 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
             .or_else(|| find(text, "default"))
     };
     // an attribute of a screen written over several lines has its line ends here, and spaces for them in a message made
-    // with an XML parser, which reads them so (XML 1.0 3.3.3)
+    // with an XML parser, which reads them so (XML 1.0 3.3.3); the translation's expressions are compared with those of
+    // the text its row was found by
     let chain = |text: &str| -> Option<String> {
-        in_locale(text).or_else(|| {
-            text.contains('\n')
-                .then(|| in_locale(&text.replace('\n', " ")))
-                .flatten()
-        })
+        if let Some(found) = in_locale(text) {
+            return Some(kept_placeholders(text, found));
+        }
+        if !text.contains('\n') {
+            return None;
+        }
+        let spaced = text.replace('\n', " ");
+        in_locale(&spaced).map(|found| kept_placeholders(&spaced, found))
     };
     if let Some(found) = chain(original) {
-        return (kept_placeholders(original, found), true);
+        return (found, true);
     }
     if failed.get() {
         return (without_suffix(original).to_string(), false);
@@ -413,7 +417,7 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
     // Words that precede a `##` suffix are the message when the full text has no row.
     let base = without_suffix(original);
     if base.len() < original.len() {
-        let text = chain(base).map_or_else(|| base.to_string(), |found| kept_placeholders(base, found));
+        let text = chain(base).unwrap_or_else(|| base.to_string());
         return (text, !failed.get());
     }
     (original.to_string(), !failed.get())

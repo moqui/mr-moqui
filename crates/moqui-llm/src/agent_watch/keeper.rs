@@ -59,8 +59,8 @@ const RETRY: Duration = Duration::from_secs(300);
 const LEFT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 /// The most looks between two waits for changes, as one may render a screen.
 const LOOKS: usize = 20;
-/// The most watches a server holds.
-const MOST: i64 = 20_000;
+/// The most watches a server holds, the oldest of those in force.
+const MOST: i64 = if cfg!(test) { 60 } else { 20_000 };
 /// How long an ended watch is kept.
 const ENDED: i64 = 86_400_000;
 /// The runs whose conversation is remembered.
@@ -189,6 +189,8 @@ struct Keeper {
     left: Vec<StandingNews>,
     left_until: Option<Instant>,
     loaded: Option<Instant>,
+    /// More are in force than it holds, which was logged.
+    over: bool,
     cleaned: Option<Instant>,
     /// Watches to be looked at for the first time here.
     fresh: Vec<WatchRow>,
@@ -494,11 +496,20 @@ impl Keeper {
                 .find(WATCH)?
                 .condition(Condition::is_null("endedDate"))
                 .order_by("agentWatchId", false)
-                .limit(MOST)
+                .limit(MOST + 1)
                 .disable_authz()
                 .list()
         })?;
-        let rows: Vec<WatchRow> = rows.values().iter().map(WatchRow::of).collect();
+        let most = usize::try_from(MOST).unwrap_or(usize::MAX);
+        let over = rows.values().len() > most;
+        if over && !self.over {
+            tracing::error!(
+                "more than {MOST} agent watches are in force, the most a server holds: the newest are told of nothing until older \
+                 ones end"
+            );
+        }
+        self.over = over;
+        let rows: Vec<WatchRow> = rows.values().iter().take(most).map(WatchRow::of).collect();
         let ids: HashSet<&str> = rows.iter().map(|row| row.watch_id.as_str()).collect();
         let standing = facade.watches().standing();
         // one that began a moment ago may stand before its row is read
@@ -659,4 +670,42 @@ fn record(facade: &EntityFacade, row: &WatchRow, seen: &Seen, pending: &Pending,
         Ok(tell)
     })?;
     Ok(told.unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use moqui_core::context::ExecutionContextFactory;
+
+    use super::*;
+
+    /// Past the most a server holds, the watches that are left out are named in the log, once for as long as it is so.
+    #[test]
+    fn a_server_with_too_many_watches_says_so() {
+        let ctx = ExecutionContextFactory::test_context();
+        let facade = moqui_core::testing::open();
+        facade.assume_db_tables();
+        ctx.factory().set_entity(facade.clone());
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        for at in 0..=MOST {
+            let mut row = facade.make_value(WATCH).unwrap();
+            row.set("agentWatchId", Value::string(format!("W{at:03}")));
+            row.set("expireDate", stamp(now_millis() + 3_600_000));
+            row.create(&facade).unwrap();
+        }
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let mut keeper = Keeper::default();
+        tracing::subscriber::with_default(moqui_core::testing::LogSubscriber(Arc::clone(&lines)), || {
+            for _ in 0..2 {
+                keeper.reload(ctx.factory(), &facade).unwrap();
+            }
+        });
+        let said = lock(&lines)
+            .iter()
+            .filter(|line| line.contains("the most a server holds"))
+            .count();
+        assert_eq!((said, keeper.fresh.len()), (1, 60));
+    }
 }

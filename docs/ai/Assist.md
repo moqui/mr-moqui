@@ -1817,7 +1817,7 @@ An agent that works with others on one document, or follows a record, need not r
 
 | `action` | |
 |---|---|
-| `start` | Watches a wiki `page` or board (its id, or `space/path`), a CalcGrid `sheet`, a screen `path`, or one record (`entity` with `id`). `hours` says how long, 24 without it. `wake` lets a change start a turn. The same target again answers the watch there is |
+| `start` | Watches a wiki `page` or board (its id, or `space/path`), a CalcGrid `sheet`, a screen `path`, or one record (`entity` with `id`). `hours` says how long, 24 without it. `wake` lets a change start a turn, and the answer says when none ever starts one of this conversation. The same target again answers the watch there is |
 | `wait` | Pauses the run until something watched changed, at most `minutes` (60). A message of the user's ends it too, and so does the end of all that is watched |
 | `list`, `stop` | The conversation's watches; end one (`watch`) or all |
 
@@ -1851,7 +1851,8 @@ An agent that works with others on one document, or follows a record, need not r
 - **In a chat room** what a run writes after it waited is posted only when nobody from outside the organization has joined meanwhile.
 - **Settings**: `llm-facade/agent-watch` ([Run-Deploy](../Run-Deploy.md)). A watch is a row of `moqui.agent.AgentWatch`, which has the ids of who made a change and
   hashes of what the target was, and no text of it. Every server holds them all, and finds what no server told of by comparing the
-  hashes every five minutes.
+  hashes every five minutes. A server holds the 20,000 oldest in force: past that the newest are told of nothing, and the log
+  says so.
 - **An agent of another program** (Claude Code, Codex) watches over MCP or with `moqui watch`: [MCP, Watching for changes](MCP.md#watching-for-changes).
 - **An agent that should always have the tool** needs a rule in its tool policy that names `watch`.
 
@@ -3333,8 +3334,9 @@ surface but MCP; a worker's run has none of them.
   size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
   The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm). What the `extract` feature is bound to is where outsiders'
   documents go: Mantle's Read the bill (`read#Bill`, BOSS's bill uploads) sends a supplier's bill file to that model and to
-  nothing else, so binding `extract` to a remote provider sends suppliers' bills to that provider; mark the binding Local
-  Only to keep them on the site. With `extract` unbound the bill reader is off and says so.
+  nothing else, and so does Read receipt on an expense claim with a photo (`read#Receipt`). Binding `extract` to a remote
+  provider sends suppliers' bills and employees' receipts to that provider; mark the binding Local Only to keep them on the
+  site. With `extract` unbound the bill reader is off, a photo of a receipt is not read, and both say so.
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is

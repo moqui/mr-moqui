@@ -67,7 +67,7 @@ build"), **question** (impl §5), **finding** (impl §6), **limit** (a built ste
 | More app providers (palette, Today, quick-create, notification, dashboard) "using existing contracts" (CX-SHELL) | proposed need | crosscut:3392 | the XML Screen element is built |
 | `view-timeline` element (Timeline stays a `.qvue`), `form-list` `group-by`, board WIP limits | later | impl-projects.md:764 | |
 | Generic pivot and graph on any list, "Add to my dashboard" from any list | later | impl-insights.md:3360; impl-products.md:817 | "Add to my dashboard" exists for an analysis (impl-insights.md:2574) |
-| Shared pieces repeated across apps (status chips C2-1, Drive file picker C2-5, location sender C2-6, tui twins C2-3) | proposed (review) | plans/proposals/Redundancy-Review.md:152-170 | each exists more than once |
+| Shared pieces repeated across apps (status chips C2-1, Drive file picker C2-5, location sender C2-6, tui twins C2-3) | proposed (review) | plans/archive/Redundancy-Review.md:152-170 | each exists more than once |
 | A shell layer provider (`shell-layer` on an app root) for mr-three (N2); navigation inside an embedded screen (N7) | proposed | three:1150, :1155 | theme rows as the interim (three:1170-1172) |
 | Marble: an organization's labels "have no screen of their own" | left | MU:842-843 | |
 | Assist drawer: "nothing opens its Constitution / Rules pane from a" link (F106) | finding | impl-admin.md:1752 | the pane exists; the drawer opens on `?assist=<conversationId>` only |
@@ -442,7 +442,7 @@ build"), **question** (impl §5), **finding** (impl §6), **limit** (a built ste
 | M1 RecordContent, M2 notes as communication events, M3 `mantle.record`, M6 OperationReceipt, M7 MessageDelivery, M8 NamedLock and BucketCounter | proposed / decided | DMR:364-506 | |
 | M10 legacy beside new (table), M11 entities ahead of their code | proposed | DMR:530-551 | |
 | Framework support items F1-F11 and §11 faults (S1 open with a proposed fix, B14 and B15 proposed, the rest "Fixed Dec 12") | decided / open | DMR:666-678, :927-981 | |
-| Redundancy review fix-first 1-10; Gotcha review fix-first 1-13 | proposed (reviews) | plans/proposals/Redundancy-Review.md:40-82; plans/proposals/Gotcha-Review.md:40-99 | |
+| Redundancy review fix-first 1-10; Gotcha review fix-first 1-13 | proposed (reviews) | plans/archive/Redundancy-Review.md:40-82; plans/archive/Gotcha-Review.md:40-99 | |
 | Old Mantle model TODO: multiple processors per store, shipment method cleanup, Accommodation entities, TemporalExpression to cron | old list | mr-mantle/Planning.txt:4-16 | |
 | Request comment edit and delete on nested replies; `store#WikiPageCategoryMember` stores an extra field | open, Mantle | MRN:13, :27, :29 | |
 | Wiki members and restricted pages: "`WikiServices` has move, restore and search but no service for a space's members or a page's restriction" | after 0.1.0 | FP:594-599; MU:846-848 | BOSS keeps the rules in `ironstone.commons.KnowledgeServices` |
