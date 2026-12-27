@@ -57,7 +57,7 @@ feature("a screen link or form with a new-window target opens outside the shell,
 // transition is posted as before.
 feature("a drop-down whose options transition is GET-only asks with GET and its parameters in the query", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <m-drop-down id="get-only" name="facilityId" options-url="/apps/mfg/getFacilities" options-method="get" options-load-init
                     :options-parameters="{ownerPartyId:'ORG A'}" v-model="facility"></m-drop-down>
@@ -89,7 +89,7 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
 // sends the token in its body as before.
 feature("a form that asks with GET keeps the session's token out of its address", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <m-form id="find" action="/apps/buy/open" method="GET" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="find-go" type="submit">Open</button></m-form>
                 <m-form id="save" action="/apps/buy/save" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="save-go" type="submit">Save</button></m-form>

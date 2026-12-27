@@ -3,7 +3,7 @@
 spec({server: false})
 feature("a mounted board merges local and remote edits and reconciles compacted deletions", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head>
             <body><div id="app"><m-whiteboard ref="board" wiki-page-id="BOARD" :socket-client="client"></m-whiteboard></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
@@ -88,7 +88,7 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
 // frame placed with its nodes' links and replaced by its key, skeletons added to the right, and a small preview.
 feature("a file board saves a readable scene and hands a declared element link back to its screen", {
     expect() {
-        const page=browser.newPage()
+        const page=browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><body><div id="app">
             <m-whiteboard ref="board" :skeleton="shapes" :link-schemes="['hemp']" @open-link="link=$event" save-url="/save"
                 :preview-options="{skipInliningFonts: true, files: {}}" @ready="ready++" @link-selected="selected=$event"></m-whiteboard></div>
@@ -114,7 +114,7 @@ feature("a file board saves a readable scene and hands a declared element link b
             return scene.elements.some(element => element.type === "arrow") && !window.mermaid
         }), true)
         page.getByRole("button", {name:"hemp:story/1", exact:true}).click()
-        assert.equal(page.evaluate(() => vm.link), "hemp:story/1")
+        page.waitFor(() => vm.link === "hemp:story/1")
         assert.equal(page.evaluate(() => JSON.parse(saved.scene).elements[0].link), "hemp:story/1")
         assert.equal(page.evaluate(() => saved.preview.includes("<svg") && !window.Yjs), true)
         assert.equal(page.evaluate(() => !saved.preview.includes("@font-face")), true)
@@ -147,7 +147,7 @@ feature("a file board saves a readable scene and hands a declared element link b
 // ids, with the name the server gave it: nothing it sends sets the name, the color or an avatar's URL.
 feature("a peer's presence on a board is its pointer, button and selection only, named by the server", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><body><script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script>
             <script src="/js/WebrootWhiteboard.js"></script></body></html>`)
         page.waitFor(() => !!(window.moqui && moqui.whiteboard && moqui.whiteboard.component))

@@ -221,7 +221,7 @@ browser.runInPage({
 
 feature("labelled display values use Java read-only outlined inputs and inline values stay text", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             </head><body><div id="app">
@@ -403,7 +403,7 @@ feature("routed shell menu items activate once from the keyboard", {
 
 feature("chart text follows the rendered theme without replacing chart state or explicit colors", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css">
@@ -512,7 +512,7 @@ feature("chart text follows the rendered theme without replacing chart state or 
 // browser as a csv export is (BOSS MNT-UI-001).
 feature("a plain anchor to a screen in rendered content stays in the shell", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head></head><body><div id="app"></div>
             <div id="content">
                 <a id="wiki" href="/apps/marble/Wiki/wiki/EXAMPLE/Other?x=1#part">Other</a>
