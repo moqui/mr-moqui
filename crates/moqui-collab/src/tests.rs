@@ -1289,6 +1289,74 @@ fn an_update_the_board_holds_already_counts_for_nothing() {
     let _ = super::take_events();
 }
 
+/// A service that writes a board (an old version restored) is refused while the board is open or has changes in no version yet,
+/// as the open one would write over it; one that writes what is there already is not, nor the save of the board itself.
+#[test]
+fn a_board_is_not_written_by_another_while_it_is_open() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "restorer");
+    login("restorer");
+    let scene = |text: &str, version: i64| json!({"type":"excalidraw","elements":[{"id":"a","type":"text","text":text,"index":"a0","version":version}],"files":{}});
+    let key = board_page("RESTORE", &scene("Old", 1));
+    let page_id = key.strip_prefix("WikiPage:").unwrap();
+    let first = page_text("RESTORE", "Board");
+    let write = |text: &str| {
+        let parameters = [
+            ("wikiSpaceId", "RESTORE"),
+            ("wikiPageId", page_id),
+            ("pageName", "Board"),
+            ("pageText", text),
+        ];
+        let parameters = parameters
+            .map(|(name, value)| (name.to_string(), Value::string(value)))
+            .into();
+        let options = moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..Default::default()
+        };
+        let name = "org.moqui.resource.WikiServices.update#WikiPage";
+        let out = moqui_core::service::call::sync_with(name, &parameters, &options).unwrap();
+        ExecutionContext::with_current(|ec| {
+            let said = ec.message().errors().join("; ");
+            ec.message().clear_errors();
+            (
+                said,
+                out.get("conflict")
+                    .is_some_and(|conflict| to_plain_string(conflict) == "true"),
+            )
+        })
+        .unwrap()
+    };
+    let written = (String::new(), false);
+    let refused = |(said, conflict): (String, bool)| said.contains("whiteboard is open") && conflict;
+
+    let document = client(&super::join(&key, "restorer", &[]).unwrap());
+    assert!(
+        refused(write(&scene("Restored", 9).to_string())),
+        "nothing drawn, but open"
+    );
+    assert_eq!(write(&first), written, "what is there already");
+    super::apply(&key, "restorer", &board_edit(&document, &scene("New", 2))).unwrap();
+    assert!(super::save(&key, None).unwrap().is_some(), "its own save");
+    assert!(page_text("RESTORE", "Board").contains("New"));
+    // drawn on again, and left on a server that has not made its version yet
+    super::apply(&key, "restorer", &board_edit(&document, &scene("Newer", 3))).unwrap();
+    super::flush(&key, &super::room_of(&key).unwrap()).unwrap();
+    let room = super::lock(super::rooms()).remove(&key).unwrap();
+    assert!(refused(write(&first)));
+    super::lock(super::rooms()).insert(key.clone(), room);
+    super::leave_as(&key, Some("restorer"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+    assert!(page_text("RESTORE", "Board").contains("Newer"));
+    assert_eq!(write(&first), written);
+    assert_eq!(page_text("RESTORE", "Board"), first);
+    let _ = super::take_events();
+}
+
 /// A board room that closes with every change in a version has its row's state cleared, and the next join seeds the
 /// board from the saved scene: its edit is there, and its deleted element stays deleted though a client that still
 /// holds it sends it again.

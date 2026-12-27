@@ -1116,6 +1116,24 @@ pub fn before_write(key: &str, file: &str, base: Option<&str>, text: &str) -> Re
     }))
 }
 
+/// A service is about to write `text` as the whiteboard of `key`, whose page it holds and whose scene is `file` now. Two
+/// drawings are not put together as two texts are, and an open board goes on from its own, so its next version would write
+/// over this one. The save of the board itself is let through.
+///
+/// # Errors
+///
+/// The board is open on this server, or somebody's changes of it are in no version yet, on any server.
+pub fn before_board_write(key: &str, file: &str, text: &str) -> Result<(), Refusal> {
+    if text == file || moqui_core::watch::saving_document(key) {
+        return Ok(());
+    }
+    if room_of(key).is_none() && stored_editors(key)?.is_empty() {
+        return Ok(());
+    }
+    let text = "This whiteboard is open, or has changes that are in no version yet. Close it wherever it is open, wait a moment, and try again.";
+    Err(Refusal::new(409, said(text)))
+}
+
 fn said(text: &str) -> String {
     moqui_core::l10n::localize(text).unwrap_or_else(|_| text.to_string())
 }

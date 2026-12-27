@@ -146,7 +146,8 @@ about, so the window "Also here" shows who has it open, who writes in it and the
 - **Knowledge.** A reader stays a reader until someone else writes in the page. Then the page shows the text as it is written,
   with a line that says so; who may change the page can write in it at once, and one who may only read sees it. Nothing takes
   the page away from a user who is typing elsewhere on it: they, and one who closed the live text with **Done** or **Close**,
-  get the button **See it live**. When nobody writes any more the page is shown as saved.
+  get the button **See it live**. When the last who may edit has left, and not already when nobody
+  types, the page is shown as saved.
 - **What is saved.** The version is made when the last who edits leaves, though others still look on
   ([Co-editing](../data/Revision-Management.md#co-editing)). Those who have the document open are told nothing of it, and
   the page of one who just closed it shows it without asking.

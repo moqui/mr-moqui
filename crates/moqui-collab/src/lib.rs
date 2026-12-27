@@ -27,7 +27,8 @@
 //! `update#WikiPage` holds the page, and its row is stored with it ([`page::own_save`]). A page's file changed outside
 //! co-editing is merged into the document when the next editor opens it, when an agent reads or edits it, and at the latest
 //! by the next version ([`page::take_outside`]); a board with open changes keeps its own drawing. A service that writes a
-//! page's text does not change it outside: `update#WikiPage` goes through the document ([`page::before_write`]).
+//! page's text does not change it outside: `update#WikiPage` goes through the document ([`page::before_write`]), and refuses
+//! a board that is open or has changes in no version yet ([`page::before_board_write`]).
 //!
 //! In a cluster an update is relayed once to the other servers that have the document open (`collab-update`). One that
 //! is lost there is recovered from the row (plans/archive/High-Level-Review.md HL-018): each [`tick`] reads the stamps of the

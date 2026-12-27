@@ -471,7 +471,7 @@ The page's HTML is kept by location without a base, so it is converted again for
 ## Co-editing
 
 Several people edit a wiki page at once in `m-coedit` (Tiptap over Yjs in the browser; [Qvt-Client](../ui/Qvt-Client.md), Collaborative editing),
-and the server keeps the document with `yrs`, the Rust Yjs (`crates/moqui-core/src/collab/`, the socket side
+and the server keeps the document with `yrs`, the Rust Yjs (`crates/moqui-collab/src/`, the socket side
 `crates/moqui-host/src/notws/collab.rs`). A document is named by its record, `WikiPage:<wikiPageId>`, and stored as
 `moqui.resource.CollabDocument`: the Yjs state, the markdown it renders to, the hash of the page text it was made from or
 last saved as, that text itself, and the users whose changes are in no version yet.
@@ -483,7 +483,7 @@ last saved as, that text itself, and the users whose changes are in no version y
   published on the topic `collab-update` for the editors on the other servers; presence (Yjs awareness) goes the same way
   and is not kept.
 - **Markdown.** The document is the editor's structure: the `default` XML fragment in y-prosemirror's encoding, with
-  Tiptap's node and mark names (`collab/markdown.rs`). The server writes it from the markdown and the markdown from it, so
+  Tiptap's node and mark names (`markdown.rs`). The server writes it from the markdown and the markdown from it, so
   nothing depends on a browser being open. HTML and wiki links stay as written. A document has one way to write its markdown
   (`-` bullets, `**` and `*`, fenced code) and does not hold all of it (the alignment of a table's columns, the title of a
   link, front matter as such), so a version keeps each block that nobody changed byte for byte as the file has it, and
@@ -509,14 +509,18 @@ last saved as, that text itself, and the users whose changes are in no version y
   into the document too: `update#WikiPage` merges what it writes with the changes that are in no version yet, line by line, and the
   editors see it. When both changed the same lines the write is refused, with the names of those who edit.
   What a text has of theirs already, as one made from the page as an agent reads it, is not put in again.
+- **A whiteboard is not put together.** One that is open on the server that writes, or has changes in no version yet, is written by
+  its own save only: anything else, as an old version restored, is refused with `conflict` true. In a cluster a board that is open
+  on another server, with all of its changes in a version, is written, and that server's next version is of its own drawing. The
+  one written stays in the history.
 - **Who writes a page twice.** When `update#WikiPage` wrote more than it was given it answers that text as `mergedText`. A caller that
   writes the page again from its own copy, as a text area that saves while its user types, goes on from that text, or gives as `baseText`
   the text its own was made from: what the page has beyond that stays. A text without either takes the others' words out, as
   one who saw them and deleted them. BOSS' `KnowledgeServices.save#Page` passes both on, and to an editor that does not know of
   them it answers the former version, so its next save is told of a conflict.
 - **Conflicts.** With `baseVersionName`, the version a text was made from, `update#WikiPage` refuses the text once another version was
-  written, also when that was while it waited for the page. This, and a change of lines that others changed, is an error with
-  `conflict` true. Any other error is one a caller may try again after, with the same `baseText`.
+  written, also when that was while it waited for the page. This, a change of lines that others changed, and an open whiteboard are
+  an error with `conflict` true. Any other error is one a caller may try again after, with the same `baseText`.
 - **A file changed past the services** (a git pull, a file copied) is merged into the document by the next agent that reads or edits
   the page, by the next to open it when nobody has it open, and at the latest by the next version. Those who have it open see it
   then. No one can be asked there, so where both changed the same lines both are in the page, one after the other, a block of code or HTML
