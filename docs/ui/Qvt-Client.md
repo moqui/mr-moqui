@@ -453,7 +453,8 @@ once per page load:
               paletteSources:   [ { group, label, icon, prefix, idPattern, sequence } ],   // no service name
               notificationTopics: [ topic ],
               keymaps:          [ { scope, keys: [ { keys, label, url, action } ] } ],
-              accountMenuItems: [ { label, icon, url, sequence } ] },
+              accountMenuItems: [ { label, icon, url, sequence } ],
+              fileOpeners:      [ { name, label, icon, url, extensions: [ ext ], dialog, sequence } ] },
             recordScreens: { chatter: { url, renderModes } | null,     // the theme's record panels this app root mounts (R5)
                              recordFiles: { url, renderModes } | null } } ],
   shell: { trayToday, trayChat, trayNotifications, quickCreate, mailScreen, messagesScreen,   // links, or null
@@ -474,10 +475,10 @@ once per page load:
   authorization and entity filters, a transaction of its own) with `kind`, answers `offer` true for the session's user
   (`org.moqui.ui.ShellServices.offer#QuickCreate`); false, no answer, or a service that fails or is missing leaves out that kind alone,
   and a failure is logged with the app, kind and service. It runs on each `getShellData`, and `getShellProviders` keeps its answer as
-  it keeps the rest (below).
+  it keeps the rest (below). A `file-opener` may have one too, asked with its `name` as `kind`.
   `action` of a key is a client action of the shell (`palette`, `quickCreate`) for a key with no `url`.
 - Another component adds to an app root's providers with a `screen-extend` of it: each child merges by its element and key (a
-  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a provider hook by `name`; the XSD's
+  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a file opener and a provider hook by `name`; the XSD's
   `screen-extend` lists them). An equal key is replaced where it was, a new one is added at the end, and labels never key.
 - The provider hooks (`inbox-source`, `record-link` and the others of plans/archive/Comms-Framework.md §3.3) are not in the shell data: the
   server calls them through `org.moqui.ui.ShellServices.call#Providers`, each as the app that declares it, and combines what they
@@ -503,7 +504,7 @@ once per page load:
 **`sri.getShellProviders(kind)`**, for a screen that only reads the providers (the tray's Today panel reads `todaySources`, the
 Notifications panel `notificationTopics`): `{apps: [{name, title, image, imageType, path, providers}]}`, the apps and providers of
 `getShellData` without the menus, record screens, theme values and counts; with `kind` (`quickCreate`, `todaySources`,
-`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`) each app's `providers` holds
+`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`, `fileOpeners`) each app's `providers` holds
 that list alone, and another kind is an error. It is kept per session (visit), user, locale and theme while the app root screens are
 current (a screen file changed in development, an app added) for up to ten minutes, and dropped on a login or logout in the session;
 no user gives no apps. `getShellData` is unchanged.

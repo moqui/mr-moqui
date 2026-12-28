@@ -2208,7 +2208,7 @@ interface MoquiScreenRenderer {
     getMenuItems(path?: string, includeNonMenu?: boolean): MoquiMenuItem[];
     getMenuData(pathNames: string[]): MoquiMap[] | null;
     /** The `<shell-providers>` of the apps the user may open, `{apps: [{name, title, image, imageType, path, providers}]}`, only `kind` in each `providers` when given; kept per session. */
-    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | null): MoquiMap;
+    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | "fileOpeners" | null): MoquiMap;
     appendToAfterScreenWriter(text: string): void;
     appendToScriptWriter(text: string): void;
     getAfterScreenWriterText(): string;
