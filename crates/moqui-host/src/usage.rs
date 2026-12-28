@@ -256,6 +256,10 @@ With --recipient, an age public key (as age-keygen prints), each dump is sealed 
 writes it, and only the sealed bytes reach the disk; name the file .dump.age. Only that key's
 identity restores it (load-save --identity).
 
+The cluster's passwords are in the runtime's seal. One that does not open by itself is asked for at a
+terminal, its passphrase or its recovery shares, before anything is written; with no terminal, the
+command stops unless the cluster has a pgpass file of its own.
+
 The job backup_EmbeddedDatabase_daily takes this same kind of dump while Moqui is running and rotates
 the archives. Stop Moqui before load-save of that dump onto a cluster Moqui is using. A physical or
 incremental archive is restored with the cluster stopped. See plans/PostgresBackup.md.
@@ -275,6 +279,10 @@ only. The usual directory is runtime/db/embedded.
 A sealed dump (.age, from save-db --recipient or database-backup@recipient) needs --identity, the
 age identity file of its recipient, or - to read it from stdin. Each sealed dump is decrypted whole
 into an owner-only file under runtime/db before anything is restored, and that file is deleted after.
+
+The cluster's passwords are in the runtime's seal. One that does not open by itself is asked for at a
+terminal, its passphrase or its recovery shares, before anything is restored; with no terminal, the
+command stops unless the cluster has a pgpass file of its own.
 
 Stop Moqui before restoring a dump from backup_EmbeddedDatabase_daily onto a cluster it is using.
 A physical or incremental archive is restored with the cluster stopped. See plans/PostgresBackup.md.

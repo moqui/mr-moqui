@@ -44,12 +44,13 @@ process, so neither machine opens an inbound port.
    export-seal FILE`.
 2. Prepare the standby, without starting it: copy the `.env`, restore the bundle (`moqui operator init --from FILE`), and
    give it a way of its own to unseal, with the first machine's recovery shares: `moqui operator rekey --method ... --recovery`,
-   which needs no server. With `tpm`, `kms` or `transit` it then unseals by itself, which automation needs; with `passphrase`
-   a person enters it ([Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Keep the data ready: the database's
-   address, a replica, or the mirrored backups. With backups the standby needs `tpm`, `kms` or `transit`: `moqui load-save`
-   opens the seal by itself or not at all, and never asks for a passphrase or shares. After a `rotate-root`, new recovery
+   which needs no server. With `tpm`, `kms` or `transit` it then unseals by itself, which automation needs, for the restore of
+   a backup too; with `passphrase` a person enters it ([Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Keep the
+   data ready: the database's address, a replica, or the mirrored backups. After a `rotate-root`, new recovery
    shares or a new bootstrap secret on the first machine, export the bundle again, move the standby's `runtime/db/seal.json` aside and repeat this step.
-3. When the first machine dies: promote the replica or restore the last backup (`moqui load-save`, with an automatic method of step 2), then start the
+3. When the first machine dies: promote the replica or restore the last backup (`moqui load-save`, which needs the seal: it
+   opens by an automatic method of step 2, or else run it at a terminal, where it asks for the passphrase or the first
+   machine's recovery shares before it restores anything), then start the
    standby. It serves once it is unsealed: by the method of step 2, or, where that fails or was not set, by `moqui
    operator unseal --recovery` with the first machine's recovery shares, so have them within reach. On the edge node,
    System › Edge Clients › Clients shows the takeover. After a restore, use **Deliver again** there, since the backup's

@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -174,8 +174,8 @@ pub struct SecretLog {
     count_keys: AtomicUsize,
     /// When the oldest held line or count was taken (epoch milliseconds), 0 with none held.
     oldest: AtomicI64,
-    /// A test's stand-in for a log store that is down: every write fails.
-    fail_writes: AtomicBool,
+    /// A test's stand-in for a log store that is down: how many of the next writes fail, all of them with `u32::MAX`.
+    fail_writes: AtomicU32,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -202,7 +202,7 @@ impl SecretLog {
             counts: (0..SHARDS).map(|_| Mutex::new(BTreeMap::new())).collect(),
             count_keys: AtomicUsize::new(0),
             oldest: AtomicI64::new(0),
-            fail_writes: AtomicBool::new(false),
+            fail_writes: AtomicU32::new(0),
         }
     }
 
@@ -330,7 +330,12 @@ impl SecretLog {
 
     /// Write `lines` in a transaction of their own, with authorization off: the framework's own record.
     fn write(&self, lines: &[Line]) -> Result<(), Error> {
-        if self.fail_writes.load(Ordering::SeqCst) {
+        let fails = |left: u32| (left > 0).then(|| if left == u32::MAX { left } else { left - 1 });
+        if self
+            .fail_writes
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, fails)
+            .is_ok()
+        {
             return Err(Error::new("the decrypt log's store is down (a test)"));
         }
         let Some(facade) = self.facade() else {
@@ -641,7 +646,12 @@ pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
 #[cfg(test)]
 impl SecretLog {
     pub(crate) fn fail_writes(&self, fail: bool) {
-        self.fail_writes.store(fail, Ordering::SeqCst);
+        self.fail_writes
+            .store(if fail { u32::MAX } else { 0 }, Ordering::SeqCst);
+    }
+
+    pub(crate) fn fail_one_write(&self) {
+        self.fail_writes.store(1, Ordering::SeqCst);
     }
 }
 

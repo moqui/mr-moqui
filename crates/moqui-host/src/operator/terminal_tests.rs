@@ -12,10 +12,53 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use std::sync::{Arc, Mutex};
+
 use moqui_core::context::Error;
+use moqui_core::seal::{Init, Keeper, MethodKind, SealConf};
 use zeroize::Zeroizing;
 
-use super::new_passphrase;
+use super::{new_passphrase, Asked};
+use crate::parent_seal::{Ask, Parent};
+
+/// A command that the recovery shares open asks for no new passphrase and leaves the seal's file as it is, as a server
+/// may hold that seal beside it. The server itself takes one.
+#[test]
+fn the_shares_give_a_new_passphrase_to_the_server_only() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-seal-terminal").unwrap();
+    let path = dir.join("seal.json");
+    let closed = || Arc::new(Keeper::open(&path, SealConf::with_purpose("test")).unwrap());
+    let issued = closed()
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new("the server's passphrase".to_string())),
+        })
+        .unwrap();
+    let new = "a new passphrase for it";
+    let mut lines = vec!["r".to_string()];
+    lines.extend(issued.recovery_shares[..3].iter().map(|share| share.to_string()));
+    lines.extend([new.to_string(), new.to_string()]);
+    // the lines left once the shares opened the seal, and whether its file is another then
+    let opened_by = |asked: Asked| {
+        let before = std::fs::read(&path).unwrap();
+        let keeper = closed();
+        let asker = Arc::clone(&keeper);
+        let left = Arc::new(Mutex::new(lines.clone().into_iter()));
+        let typed = Arc::clone(&left);
+        let parent: Parent = Arc::new(move |ask: &Ask| {
+            let mut read = |_: &str| Ok(typed.lock().unwrap().next().map(Zeroizing::new));
+            super::answer(&asker, ask, asked, &mut read)
+        });
+        crate::parent_seal::open(&keeper, &parent).unwrap();
+        assert!(keeper.is_unsealed());
+        let left = left.lock().unwrap().len();
+        (left, std::fs::read(&path).unwrap() != before)
+    };
+    assert_eq!(opened_by(Asked::Command), (2, false));
+    assert_eq!(opened_by(Asked::Server), (0, true));
+    std::fs::remove_dir_all(dir).unwrap();
+}
 
 /// A new passphrase is asked for again until the same one comes twice and is long enough, an empty line stops it, and a
 /// line that cannot be read ends it with the reason.

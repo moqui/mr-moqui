@@ -561,7 +561,9 @@ inbox, which leaves the approvals waiting: an approval is decided, not read), an
 see it waiting; an approval that each of several users decides is a message per user), which call the services the topic names
 (`approveServiceName`, `refuseServiceName`) with `recordEntityName`, `recordId`, `message` (the messageJson map) and, for a refuse,
 `reason` (required when the topic has `refuseReasonRequired`). A topic whose approve service asks for a recent sign-in says it
-with `approveRecentAuth`, so a page asks before it sends ([Recent-Auth](../security/Recent-Auth.md#money)).
+with `approveRecentAuth`, so a page asks before it sends ([Recent-Auth](../security/Recent-Auth.md#money)). A topic with
+`approveAtLink` (a page review) is approved only on the page its link opens, where its change is shown: a list has that link in place of
+Approve, and `approve#NotificationMessage` refuses it ([Entity-Watch](../logic/Entity-Watch.md#a-review-of-a-page)).
 
 **Screen context.** The `context` element (`<context record-entity record-id title selection-form state/>`) writes an `m-screen-context`; in a
 server-static screen its attributes are bound over the screen's actions data. The root keeps the registrations of the mounted ones in

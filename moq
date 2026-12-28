@@ -128,6 +128,8 @@ if [ -n "${MOQUI_FRAMEWORK:-}" ]; then
     export MOQUI_FRAMEWORK
 fi
 CLUSTER_DIR=$RUNTIME_DIR/db/embedded
+# where reload-save keeps the database from before until the save is restored
+RELOAD_OLD_DIR=$RUNTIME_DIR/db/reload-save-old
 SAVE_DIR=$RUNTIME_DIR/save
 OS_DIR=$RUNTIME_DIR/opensearch
 CHROMIUM_DIR=$RUNTIME_DIR/chromium
@@ -175,7 +177,7 @@ accept-all|Run|[--junit dir] [opts]|Run every acceptance test: the specs of test
 autodoc|Run|[--out dir] [--kinds k,...] [opts]|Markdown docs of the artifacts with Mermaid diagrams, into ./autodoc (moqui autodoc)
 load-save|Run|[-n name] [load args...]|Reset the instance data, load, then save-db
 save-db|Database|[name]|Save the embedded database and OpenSearch data to runtime/save/<name>
-reload-save|Database|[name]|clean-db, then restore a save-db copy
+reload-save|Database|[name]|Restore a save-db copy in place of the database
 clean-db|Database||Delete the embedded database, txlog, and OpenSearch data
 clean-log|Database||Delete the files in runtime/log
 import-rehearsal|Database|[--settings file] [--empty-schema java-dir] [--dump file] [opts]|Rehearse the whole Java import into two clean targets, one interrupted and resumed, compared and reconciled (report.md)

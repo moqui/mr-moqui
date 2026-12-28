@@ -21,7 +21,8 @@
 //!
 //! Each row keeps its key, its stamps and every field Java has; a field MR added is left empty, a field MR dropped
 //! (`dropped`) and Java's search vectors (`*_tsv`) are left out, and a column MR has no field for fails its row as
-//! `field-not-in-target` when it holds a value (a site's extension: give MR the field or leave the value). A field Java
+//! `field-not-in-target` when it holds a value (a site's extension: give MR the field or leave the value). A time Java
+//! kept where MR keeps a calendar day (a deal's expected close) is the day it was in the source's zone. A field Java
 //! encrypted (`secret`) opens with the source's key and is sealed again by the target as it writes, as
 //! `java-identifications` does. The target's foreign keys hold as the rows go in, so a reference to a row of the same
 //! table or of a table copied after it (`links`) is filled by a second pass at the end of `java-copy`, and one to a
@@ -71,7 +72,7 @@ use super::{
     events::verifiable,
     java_secret,
     overlap::Installed,
-    shared::{same_value, Pages},
+    shared::{calendar_day, same_value, Pages},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 
@@ -307,6 +308,8 @@ enum Column {
         secret: bool,
         /// The target seals it.
         sealed: bool,
+        /// The target keeps a calendar day.
+        day: bool,
     },
     /// Dropped by MR, or derived (a search vector).
     Left,
@@ -341,6 +344,8 @@ struct Copy<'a> {
     list: Vec<&'static Copied>,
     /// The type of a password Java stored with none.
     hash_type: String,
+    /// The zone in which a time Java kept for a calendar day is that day: the source database's.
+    zone: jiff::tz::TimeZone,
     plans: BTreeMap<String, Plan>,
     /// Each canonical username form with the accounts that have it, the source's and the target's.
     forms: BTreeMap<String, BTreeSet<String>>,
@@ -366,8 +371,8 @@ fn derived(column: &str, columns: &[String]) -> bool {
 }
 
 /// A field of the target definition: its column (in lower case, as Java's PostgreSQL names it), name, whether it is
-/// encrypted, a key part and a stamp.
-type Field = (String, String, bool, bool, bool);
+/// encrypted, a key part, a stamp and a calendar day.
+type Field = (String, String, bool, bool, bool, bool);
 
 impl<'a> Copy<'a> {
     fn new(
@@ -385,6 +390,7 @@ impl<'a> Copy<'a> {
             first: None,
             list,
             hash_type: String::new(),
+            zone: jiff::tz::TimeZone::UTC,
             plans: BTreeMap::new(),
             forms: BTreeMap::new(),
             counts: BTreeMap::new(),
@@ -416,6 +422,7 @@ impl<'a> Copy<'a> {
                                 f.encrypt,
                                 f.is_pk,
                                 stamp,
+                                f.field_type == "date",
                             )
                         })
                         .collect()
@@ -454,7 +461,7 @@ impl<'a> Copy<'a> {
         for column in &m.table.columns {
             let kind = if words(copied.dropped).any(|c| c == column) || derived(column, &m.table.columns) {
                 Column::Left
-            } else if let Some((_, name, encrypt, _, stamp)) = field(column) {
+            } else if let Some((_, name, encrypt, _, stamp, day)) = field(column) {
                 if !stamp {
                     plan.compared.push(name.clone());
                 }
@@ -462,6 +469,7 @@ impl<'a> Copy<'a> {
                     name: name.clone(),
                     secret: words(copied.secret).any(|c| c == column),
                     sealed: *encrypt,
+                    day: *day,
                 }
             } else {
                 Column::Unknown
@@ -781,6 +789,7 @@ impl Mapper for Copy<'_> {
         self.plans.clear();
         self.unknown.clear();
         self.hash_type = source.password_hash_type();
+        self.zone = source.zones().database;
         // a parent this set took as the installed row: its detail rows are the seed's
         journal
             .conn
@@ -887,7 +896,12 @@ impl Copy<'_> {
                 Column::Left => {}
                 Column::Unknown if blank(&value) => {}
                 Column::Unknown => return Ok(Outcome::Failed("field-not-in-target")),
-                Column::Field { name, secret, sealed } => {
+                Column::Field {
+                    name,
+                    secret,
+                    sealed,
+                    day,
+                } => {
                     let value = if *secret && !blank(&value) {
                         // never plain text into a field the target keeps plain, nor undeciphered text into one it seals
                         if !sealed {
@@ -904,6 +918,9 @@ impl Copy<'_> {
                         value
                     };
                     row.insert(name.clone(), value);
+                    if *day {
+                        calendar_day(&mut row, name, Some(&self.zone));
+                    }
                 }
             }
         }

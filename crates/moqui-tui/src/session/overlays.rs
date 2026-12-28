@@ -159,16 +159,17 @@ impl Session {
                 if let Some(mine) = field.draft.clone() {
                     self.set_buffer(&field.key, mine);
                 }
+                self.together_kept(&field.key);
             }
             // the draft has it already, or what became of it since
             (ConfirmKind::Changed(field), "Take theirs") if field.draft.is_some() => {
-                self.together_chose(&field.key);
+                self.together_chose(&field.key, false);
             }
             (ConfirmKind::Changed(field), "Take theirs") => {
                 let theirs = self.edits.original(&field.key).to_string();
                 self.set_buffer(&field.key, theirs);
                 self.field_edits.remove(&field.key);
-                self.together_takes_record(&field.key);
+                self.together_chose(&field.key, true);
             }
             (ConfirmKind::Stale, "Read it first") => self.refresh(),
             (ConfirmKind::Approval(card), "Details") => {
