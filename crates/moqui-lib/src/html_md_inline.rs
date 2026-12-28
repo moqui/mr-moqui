@@ -335,6 +335,8 @@ struct Open {
 fn write_units(out: &mut String, units: Vec<Unit>, place: Place) {
     let mut units = with_signs_outside(units);
     let lasts = lasting(&units);
+    let mut starred = vec![units.len(); units.len()];
+    note_starred(&units, &mut starred, 0..units.len());
     let mut open = Open::default();
     let mut steps: Vec<Step> = Vec::with_capacity(units.len());
     let mut start = 0;
@@ -344,14 +346,15 @@ fn write_units(out: &mut String, units: Vec<Unit>, place: Place) {
             .position(|unit| unit.gap != Gap::None)
             .map_or(units.len(), |at| start + 1 + at);
         let opened = open.clone();
-        if !steps_of_word(&units, &lasts, start..end, &mut open, &mut steps) {
+        if !steps_of_word(&units, (&lasts, &starred), start..end, &mut open, &mut steps) {
             // bold and italic that overlap within a word have no markdown: the bold stays
             for unit in &mut units[start..end] {
                 unit.marks.italic = false;
             }
             open = opened;
             steps.truncate(start);
-            steps_of_word(&units, &lasts, start..end, &mut open, &mut steps);
+            note_starred(&units, &mut starred, start.saturating_sub(1)..end);
+            steps_of_word(&units, (&lasts, &starred), start..end, &mut open, &mut steps);
         }
         start = end;
     }
@@ -418,12 +421,24 @@ fn lasting(units: &[Unit]) -> Vec<[usize; 3]> {
     lasts
 }
 
+/// For each unit of the range the next pair of units, from it on, with stars between them that are within a word or beside a
+/// strike ([`has_stars_between`]), as the first of the two. What follows the range is noted already.
+fn note_starred(units: &[Unit], starred: &mut [usize], range: std::ops::Range<usize>) {
+    for at in range.rev() {
+        starred[at] = match units.get(at + 1) {
+            Some(next) if !has_stars_between(&units[at], next) => starred[at + 1],
+            Some(_) => at,
+            None => units.len(),
+        };
+    }
+}
+
 /// What ends and begins before each unit of a word (units with no space between them). False when stars that end marks
 /// meet others so that they could be read with those: one place in a word, of three stars, is read as it is meant
 /// (`**a***b*`).
 fn steps_of_word(
     units: &[Unit],
-    lasts: &[[usize; 3]],
+    (lasts, stars_from): (&[[usize; 3]], &[usize]),
     word: std::ops::Range<usize>,
     open: &mut Open,
     steps: &mut Vec<Step>,
@@ -444,7 +459,7 @@ fn steps_of_word(
             // the one that goes on ends at this space, and begins again, when there is such a star before its end
             open.of_three = None;
             let goes_on = open.marks[..kept].get(from);
-            if goes_on.is_some_and(|mark| has_stars_within(units, at - 1..lasts[at][*mark as usize])) {
+            if goes_on.is_some_and(|mark| stars_from[at - 1] + 1 < lasts[at][*mark as usize]) {
                 kept = from;
             }
         }
@@ -489,15 +504,13 @@ fn steps_of_word(
     true
 }
 
-/// Whether stars are written within a word of these units, or beside a strike: where bold or italic begins or ends, or where
-/// a strike does around one of the two within the other.
-fn has_stars_within(units: &[Unit], range: std::ops::Range<usize>) -> bool {
-    units[range].windows(2).any(|two| {
-        let (one, other) = (two[0].marks, two[1].marks);
-        let strike = one.strike != other.strike;
-        let stars = one.bold != other.bold || one.italic != other.italic || (strike && one.bold && one.italic);
-        stars && (strike || two[1].gap == Gap::None)
-    })
+/// Whether stars are written between two units within a word, or beside a strike: where bold or italic begins or ends, or
+/// where a strike does around one of the two within the other.
+fn has_stars_between(before: &Unit, after: &Unit) -> bool {
+    let (one, other) = (before.marks, after.marks);
+    let strike = one.strike != other.strike;
+    let stars = one.bold != other.bold || one.italic != other.italic || (strike && one.bold && one.italic);
+    stars && (strike || after.gap == Gap::None)
 }
 
 /// How many stars the marks are written with, up to one that is written with others.

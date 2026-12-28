@@ -511,6 +511,9 @@ fn a_page_made_to_be_large_is_given_up() {
             "<td rowspan=2>".repeat(30_000),
             "<tr>".repeat(200_000)
         ),
+        // a star within a word far behind many spaces where one of two marks goes on
+        format!("<b>{}x<i>y</i></b>", "<i>a</i> ".repeat(120_000)),
+        format!("<i>{}x<b>y</b></i>", "<b>a</b> ".repeat(120_000)),
     ] {
         let converted = super::convert(&page, &base, Pick::All, most);
         assert!(converted.is_none_or(|page| page.markdown.len() <= most));
