@@ -23,6 +23,10 @@
 //! closes after [`LOGIN_WAIT`] without a login, or after [`MAX_LOGIN_FAILURES`] refused ones. At most
 //! `terminal` `max-sessions` run at once in this process, `terminal` `max-sessions-per-user` of them for one user; a session with
 //! no user yet counts toward the first only. Files are not downloaded.
+//!
+//! The terminal is for the people of the organization: an account from outside ([`moqui_core::user::is_outside_account`])
+//! is refused by every client of it. [`serve`] asks as a session starts and at each [`crate::recheck`], whoever starts it,
+//! the dialog as somebody logs in; the socket, `open#TerminalSession` and `agent-apps` refuse before that.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, Weak};
@@ -128,6 +132,31 @@ impl Terminal {
         });
         Theme::detect(&env, ascii, false)
     }
+}
+
+/// What an account from outside is told where the terminal would start.
+pub(crate) const NOT_OPEN: &str = "the terminal is not open to this account";
+
+/// Whether the terminal is refused to the account `user_id`: one from outside, and one that cannot be asked about now.
+pub(crate) async fn refused_to(factory: &Weak<ExecutionContextFactory>, user_id: &str) -> bool {
+    let user_id = user_id.to_string();
+    crate::worker::on_pool(factory, move |_| Ok(moqui_core::user::is_outside_account(&user_id)))
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                "a terminal was refused: its account could not be asked about: {}",
+                err.message()
+            );
+            true
+        })
+}
+
+/// Whether the account `user_id`, whose terminal is open, is one from outside by now. A busy pool or a failed read
+/// changes nothing.
+pub(crate) async fn now_outside(factory: &Weak<ExecutionContextFactory>, user_id: &str) -> bool {
+    let user_id = user_id.to_string();
+    let outside = crate::worker::on_pool(factory, move |_| moqui_core::user::outside_account(&user_id)).await;
+    matches!(outside, Ok(true))
 }
 
 /// The conf's `terminal` attribute `name` as a positive number, else `default`.

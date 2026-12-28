@@ -21,7 +21,8 @@
 //!   after `IDLE` without a command.
 //! - `agent-apps` alone reads command lines from the channel and answers each, until `close` or the end of input.
 //!
-//! Both need a user the SSH connection logged in (a key or a password), run every request as the user, and count
+//! Both need a user the SSH connection logged in (a key or a password) whose account is not one from outside
+//! (`crate::term`, asked at each command), run every request as the user, and count
 //! against `terminal` `max-sessions` and `terminal` `max-sessions-per-user` with `apps`. Exit status: 0 for an answer that ends
 //! `--- ok`, 1 for `--- error`, 2 for a session that is not there or not allowed.
 
@@ -266,6 +267,13 @@ pub(super) async fn lines<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, acc
             let line = String::from_utf8_lossy(&line).trim().to_string();
             if line.is_empty() {
                 continue;
+            }
+            if crate::term::now_outside(&access.factory, &access.user.id).await {
+                let _ = stream
+                    .write_all(format!("--- error {}\n", crate::term::NOT_OPEN).as_bytes())
+                    .await;
+                last = 2;
+                break 'read;
             }
             let agent = Arc::clone(&agent);
             let ran = tokio::task::spawn_blocking(move || {

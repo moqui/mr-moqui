@@ -83,11 +83,13 @@ another user is refused against an existing session. Session cookies are not wri
 ## Over SSH
 
 When the built-in SSH server runs (`ssh-server@enabled`, on by default, on `ssh-server@port`, 2222 by default; see `crates/moqui-host/src/ssh/server.rs`), the same client runs on an
-SSH channel, in the server's process, for any user, as the browser is for any user:
+SSH channel, in the server's process, for any user of the organization. An account from outside is refused it here, in the
+browser and by `agent-apps`: one that holds `EXTERNAL_USER`, or is in no group besides `ALL_USERS`, such as a customer who
+registered ([JS-Core-API](../dev/JS-Core-API.md), `isOutsideAccount`):
 
 ```
 ssh -p <ssh-server@port> <user>@<host>             the apps; with SSH_SHELL and a key or password login, the admin shell first
-ssh -t -p <ssh-server@port> <user>@<host> apps     the apps, for any account
+ssh -t -p <ssh-server@port> <user>@<host> apps     the apps, for any account of the organization
 moqui> apps                                 from the admin shell; quitting the apps (Ctrl+Q) comes back to the prompt
 moqui> attach <id>                          one of your kept terminal sessions (sessions lists them); Ctrl+\ detaches
 ```
@@ -125,7 +127,7 @@ moqui> attach <id>                          one of your kept terminal sessions (
 
 ## In the browser
 
-The account menu (the user's name in the header) has **Terminal UI**, for every signed in user: `/qapps/Terminal`, the
+The account menu (the user's name in the header) has **Terminal UI**, for every signed in user but an account from outside: `/qapps/Terminal`, the
 same client in xterm.js, on the `/termws` WebSocket (`crates/moqui-host/src/termws.rs`). It runs as the browser's user
 with no login of its own, and the apps alone, as a dialog login over SSH does. The socket is checked by origin and
 session cookie as `/notws` is. The limits, the idle close, the files and the log are as over SSH. `enabled="false"` on

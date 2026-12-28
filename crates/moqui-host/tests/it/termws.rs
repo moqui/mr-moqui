@@ -72,9 +72,14 @@ fn read_until(socket: &mut Ws, seen: &mut Vec<u8>, want: &str) -> Result<(), Str
     Ok(())
 }
 
-/// A user in no group but ALL_USERS (password moqui, as john.doe): the Terminal is for every user, not only ADMIN.
+/// A user in a group that grants nothing (password moqui, as john.doe): the Terminal is for every user of the
+/// organization, not only ADMIN.
 const PLAIN_USER: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="PLAIN_USER" username="plain.user" userFullName="Plain User"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroup userGroupId="PLAIN_USERS" description="A group with no grants"/>
+    <moqui.security.UserGroupMember userGroupId="PLAIN_USERS" userId="PLAIN_USER" fromDate="1265184000000"/>
+    <moqui.security.UserAccount userId="OUTSIDE_USER" username="outside.user" userFullName="In No Group"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
 </entity-facade-xml>"#;
 
@@ -170,6 +175,68 @@ fn the_browser_terminal_runs_the_apps_as_the_signed_in_user() {
     let reason = read_until(&mut socket, &mut seen, "never").unwrap_err();
     assert_eq!(reason, "the session ended");
     assert!(seen.ends_with(b"\x1b[?1049l"), "the terminal is put back");
+}
+
+/// The terminal is for the organization's people: an account in no group gets no socket and no session, and the shell
+/// offers it none; one that is taken out of its last group loses the terminal it has open at the next check.
+#[test]
+fn an_account_from_outside_gets_no_terminal_and_loses_an_open_one() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const REFUSED: &str = "the terminal is not open to this account";
+    moqui_host::set_recheck_for_tests(Duration::from_millis(500));
+    let gate = crate::common::start_with_conf_properties("termws-outside", Some(PLAIN_USER), "", &[]);
+    let address = gate.server.address();
+    let outside = Page::signed_in(address, "outside.user");
+    let plain = Page::signed_in(address, "plain.user");
+    gate.server.factory().flush_sessions().unwrap();
+
+    match connect(request(address, Some(outside.cookie()))) {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status().as_u16(), 403),
+        Ok(_) => panic!("the terminal socket opened for an account from outside"),
+        Err(err) => panic!("expected HTTP 403, got {err}"),
+    }
+    for (name, body) in [
+        ("options", None),
+        ("sessions", None),
+        ("open", Some(serde_json::json!({"kind": "apps"}))),
+    ] {
+        let refused = outside.call(name, body);
+        assert_eq!(refused["reasonCode"], "notAvailable", "{name}: {refused}");
+        assert!(refused["sessionId"].is_null(), "{name}: {refused}");
+    }
+    let shell = |page: &Page| {
+        let asked = crate::common::http_request("GET", "/qapps", &[("Cookie", page.cookie())], "");
+        crate::common::exchange(address, &asked).2
+    };
+    for (page, is_offered) in [(&outside, false), (&plain, true)] {
+        let html = shell(page);
+        assert_eq!(html.contains(r#""terminalUrl":"/qapps/Terminal""#), is_offered);
+        assert_eq!(html.contains("/js/WebrootTerminal.js"), is_offered);
+    }
+
+    let mut socket = open(address, plain.cookie(), 120, 40);
+    let mut seen = Vec::new();
+    read_until(&mut socket, &mut seen, "plain.user").unwrap();
+    {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let member = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string("PLAIN_USER"))
+            .one()
+            .unwrap()
+            .expect("plain.user is in a group");
+        let mut ended = member.clone();
+        ended.set("thruDate", moqui_core::user::now_value());
+        ended.update(&facade).unwrap();
+    }
+    assert_eq!(read_until(&mut socket, &mut seen, "never").unwrap_err(), REFUSED);
 }
 
 /// Read `socket` on a thread of its own until it closes: when it did, and the close reason (a close frame's, or the

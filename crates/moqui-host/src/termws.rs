@@ -15,7 +15,7 @@
 //! `GET /termws`: the terminal client in the browser (plans/archive/Screen-TUI-Impl.md 4.4), for the Terminal screen's
 //! xterm.js (`/qapps/Terminal`). The socket is checked as `/notws` checks it, by origin and session cookie, and the
 //! session runs as that user ([`crate::term`]), as `apps` does over SSH, with no permission of its own: every screen is
-//! still checked as the user.
+//! still checked as the user. An account from outside gets no socket (403).
 //!
 //! Binary messages are the terminal's bytes, both ways. A text message from the page is JSON control, of which there is
 //! one, `{"type":"resize","cols":N,"rows":N}`; the session starts on the first. The server ends the socket with a close
@@ -168,6 +168,11 @@ pub(crate) async fn upgrade(
         Ok(Err(err)) => return crate::http::internal_error(err.message()),
         Err(_) => return plain(500, "request worker stopped"),
     };
+    // whatever the socket is for, a session of its own, one it attaches to or one shared with the user
+    if crate::term::refused_to(&Arc::downgrade(&state.factory), &user_id).await {
+        tracing::info!("browser terminal of {username} refused: the account is one from outside");
+        return plain(403, crate::term::NOT_OPEN);
+    }
     // the socket closes with the listener it came over, or with the process when it came over none
     let factory = Arc::clone(&state.factory);
     ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| {
@@ -685,6 +690,12 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                 if !sign_in.still_signed_in().await {
                     tracing::info!("{label} closed: its sign-in ended; the session is kept");
                     reason = if by_key { "authentication is no longer valid" } else { "logged out" }.to_string();
+                    break;
+                }
+                // a window that only watches too: the terminal is not open to an account from outside at all
+                if crate::term::now_outside(&Arc::downgrade(&factory), &user.id).await {
+                    tracing::info!("{label} closed: its account is one from outside now; the session is kept");
+                    reason = crate::term::NOT_OPEN.to_string();
                     break;
                 }
                 // a window that only watches needs no permission of the kind, as when it attached (`may_attach`)

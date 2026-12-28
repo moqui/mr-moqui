@@ -140,8 +140,19 @@ pub(super) fn usernames_of(facade: &EntityFacade, user_ids: &[String]) -> BTreeM
     }
 }
 
-/// The signed-in user's account, or a refusal: what a session is found and opened by.
+/// The signed-in user's account, or a refusal: what a session is found and opened by. The terminal is not open to an
+/// account from outside, whatever kind of session it asks for.
 pub(super) fn account() -> Result<Account, Out> {
+    let user = own_account()?;
+    if moqui_core::user::is_outside_account(&user.id) {
+        tracing::info!("terminal refused to {}: the account is one from outside", user.name);
+        return Err(refuse(NOT_AVAILABLE, super::NOT_OPEN));
+    }
+    Ok(user)
+}
+
+/// The signed-in user's account, or a refusal, for one from outside too: it may still end what it had open.
+fn own_account() -> Result<Account, Out> {
     let name = username()?;
     match moqui_core::user::current_user_id() {
         Ok(Some(id)) if !id.is_empty() => Ok(Account {
@@ -239,10 +250,9 @@ fn host_outlives(_factory: &ExecutionContextFactory) -> bool {
 
 /// `get#TerminalOptions`: the kinds this user may open from here, and the limits.
 fn get_terminal_options(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let _username = match username() {
-        Ok(username) => username,
-        Err(refused) => return refused,
-    };
+    if let Err(refused) = account() {
+        return refused;
+    }
     let factory = factory()?;
     let registry = Registry::of(&factory);
     let facts = Facts::of_current_request().listing();
@@ -711,9 +721,9 @@ fn update_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Entit
     answer("session", &session.to_json())
 }
 
-/// `close#TerminalSession`: end one of the user's own sessions.
+/// `close#TerminalSession`: end one of the user's own sessions, an account from outside its own too.
 fn close_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let user = match account() {
+    let user = match own_account() {
         Ok(user) => user,
         Err(refused) => return refused,
     };

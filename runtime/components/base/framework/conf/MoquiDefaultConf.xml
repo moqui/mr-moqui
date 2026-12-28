@@ -919,7 +919,7 @@
                     rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"
                     room-voices="true" room-voice-people="50" room-voice-lines="100"/>
             <!-- The browser terminal: the terminal client on the /termws WebSocket, opened from the account menu's Terminal
-                UI (/qapps/Terminal) by any signed in user; enabled="false" turns the socket and the menu item off. -->
+                UI (/qapps/Terminal) by any signed in user whose account is not one from outside; enabled="false" turns the socket and the menu item off. -->
             <endpoint path="/termws" enabled="true"/>
             <!-- Agent Code (plans/agent-code): the one switch of all of it. While it is on, the /agentws socket and GET
                 /.well-known/moqui/agent-code are mounted; while it is off they are 404 and the org.moqui.code services
