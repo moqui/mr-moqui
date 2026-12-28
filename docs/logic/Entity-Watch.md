@@ -93,11 +93,15 @@ field they are in, until they choose **Stop editing together** or leave the page
 - **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
+- **How a text area is put together.** The server alone does it, and the forms show what it answers. A page sends its text with
+  those it was made of, each by a name: what it read in the record, and what its user typed, saved, or kept when they were asked.
+  Once the server answered it sends only what was changed. The server knows by the names which of them it has, so what is sent
+  twice, or was saved in between, is in the text once, and a word that a user took out does not come back with an older text. What
+  the record has it takes from a page that was read since the record was changed last, and from a save that nobody saved after.
 - **A save from outside**, by someone who does not edit the form together with them: what it changed in a text area is put in the
-  text of those who do, once for all of them, and nobody is asked. When the others' text lacks what the record has, the form of
-  who joins, or has a field in which nothing was unsaved yet, shows it only when the server has put both together, so a save
-  pressed meanwhile takes nothing out. Who is in the room with an unsaved text keeps that until the server's text with what was
-  saved arrives (below). In another field the draft's value stands until one of them saves. When such a save was sent before the
+  text of those who do, once for all of them, and nobody is asked. Who joins sees the others' text when the server has put what
+  the record has in it, so a save pressed meanwhile takes nothing out. Who is in the room with an unsaved text keeps that until the
+  server's text with what was saved arrives (below). In another field the draft's value stands until one of them saves. When such a save was sent before the
   user could see a value that the others saved meanwhile, and so put the older one back, the others' value is in the draft again
   and goes with the next save. A value the form was made with the user has seen, and what they save over it stands.
 - **Keep mine**, chosen in a text area when the changed page is read, keeps the user's words. The others' saved words come in
@@ -122,12 +126,11 @@ field they are in, until they choose **Stop editing together** or leave the page
     arrives after it, and is saved. A page that the user loads again in the moment of their own save, and that comes after the
     answer to it, may lack what they saved in the same way.
   - What was typed in a browser after a save is gone when the page that the save goes on to comes more than two minutes later.
-  - A few words are there twice in a text area. Two texts made of the same earlier words are known for one by what they have in
-    common, and are not when each user changed most of theirs alone and then kept their own or saved it.
+  - A few words are there twice in a text area: when the server was started again and a user brings back the others' words with
+    their own, or when somebody who does not edit together saved a text of which the others had changed or moved most.
   - Words are there once that two users each meant for themselves. What two type at one place at the same moment is taken for one
     text when a third or more of it is the same: "Call Ada" and "Call Bob" become "Call Ada Bob".
-  - A word is back that a user took out while they were not in the room, without a connection, or while a save that had it was on
-    its way.
+  - A word is back that a user took out without a connection, when somebody else saved it with more beside it meanwhile.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
     saved it at once, or when one was asked about it and took a value that the other had left the form with. A text area
     may show some words to one and not to another in the same way, when two saved at once.
@@ -294,7 +297,8 @@ from the cluster's stored secret when it joins. A server that cannot read the se
 the changes made on it only.
 
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
-own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all.
+own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all,
+with which texts of each page are in it and what the record has, so a page that comes to another server goes on there.
 A page or a sheet is edited together from any server, and the version of a page is made once those who edit it have left on
 all of them. Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited

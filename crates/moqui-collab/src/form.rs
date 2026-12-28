@@ -14,8 +14,9 @@
 
 //! What several people typed into one form and nobody saved yet (docs/logic/Entity-Watch.md, Editing together). A field
 //! has one value, the last one set: short values are not merged letter by letter, since two people's digits in one number
-//! make a third number. In a longer text ([`LONG`]) what each typed is kept ([`Draft::edit`]). Each change has a version, so a save takes away what it saved and nothing typed after it, and
-//! the members of a cluster that each keep the draft come to the same values whatever order they hear them in.
+//! make a third number. In a longer text ([`LONG`]) what each typed is kept ([`Draft::line`], [`Draft::edit`]); it is unsaved
+//! while it is another than the record's. Each change has a version, so a save takes away what it saved and nothing typed after
+//! it, and the members of a cluster that each keep the draft come to the same values whatever order they hear them in.
 
 mod long;
 
@@ -26,6 +27,8 @@ use std::str::FromStr;
 use serde_json::Value as Json;
 
 use long::LongText;
+pub use long::{Item, Line, Named};
+use moqui_lib::text_edit::units;
 pub use moqui_lib::text_edit::Edit;
 
 /// The kind of a field with a longer text, several people's changes of which are merged.
@@ -36,6 +39,8 @@ pub const MAX_VALUE: usize = 64 * 1024;
 pub const MAX_DRAFT: usize = 512 * 1024;
 /// The bytes the changes of a draft's longer texts take in all, which their documents hold on to.
 const MAX_CHANGES: usize = 4 * 1024 * 1024;
+/// The texts of one line.
+pub const MAX_LINE: usize = 16;
 /// The items of a value that is a list.
 const MAX_ITEMS: usize = 1_000;
 
@@ -46,14 +51,6 @@ pub struct Version {
     pub clock: u64,
     pub member: u32,
     pub step: u32,
-}
-
-impl Version {
-    /// As another member knows it, who has steps of its own.
-    #[must_use]
-    pub fn elsewhere(self) -> Self {
-        Self { step: u32::MAX, ..self }
-    }
 }
 
 impl fmt::Display for Version {
@@ -100,37 +97,33 @@ pub struct Draft {
     changes: usize,
 }
 
-/// A change of a longer text that was made.
+/// What came of a longer text that a page sent.
 #[derive(Debug)]
 pub struct Edited {
     pub entry: Entry,
+    /// The text there is now, saved or not.
+    pub text: String,
+    /// It is another than before, or is not saved any more: the others are to have it.
+    pub changed: bool,
+    /// The record has all of it, which it had not before.
+    pub saved: bool,
     /// The text is not only the page's with its change: others changed it since.
     pub merged: bool,
-    /// What the other members of a cluster are sent: the change, and what the text began with, of which the first of them
-    /// is told in full.
+    /// What the other members of a cluster are sent: the change, what the text began with, of which the first of them is told
+    /// in full, and what was learned of the pages' texts.
     pub update: Vec<u8>,
     pub seed: u64,
-    pub began: bool,
+    pub began: Option<String>,
+    pub news: Json,
 }
 
-/// What the text is that a change was made in, when it is none the draft had.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MadeIn {
-    /// What the record has now.
-    Record,
-    /// What the record had, as far as the page knows, which may be older.
-    Old,
-    /// What the change that was sent just before made of it, which is not answered yet.
-    Sent,
-}
-
-/// What came of an edit of a longer text that is not made.
+/// What came of a longer text that is not taken.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotEdited {
     /// It would hold too much, or is no edit of the text.
     Refused,
-    /// The text it was made in is not known: it is to be made again in the one there is.
-    Unknown,
+    /// The version it was made in is not here any more: the page is to send its line.
+    Again,
 }
 
 /// What another member's edit of a longer text led to.
@@ -167,6 +160,13 @@ fn size(value: &Json) -> usize {
     }
 }
 
+/// `text` with the edits, the last in it first. None when one is not within it.
+#[must_use]
+pub fn edited(text: &str, edits: &[Edit]) -> Option<String> {
+    let now = long::edited(&units(text), edits)?;
+    (now.len() <= MAX_VALUE).then(|| String::from_utf16_lossy(&now))
+}
+
 impl Draft {
     /// A draft kept by the cluster's member `member` (any number of its own; one alone may be 0).
     #[must_use]
@@ -201,8 +201,14 @@ impl Draft {
         others.filter_map(|(_, held)| held.value.as_ref()).map(size).sum()
     }
 
-    /// Change a longer text: `edits`, the last in the text first, were made in the version `base` of it, or in the text
-    /// `from`, which the page was made with and the record has now.
+    /// Whether the draft can hold `text` in the longer text `field`, with `put` bytes that are new.
+    fn has_room(&self, field: &str, text: usize, put: usize) -> bool {
+        put == 0
+            || (text <= MAX_VALUE && self.size_without(field) + text <= MAX_DRAFT && self.changes + put <= MAX_CHANGES)
+    }
+
+    /// Change a longer text: `edits`, the last in the text first, were made in the version `base` of it, by a page whose text
+    /// of the number `no` that is.
     ///
     /// # Errors
     ///
@@ -211,117 +217,151 @@ impl Draft {
         &mut self,
         field: &str,
         edits: Vec<Edit>,
-        base: Option<Version>,
-        from: Option<&str>,
+        base: Version,
+        (tab, no): (&str, u64),
     ) -> Result<Edited, NotEdited> {
-        self.edit_of(field, edits, (base, from), MadeIn::Record)
-    }
-
-    /// The same of a page that may have been read before the record was changed, or that says what it sent before.
-    ///
-    /// # Errors
-    ///
-    /// An edit that is not made, and why.
-    pub fn edit_of(
-        &mut self,
-        field: &str,
-        edits: Vec<Edit>,
-        (base, from): (Option<Version>, Option<&str>),
-        made_in: MadeIn,
-    ) -> Result<Edited, NotEdited> {
-        let old = made_in == MadeIn::Old;
-        // with nothing unsaved in it, a text that is not what the record has now is an old one: it was saved since
-        let unsaved = self.unsaved_in(field);
-        let held = self.texts.get(field);
-        if old && !unsaved && held.is_some_and(|text| !text.knows(base, from)) {
-            return Err(NotEdited::Unknown);
-        }
-        let is_now =
-            |text: &&LongText| unsaved || from.is_none_or(|from| made_in != MadeIn::Record || text.text() == from);
-        let held = held.filter(is_now);
-        let began = held.is_none();
-        let held = held.map_or_else(|| from.unwrap_or_default().len(), |text| text.text().len());
-        let bytes = |edit: &Edit| {
-            let chars = char::decode_utf16(edit.put.iter().copied());
-            chars.map(|ch| ch.map_or(3, char::len_utf8)).sum::<usize>()
-        };
-        let put = edits.iter().map(bytes).sum::<usize>();
-        if put > 0
-            && (held + put > MAX_VALUE
-                || self.size_without(field) + held + put > MAX_DRAFT
-                || self.changes + put > MAX_CHANGES)
-        {
+        let held = self.texts.get(field).ok_or(NotEdited::Again)?;
+        let put = edits.iter().map(|edit| String::from_utf16_lossy(&edit.put).len()).sum();
+        if !self.has_room(field, held.text().len() + put, put) {
             return Err(NotEdited::Refused);
         }
         let version = self.next();
-        let mut before = None;
-        if began {
-            let begins = from.ok_or(NotEdited::Unknown)?;
-            before = self.begin(field, begins);
-        }
-        let text = self.texts.get_mut(field).ok_or(NotEdited::Unknown)?;
-        let Some((update, merged)) = text.edit(edits, base, from, made_in, version) else {
-            if began {
-                self.texts.remove(field);
-                self.texts.extend(before.map(|text| (field.to_string(), text)));
-            }
-            return Err(NotEdited::Unknown);
+        let text = self.texts.get_mut(field).ok_or(NotEdited::Again)?;
+        let made = text.edit(edits, base, version, (tab, no));
+        let (update, merged) = made.ok_or(NotEdited::Again)?;
+        self.came(field, Some(update), merged, version)
+    }
+
+    /// Take the text of a page with those it was made of, and what the page read in the record. What of them is here already
+    /// comes in no more; what somebody saved who does not fill in the form with those here is put in the text, once.
+    ///
+    /// # Errors
+    ///
+    /// A text that is not taken: it is too much.
+    pub fn line(&mut self, field: &str, line: &Line) -> Result<Edited, NotEdited> {
+        let (Some(first), Some(last)) = (line.items.first(), line.items.last()) else {
+            return Err(NotEdited::Refused);
         };
+        if line.items.len() > MAX_LINE || line.items.iter().any(|item| item.text.len() > MAX_VALUE) {
+            return Err(NotEdited::Refused);
+        }
+        let version = self.next();
+        let reads = line.record();
+        if reads.is_none() && line.items.len() == 1 && !self.texts.contains_key(field) {
+            // nobody has anything to say of it
+            return Ok(Edited {
+                entry: Entry {
+                    value: None,
+                    version: Version::default(),
+                    kind: LONG.to_string(),
+                },
+                text: first.text.clone(),
+                changed: false,
+                saved: false,
+                merged: false,
+                update: Vec::new(),
+                seed: 0,
+                began: None,
+                news: Json::Null,
+            });
+        }
+        let begun = |mut text: LongText| {
+            text.passes(line, version);
+            text
+        };
+        let (held, is_other) = match self.texts.remove(field) {
+            None => {
+                // what the page read last, when nobody knows what the record has now
+                let read = line.items.iter().rfind(|item| item.name == Named::Read);
+                let begins = reads.unwrap_or(&read.unwrap_or(first).text);
+                (begun(LongText::new(begins, reads.is_some(), version)), false)
+            }
+            // with nothing unsaved in it the record is all there is. Every member that reads it begins with the same
+            Some(held) if !self.unsaved_in(field) => match reads.filter(|reads| held.is_new(reads, line)) {
+                Some(reads) => (begun(held.anew(reads, true, version)), true),
+                None => (held, false),
+            },
+            Some(held) => (held, false),
+        };
+        let before = held.text();
+        let new = reads.filter(|reads| held.is_new(reads, line));
+        let with_record = |now: String| match new {
+            Some(record) => held.with_record(record, line, now),
+            None => now,
+        };
+        // what the page made of a text of the draft goes in that, before what the record has
+        let now = if held.knows(line) {
+            with_record(held.with(line, before.clone(), new))
+        } else {
+            held.with(line, with_record(before.clone()), new)
+        };
+        let put = now.len().saturating_sub(before.len());
+        let fits = self.has_room(field, now.len(), put);
+        let held = self.texts.entry(field.to_string()).or_insert(held);
+        if !fits {
+            self.came(field, is_other.then(Vec::new), false, version)?;
+            return Err(NotEdited::Refused);
+        }
+        let is_new = new.is_some();
+        if let Some(reads) = reads {
+            held.reads(reads, line, is_new, version);
+        }
+        held.has(line, version);
+        let mut update = (now != before).then(|| held.becomes(&now, version)).flatten();
+        if is_other {
+            update.get_or_insert_default();
+        }
+        self.came(field, update, now != last.text, version)
+    }
+
+    /// The text of a field is another by `update`, or what is known of it is.
+    fn came(
+        &mut self,
+        field: &str,
+        update: Option<Vec<u8>>,
+        merged: bool,
+        version: Version,
+    ) -> Result<Edited, NotEdited> {
+        let was_unsaved = self.unsaved_in(field);
+        let entry = self.entries.get(field).cloned();
+        let text = self.texts.get_mut(field).ok_or(NotEdited::Again)?;
+        let unsaved = !text.is_saved();
+        // one that is not saved any more is told anew
+        let changed = update.is_some() || (unsaved && !was_unsaved);
+        if update.is_none() && changed {
+            text.becomes(&text.text(), version);
+        }
         let entry = Entry {
-            value: Some(Json::String(text.text())),
-            version,
+            value: unsaved.then(|| Json::String(text.text())),
+            version: entry.filter(|_| !changed).map_or(version, |entry| entry.version),
             kind: LONG.to_string(),
         };
-        let seed = text.seed();
+        let update = update.unwrap_or_default();
         self.changes += update.len();
-        self.clock = version.clock;
-        self.entries.insert(field.to_string(), entry.clone());
-        Ok(Edited {
-            entry,
+        self.clock = self.clock.max(entry.version.clock);
+        let edited = Edited {
+            entry: entry.clone(),
+            text: text.text(),
+            changed,
+            saved: was_unsaved && !unsaved,
             merged,
             update,
-            seed,
-            began,
-        })
+            seed: text.seed(),
+            began: text.began(),
+            news: text.news(),
+        };
+        self.entries.insert(field.to_string(), entry);
+        Ok(edited)
     }
 
-    /// The record has the longer text `record` now, which was saved by one who did not edit it with the others: what they
-    /// changed is put in the draft, once, however many tell of it. None when that is nothing.
-    pub fn of_record(&mut self, field: &str, record: &str) -> Option<Edited> {
-        if !self.unsaved_in(field) {
-            return None;
-        }
-        let now = self.entries.get(field)?.version;
-        let text = self.texts.get_mut(field)?;
-        let (was, edits) = (text.record(), text.of_record(record));
-        let edits = Some(edits).filter(|edits| !edits.is_empty())?;
-        let edited = self.edit(field, edits, Some(now), None).ok();
-        // too much for the draft: it is still to be put there when there is room
-        if let Some(text) = self.texts.get_mut(field).filter(|_| edited.is_none()) {
-            text.stands_on(was);
-        }
-        edited
-    }
-
-    /// The record has the longer text `record` now, which one who edits it with the others saved: nothing of it is put in the
-    /// draft, which has it from them.
-    pub fn is_record(&mut self, field: &str, record: &str) {
-        if let Some(text) = self.texts.get_mut(field) {
-            text.is_record(record);
-        }
+    /// The text of a longer one, saved or not.
+    #[must_use]
+    pub fn text(&self, field: &str) -> Option<String> {
+        self.texts.get(field).map(LongText::text)
     }
 
     fn unsaved_in(&self, field: &str) -> bool {
         self.entries.get(field).is_some_and(|entry| entry.value.is_some())
-    }
-
-    /// Hold the longer text `field` as it is in the record, `from`. Answers the one held before.
-    fn begin(&mut self, field: &str, from: &str) -> Option<LongText> {
-        // a version of the one held before is none of this, unless it had this text
-        let entry = self.entries.get(field);
-        let entry = entry.filter(|entry| entry.value.as_ref().and_then(Json::as_str) == Some(from));
-        let version = entry.map(|entry| entry.version).unwrap_or_default();
-        self.texts.insert(field.to_string(), LongText::new(from, version))
     }
 
     /// The version of a longer text that took in what another member made at `heard`.
@@ -335,18 +375,37 @@ impl Draft {
         }
     }
 
-    /// Take an edit another member made ([`Edited`]), at its `version` there; `from` when the text began with it.
-    pub fn hear_edit(&mut self, field: &str, version: Version, seed: u64, from: Option<&str>, update: &[u8]) -> Heard {
+    /// Take an edit another member made ([`Edited`]), at its `version` there; `from` when the text began with it, and what
+    /// that member learned of the pages' texts.
+    pub fn hear_edit(
+        &mut self,
+        field: &str,
+        version: Version,
+        (seed, from): (u64, Option<&str>),
+        update: &[u8],
+        news: &Json,
+    ) -> Heard {
         let own = self.entries.get(field).map(|entry| entry.version);
         if self.changes + update.len() > MAX_CHANGES * 2 {
             return Heard::Old;
         }
-        let other = |text: &LongText| text.seed() != seed && !self.unsaved_in(field);
-        if self.texts.get(field).is_none_or(other) {
-            let Some(from) = from else { return Heard::Ask };
-            self.begin(field, from);
-        }
         let stepped = self.stepped(field, version);
+        let unsaved = self.unsaved_in(field);
+        match (self.texts.remove(field), from) {
+            (Some(text), _) if text.seed() == seed || unsaved => drop(self.texts.insert(field.to_string(), text)),
+            (Some(text), Some(from)) => {
+                let text = text.anew(from, false, stepped);
+                self.texts.insert(field.to_string(), text);
+            }
+            (None, Some(from)) => drop(
+                self.texts
+                    .insert(field.to_string(), LongText::new(from, false, stepped)),
+            ),
+            (text, None) => {
+                self.texts.extend(text.map(|text| (field.to_string(), text)));
+                return Heard::Ask;
+            }
+        }
         let Some(text) = self.texts.get_mut(field) else {
             return Heard::Ask;
         };
@@ -358,41 +417,55 @@ impl Draft {
             };
         }
         // one that builds on an edit that did not arrive waits for the whole text
-        if text.merge(update, stepped) != Some(true) {
+        if !update.is_empty() && text.merge(update, stepped) != Some(true) {
             return Heard::Ask;
         }
-        let entry = Entry {
-            value: Some(Json::String(text.text())),
-            version: stepped,
-            kind: LONG.to_string(),
-        };
+        // they were told
+        text.began();
+        text.learn(news);
         self.changes += update.len();
         self.clock = self.clock.max(version.clock);
+        Heard::Taken(self.heard(field, stepped))
+    }
+
+    /// The entry of a longer text that another member's change came into.
+    fn heard(&mut self, field: &str, version: Version) -> Entry {
+        let text = self.texts.get(field).filter(|text| !text.is_saved());
+        let entry = Entry {
+            value: text.map(|text| Json::String(text.text())),
+            version,
+            kind: LONG.to_string(),
+        };
         self.entries.insert(field.to_string(), entry.clone());
-        Heard::Taken(entry)
+        entry
     }
 
-    /// `version` of a field as another member saved it, to compare with those here: of a longer text without its steps.
+    /// `version` of a field as another member saved it, to compare with those here. Of a longer text the one it has here, when
+    /// the record has all of that.
     #[must_use]
-    pub fn saved_elsewhere(&self, field: &str, version: Version) -> Version {
-        if self.texts.contains_key(field) {
-            version.elsewhere()
-        } else {
-            version
-        }
+    pub fn saved_elsewhere(&self, field: &str, version: Version) -> Option<Version> {
+        let Some(text) = self.texts.get(field) else {
+            return Some(version);
+        };
+        let entry = self.entries.get(field).filter(|_| text.is_saved())?;
+        Some(entry.version)
     }
 
-    /// The whole document of a longer text, for another member, and what it began with.
+    /// The whole document of a longer text, for another member: what it began with, and what is known of the pages' texts.
     #[must_use]
-    pub fn document(&self, field: &str) -> Option<(u64, Vec<u8>)> {
+    pub fn document(&self, field: &str) -> Option<(u64, Vec<u8>, Json)> {
         let text = self.texts.get(field)?;
-        Some((text.seed(), text.state()))
+        Some((text.seed(), text.state(), text.known()))
     }
 
     /// Take the whole document of a longer text another member has, whose entry there is `entry`. None when nothing of it is
     /// new here.
-    pub fn take_document(&mut self, field: &str, entry: &Entry, seed: u64, state: &[u8]) -> Option<Entry> {
-        let own = self.entries.get(field).cloned();
+    pub fn take_document(
+        &mut self,
+        field: &str,
+        entry: &Entry,
+        (seed, state, known): (u64, &[u8], &Json),
+    ) -> Option<Entry> {
         let stepped = self.stepped(field, entry.version);
         let later = stepped.step == 0;
         let before = self.texts.get(field).map(LongText::text);
@@ -402,30 +475,20 @@ impl Draft {
         match self.texts.get_mut(field) {
             Some(text) if text.seed() == seed => {
                 text.merge(state, stepped)?;
+                text.learn(known);
             }
             _ if later => {
-                let text = LongText::of_state(seed, state, stepped)?;
+                let text = LongText::of_state(seed, state, known, stepped)?;
                 self.texts.insert(field.to_string(), text);
             }
             _ => return None,
         }
-        let now = self.texts.get(field)?.text();
-        if !later && before.as_deref() == Some(now.as_str()) {
+        if !later && before == self.text(field) {
             return None;
         }
-        // nothing unsaved is in it when there is none there, and none here that it lacks
-        let saved = later
-            && entry.value.is_none()
-            && before.is_none_or(|before| before == now || own.is_none_or(|own| own.value.is_none()));
-        let entry = Entry {
-            value: (!saved).then_some(Json::String(now)),
-            version: stepped,
-            kind: LONG.to_string(),
-        };
         self.changes += state.len();
         self.clock = self.clock.max(stepped.clock);
-        self.entries.insert(field.to_string(), entry.clone());
-        Some(entry)
+        Some(self.heard(field, stepped))
     }
 
     /// Set a field. None when the draft would hold too much.
@@ -462,11 +525,10 @@ impl Draft {
     pub fn saved(&mut self, saved: &[(String, Version)]) -> Vec<String> {
         let mut done = Vec::new();
         for (field, version) in saved {
-            if let Some(text) = self.texts.get_mut(field) {
-                text.saved(*version);
-            }
+            // of a longer text the record says that
+            let is_saved = self.texts.get(field).map(LongText::is_saved);
             if let Some(entry) = self.entries.get_mut(field) {
-                if entry.value.is_some() && entry.version <= *version {
+                if entry.value.is_some() && is_saved.unwrap_or(entry.version <= *version) {
                     entry.value = None;
                     done.push(field.clone());
                 }

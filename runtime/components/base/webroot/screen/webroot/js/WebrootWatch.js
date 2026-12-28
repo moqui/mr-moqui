@@ -1284,6 +1284,7 @@
                 if (item.choice === "theirs" && moqui.together) moqui.together.chose(form, item.name);
                 if (item.choice === "edit") fields[item.name] = item.edited;
                 else if (item.choice !== "theirs") fields[item.name] = item.mine.value;
+                if (item.choice !== "theirs" && moqui.together) moqui.together.keeps(form, item.name);
                 watch.touch(form);
             });
             watch.state.conflicts = [];

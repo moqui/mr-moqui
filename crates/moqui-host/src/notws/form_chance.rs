@@ -24,8 +24,9 @@
 //! - nothing saved is undone by an older draft.
 //!
 //! A run is its seed: `CHANCE_FROM` and `CHANCE_SEEDS` say which and how many (`CHANCE_SECONDS` for how long at most), and
-//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both; a few of each without it). What is known to fail is in
-//! plans/Remaining-Work.md. One that fails is made as short as it can be and told
+//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both; a few of each without it). With `CHANCE_STAYS=1` a page
+//! whose save names no screen stays as it is, as after a background submit. `CHANCE_SCRIPTS` is the folder of the page's scripts,
+//! to compare those of another version. What is known to fail is in plans/Remaining-Work.md. One that fails is made as short as it can be and told
 //! step by step.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -849,7 +850,7 @@ impl<'a> World<'a> {
             }
             return;
         }
-        let from = message["from"].as_str().map(str::to_string);
+        let from = message["line"][0][1].as_str().map(str::to_string);
         let Some(after) = after.filter(|after| Some(*after) != before) else {
             return;
         };
@@ -947,7 +948,7 @@ impl<'a> World<'a> {
         let says = self.people[at]
             .outbox
             .iter()
-            .rposition(|text| text.contains("\"form\":\"saved\"") || text.contains("\"own\":true"));
+            .rposition(|text| text.contains("\"form\":\"saved\"") || text.contains("\"saved\":"));
         for _ in 0..says.filter(|_| reads).map_or(0, |last| last + 1) {
             self.deliver_out(at);
         }
@@ -1126,7 +1127,11 @@ impl<'a> World<'a> {
         match self.people[at].http.remove(place) {
             Some(Http::Save(_, Some(ok))) => {
                 self.say(at, "hears of the save");
-                self.page(at, "answered", &json!({ "ok": ok, "screen": self.link.goes_on }));
+                self.page(
+                    at,
+                    "answered",
+                    &json!({ "ok": ok, "screen": self.link.goes_on, "stays": number("CHANCE_STAYS", 0) > 0 }),
+                );
                 if ok && self.link.goes_on {
                     self.people[at].http.push_back(Http::Read(None));
                 } else if ok && !self.people[at].behind && !self.people[at].seen.notice {
@@ -1978,9 +1983,10 @@ fn what_people_type_stays_by_chance() {
     js.run(include_str!("testdata/form_chance.js")).unwrap();
     let scripts = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../runtime/components/base/webroot/screen/webroot/js/"
+        "/../../runtime/components/base/webroot/screen/webroot/js"
     );
-    let source = |name: &str| std::fs::read_to_string(format!("{scripts}{name}.js")).unwrap();
+    let scripts = std::env::var("CHANCE_SCRIPTS").unwrap_or_else(|_| scripts.to_string());
+    let source = |name: &str| std::fs::read_to_string(format!("{scripts}/{name}.js")).unwrap();
     let sources = ["MoquiLib", "WebrootWatch", "WebrootTogether"].map(source);
     js.text(&format!("call(\"sources\", {})", json!(sources))).unwrap();
     let mut runs = Runs {
