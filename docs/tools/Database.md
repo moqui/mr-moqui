@@ -164,6 +164,14 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   extraction). An xls (Excel 97-2003) is refused, to be
   saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
   sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
+- **A CSV or TSV file** opens the same way, as a workbook of one sheet named for the file
+  (`crates/moqui-calc/src/delimited.rs`). Its text is UTF-8 or UTF-16 by its mark, else UTF-8, else Windows-1252. The
+  delimiter is the one a first line `sep=;` names, a tab for a `.tsv` or `.tab`, else the one of comma, semicolon, tab
+  and `|` that its first 20 records agree on. Only what is plainly a number (`-12.50`, at most 15 digits) is one, and
+  it shows with the digits it has in the file. A column with a leading zero or a longer number in it is text in every
+  row; dates, percents, currencies, decimal commas and a text that looks like a formula stay text too. Blank lines keep
+  their rows. A file with more than 1,048,576 rows, 16,384 columns or 2 million cells, or with more than 32,767
+  characters in a cell, is refused and never cut, and so is one that is no text.
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
@@ -366,8 +374,8 @@ What a person reads there is set in the authorization data, not in a document. A
   document under another profile gives its reader no edit of it.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
   sheet over no data, under a profile an author's, saved and shared as any document.
-- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb or ods, at most 32
-  MB, inflated within 64 MiB), alone or beside an entity: the workbook's sheets, formulas and styles are the new
+- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,
+  at most 32 MB, inflated within 64 MiB), alone or beside an entity: the workbook's sheets, formulas and styles are the new
   document's, and the entity is its data sheet, added after them and read as the author (`calcUpload`,
   `open#CalcDocument` `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the
   entity's table (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it.

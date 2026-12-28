@@ -893,6 +893,12 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-alone"}).disableAuthz().call()
         ec.message.clearErrors()
         reader.opened = {asValues: mine.out.asValues, lost: Array.from(mine.out.lost || []), leftOut: Array.from(mine.out.leftOut || [])}
+        // a CSV is a workbook of one sheet, read in the process a stranger's file is
+        const csv = theirs("open#CalcDocument", {profileId: FILES, workbookBytes: new Uint8Array(Array.from("id;cost\n007;1.50").map(char => char.charCodeAt(0))),
+            workbookName: "ids.csv"}).out
+        reader.csv = JSON.parse(theirs("get#CalcCells", {roomId: csv.roomId, profileId: FILES, sheet: 0, row: 2, column: 1, width: 2, height: 1}).out.blockJson).texts
+            .map(cell => cell.text).concat(csv.sheets[0].name).join()
+        theirs("close#CalcDocument", {roomId: csv.roomId})
         // the document shared with them opens under either profile, and they change it under neither
         reader.changes = [PROFILE, FILES].map(profileId => {
             const roomId = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-upload", profileId}).out.roomId
@@ -925,6 +931,7 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.refused.join("|") == "Not available|Not available|Not available"
         reader.kept.errors == ""
         reader.back == "EnumerationType,Summary"
+        reader.csv == "007,1.50,ids"
         reader.opened.asValues === false
         reader.opened.lost.length + reader.opened.leftOut.length == 0
         reader.changes[0] == "true; Not available; Not available"

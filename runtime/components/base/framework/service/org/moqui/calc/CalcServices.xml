@@ -19,8 +19,8 @@
     <service verb="open" noun="CalcDocument" type="rust" location="moqui_calc::service::open_calc_document" transaction="ignore">
         <description>Open a document into a room: a saved one (definitionId), a new one over a data grid source (source,
             with columns, sort and filter, as get#DataGridRows takes them), or a workbook file (workbookLocation: an xlsx or
-            xlsm with its formulas and styles, or an xlsb, ods or other xlsx as values with its formulas; an xls is refused),
-            or an empty one (blank). A new one
+            xlsm with its formulas and styles, or an xlsb, ods or other xlsx as values with its formulas, or a csv or tsv as
+            one sheet; an xls is refused), or an empty one (blank). A new one
             over a source has an empty sheet beside its data sheet, to type in. Each data sheet is read as the
             caller, up to maxDataRows rows, and the workbook is evaluated. An uploaded workbook (workbookBytes, at most
             32 MB, inflated within 64 MiB) opens alone, or with a source as the overlay of

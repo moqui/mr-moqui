@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the documents the user may read, and, where they have several, the access profile they read the
                 data under</shows>
             <interaction>one opened, or New, for an author under that profile: a blank one, one over an entity, a view
-                or a dataset, or one from a workbook file, alone or over such data</interaction>
+                or a dataset, or one from a workbook or CSV file, alone or over such data</interaction>
             <response>its data sheets are read again, as the user who opens it</response>
             <link type="designs" ref="story/AnalyseFigures#au8mi" pin="93953337"/>
             <link type="designs" ref="framework:story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>

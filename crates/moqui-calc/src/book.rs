@@ -13,8 +13,8 @@
  */
 
 //! A workbook file opened as a CalcGrid workbook (plans/archive/IronCalc-DB2.md CG1.5, CG5.3): the engine's reader for
-//! an xlsx it takes, else calamine's values with the formulas of an xlsb or ods typed over them. An xls is refused
-//! (`moqui_core::service::spreadsheet::check_book`).
+//! an xlsx it takes, else calamine's values with the formulas of an xlsb or ods typed over them; a CSV or TSV is read by
+//! [`crate::delimited`]. An xls is refused (`moqui_core::service::spreadsheet::check_book`).
 
 use moqui_core::context::Error;
 use moqui_core::workbook;
@@ -32,7 +32,7 @@ pub struct Opened {
     /// drawings it left out, in English. Never the whole of it: print settings, data validation and protection go unsaid.
     pub lost: Vec<String>,
     /// The file was read as its values, with its formulas typed over them and no style: an xlsb, an ods, and an xlsx the
-    /// engine's reader does not take.
+    /// engine's reader does not take. Not so a CSV or TSV, which has nothing else.
     pub as_values: bool,
 }
 
@@ -92,6 +92,15 @@ pub fn offer_apart() {
 }
 
 fn workbook_model_here(bytes: &[u8], name: &str) -> Result<Opened, Error> {
+    if crate::delimited::is_delimited(name, bytes) {
+        let _slot = moqui_core::service::spreadsheet::book_slot().map_err(|err| Error::new(err.to_string()))?;
+        return Ok(Opened {
+            model: crate::delimited::model(bytes, name)?,
+            left_out: Vec::new(),
+            lost: Vec::new(),
+            as_values: false,
+        });
+    }
     // refused before either reader parses it (a zip past its expansion, SEC-TLS-114; an xls; an ods past its cells; more
     // styles, strings, sheets or cells than the engine is given), checked once, both readers in its one slot
     let checked =

@@ -18,6 +18,8 @@ moqui-tools = { workspace = true }
 # The process an agent's edit is tried in (src/apart.rs): started with a scrubbed environment, its time and memory held.
 moqui-helper = { workspace = true, features = ["apart"] }
 base64 = { workspace = true }
+# A CSV or TSV file as a workbook (src/delimited.rs).
+csv = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true }
 regex = { workspace = true }

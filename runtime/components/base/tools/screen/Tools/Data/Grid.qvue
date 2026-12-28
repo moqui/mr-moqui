@@ -242,7 +242,7 @@ module.exports = {
         gridState() {
             return { entity: this.saveEntity || (this.source && this.source.entityName) || '', unsavedChanges: this.changeCount || '', unsavedRows: this.unsavedRows };
         },
-        isWorkbookFile() { return /\.(xlsx|xlsm|xlsb|ods)$/i.test(String(this.file.location || '')); },
+        isWorkbookFile() { return /\.(xlsx|xlsm|xlsb|ods|csv|tsv)$/i.test(String(this.file.location || '')); },
         keyFields() { return this.columnMeta.filter((column) => column.pk).map((column) => column.name); },
         // a column's name in the grid (a SQL result's label, enum_id) to the entity field it saves to (enumId)
         saveFields() { const map = {}; for (const column of this.columnMeta) map[column.name] = column.field || column.name; return map; }

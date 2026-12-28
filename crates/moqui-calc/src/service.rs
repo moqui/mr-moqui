@@ -599,7 +599,7 @@ fn read_sheets(
 }
 
 /// A name a sheet takes, from a source's: no `[]:*?/\`, at most 31 characters.
-fn sheet_name(name: &str) -> String {
+pub(crate) fn sheet_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|ch| if "[]:*?/\\'".contains(ch) { '_' } else { ch })
