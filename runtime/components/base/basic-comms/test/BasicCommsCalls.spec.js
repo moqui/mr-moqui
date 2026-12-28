@@ -323,6 +323,8 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
                     takenDate: ec.user.nowTimestamp}, true, null, null)
                 look.create()
             })
+            // the caller in the call with a second browser tab too
+            for (const tab of ["a3f200000001", "9b7e00000002"]) post(root, "joinCall", {callSessionId: callId, tab})
             const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
             const text = String(shown.output || "")
             ec.message.clearErrors()
@@ -345,7 +347,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
     then({text, withdrawn, again, page, stopped}) {
         text.includes("On hold")
         text.includes("not live in the terminal")
-        text.includes("Calls basic.comms.caller")
+        text.includes("Calls basic.comms.caller · a3f2") && text.includes("Calls basic.comms.caller · 9b7e")
         text.includes("Captions are on")
         text.includes("Turn off captions")
         /[AP]M: Assist looked at the screen of John Doe, Calls .+ asked/.test(text)
@@ -365,9 +367,10 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
     }
 })
 
-feature("john leaves the call through the terminal twin, which ends it", {
+feature("john leaves the call through the terminal twin with each of his browser tabs, which ends it", {
     when() {
         assert.ok(ec.user.internalLoginUser("john.doe"))
+        for (const tab of ["c1d200000003", "d4e500000004"]) post(root, "joinCall", {callSessionId: callId, tab})
         request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
         return {after: request(root, "Calls/callState", {callSessionId: callId}, null).json}
     },
