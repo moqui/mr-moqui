@@ -253,6 +253,13 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
   the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
   tools should refuse a room its person opened from a file Assist may not open.
+- **Boards** (E3, E4, 2026-12-28). The page does it: `Boards/Board` with the transitions `boardFile` (get; `info` answers the name and kind
+  alone), `imageRoom` (get) and `removeImages` (post, never a picture the board shows). `m-whiteboard` has `takes()`, `addPictures()`,
+  `addScene()` and `openMermaid()`, which answers whether the diagram was inserted; pictures are uploaded before anything is placed.
+  `sceneCost` in `WebrootWhiteboard.js` counts what a drawing costs to draw: a new element type, or an Excalidraw update that changes its
+  canvas margins or labelled arrows, has to be counted there. PDF pages stay at 20 an add: about 0.4 s a page of text and 1.5 s of a scan in a
+  debug build. Older faults left as they are: a board of over about 5,000 shapes cannot be saved as a version (the script heap), and a
+  downloaded `.excalidraw` does not hold its pictures, so adding it to another board leaves them out and counts them.
 - **Converter, A4** (on its lane): also a limit of 8 MiB of Markdown for all sections; `format` is html, md, txt or epub; tel links are kept;
   `html_md` keeps the pictures of an `<svg>` of a document. Markdown files pass through with their raw HTML, so the import runs
   `StringUtilities.cleanMarkdown` on them. A picture on a website keeps its address and is counted in a note. The first section of a split
