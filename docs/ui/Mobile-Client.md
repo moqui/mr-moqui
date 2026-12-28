@@ -1061,13 +1061,17 @@ comes to the front it goes on as it was.
 - **Where.** OTLP/HTTP to the current account's server (`/v1/logs`, `/v1/traces`), or to
   `MOQUI_ANDROID_TELEMETRY_ENDPOINT` (an https receiver such as a local node), with the ingest key of the app's
   source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent. Whoever has the
-  APK can read the key: give it a source of its own, which may write telemetry and nothing else, and take what comes with
-  it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
+  APK can read the key: make it one for **Client events only** (Monitor › Sources), which sends nothing else, and take what
+  comes with it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
   device key, and a build's pin of the server's key does not cover them.
 - **Off.** When the app comes to the front and the level is `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
   is shut down, which uninstalls its instrumentations.
-- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions and an attempt's
-  counts. `native_tests.rs`: the level read from the kept client config.
+- **Deletion.** The records carry a random `moqui.deletion.id`, one for each account and server, kept in the app's own
+  preferences. When the account's user chose `off` themselves (`clientTelemetry.optedOut`; not when an administrator lowered
+  it), the app asks the server that got the records to delete those of the token, each time it comes to the front until the
+  server took it, and later records have a new token. Off and on again between two visits to the app deletes nothing of the app's.
+- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions, an attempt's
+  counts and the deletion request. `native_tests.rs`: the level and the user's own `off` read from the kept client config.
 
 ## Web requests and media of a server page
 

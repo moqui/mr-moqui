@@ -4,6 +4,7 @@ package org.moqui.mobile
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +31,9 @@ import io.opentelemetry.sdk.logs.export.LogRecordExporter
 import io.opentelemetry.sdk.resources.Resource
 import io.opentelemetry.sdk.trace.data.SpanData
 import io.opentelemetry.sdk.trace.export.SpanExporter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
@@ -43,6 +47,10 @@ import org.json.JSONObject
  * down (its instrumentations uninstalled) and what it still holds is dropped, not sent; another level or another
  * account's server does the same and builds it again. No session id, no screen attributes, no device model, no text of
  * a view.
+ *
+ * The records carry a random token of the account on this phone (`moqui.deletion.id`). When the user turned collection off
+ * themselves (`optedOut`; not when an administrator lowered it) the server is asked to delete the token's records, again each
+ * time the app comes to the front until it took the request, and collecting later starts with a new token.
  */
 object Measure {
     private const val TAG = "MoquiMeasure"
@@ -85,20 +93,82 @@ object Measure {
             JSONObject()
         }
         val server = BuildConfig.TELEMETRY_ENDPOINT.ifEmpty { settings.optString("server") }
-        apply(app, MeasureRules.Level.of(settings.optString("level")), server, BuildConfig.TELEMETRY_KEY)
+        val account = settings.optString("account")
+        apply(app, MeasureRules.Level.of(settings.optString("level")), server, BuildConfig.TELEMETRY_KEY, account)
+        if (settings.optBoolean("optedOut")) forget(app, account)
+        askDeletions(app, BuildConfig.TELEMETRY_KEY)
+    }
+
+    private fun kept(app: Application) = app.getSharedPreferences("measure", Context.MODE_PRIVATE)
+
+    /** The deletion token of `account` at `server`, made on the first call. */
+    private fun tokenOf(app: Application, account: String, server: String): String {
+        val kept = kept(app)
+        val now = MeasureRules.Sent.of(kept.getString("sent.$account", null))
+        if (now != null && now.server == server) return now.token
+        val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val made = MeasureRules.Sent(bytes.joinToString("") { "%02x".format(it) }, server)
+        kept.edit().putString("sent.$account", made.toString()).commit()
+        return made.token
+    }
+
+    /** The user of `account` turned collection off: its token's records are to be deleted, and it is not used again. */
+    @Synchronized
+    private fun forget(app: Application, account: String) {
+        val kept = kept(app)
+        val sent = kept.getString("sent.$account", null) ?: return
+        kept.edit().putStringSet("ask", kept.getStringSet("ask", emptySet()).orEmpty() + sent).remove("sent.$account").commit()
+    }
+
+    /** Ask for each deletion the server has not taken yet; one that fails is asked again at the next [refresh]. */
+    @Synchronized
+    private fun askDeletions(app: Application, key: String) {
+        val kept = kept(app)
+        val asked = kept.getStringSet("ask", emptySet()).orEmpty()
+        if (asked.isEmpty() || key.isEmpty()) return
+        val left = asked.filterTo(HashSet()) { text ->
+            val sent = MeasureRules.Sent.of(text)
+            sent != null && !askDeletion(sent, key)
+        }
+        if (left != asked) kept.edit().putStringSet("ask", left).apply()
+    }
+
+    private fun askDeletion(sent: MeasureRules.Sent, key: String): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(MeasureRules.endpoints(sent.server).first).openConnection() as HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer $key")
+            val body = MeasureRules.deletionRequest(sent.token, BuildConfig.APPLICATION_ID, now())
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val status = connection.responseCode
+            val answer = if (status in 200..299) connection.inputStream.use { it.readBytes().decodeToString() } else ""
+            MeasureRules.deletionTaken(status, answer)
+        } catch (err: Exception) {
+            Log.w(TAG, "Deletion of the telemetry sent before is asked for again later", err)
+            false
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     @Synchronized
-    private fun apply(app: Application, newLevel: MeasureRules.Level, server: String, key: String) {
+    private fun apply(app: Application, newLevel: MeasureRules.Level, server: String, key: String, account: String) {
         level = newLevel
-        val wanted = if (MeasureRules.collects(newLevel, server, key)) MeasureRules.Running(newLevel, server) else null
+        val wanted = if (MeasureRules.collects(newLevel, server, key))
+            MeasureRules.Running(newLevel, server, tokenOf(app, account, server)) else null
         val change = MeasureRules.change(builtWith, wanted)
         if (change == MeasureRules.Change.NONE) return
         stop()
         if (wanted == null) return
         val gate = AtomicBoolean(true)
         try {
-            rum = build(app, server, key, newLevel, gate)
+            rum = build(app, wanted, key, gate)
             sending = gate
             builtWith = wanted
         } catch (err: Throwable) {
@@ -121,7 +191,7 @@ object Measure {
         }
     }
 
-    private fun build(app: Application, server: String, key: String, at: MeasureRules.Level, gate: AtomicBoolean): OpenTelemetryRum {
+    private fun build(app: Application, wanted: MeasureRules.Running, key: String, gate: AtomicBoolean): OpenTelemetryRum {
         val config = OtelRumConfig()
             .disableSessionId()
             .disableScreenAttributes()
@@ -129,15 +199,16 @@ object Measure {
             .disableSdkInitializationEvents()
             .setMetricsDisabled()
         // crash and ANR, and slow rendering from its level up: no lifecycle, network, startup, session or orientation events
-        for (name in MeasureRules.suppressed(at)) config.suppressInstrumentation(name)
-        val (logs, traces) = MeasureRules.endpoints(server)
+        for (name in MeasureRules.suppressed(wanted.level)) config.suppressInstrumentation(name)
+        val (logs, traces) = MeasureRules.endpoints(wanted.server)
         val resource = Resource.empty().toBuilder()
             .put("service.name", BuildConfig.APPLICATION_ID)
             .put("service.version", BuildConfig.VERSION_NAME)
             .put("os.type", "linux")
             .put("os.name", "Android")
             .put("os.version", Build.VERSION.RELEASE.substringBefore('.'))
-            .put("moqui.client.level", at.name.lowercase())
+            .put("moqui.client.level", wanted.level.name.lowercase())
+            .put("moqui.deletion.id", wanted.token)
             .build()
         return OpenTelemetryRumBuilder.create(app, config)
             .setResource(resource)

@@ -46,8 +46,41 @@ object MeasureRules {
     fun collects(level: Level, endpoint: String, key: String): Boolean =
         level >= Level.CRASH && endpoint.startsWith("https://") && key.isNotEmpty()
 
-    /** What the running SDK was built with: the level it collects at and the server it sends to. */
-    data class Running(val level: Level, val server: String)
+    /**
+     * What the running SDK was built with: the level it collects at, the server it sends to and the deletion token its
+     * records carry, which is another account's own.
+     */
+    data class Running(val level: Level, val server: String, val token: String = "")
+
+    /** The records of one deletion token: the token (`moqui.deletion.id`) and the server they were sent to. */
+    data class Sent(val token: String, val server: String) {
+        /** As it is kept on the phone; [of] reads it. */
+        override fun toString() = "$token $server"
+
+        companion object {
+            fun of(kept: String?): Sent? {
+                val (token, server) = (kept ?: return null).split(' ', limit = 2).takeIf { it.size == 2 } ?: return null
+                return if (TOKEN.matches(token) && server.startsWith("https://")) Sent(token, server) else null
+            }
+        }
+    }
+
+    private val TOKEN = Regex("[0-9a-f]{32}")
+
+    /**
+     * The OTLP/JSON log record that has the server delete what was sent with `token` and refuse it from then on
+     * (docs/tools/Monitoring.md "Client events").
+     */
+    fun deletionRequest(token: String, service: String, atMs: Long): String {
+        val text = { key: String, value: String -> """{"key":"$key","value":{"stringValue":"$value"}}""" }
+        return """{"resourceLogs":[{"resource":{"attributes":[${text("service.name", service)}]},"scopeLogs":[{"logRecords":[""" +
+            """{"timeUnixNano":"${atMs}000000","severityNumber":9,"eventName":"moqui.telemetry.deletion_request",""" +
+            """"attributes":[${text("moqui.deletion.id", token)}]}]}]}]}"""
+    }
+
+    /** Whether the server's answer to [deletionRequest] says it took it: else it is asked again later. */
+    fun deletionTaken(status: Int, body: String): Boolean =
+        status in 200..299 && !Regex(""""rejectedLogRecords"\s*:\s*"?[1-9]""").containsMatchIn(body)
 
     /** What to do with the SDK when the settings are read again. */
     enum class Change { NONE, STOP, START, RESTART }

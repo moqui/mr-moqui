@@ -56,6 +56,25 @@ class MeasureRulesTest {
         assertEquals(MeasureRules.Change.STOP, MeasureRules.change(erp, null))
         assertEquals(MeasureRules.Change.RESTART, MeasureRules.change(erp, erp.copy(level = Level.CRASH)))
         assertEquals(MeasureRules.Change.RESTART, MeasureRules.change(erp, erp.copy(server = "https://other.example.com")))
+        assertEquals("another account", MeasureRules.Change.RESTART, MeasureRules.change(erp, erp.copy(token = "b".repeat(32))))
+    }
+
+    @Test
+    fun aDeletionIsAskedForWithTheTokenUntilTheServerTookIt() {
+        val sent = MeasureRules.Sent("0123456789abcdef".repeat(2), "https://erp.example.com")
+        assertEquals(sent, MeasureRules.Sent.of(sent.toString()))
+        for (bad in listOf(null, "", sent.token, "x https://erp.example.com", "${sent.token} http://erp.example.com"))
+            assertNull(bad, MeasureRules.Sent.of(bad))
+        assertEquals(
+            """{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"org.moqui.mobile"}}]},""" +
+                """"scopeLogs":[{"logRecords":[{"timeUnixNano":"5000000","severityNumber":9,"eventName":"moqui.telemetry.deletion_request",""" +
+                """"attributes":[{"key":"moqui.deletion.id","value":{"stringValue":"${sent.token}"}}]}]}]}]}""",
+            MeasureRules.deletionRequest(sent.token, "org.moqui.mobile", 5),
+        )
+        assertTrue(MeasureRules.deletionTaken(200, "{}"))
+        assertTrue(MeasureRules.deletionTaken(200, """{"partialSuccess":{"rejectedLogRecords":"0"}}"""))
+        assertFalse(MeasureRules.deletionTaken(200, """{"partialSuccess":{"rejectedLogRecords":"1"}}"""))
+        assertFalse(MeasureRules.deletionTaken(503, ""))
     }
 
     @Test
