@@ -44,17 +44,32 @@
         const mine = local && local.get(e.id);
         return mine ? [{...mine, isDeleted: true, version: e.version, versionNonce: e.versionNonce}] : [];
     });
-    board.write = (doc, elements, appState, origin) => {
+    // The server refuses an update of more than board@max-update-bytes (1 MiB), and with it the page's board. An element takes
+    // up to about three times the bytes of its JSON there.
+    const updateChars = 300000;
+    /** Writes the changed elements and settings. Many are written as several updates, with sent called after each but the last. */
+    board.write = (doc, elements, appState, origin, sent) => {
         const map = doc.getMap("elements"), app = doc.getMap("app"), latest = winners(map);
-        const changed = elements.filter(e => board.allowed(e) && (!latest.has(e.id) || newer(e, latest.get(e.id))));
-        doc.transact(() => {
-            const replace = new Set(changed.map(e => e.id));
-            if (replace.size) {
-                for (const [key, e] of map.entries()) if (replace.has(e.id)) map.delete(key);
-                for (const e of changed) map.set(revision(e), clean(e));
-            }
-            for (const [key, value] of Object.entries(settings(appState))) if (app.get(key) !== value) app.set(key, value);
-        }, origin);
+        const parts = [[]];
+        let size = 0;
+        for (const e of elements) {
+            if (!board.allowed(e) || (latest.has(e.id) && !newer(e, latest.get(e.id)))) continue;
+            const text = JSON.stringify(e);
+            if (size && size + text.length > updateChars) { parts.push([]); size = 0; }
+            size += text.length;
+            parts[parts.length - 1].push(JSON.parse(text));
+        }
+        parts.forEach((changed, part) => {
+            doc.transact(() => {
+                const replace = new Set(changed.map(e => e.id));
+                if (replace.size) {
+                    for (const [key, e] of map.entries()) if (replace.has(e.id)) map.delete(key);
+                    for (const e of changed) map.set(revision(e), e);
+                }
+                if (!part) for (const [key, value] of Object.entries(settings(appState))) if (app.get(key) !== value) app.set(key, value);
+            }, origin);
+            if (sent && part < parts.length - 1) sent();
+        });
     };
     function localUrl(value) {
         const url = new URL(value, root.location.href);
@@ -71,7 +86,10 @@
     }
     async function fetchJson(url, options) {
         const reply = await moqui.fetchHere(localUrl(url), Object.assign({ credentials: "same-origin" }, options));
-        if (!reply.ok) throw Error("Request failed (" + reply.status + ")");
+        if (!reply.ok) {
+            const told = await reply.json().catch(() => null);
+            throw Error((told && typeof told.errors === "string" && told.errors) || "Request failed (" + reply.status + ")");
+        }
         const data = await reply.json();
         if (data.error || (data.errors && data.errors.length)) throw Error(String(data.error || data.errors));
         return data;
@@ -112,6 +130,178 @@
             for (let i = 0; i < 50 && !(await document.fonts.load("20px Excalifont", text)).length; i++) await new Promise(done => setTimeout(done, 20));
         } catch (err) { console.warn("The font of the board did not load", err); }
     };
+    /** The pages a text such as "1-3, 5" names, each once and in that order; null for one that names none, or more than most. */
+    board.pages = (text, most) => {
+        const pages = new Set();
+        for (const part of String(text || "").split(",")) {
+            const range = /^\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?$/.exec(part);
+            const from = range ? Number(range[1]) : 0, to = range && range[2] ? Number(range[2]) : from;
+            if (from < 1 || to < from || to - from >= most) return null;
+            for (let page = from; page <= to; page++) pages.add(page);
+        }
+        return pages.size <= most ? [...pages] : null;
+    };
+
+    // ---- a drawing from a file (.excalidraw), which anyone may have written ----
+    const own = (map, key) => map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+    const within = (value, low, high) => typeof value === "number" && value >= low && value <= high;
+    const held = (value, low, high, or) => typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : or;
+    const oneOf = (value, list, or) => list.includes(value) ? value : or;
+    const words = (value, most) => typeof value === "string" ? value.slice(0, most) : "";
+    const colorOf = (value, or) => typeof value === "string" && /^(#[0-9a-f]{3,8}|[a-z]{3,30})$/i.test(value) ? value : or;
+    const far = 1000000, sideMost = 100000;
+    const pointOf = p => Array.isArray(p) && within(p[0], -sideMost, sideMost) && within(p[1], -sideMost, sideMost) ? [p[0], p[1]] : null;
+    const arrowheads = ["arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline",
+        "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"];
+    // The addresses a click on the board opens (openLink), as the server has them for what Assist draws.
+    const linkOf = link => typeof link === "string" && link.length <= 2000 && !/[\s\u0000-\u001f\u007f]/.test(link) &&
+        /^(https?:\/\/|mailto:|\/(?![/\\]))/i.test(link) ? link : null;
+    // elements and sceneChars: what a board may hold with the drawing added. The server reads the whole board in one script to save a
+    // version, whose memory (resource-facade@script-heap-cap-mib) a board of about twice that fills. drawnPixels: Excalidraw draws each
+    // shape on a canvas of its own, as large as the shape up to 16 million pixels.
+    board.sceneLimits = {elements: 4000, elementChars: 200000, sceneChars: 2000000, fillLines: 100000, drawnPixels: 300e6,
+        pictures: 200, pixels: 64e6, allPixels: 300e6};
+    // One element made anew from the fields its type is drawn with, each held to what it may be, so that nothing else of the file
+    // reaches the page or the board: no other key, no depth, no number that is none or would take a drawing without end. null for
+    // one that cannot be drawn.
+    function sceneElement(e) {
+        const type = own(e, "type");
+        if (!drawingTypes.has(type) || !within(own(e, "x"), -far, far) || !within(own(e, "y"), -far, far) ||
+            !within(own(e, "width"), -sideMost, sideMost) || !within(own(e, "height"), -sideMost, sideMost)) return null;
+        const round = own(e, "roundness"), corner = own(round, "type");
+        const made = {type, x: e.x, y: e.y, width: e.width, height: e.height, angle: held(own(e, "angle"), -7, 7, 0),
+            strokeColor: colorOf(own(e, "strokeColor"), "#1e1e1e"), backgroundColor: colorOf(own(e, "backgroundColor"), "transparent"),
+            fillStyle: oneOf(own(e, "fillStyle"), ["hachure", "cross-hatch", "solid", "zigzag"], "solid"),
+            strokeWidth: held(own(e, "strokeWidth"), 0.5, 100, 2), strokeStyle: oneOf(own(e, "strokeStyle"), ["solid", "dashed", "dotted"], "solid"),
+            roughness: held(own(e, "roughness"), 0, 3, 1), opacity: held(own(e, "opacity"), 0, 100, 100),
+            roundness: [1, 2, 3].includes(corner) ? {type: corner, ...(within(own(round, "value"), 0, 1000) ? {value: round.value} : {})} : null,
+            seed: Math.floor(held(own(e, "seed"), 1, 2147483647, 1)), locked: own(e, "locked") === true, isDeleted: false, version: 1};
+        if (type === "text") {
+            const text = words(own(e, "text"), updateChars);
+            if (!text.trim()) return null;
+            Object.assign(made, {text, originalText: words(own(e, "originalText"), updateChars) || text, fontSize: held(own(e, "fontSize"), 1, 2000, 20),
+                fontFamily: oneOf(own(e, "fontFamily"), [1, 2, 3, 5, 6, 7, 8, 9], 5), textAlign: oneOf(own(e, "textAlign"), ["left", "center", "right"], "left"),
+                verticalAlign: oneOf(own(e, "verticalAlign"), ["top", "middle", "bottom"], "top"), lineHeight: held(own(e, "lineHeight"), 0.5, 5, 1.25),
+                autoResize: own(e, "autoResize") !== false});
+        } else if (type === "arrow" || type === "line" || type === "freedraw") {
+            const given = own(e, "points");
+            // the longest an element may be anyway: a million points are not looked at one by one
+            if (!Array.isArray(given) || given.length < (type === "freedraw" ? 1 : 2) || given.length > board.sceneLimits.elementChars / 6) return null;
+            made.points = given.map(pointOf);
+            if (made.points.includes(null)) return null;
+            if (type === "freedraw") {
+                const pressures = own(e, "pressures");
+                made.pressures = Array.isArray(pressures) && pressures.length <= given.length ? pressures.map(p => held(p, 0, 1, 0.5)) : [];
+                made.simulatePressure = own(e, "simulatePressure") !== false;
+            } else {
+                made.startArrowhead = oneOf(own(e, "startArrowhead"), arrowheads, null);
+                made.endArrowhead = oneOf(own(e, "endArrowhead"), arrowheads, null);
+                // one whose parts are not upright or level is a plain arrow: Excalidraw would look for a way for each
+                if (type === "arrow") made.elbowed = own(e, "elbowed") === true && made.points.every((p, i) =>
+                    !i || p.some((n, side) => Math.abs(n - made.points[i - 1][side]) < 1));
+            }
+        } else if (type === "image") {
+            const scale = own(e, "scale"), crop = own(e, "crop"), kept = ["x", "y", "width", "height", "naturalWidth", "naturalHeight"].map(key => own(crop, key));
+            made.scale = Array.isArray(scale) ? [scale[0] === -1 ? -1 : 1, scale[1] === -1 ? -1 : 1] : [1, 1];
+            made.crop = kept.every((n, i) => within(n, i < 2 ? 0 : 0.01, sideMost)) ?
+                {x: kept[0], y: kept[1], width: kept[2], height: kept[3], naturalWidth: kept[4], naturalHeight: kept[5]} : null;
+        } else if (type === "frame") made.name = words(own(e, "name"), 200) || null;
+        const link = linkOf(own(e, "link"));
+        made.link = link;
+        // the source of a diagram, by which Edit as Mermaid knows its frame
+        const source = type === "frame" ? own(own(e, "customData"), "mermaid") : null;
+        if (typeof source === "string" && source.length <= 50000) made.customData = {mermaid: source};
+        return made;
+    }
+    // A picture's data as the board uploads one, with the type its own data says; null for another. An SVG is refused that refers
+    // to its own parts more than a few times: nested, those are drawn many times over.
+    function scenePicture(file) {
+        const data = own(file, "dataURL"), type = typeof data === "string" ? /^data:(image\/[a-z+]+);base64,[A-Za-z0-9+/]/.exec(data.slice(0, 60)) : null;
+        if (!type || !imageTypes.includes(type[1])) return null;
+        if (type[1] === "image/svg+xml") {
+            let svg;
+            try { svg = root.atob(data.slice(data.indexOf(",") + 1)); } catch (err) { return null; }
+            if (svg.length > 500000 || (svg.match(/url\(|href|&#|\\|<!E/gi) || []).length > 12) return null;
+        }
+        return {mimeType: type[1], dataURL: data};
+    }
+    /**
+     * What a board takes of an Excalidraw scene: {elements, files: Map(fileId: {mimeType, dataURL}), leftOut: {pages, links, pictures,
+     * others}}. The elements are made anew with ids of their own, and every reference between them is to those or gone, so the same
+     * drawing is added twice and nothing of the board is written over. Throws for what is no scene, or one too large to draw.
+     */
+    board.sceneParts = scene => {
+        const given = own(scene, "elements"), limits = board.sceneLimits;
+        if (own(scene, "type") !== "excalidraw" || !Array.isArray(given)) throw Error(moqui.t("This is not a drawing the board can read"));
+        if (given.length > limits.elements) throw Error(moqui.t("This drawing has too many shapes to add to a board"));
+        const leftOut = {pages: 0, links: 0, pictures: 0, others: 0};
+        const ids = new Map(), groups = new Map(), files = new Map(), pictures = new Map(), kept = [];
+        let chars = 0, lines = 0, drawn = 0;
+        for (const e of given) {
+            if (own(e, "isDeleted") === true) continue;
+            const id = own(e, "id");
+            if (own(own(e, "customData"), "generationData") !== undefined || ["embeddable", "iframe", "magicframe"].includes(own(e, "type"))) { leftOut.pages++; continue; }
+            const made = typeof id === "string" && id && !ids.has(id) ? sceneElement(e) : null;
+            if (!made) { leftOut.others++; continue; }
+            if (made.type === "image") {
+                const name = own(e, "fileId");
+                if (!pictures.has(name)) {
+                    const file = typeof name === "string" && files.size < limits.pictures ? scenePicture(own(own(scene, "files"), name)) : null;
+                    const fileId = file ? moqui.randomId() : null;
+                    if (file) files.set(fileId, file);
+                    pictures.set(name, fileId);
+                }
+                made.fileId = pictures.get(name);
+                if (!made.fileId) { leftOut.pictures++; continue; }
+            }
+            const size = JSON.stringify(made).length;
+            if (size > limits.elementChars) { leftOut.others++; continue; }
+            chars += size;
+            if (made.type !== "frame") drawn += Math.min(16e6, Math.abs(made.width * made.height));
+            if (chars > limits.sceneChars || drawn > limits.drawnPixels) throw Error(moqui.t("This drawing is too large to add to a board"));
+            // hatching is drawn line by line
+            if (made.fillStyle !== "solid" && made.backgroundColor !== "transparent") {
+                lines += (Math.abs(made.width) + Math.abs(made.height)) / (4 * made.strokeWidth);
+                if (lines > limits.fillLines) made.fillStyle = "solid";
+            }
+            if (own(e, "link") && !made.link) leftOut.links++;
+            made.id = moqui.randomId();
+            ids.set(id, made);
+            kept.push([made, e]);
+        }
+        const refersTo = (name, types) => { const found = typeof name === "string" ? ids.get(name) : null; return found && types.includes(found.type) ? found.id : null; };
+        const shapes = ["rectangle", "diamond", "ellipse"], ends = [...shapes, "text", "image", "frame"];
+        const binding = value => {
+            const elementId = refersTo(own(value, "elementId"), ends), at = own(value, "fixedPoint");
+            return elementId ? {elementId, focus: held(own(value, "focus"), -10, 10, 0), gap: held(own(value, "gap"), 0, 1000, 1),
+                ...(Array.isArray(at) && at.length === 2 && at.every(n => within(n, -10, 10)) ? {fixedPoint: [at[0], at[1]]} : {})} : null;
+        };
+        let ties = 4 * limits.elements;
+        for (const [made, e] of kept) {
+            const inGroups = own(e, "groupIds"), bound = own(e, "boundElements");
+            made.groupIds = (Array.isArray(inGroups) ? inGroups.slice(0, 10) : []).filter(name => typeof name === "string").map(name => {
+                if (!groups.has(name)) groups.set(name, moqui.randomId());
+                return groups.get(name);
+            });
+            made.frameId = made.type === "frame" ? null : refersTo(own(e, "frameId"), ["frame"]);
+            made.boundElements = (Array.isArray(bound) ? bound.slice(0, ties) : []).map(one => {
+                const id = refersTo(own(one, "id"), ["arrow", "text"]);
+                return id && id !== made.id ? {id, type: ids.get(one.id).type} : null;
+            }).filter(Boolean);
+            ties -= made.boundElements.length;
+            if (made.type === "text") made.containerId = refersTo(own(e, "containerId"), [...shapes, "arrow"]);
+            if (made.type === "arrow") Object.assign(made, {startBinding: binding(own(e, "startBinding")), endBinding: binding(own(e, "endBinding"))});
+        }
+        return {elements: kept.map(([made]) => made), files, leftOut};
+    };
+    /** The sides of a picture as the browser reads it; one it cannot read, or of more pixels than the server reads, is refused. */
+    board.pictureSize = dataURL => new Promise((resolve, reject) => {
+        const image = new Image(), refuse = () => reject(Error(moqui.t("This picture could not be read")));
+        image.onload = () => image.naturalWidth * image.naturalHeight > board.sceneLimits.pixels ? refuse() :
+            resolve({width: image.naturalWidth, height: image.naturalHeight});
+        image.onerror = refuse;
+        image.src = dataURL;
+    });
     const defaultLibraries = ["wireframe", "flowchart"].map(name => base + "library/" + name + ".excalidrawlib");
     function serialize(elements, state, files) {
         const shown = elements.filter(e => !e.isDeleted && board.allowed(e)).slice().sort(sortElements);
@@ -129,8 +319,9 @@
             previewOptions: Object,
             stage: Boolean, follow: String, socketClient: Object, legId: String, meetingId:String, guestFiles:Object, userName:String
         },
-        // ready: the Excalidraw API, once the board draws; link-selected: the declared link of the one element selected, or ""
-        emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected"],
+        // ready: the Excalidraw API, once the board draws; link-selected: the declared link of the one element selected, or "";
+        // diagram: the Mermaid dialog put its diagram on the board
+        emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected", "diagram"],
         data() {
             return { ready: false, canEdit: false, error: "", failed: false, source: null, editingFrame: "",
                 selectedMermaid: null, selectedLink: "", previewText: "", converting: false, shown: null };
@@ -331,7 +522,7 @@
                 if (!this.pendingChanges || !this.doc) return;
                 const {els, state} = this.pendingChanges;
                 this.pendingChanges = null;
-                board.write(this.doc, els, state, this);
+                board.write(this.doc, els, state, this, () => this.provider && this.provider.flush());
             },
             customLink(link) {
                 const scheme = /^(?!javascript:|data:|file:|vbscript:|blob:)([a-z][a-z0-9+.-]*):/i.exec(link || "");
@@ -444,6 +635,11 @@
                 const old = this.api.getSceneElementsIncludingDeleted().map(e => drop.has(e.id) ?
                     {...e, isDeleted:true, version:e.version + 1, versionNonce: Math.floor(Math.random() * 2147483647), updated:Date.now()} : e);
                 this.api.updateScene({elements: old.concat(additions), captureUpdate:"IMMEDIATELY"});
+                // written at once: a change that comes from the document before Excalidraw tells of this one would take it off again
+                if (this.doc) {
+                    this.pendingChanges = {els: this.api.getSceneElementsIncludingDeleted(), state: this.api.getAppState()};
+                    this.flushChanges();
+                }
             },
             editMermaid(id) {
                 this.editingFrame = id || "";
@@ -461,6 +657,7 @@
                 try {
                     await this.placeFrame(this.source, {replaceId: this.editingFrame});
                     this.source = null;
+                    this.$emit("diagram");
                 } catch (err) { this.report(err); }
                 finally { this.converting = false; }
             },
@@ -493,7 +690,7 @@
                     opts.replaceKey && e.customData && e.customData[opts.replaceKey] === customData[opts.replaceKey]));
                 const state = this.api.getAppState();
                 const fx = previous ? previous.x : -state.scrollX + 40, fy = previous ? previous.y : -state.scrollY + 40;
-                const frame = E.convertToExcalidrawElements([{type:"frame", id:crypto.randomUUID(), name:opts.name || "Mermaid",
+                const frame = E.convertToExcalidrawElements([{type:"frame", id:moqui.randomId(), name:opts.name || "Mermaid",
                     x:fx, y:fy, width:r-x+48, height:b-y+48, children:[]}], {regenerateIds:false})[0];
                 Object.assign(frame, {x:fx,y:fy,width:r-x+48,height:b-y+48,customData});
                 if (converted.files) this.api.addFiles(Object.values(converted.files));
@@ -508,16 +705,91 @@
              */
             addElements(skeleton, options) {
                 if (!this.api || this.readOnly || !this.canEdit) throw Error(this.t("The board cannot be changed"));
-                const E = root.MoquiBoardEditor;
-                let added = E.convertToExcalidrawElements(skeleton || []);
-                const shown = this.api.getSceneElements();
-                if ((options || {}).placement === "right" && added.length && shown.length) {
-                    const [, top, right] = E.getCommonBounds(shown);
-                    const [left, upper] = E.getCommonBounds(added);
-                    added = added.map(e => ({...e, x: e.x - left + right + 80, y: e.y - upper + top}));
-                }
+                let added = root.MoquiBoardEditor.convertToExcalidrawElements(skeleton || []);
+                if ((options || {}).placement === "right") added = this.toRight(added);
                 this.replaceElements([], added);
                 return added;
+            },
+            // elements moved to the right of what is drawn, top-aligned with it
+            toRight(added) {
+                const E = root.MoquiBoardEditor, shown = this.api.getSceneElements();
+                if (!added.length || !shown.length) return added;
+                const [, top, right] = E.getCommonBounds(shown);
+                const [left, upper] = E.getCommonBounds(added);
+                return added.map(e => ({...e, x: e.x - left + right + 80, y: e.y - upper + top}));
+            },
+            /** Whether something can be added now: drawn, the user's to change, and with others only while connected. */
+            takes() { return !!this.api && !this.readOnly && this.canEdit && !this.closed && !this.failed && (!this.provider || this.provider.joined); },
+            // Pictures (a list of {id, mimeType, dataURL}) uploaded one after another, as one drawn or pasted is, and only then put
+            // on the board (put): one that is refused, or a stop between two, leaves the board as it was. options: progress(n, of)
+            // before the nth, and stopped(), asked before each. Answers false when it was stopped.
+            async addFiles(files, options, put) {
+                const {progress, stopped} = options || {}, created = Date.now();
+                const check = () => { if (!this.takes()) throw Error(this.t("The board cannot be changed")); };
+                check();
+                for (const [index, file] of files.entries()) {
+                    if (stopped && stopped()) return false;
+                    if (progress) progress(index + 1, files.length);
+                    await this.upload(file);
+                    check();
+                }
+                if (stopped && stopped()) return false;
+                if (files.length) this.api.addFiles(files.map(({id, mimeType, dataURL}) => ({id, mimeType, dataURL, created})));
+                const added = this.toRight(put());
+                this.replaceElements([], added);
+                if (added.length) this.api.scrollToContent(added, {fitToContent: true, animate: false});
+                return true;
+            },
+            /**
+             * Adds pictures ({mimeType, base64}) to the right of what is drawn: with a title inside a frame of that name, in rows
+             * of five. options: progress(n, of) and stopped(). Answers false when it was stopped, with the board as it was.
+             */
+            async addPictures(list, title, options) {
+                const files = [], gap = 40, most = 800;
+                for (const {mimeType, base64} of list) {
+                    const dataURL = "data:" + mimeType + ";base64," + base64, {width, height} = await board.pictureSize(dataURL);
+                    if (!width || !height) throw Error(this.t("This picture could not be read"));
+                    const scale = Math.min(1, most / Math.max(width, height));
+                    files.push({id: moqui.randomId(), mimeType, dataURL, width: width * scale, height: height * scale});
+                }
+                return this.addFiles(files, options, () => {
+                    const E = root.MoquiBoardEditor, frameId = title ? moqui.randomId() : null;
+                    const wide = Math.max(...files.map(f => f.width)), high = Math.max(...files.map(f => f.height));
+                    const images = E.convertToExcalidrawElements(files.map((f, i) => ({type: "image", fileId: f.id, width: f.width, height: f.height,
+                        x: gap + (i % 5) * (wide + gap), y: gap + Math.floor(i / 5) * (high + gap)}))).map(e => ({...e, frameId}));
+                    if (!title) return images;
+                    const size = {x: 0, y: 0, width: gap + Math.min(5, files.length) * (wide + gap), height: gap + Math.ceil(files.length / 5) * (high + gap)};
+                    const frame = E.convertToExcalidrawElements([{type: "frame", id: frameId, name: String(title).slice(0, 200), children: [], ...size}],
+                        {regenerateIds: false})[0];
+                    return [...images, {...frame, ...size}];
+                });
+            },
+            /**
+             * Adds what a board takes of an Excalidraw scene (board.sceneParts), its pictures uploaded as others are, to the right of what
+             * is drawn. options as for addPictures. Answers what was left out, {pages, links, pictures, others}, or null when it was stopped.
+             */
+            async addScene(scene, options) {
+                const {elements, files, leftOut} = board.sceneParts(scene);
+                const good = [], bad = new Set();
+                let pixels = 0;
+                for (const [id, file] of files) {
+                    const size = await board.pictureSize(file.dataURL).catch(() => null);
+                    pixels += size ? size.width * size.height : 0;
+                    if (size && pixels <= board.sceneLimits.allPixels) good.push({id, ...file});
+                    else bad.add(id);
+                }
+                const kept = this.restore(elements.filter(e => !bad.has(e.fileId)));
+                leftOut.pictures += elements.filter(e => bad.has(e.fileId)).length;
+                if (!kept.length) throw Error(this.t("This drawing has nothing a board can take"));
+                const all = [...this.api.getSceneElements(), ...kept];
+                if (all.length > board.sceneLimits.elements || JSON.stringify(all).length > board.sceneLimits.sceneChars)
+                    throw Error(this.t("The board has no room for this drawing. Add it to a new board"));
+                return await this.addFiles(good, options, () => kept) ? leftOut : null;
+            },
+            /** The Mermaid dialog with this source in it: nothing changes until Insert diagram is pressed (diagram, emitted). */
+            openMermaid(source) {
+                this.editingFrame = "";
+                this.updateSource(source);
             }
         },
         render() {
