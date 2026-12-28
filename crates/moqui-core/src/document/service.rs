@@ -83,7 +83,8 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, crate::extension::RustSe
     crate::rust_service!(map, info)?;
     crate::rust_service!(map, read_document)?;
     crate::rust_service!(map, search)?;
-    super::convert::register(map)
+    super::convert::register(map)?;
+    super::preview::register(map)
 }
 
 fn info(params: &Map, _: &EntityFacade) -> Result<Map, Error> {

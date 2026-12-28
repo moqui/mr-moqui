@@ -83,7 +83,7 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
     let args = json!({
         "name": name, "mime": mime, "info": doc.info, "range": doc.range, "view": doc.view, "query": doc.query,
         "caseSensitive": doc.case_sensitive, "vision": doc.vision, "expanded": doc.expanded,
-        "memberCount": doc.member_count, "dir": dir.as_ref().map(|dir| dir.to_string_lossy()),
+        "memberCount": doc.member_count, "firstRows": doc.first_rows, "dir": dir.as_ref().map(|dir| dir.to_string_lossy()),
     });
     let (mut answer, mut reading) = ask(APART, args, bytes, doc, dir)?;
     let texts = |list: &Json| -> Vec<String> {
@@ -167,6 +167,7 @@ pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::
         query: args["query"].as_str().map(str::to_string),
         case_sensitive: args["caseSensitive"] == true,
         vision: args["vision"] == true,
+        first_rows: args["firstRows"].as_u64().and_then(|rows| usize::try_from(rows).ok()),
         expanded: count("expanded"),
         member_count: count("memberCount"),
         views: vec!["text"],

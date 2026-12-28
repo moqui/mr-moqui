@@ -74,7 +74,8 @@ feature("Files previews RTF text and the asynchronous extraction uses its own ca
     then({preview, smaller, indexed, found}) {
         preview.kind == "text"
         preview.text == "Net 30 days"
-        smaller.kind == "none" && smaller.text == null
+        smaller.kind == "none" && smaller.text == null && smaller.reasonCode == "limit"
+        !preview.reasonCode
         indexed.extractedCount == 1
         found.result.parts[0].text == "Net 30 days"
     }

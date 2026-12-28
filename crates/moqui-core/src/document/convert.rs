@@ -114,7 +114,7 @@ pub(crate) fn register(
     crate::rust_service!(map, convert_document)
 }
 
-fn localized(text: &str) -> String {
+pub(super) fn localized(text: &str) -> String {
     crate::l10n::localize(text).unwrap_or_else(|_| text.to_string())
 }
 
@@ -174,24 +174,25 @@ fn source_of(parameters: &Map) -> std::result::Result<Option<Arc<dyn ByteSource>
     Err(LibError::new("convert#Document needs a location or content"))
 }
 
+/// All of a file, when it is there and no larger than the server reads.
+pub(super) fn bytes_of(source: Option<Arc<dyn ByteSource>>) -> Result<Vec<u8>> {
+    let source = source.ok_or("unavailable")?;
+    if source.len() > max_bytes() as u64 {
+        return Err("limit");
+    }
+    read_all(source.as_ref()).map_err(|err| {
+        tracing::warn!("A file could not be read: {err}");
+        "unavailable"
+    })
+}
+
 fn convert_document(parameters: &Map, _: &EntityFacade) -> std::result::Result<Map, LibError> {
     let text = |name: &str| parameters.get(name).map(to_plain_string).unwrap_or_default();
     let (name, mime) = (text("fileName"), text("contentType"));
     let split = matches!(parameters.get("split"), Some(Value::Bool(true)));
     let started = Instant::now();
-    let converted = match source_of(parameters)? {
-        None => Err("unavailable"),
-        Some(source) => Permit::take().and_then(|_slot| {
-            if source.len() > max_bytes() as u64 {
-                return Err("limit");
-            }
-            let bytes = read_all(source.as_ref()).map_err(|err| {
-                tracing::warn!("A file to convert could not be read: {err}");
-                "unavailable"
-            })?;
-            convert(&name, &mime, &bytes, split, seconds())
-        }),
-    };
+    let source = source_of(parameters)?;
+    let converted = Permit::take().and_then(|_slot| convert(&name, &mime, &bytes_of(source)?, split, seconds()));
     // no name and no text of the file here
     tracing::debug!(
         outcome = converted.as_ref().err().copied().unwrap_or("ok"),
@@ -268,7 +269,7 @@ fn convert_document(parameters: &Map, _: &EntityFacade) -> std::result::Result<M
     ]))
 }
 
-fn seconds() -> Duration {
+pub(super) fn seconds() -> Duration {
     Duration::from_secs(setting("timeout-seconds", 30).min(300) as u64)
 }
 

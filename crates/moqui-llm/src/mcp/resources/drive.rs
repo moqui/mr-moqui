@@ -57,10 +57,17 @@ fn under_previews(location: &str, variants: &str) -> bool {
     !location.contains("..") && (location.starts_with(PREVIEWS) || location.starts_with(&format!("{variants}/")))
 }
 
-/// The type a read of a file of `content_type` gives: a page or poster as an image, a spreadsheet's rows as CSV, text.
-fn read_type(content_type: &str) -> &'static str {
+/// The type a read of a file of this name and `content_type` gives: a page or poster as an image, a spreadsheet's rows, a
+/// table's and the list of an archive as CSV, text.
+fn read_type(name: &str, content_type: &str) -> &'static str {
     // as get#Preview takes them: a CSV file is text
-    let spreadsheet = content_type.contains("spreadsheet") || content_type.contains("ms-excel");
+    let extension = name.rsplit_once('.').map(|(_, end)| end.to_ascii_lowercase());
+    let spreadsheet = content_type.contains("spreadsheet")
+        || content_type.contains("ms-excel")
+        || matches!(
+            extension.as_deref(),
+            Some("zip" | "tar" | "tgz" | "gz" | "sqlite" | "sqlite3" | "db")
+        );
     if content_type.starts_with("image/") || content_type == "application/pdf" {
         "image/png"
     } else if content_type.starts_with("video/") {
@@ -120,7 +127,7 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
                 name: name.clone(),
                 title: format!("{}: {path}", field("driveName").unwrap_or(drive)),
                 description: format!("The file {name}: its preview (text, rows, or an image)"),
-                mime_type: read_type(&field("contentType").unwrap_or_default()).to_string(),
+                mime_type: read_type(&name, &field("contentType").unwrap_or_default()).to_string(),
                 last_modified: row
                     .get("modified")
                     .and_then(crate::millis_of)
@@ -150,7 +157,7 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
             mime_type: "text/plain".to_string(),
             text: text(&out, "text").unwrap_or_default(),
         },
-        "spreadsheet" => Content::Text {
+        "spreadsheet" | "archive" => Content::Text {
             mime_type: "text/csv".to_string(),
             text: csv(out.get("rows")),
         },
@@ -244,14 +251,22 @@ mod tests {
 
     #[test]
     fn a_listed_file_names_the_type_its_read_gives() {
-        assert_eq!(read_type("application/pdf"), "image/png");
-        assert_eq!(read_type("image/jpeg"), "image/png");
-        assert_eq!(read_type("video/mp4"), "image/jpeg");
+        assert_eq!(read_type("a.pdf", "application/pdf"), "image/png");
+        assert_eq!(read_type("a.jpg", "image/jpeg"), "image/png");
+        assert_eq!(read_type("a.mp4", "video/mp4"), "image/jpeg");
         assert_eq!(
-            read_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            read_type(
+                "a.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
             "text/csv"
         );
-        assert_eq!(read_type("text/markdown"), "text/plain");
-        assert_eq!(read_type("text/csv"), "text/plain", "a CSV file reads as its text");
+        assert_eq!(read_type("a.ZIP", "application/zip"), "text/csv");
+        assert_eq!(read_type("a.md", "text/markdown"), "text/plain");
+        assert_eq!(
+            read_type("a.csv", "text/csv"),
+            "text/plain",
+            "a CSV file reads as its text"
+        );
     }
 }

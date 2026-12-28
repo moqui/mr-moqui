@@ -26,6 +26,7 @@ mod away;
 mod convert;
 mod formats;
 mod page;
+mod preview;
 mod readers;
 mod service;
 #[cfg(test)]
@@ -103,10 +104,12 @@ pub(crate) struct Document {
     warnings: Vec<String>,
     images: Vec<(String, Vec<u8>)>,
     chars: usize,
-    cut: bool,
+    pub(crate) cut: bool,
     query: Option<String>,
     case_sensitive: bool,
     vision: bool,
+    /// How many rows of a table are enough, for a preview: those of the first table when none is named.
+    pub(crate) first_rows: Option<usize>,
     pub(crate) views: Vec<&'static str>,
     /// Where a reader may write, in a process of its own; none in the server, whose readers make their own.
     #[cfg_attr(
