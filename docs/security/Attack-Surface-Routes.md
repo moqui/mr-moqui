@@ -202,9 +202,10 @@ it is stored, a replay's `url` and the links its rrweb snapshot holds included (
 are read per conf generation, so a route a conf reload adds is redacted from then on. The route name and the rest of
 the path stay (`/u/:token/oneClick`). A component may also declare a path segment that holds a bearer
 token with a `token-path` of the webroot webapp (`/preview/{token}` at the root, `/**/held-mail/{token}` after any
-segments, such as a mount's; the components' `token-path`s are merged): that segment is recorded as `:token` in the
-same places, as for a token route (`token_route::TokenPath`, `redact_path`). mr-pass declares its held mail, held
-report and preview paths. `http.route` is the screen's location, which holds no token. The session keeps a
+segments, such as a mount's; the components' `token-path`s are merged; `min-length`, 8 by default, is lower for ids that
+are short): that segment is recorded as `:token` in the same places, as for a token route (`token_route::TokenPath`,
+`redact_path`). mr-pass declares its held mail, held report and preview paths, and mr-three the chat room of a meeting's
+page. `http.route` is the screen's location, which holds no token. The session keeps a
 sign-in step's `returnTo` with its token (it is where the user goes next); a session is not a record.
 
 While a token route's screen renders it is the root of its links (`web::set_link_prefix`): a form's action, a link and a

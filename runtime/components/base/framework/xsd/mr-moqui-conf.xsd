@@ -777,6 +777,11 @@ along with this software (see the LICENSE.md file). If not, see
                             <xs:annotation><xs:documentation>Literal segments, then {token}: /preview/{token} at the root
                                 only, /**/held-mail/{token} after any segments (a mount's). The token is a segment of 8 to
                                 200 letters, digits, '.', '_', '~' and '-'; what follows it is kept.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-length" type="xs:positiveInteger" default="8">
+                            <xs:annotation><xs:documentation>The fewest characters of a segment that is taken for the token. A
+                                shorter one is kept, as an operation's name in the same place. Set it lower for ids that are short,
+                                such as a record's: then each name of that length in its place is left out as well.
+                                Default 8.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" name="first-hit-in-visit"><xs:complexType><xs:sequence><xs:element ref="actions"/></xs:sequence></xs:complexType></xs:element>

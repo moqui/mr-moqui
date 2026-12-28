@@ -95,6 +95,39 @@ fn a_token_paths_token_is_redacted_from_a_recorded_path_or_url() {
     }
 }
 
+/// A token path with a `min-length` takes a short id out too, such as the six digits of a chat room (a meeting of mr-three), and
+/// then each name in its place.
+#[test]
+fn a_token_paths_min_length_takes_a_short_id_out() {
+    let mut path = TokenPath::parse("/**/qapps/venue/{token}").unwrap();
+    let url = |path: &TokenPath, text: &str| {
+        let redaction = Redaction {
+            routes: Vec::new(),
+            paths: vec![path.clone()],
+        };
+        redact_url(&redaction, text).into_owned()
+    };
+    assert_eq!(url(&path, "/qapps/venue/100234"), "/qapps/venue/100234");
+    path.min_length = 1;
+    assert_eq!(url(&path, "/qapps/venue/100234?x=1"), "/qapps/venue/:token?x=1");
+    assert_eq!(
+        url(&path, "/menuData/qapps/venue/100234"),
+        "/menuData/qapps/venue/:token"
+    );
+    assert_eq!(
+        url(&path, "https://town.example/qapps/venue/7"),
+        "https://town.example/qapps/venue/:token"
+    );
+    for kept in [
+        "/qapps/venue",
+        "/qapps/venue/",
+        "/qapps/venue?chatRoomId=100234",
+        "/qapps/village/Town",
+    ] {
+        assert_eq!(url(&path, kept), kept);
+    }
+}
+
 #[test]
 fn a_path_under_a_route_is_the_shell_the_screen_in_a_mode_or_a_path_below() {
     let routes = [route("s"), route("u")];
