@@ -1258,6 +1258,9 @@ fn perform(
     let errors = OwnErrors::begin();
     let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
     let _context = IsolatedContext::push();
+    // what the path's always-actions set for the user ends with the tool
+    let _user = ExecutionContext::with_current(ExecutionContext::keep_user_context);
+    let _suite = super::suites::enter_page(info, None);
     let _frames = render::push_request_values(page, info, None)?;
     let _web = crate::web::install_with(page.clone(), String::new());
     let facade = ScreenFacade::of(factory);

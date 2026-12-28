@@ -1309,8 +1309,8 @@ function deviceRevoked(p) {
 /**
  * The call-target providers' answer for the users the current user would call, transfer a call to or add to one (an app
  * keeps them to the user's organizations, IronStone BOSS): the ones refused. With no provider every enabled user may be
- * called; a provider that says allowed false refuses that user, and one that fails refuses them all (strict: this guards
- * who may be reached).
+ * called; a provider that fails refuses them all in its suite (strict: this guards who may be reached). call#Providers says
+ * whom the providers of two suites refuse together.
  */
 function refusedTargets(userIds) {
   const ids = Array.from(new Set((userIds || []).filter((id) => id)))
@@ -1321,14 +1321,9 @@ function refusedTargets(userIds) {
       parameters: { userIdList: ids } }).call() || {}
     if (out.unavailable === true) return []
     if (Array.from(out.failedParts || []).length) {
-      ec.logger.warn(`The call-target providers failed for ${ids.join(', ')}: every one is refused`)
-      return ids
+      ec.logger.warn(`A call-target provider failed for ${ids.join(', ')}: its suite refuses every one`)
     }
-    const refused = new Set()
-    for (const answer of Array.from(out.results || [])) {
-      for (const id of Array.from(answer?.refusedUserIdList || [])) if (ids.includes(String(id))) refused.add(String(id))
-    }
-    return Array.from(refused)
+    return Array.from(out.refusedUserIdList || []).map(String)
   } catch (err) {
     ec.logger.warn(`The call-target providers failed for ${ids.join(', ')}: ${err && err.message ? err.message : err}`)
     return ids

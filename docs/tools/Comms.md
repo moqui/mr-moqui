@@ -879,6 +879,8 @@ records drive's folders by their records.
 | `world-act` | Not a Comms hook: an act on the app's data from such a place, guarded by its `screen` as a `world-source` is. It runs only with `mutation` and the `sourceId` of one act, in the caller's transaction, so nothing runs all acts of an app. Who may only view the screen is refused: an act whose service is authorized as a view (its verb or `authz-action`), or asks for no sign-in, does not run |
 
 A provider runs with the app's authorization and entity filters; a read that fails is left out and named, and a mutation that fails is an error.
+On a page of a [suite](../ui/Qvt-Client.md#suites) of apps the providers of that suite are asked. With no page, `call-target` and `chat-target` refuse a user whom
+every suite with a provider refuses.
 
 A hook the framework asks for whoever acts, the system with no user included, may also be answered by a component
 with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator`, `same-organization` and `socket-room`; another element there is logged and left out):

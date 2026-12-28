@@ -249,6 +249,12 @@ impl ScreenRender {
         let owned = (!ExecutionContext::is_entered()).then(|| self.factory.new_context());
         let _entered = owned.as_ref().map(ExecutionContext::enter);
         let _tarpit = (!self.tarpit).then(TarpitOff::new);
+        // what the path's always-actions set for the user (the organizations its entity filters hold them to) ends with a
+        // render within other work, which goes on as it was; a screen test's own render is a request, whose test reads it
+        let is_within = owned.is_none() && !(self.as_request && active_depth() == 0);
+        let _user = is_within
+            .then(|| ExecutionContext::with_current(ExecutionContext::keep_user_context))
+            .flatten();
         let mut request = WebRequest::new(self.method.clone(), self.path.clone());
         for (name, value) in &self.headers {
             request.set_header(name.clone(), value.clone());
@@ -993,6 +999,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         return Ok(());
     }
 
+    let _suite = super::suites::enter_page(&info, Some(job.request));
     // what the page the request is of was opened for, where the request does not say it itself (root_parameters.rs)
     web::set_page_parameters(super::root_parameters::named_in(job.request));
     let filled = super::root_parameters::filled(job, &info);

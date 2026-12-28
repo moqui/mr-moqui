@@ -40,6 +40,7 @@ pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
 ) -> Result<(), String> {
     rust_service!(map, get_shell_counts)?;
+    rust_service!(map, get_other_suite_topics)?;
     rust_service!(map, publish_shell_counts)?;
     rust_service!(map, call_providers)?;
     rust_service!(map, get_providers)?;
@@ -168,7 +169,7 @@ fn get_providers(
         .map(|declared| {
             entry(
                 &declared.provider.name,
-                Value::string(&declared.app),
+                Value::string(&declared.app.name),
                 &declared.provider.service,
             )
         })
@@ -197,6 +198,13 @@ fn get_providers(
 /// - Each provider's authorization toggles end with its call: what its scripts, or the services it calls, do with
 ///   `disableAuthz()` and `enableAuthz()` reaches neither the caller nor the next provider, on any exit
 ///   ([`crate::screen::shell::run_in_app`]).
+///
+/// - On a page of a suite the providers of the suite and of the apps of no suite are asked
+///   ([`crate::screen::shell::declared_providers`]). An app whose `context-service` says it has nothing for the user now is
+///   left out, as if it declared none.
+///
+/// - Of a hook that refuses users ([`crate::screen::shell::REFUSAL_HOOKS`]) `refusedUserIdList` is the answer of all of them
+///   together ([`Refusals`]).
 /// - A read (the default) runs each provider in a transaction of its own; one that fails is logged by name and listed
 ///   in `failedParts`, and the others still answer. Each answer is in `results` with its `sourceId`, in order; the
 ///   pages of several sources are never joined into one.
@@ -232,7 +240,11 @@ fn call_providers(
         .collect();
     let mut results = Vec::new();
     let mut failed = Vec::new();
-    let unavailable = declared.is_empty() && from_conf.is_empty();
+    let mut refusals = crate::screen::shell::REFUSAL_HOOKS
+        .contains(&hook.as_str())
+        .then(|| Refusals::of(&user_ids(input.get("userIdList"))));
+    let mut asked = 0_usize;
+    let contexts = crate::screen::shell::AppContexts::default();
     let options = super::call::CallOptions {
         require_new_transaction: Some(!mutation),
         ..Default::default()
@@ -242,8 +254,9 @@ fn call_providers(
     let all: Vec<_> = in_apps.chain(in_conf).collect();
     for (provider, declared) in all {
         let name = &provider.name;
+        let suite = declared.map_or("", |declared| declared.app.suite.as_str());
         let answer = match declared {
-            Some(declared) => crate::screen::shell::run_in_provider(declared, || {
+            Some(declared) => crate::screen::shell::run_in_provider(declared, &contexts, || {
                 if hook == crate::screen::shell::ACT_HOOK {
                     check_act(name, &provider.service)?;
                 }
@@ -255,11 +268,20 @@ fn call_providers(
                 // depending on _authz's guard counting down after the depth was set back with it counted in.
                 let _kept = ExecutionContext::with_current(ExecutionContext::keep_authz);
                 let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                call_tolerant_with(&provider.service, &input, &options)
+                call_tolerant_with(&provider.service, &input, &options).map(Some)
             }
         };
+        if let Some(refusals) = &mut refusals {
+            let refused = match &answer {
+                Ok(Some(out)) => Some(user_ids(out.get("refusedUserIdList"))),
+                _ => None,
+            };
+            refusals.add(suite, refused);
+        }
+        asked += usize::from(!matches!(answer, Ok(None)));
         match answer {
-            Ok(out) => {
+            Ok(None) => {}
+            Ok(Some(out)) => {
                 let mut row: moqui_lib::object::ValueMap = out.into_iter().collect();
                 row.insert("sourceId".to_string(), Value::string(name));
                 results.push(Value::Map(row));
@@ -278,11 +300,58 @@ fn call_providers(
             }
         }
     }
-    Ok(BTreeMap::from([
+    // of a refusal hook an app with nothing for the user now answers too: it refuses everyone (Refusals)
+    let unavailable = asked == 0 && refusals.as_ref().is_none_or(|refusals| refusals.by_suite.is_empty());
+    let mut out = BTreeMap::from([
         ("results".to_string(), Value::List(results)),
         ("failedParts".to_string(), Value::List(failed)),
         ("unavailable".to_string(), Value::Bool(unavailable)),
-    ]))
+    ]);
+    if let Some(refusals) = refusals {
+        let refused = refusals.combined().into_iter().map(Value::String).collect();
+        out.insert("refusedUserIdList".to_string(), Value::List(refused));
+    }
+    Ok(out)
+}
+
+/// Whom the providers of a refusal hook refuse, together. Two apps of one suite each may refuse, so a user either one refuses is
+/// refused in the suite. Two suites are two ways to reach a person, a colleague in one and a relative in the other: with both
+/// asked (no page, or a page of no suite) only a user every suite refuses is refused. An app of no suite, and a conf's provider,
+/// refuse for every suite. A provider that fails, or whose app has nothing for the user now, refuses all it was asked for.
+struct Refusals {
+    asked: Vec<String>,
+    /// By suite, empty for what holds in each.
+    by_suite: BTreeMap<String, HashSet<String>>,
+}
+
+impl Refusals {
+    fn of(asked: &[String]) -> Self {
+        Self {
+            asked: asked.to_vec(),
+            by_suite: BTreeMap::new(),
+        }
+    }
+
+    /// One provider's answer, None when it gave none.
+    fn add(&mut self, suite: &str, refused: Option<Vec<String>>) {
+        let refused = refused.unwrap_or_else(|| self.asked.clone());
+        self.by_suite.entry(suite.to_string()).or_default().extend(refused);
+    }
+
+    fn combined(&self) -> Vec<String> {
+        let in_every = self.by_suite.get("");
+        let mut suites = self.by_suite.iter().filter(|(suite, _)| !suite.is_empty()).peekable();
+        let has_suites = suites.peek().is_some();
+        let suites: Vec<&HashSet<String>> = suites.map(|(_, refused)| refused).collect();
+        self.asked
+            .iter()
+            .filter(|user| {
+                in_every.is_some_and(|refused| refused.contains(*user))
+                    || (has_suites && suites.iter().all(|refused| refused.contains(*user)))
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// The counts services that failed, kept for the factory.
@@ -299,7 +368,43 @@ fn first_failure(service: &str) -> bool {
     .unwrap_or(true)
 }
 
-/// The counts of `user_id`: the `counts` map of the service the user's qapps theme names in `STRT_SHELL_COUNTS_SERVICE`
+/// The counts of a user's badges.
+#[derive(Default)]
+pub(crate) struct Counts {
+    /// Those of the theme's shell, None without any.
+    pub(crate) theme: Option<moqui_lib::object::ValueMap>,
+    /// Those of each suite with a shell and counts of its own (`screen/suites.rs`), by its name.
+    pub(crate) suites: moqui_lib::object::ValueMap,
+}
+
+/// All the counts of `user_id`: of the suites with a shell of their own only those the user has.
+pub(crate) fn shell_counts(user_id: &str) -> Counts {
+    let own_shells = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .map(|factory| crate::screen::suites::shells_for(&factory, user_id))
+        .unwrap_or_default();
+    counts_with(user_id, &own_shells)
+}
+
+/// [`shell_counts`] with the suites the user has, each with its counts service, known. Each service counts for a page of its
+/// suite, so what it asks of the notifications and the providers is that suite's.
+pub(crate) fn counts_with(user_id: &str, own_shells: &[(String, String)]) -> Counts {
+    use crate::screen::suites::counting_for;
+    Counts {
+        theme: counting_for("", own_shells, || theme_counts(user_id)),
+        suites: own_shells
+            .iter()
+            .filter(|(_, service)| !service.is_empty())
+            .filter_map(|(suite, service)| {
+                let counts = counting_for(suite, own_shells, || {
+                    counts_of(service, &format!("suite {suite}"), user_id)
+                });
+                counts.map(|counts| (suite.clone(), Value::Map(counts)))
+            })
+            .collect(),
+    }
+}
+
+/// The counts of `user_id` for the theme's shell: the `counts` map of the service the user's qapps theme names in `STRT_SHELL_COUNTS_SERVICE`
 /// (the theme as a render finds it, else `DEFAULT_QUASAR`), called with `userId`. None when the theme names no service,
 /// and when the service is missing, fails or answers no map, which is logged once per service name.
 ///
@@ -307,7 +412,7 @@ fn first_failure(service: &str) -> bool {
 /// rows, and no app's authorization covers it (the webroot transitions are not under an app root). So this is only for
 /// the current user's counts, or for internal work; `get#ShellCounts` refuses another user's to a caller with
 /// authorization on.
-pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap> {
+fn theme_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap> {
     let theme = user_theme_id(Some(user_id), QUASAR_THEME_TYPE, DEFAULT_QUASAR_THEME);
     let service = match theme_resource_values(&theme, COUNTS_SERVICE) {
         Ok(values) => values.into_iter().next()?,
@@ -316,9 +421,14 @@ pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap>
             return None;
         }
     };
+    counts_of(&service, &format!("theme {theme}"), user_id)
+}
+
+/// The `counts` map of `service`, which `named_by` names.
+fn counts_of(service: &str, named_by: &str, user_id: &str) -> Option<moqui_lib::object::ValueMap> {
     let failed = |problem: &str| {
-        if first_failure(&service) {
-            tracing::error!("The shell counts service {service} (theme {theme}) {problem}; the shell shows no counts");
+        if first_failure(service) {
+            tracing::error!("The shell counts service {service} ({named_by}) {problem}; the shell shows no counts");
         }
         None
     };
@@ -327,7 +437,7 @@ pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap>
         disable_authz: true,
         ..Default::default()
     };
-    match call_tolerant_with(&service, &parameters, &options) {
+    match call_tolerant_with(service, &parameters, &options) {
         Ok(out) => match out.get("counts") {
             Some(Value::Map(counts)) => Some(counts.clone()),
             _ => failed("answered no counts map"),
@@ -345,7 +455,7 @@ fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<String> {
 }
 
 /// `get#ShellCounts`: the counts of `userId`, the current user when it is empty. Out: `counts`, null when there are
-/// none. Another user's counts are only for internal work, with authorization disabled.
+/// none, and `suites`, those of each suite with counts of its own, by its name. Another user's counts are only for internal work, with authorization disabled.
 fn get_shell_counts(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -365,8 +475,34 @@ fn get_shell_counts(
         });
         return Ok(BTreeMap::new());
     }
-    let counts = shell_counts(&user_id).map_or(Value::Null, Value::Map);
-    Ok(BTreeMap::from([("counts".to_string(), counts)]))
+    let counts = shell_counts(&user_id);
+    Ok(BTreeMap::from([
+        ("counts".to_string(), counts.theme.map_or(Value::Null, Value::Map)),
+        ("suites".to_string(), Value::Map(counts.suites)),
+    ]))
+}
+
+/// `get#OtherSuiteTopics`: the notification topics the user finds in another shell than the page's
+/// ([`crate::screen::suites::topics_of_others`]), for what lists or counts notifications. In: `userId`, the current user when empty.
+/// Out: `topicList`. It says which topics apps offer, so another user's is only for work with authorization disabled.
+fn get_other_suite_topics(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let current = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let asked = text(parameters, "userId").or_else(|| current.clone());
+    let internal = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(true);
+    let topics = match asked {
+        Some(user_id) if internal || current.as_deref() == Some(user_id.as_str()) => {
+            crate::screen::suites::topics_of_others(&factory_now()?, &user_id)
+        }
+        _ => Vec::new(),
+    };
+    let topics = topics.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("topicList".to_string(), Value::List(topics))]))
 }
 
 // ---- the appearance ----
@@ -577,13 +713,19 @@ fn send_counts(factory: &Arc<ExecutionContextFactory>, user_id: &str) {
         let _entered = ctx.enter();
         let _authz = ctx.disable_authz();
         use_user_locale(user_id);
-        let Some(counts) = shell_counts(user_id) else {
+        let counts = shell_counts(user_id);
+        if counts.theme.is_none() && counts.suites.is_empty() {
             return Ok(());
-        };
+        }
+        // the theme's own as they are, for a client that knows no suites
+        let mut message = counts.theme.unwrap_or_default();
+        if !counts.suites.is_empty() {
+            message.insert("suites".to_string(), Value::Map(counts.suites));
+        }
         crate::notify::NotificationMessage::new()
             .topic(COUNTS_TOPIC)
             .user_id(user_id)
-            .message_map(counts)
+            .message_map(message)
             .persist(false)
             .show_alert(false)
             .send()

@@ -256,6 +256,50 @@ fn shell_providers_merge_by_element_and_key() {
     assert_eq!(providers.page_actions[0].label, "Customize again");
 }
 
+/// The suite and the context service a screen-extend says are the screen's, and its `shell-suite` replaces the screen's whole; one that
+/// says none leaves them. A `shell-suite` with no suite is none.
+#[test]
+fn a_screen_extend_says_the_suite_of_the_providers() {
+    let parse = |text: &str| MNode::parse_text("s", text).unwrap();
+    let screen = parse(
+        r#"<screen><shell-providers suite="one" context-service="a.enter#One"><shell-suite tray-today="One/Today" mail-screen="One/Mail"/>
+        </shell-providers></screen>"#,
+    );
+    let of = |screen: &MNode| crate::screen::shell::ShellProviders::of(screen, "test").unwrap();
+    merge_extend(
+        &screen,
+        &parse(r#"<screen-extend><shell-providers><notification-topic topic="A"/></shell-providers></screen-extend>"#),
+        "test",
+        &mut Extended::default(),
+    );
+    let providers = of(&screen);
+    assert_eq!(
+        (providers.suite.as_str(), providers.context_service.as_str()),
+        ("one", "a.enter#One")
+    );
+    assert_eq!(providers.shell_suite.unwrap().screen("mailScreen"), Some("One/Mail"));
+    merge_extend(
+        &screen,
+        &parse(
+            r#"<screen-extend><shell-providers suite="two"><shell-suite tray-today="Two/Today"/></shell-providers></screen-extend>"#,
+        ),
+        "test",
+        &mut Extended::default(),
+    );
+    let providers = of(&screen);
+    assert_eq!(
+        (providers.suite.as_str(), providers.context_service.as_str()),
+        ("two", "a.enter#One")
+    );
+    let shell = providers.shell_suite.unwrap();
+    assert_eq!(
+        (shell.screen("trayToday"), shell.screen("mailScreen")),
+        (Some("Two/Today"), None)
+    );
+    let none = parse(r#"<screen><shell-providers><shell-suite tray-today="One/Today"/></shell-providers></screen>"#);
+    assert!(of(&none).shell_suite.is_none());
+}
+
 /// A screen with no `shell-providers` takes the extension's whole; `ext-action`s merge by name.
 #[test]
 fn an_extension_adds_shell_providers_and_ext_items_to_a_screen_without_them() {

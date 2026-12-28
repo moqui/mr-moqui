@@ -34,6 +34,7 @@ use super::definition::{ScreenDef, SubscreensItem};
 use super::menu;
 use super::render::RenderState;
 use super::sri::{self, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE};
+use super::suites::{self, ShellSuite};
 use super::url::ScreenUrlInfo;
 use crate::context::{Authz, Error, ErrorKind, ExecutionContext, Tarpit};
 use crate::{l10n, user, web};
@@ -218,6 +219,14 @@ pub const READING_HOOK: &str = "world-source";
 /// The guarded hook whose providers change something.
 pub const ACT_HOOK: &str = "world-act";
 
+/// The hooks whose providers say whom the current user may not reach (`refusedUserIdList` of the `userIdList` asked), which
+/// `call#Providers` combines by suite (docs/ui/Qvt-Client.md, "Suites"). A page of a suite asks that suite's alone, but only where
+/// the suite has one: else every one is asked, as with no page, so naming a suite never takes a refusal away.
+pub const REFUSAL_HOOKS: [&str; 2] = ["call-target", "chat-target"];
+
+/// The hooks every provider of which is asked whatever suite the page is of: what a number's owner agreed to is the same in each.
+const HOOKS_OF_EVERY_SUITE: [&str; 1] = ["sms-consent"];
+
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root
 /// (`screen-facade/shell-providers`, [`conf_providers`]): checks the framework makes for whoever acts, the system with
 /// no user included, so a component with no screen (Mantle's consent records) can answer them (docs/tools/Comms.md
@@ -253,6 +262,12 @@ pub struct ProviderDecl {
 /// data is.
 #[derive(Clone, Debug, Default)]
 pub struct ShellProviders {
+    /// The suite the app is of, empty for one of every suite (`suites.rs`).
+    pub suite: String,
+    /// The shell of that suite, on the one root that declares it.
+    pub shell_suite: Option<ShellSuite>,
+    /// The service called before each provider of this root, which sets what the provider is of ([`run_in_app`]); empty for none.
+    pub context_service: String,
     pub quick_create: Vec<ShellLink>,
     pub today_sources: Vec<TodaySource>,
     pub palette_actions: Vec<ShellLink>,
@@ -307,9 +322,17 @@ impl ShellProviders {
     /// no group or service, are logged with the screen's location and skipped.
     pub(super) fn of(screen: &MNode, location: &str) -> Option<Self> {
         let element = screen.first_named("shell-providers")?;
-        let mut out = Self::default();
+        let mut out = Self {
+            suite: attr(&element, "suite"),
+            context_service: attr(&element, "context-service"),
+            ..Self::default()
+        };
         for child in element.children() {
             match &*child.name_rc() {
+                "shell-suite" if out.suite.is_empty() => {
+                    tracing::error!("{location}: a shell-suite needs the suite of its shell-providers; skipped");
+                }
+                "shell-suite" => out.shell_suite = Some(ShellSuite::of(&child)),
                 "quick-create" => out.quick_create.push(ShellLink::of(&child)),
                 "today-source" => out.today_sources.push(TodaySource {
                     service: attr(&child, "service"),
@@ -545,6 +568,8 @@ fn provider_key(child: &MNode) -> Option<String> {
         "notification-topic" => attr(child, "topic"),
         "keymap" => attr(child, "scope"),
         "palette-action" | "account-menu-item" => attr(child, "screen"),
+        // a root has one
+        "shell-suite" => String::new(),
         "response-action" => format!("{}|{}", attr(child, "screen"), attr(child, "text-parameter")),
         "page-action" => format!("{}|{}", attr(child, "screen"), attr(child, "agent")),
         "assist-prompt" => format!(
@@ -561,8 +586,13 @@ fn provider_key(child: &MNode) -> Option<String> {
 
 /// Merge the `shell-providers` of a screen-extend (`over`) into the screen's (`base`), by [`provider_key`]: an equal
 /// key is replaced where it was, so its order holds; a new one goes at the end. A `keymap` of the same scope merges its
-/// `key` children by `keys`.
+/// `key` children by `keys`. A `suite` or `context-service` the extension says is the screen's from then on.
 pub(super) fn merge_extend(base: &MNode, over: &MNode) {
+    for name in ["suite", "context-service"] {
+        if let Some(text) = over.attribute(name).filter(|text| !text.trim().is_empty()) {
+            base.set_attribute(name, text);
+        }
+    }
     for child in over.children() {
         let name = child.name();
         let Some(key) = provider_key(&child) else {
@@ -610,6 +640,18 @@ fn apps_under(
     root: &str,
     apps_names: &[String],
 ) -> Vec<App> {
+    let mut apps = mounted_under(factory, facade, root, apps_names);
+    apps.retain(App::is_permitted);
+    apps
+}
+
+/// The app roots in the menu under the apps root `apps_names` of `root`, whoever may open them.
+fn mounted_under(
+    factory: &Arc<crate::context::ExecutionContextFactory>,
+    facade: &super::ScreenFacade,
+    root: &str,
+    apps_names: &[String],
+) -> Vec<App> {
     let parents = match ScreenUrlInfo::resolve(factory, root, apps_names, 0) {
         Ok(info) if info.path_defs.len() > apps_names.len() => info.path_defs[..=apps_names.len()].to_vec(),
         Ok(_) => {
@@ -630,7 +672,7 @@ fn apps_under(
         match facade.screen_def(factory, &item.location) {
             Ok(def) => {
                 // an app that cannot open without a value is not one to open from the launcher; one that takes a value is
-                if def.parameters.iter().any(|parameter| parameter.required) || !menu::permitted_under(&parents, &def) {
+                if def.parameters.iter().any(|parameter| parameter.required) {
                     continue;
                 }
                 let mut defs = parents.clone();
@@ -650,13 +692,26 @@ fn apps_under(
     out
 }
 
+/// The app root a provider runs as ([`run_in_app`]).
+#[derive(Clone, Debug, Default)]
+pub struct ProviderApp {
+    /// Its name under the apps root.
+    pub name: String,
+    /// Its screen location, the artifact the provider runs under.
+    pub location: String,
+    pub requires_authentication: bool,
+    /// The suite it is of, empty for every one.
+    pub suite: String,
+    /// The service that sets what its providers are of; empty for none.
+    pub context_service: String,
+    /// The names of the page parameters it declares.
+    pub page_parameters: Vec<String>,
+}
+
 /// A provider an app root the user may open declares.
 #[derive(Clone, Debug)]
 pub struct DeclaredProvider {
-    /// The app root's name under the apps root, and its screen location, the artifact the provider runs under.
-    pub app: String,
-    pub app_location: String,
-    pub app_requires_authentication: bool,
+    pub app: ProviderApp,
     /// The screens below the app root down to the one that guards the provider, each its location and whether it requires
     /// authentication. Empty when the app root itself guards it, and for a hook that is not one of the [`GUARDED_HOOKS`].
     pub guards: Vec<(String, bool)>,
@@ -714,14 +769,12 @@ fn guards_of(
     ))
 }
 
-/// The providers of `hook` that the app roots the current user may open declare, in a render or outside one: from the
-/// apps root of the render's root screen, else of the `webroot` webapp's default root screen (a wrapper root of a host
-/// has the default root's apps, plans/archive/Edge-Node2.md §4.2), in `sequence` order (ties in the
-/// apps' menu order). A provider of the same `name` declared by two apps is the first app's. Empty when there is no apps
-/// root or no provider.
-#[must_use]
-pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>, hook: &str) -> Vec<DeclaredProvider> {
-    let facade = super::ScreenFacade::of(factory);
+/// The root screen whose apps root the shell reads, in a render or outside one: the render's root screen, else the `webroot`
+/// webapp's default one (a wrapper root of a host has the default root's apps, plans/archive/Edge-Node2.md §4.2).
+fn root_with_apps(
+    factory: &Arc<crate::context::ExecutionContextFactory>,
+    facade: &super::ScreenFacade,
+) -> Option<String> {
     let has_apps = |root: &str| {
         facade
             .screen_def(factory, root)
@@ -732,16 +785,57 @@ pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>
     let render_root =
         super::with_current_render(|state| state.url_info.path_defs.first().map(|def| def.location.clone())).flatten();
     let conf_root = super::info::default_root(factory);
-    let Some(root) = render_root.into_iter().chain([conf_root]).find(|root| has_apps(root)) else {
+    render_root.into_iter().chain([conf_root]).find(|root| has_apps(root))
+}
+
+/// The app roots of the menu, whoever may open them, from [`root_with_apps`].
+pub(super) fn mounted(factory: &Arc<crate::context::ExecutionContextFactory>) -> Vec<App> {
+    let facade = super::ScreenFacade::of(factory);
+    root_with_apps(factory, &facade)
+        .map(|root| mounted_under(factory, &facade, &root, &[APPS_PATH.to_string()]))
+        .unwrap_or_default()
+}
+
+/// The providers of `hook` that the app roots the current user may open declare ([`root_with_apps`]), in `sequence` order (ties in
+/// the apps' menu order). On a page of a suite only those of the suite and of the apps of no suite ([`suites::of_page`]); of a
+/// [`REFUSAL_HOOKS`] hook that the suite has no provider of, every one. A provider of the same `name` declared by two apps is
+/// the first app's; of a refusal hook the first app's in each suite, so that none stands in for another suite's. Empty when
+/// there is no apps root or no provider.
+#[must_use]
+pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>, hook: &str) -> Vec<DeclaredProvider> {
+    let facade = super::ScreenFacade::of(factory);
+    let Some(root) = root_with_apps(factory, &facade) else {
         return Vec::new();
     };
+    let apps = apps_under(factory, &facade, &root, &[APPS_PATH.to_string()]);
+    let refuses = REFUSAL_HOOKS.contains(&hook);
+    let answers = |app: &App| {
+        app.def
+            .shell_providers
+            .as_ref()
+            .is_some_and(|providers| providers.providers.iter().any(|provider| provider.hook == hook))
+    };
+    let page = suites::of_page(apps.iter().map(|app| suites::suite_of(&app.def)))
+        .filter(|_| !HOOKS_OF_EVERY_SUITE.contains(&hook))
+        .filter(|page| {
+            !refuses
+                || apps
+                    .iter()
+                    .any(|app| suites::suite_of(&app.def) == page.as_str() && answers(app))
+        });
     let mut out: Vec<DeclaredProvider> = Vec::new();
-    for app in apps_under(factory, &facade, &root, &[APPS_PATH.to_string()]) {
+    for app in apps {
         let Some(providers) = app.def.shell_providers.as_ref() else {
             continue;
         };
+        if !suites::is_for(page.as_deref(), &providers.suite) {
+            continue;
+        }
         for provider in providers.providers.iter().filter(|provider| provider.hook == hook) {
-            if out.iter().any(|known| known.provider.name == provider.name) {
+            if out
+                .iter()
+                .any(|known| known.provider.name == provider.name && (!refuses || known.app.suite == providers.suite))
+            {
                 continue;
             }
             let guards = if provider.screen.is_empty() {
@@ -762,10 +856,7 @@ pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>
                 }
             };
             out.push(DeclaredProvider {
-                app: app.item.name.clone(),
-                app_location: app.def.location.clone(),
-                app_requires_authentication: app.def.authentication
-                    == crate::screen::definition::Authentication::Required,
+                app: app.runs_as(),
                 guards,
                 provider: provider.clone(),
             });
@@ -775,14 +866,40 @@ pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>
     out
 }
 
-/// An app root the user may open.
-struct App {
+/// An app root of the menu, one the user may open but in [`mounted`].
+pub(super) struct App {
     item: SubscreensItem,
-    def: Arc<ScreenDef>,
+    pub(super) def: Arc<ScreenDef>,
     /// The screens from the root screen down to the app root.
     defs: Vec<Arc<ScreenDef>>,
     /// The path names of the app root from the root screen.
     names: Vec<String>,
+}
+
+impl App {
+    /// Whether the current user may open it.
+    pub(super) fn is_permitted(&self) -> bool {
+        let parents = self.defs.len().saturating_sub(1);
+        menu::permitted_under(&self.defs[..parents], &self.def)
+    }
+
+    fn runs_as(&self) -> ProviderApp {
+        ProviderApp {
+            name: self.item.name.clone(),
+            location: self.def.location.clone(),
+            requires_authentication: self.def.authentication == crate::screen::definition::Authentication::Required,
+            suite: suites::suite_of(&self.def).to_string(),
+            context_service: self
+                .def
+                .shell_providers
+                .as_ref()
+                .map(|providers| providers.context_service.clone())
+                .unwrap_or_default(),
+            page_parameters: super::root_parameters::declared_by(&self.def)
+                .map(|parameter| parameter.name.clone())
+                .collect(),
+        }
+    }
 }
 
 /// What the shell reads under the root screen of the request.
@@ -939,6 +1056,23 @@ impl<'a> Shell<'a> {
         Value::Map(out)
     }
 
+    /// The `shell` values of a suite with a shell of its own: its links in place of the theme's, and the theme's subscreen names,
+    /// which every app root mounts under the same name.
+    fn suite_values(&self, suite: &str, shell: &ShellSuite, theme: &str) -> Value {
+        let mut out = Item::default();
+        for (key, resource_type, is_path) in SHELL_VALUES {
+            let value = if is_path {
+                shell
+                    .screen(key)
+                    .and_then(|path| self.link(&format!("suite {suite}"), key, path, &[]))
+            } else {
+                Self::theme_value(theme, resource_type)
+            };
+            out.insert(key.to_string(), value.map_or(Value::Null, Value::String));
+        }
+        Value::Map(out)
+    }
+
     /// The record screens of an app (R5): for each of [`RECORD_SCREENS`] whose theme value names a subscreen that this
     /// app root mounts and the user may view there, its link and the render modes the client loads it in (a `.qvue`
     /// panel is asked for as one); null otherwise. An app without the subscreen is not an error (the tools have no
@@ -998,6 +1132,7 @@ impl<'a> Shell<'a> {
         let Some(mut out) = self.app_head(app)? else {
             return Ok(None);
         };
+        out.insert("suite".to_string(), text_or_null(suites::suite_of(&app.def)));
         let path = out.get("path").map(to_plain_string).unwrap_or_default();
         let mut menu = Vec::new();
         self.menu_level(&app.defs, &app.names, &path, 1, &mut menu);
@@ -1139,12 +1274,12 @@ impl<'a> Shell<'a> {
             require_new_transaction: Some(true),
             ..Default::default()
         };
-        let required = app.def.authentication == crate::screen::definition::Authentication::Required;
-        let answer = run_in_app(&app.def.location, required, || {
+        let answer = run_in_app(&app.runs_as(), &AppContexts::default(), || {
             crate::service::shell::call_tolerant_with(&link.condition_service, &parameters, &options)
         });
         match answer {
-            Ok(out) => out
+            Ok(None) => false,
+            Ok(Some(out)) => out
                 .get("offer")
                 .is_some_and(|offer| matches!(offer, Value::Bool(true)) || to_plain_string(offer) == "true"),
             Err(err) => {
@@ -1319,7 +1454,9 @@ fn source_label(source: &PaletteSource) -> Result<String, Error> {
 /// `sri.getShellData()`: the shell data of the `shellData` transition, or None when a 401 was sent for a request with
 /// no user. `apps` are the app roots the user may open with their menus and providers, `shell` the shell's theme values
 /// of the user's qapps theme (`DEFAULT_QUASAR` when none is set for the user), and `counts` those of
-/// `org.moqui.ui.ShellServices.get#ShellCounts` for the user, null without a counts service.
+/// `org.moqui.ui.ShellServices.get#ShellCounts` for the user, null without a counts service. `suites` has the same two of each
+/// suite with a shell of its own, by name. The transition of the root screen lists every app, with its suite, for a page that
+/// moves between them; a screen of an app that asks gets those of its own suite and of none (`suites.rs`).
 ///
 /// # Errors
 ///
@@ -1339,9 +1476,26 @@ pub fn shell_data(state: &RenderState) -> Result<Option<Value>, Error> {
             (*key, name.map(|name| name.trim().to_string()))
         })
         .collect();
+    let mut opened = shell.apps();
+    let mut own_shells = Item::default();
+    let mut own_counts = Vec::new();
+    let mut own_creates: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (suite, declared) in suites::shells(&opened) {
+        let mut values = Item::default();
+        values.insert("shell".to_string(), shell.suite_values(suite, declared, &theme));
+        own_shells.insert(suite.to_string(), Value::Map(values));
+        own_counts.push((suite.to_string(), declared.counts_service.clone()));
+        own_creates.insert(suite.to_string(), declared.screen("quickCreate").map(str::to_string));
+    }
+    if state.url_info.app_root().is_some() {
+        let page = suites::of_page(opened.iter().map(|app| suites::suite_of(&app.def)));
+        opened.retain(|app| suites::is_for(page.as_deref(), suites::suite_of(&app.def)));
+    }
     let mut apps = Vec::new();
-    for app in shell.apps() {
-        match shell.app_entry(&app, quick_create.as_deref(), &record_names) {
+    for app in opened {
+        // a kind with no screen opens the quick-create screen of its app's own suite
+        let create = own_creates.get(suites::suite_of(&app.def)).unwrap_or(&quick_create);
+        match shell.app_entry(&app, create.as_deref(), &record_names) {
             Ok(Some(entry)) => apps.push(entry),
             Ok(None) => {}
             Err(err) => leave_app_out(&app.item.name, &app.item.location, &err),
@@ -1351,10 +1505,17 @@ pub fn shell_data(state: &RenderState) -> Result<Option<Value>, Error> {
     out.insert("apps".to_string(), Value::List(apps));
     out.insert("shell".to_string(), shell.shell_values(&theme));
     out.insert("tui".to_string(), tui_values(&theme));
-    out.insert(
-        "counts".to_string(),
-        crate::service::shell::shell_counts(&user_id).map_or(Value::Null, Value::Map),
-    );
+    let counts = crate::service::shell::counts_with(&user_id, &own_counts);
+    out.insert("counts".to_string(), counts.theme.map_or(Value::Null, Value::Map));
+    for (suite, values) in &mut own_shells {
+        if let Value::Map(values) = values {
+            values.insert(
+                "counts".to_string(),
+                counts.suites.get(suite).cloned().unwrap_or(Value::Null),
+            );
+        }
+    }
+    out.insert("suites".to_string(), Value::Map(own_shells));
     Ok(Some(Value::Map(out)))
 }
 
@@ -1517,7 +1678,8 @@ pub const PROVIDER_KINDS: [&str; 11] = [
 /// `sri.getShellProviders(kind)`: the providers of the apps the user may open, as `getShellData` gives them but without
 /// the menus, record screens and counts, `{apps: [{name, title, image, imageType, path, providers: {<kind>: [...]}}]}`;
 /// with a `kind` (one of [`PROVIDER_KINDS`]) only that list in each app's `providers`. A screen that reads the providers
-/// (the tray's Today and Notifications panels) asks for this on each load, so it is kept per session (visit), user,
+/// (the tray's Today and Notifications panels) asks for this on each load. On a page of a suite only the apps of the suite and of
+/// none are listed (`suites.rs`). What all the user's apps offer is kept per session (visit), user,
 /// locale and theme while the screens it was read from are current (a screen file that changes in development, an app
 /// root added) for up to ten minutes, and dropped on a login or logout in the session. No user: no apps.
 ///
@@ -1563,15 +1725,24 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
             let quick_create = Shell::theme_value(&theme, "STRT_QUICK_CREATE");
             let mut apps = Vec::new();
             let mut defs: Vec<Arc<ScreenDef>> = Vec::new();
-            for app in shell.apps() {
+            let opened = shell.apps();
+            let own_shells = suites::shells(&opened);
+            for app in &opened {
+                let suite = suites::suite_of(&app.def);
+                let own = own_shells.iter().find(|(name, _)| *name == suite);
+                let quick_create = match own {
+                    Some((_, declared)) => declared.screen("quickCreate"),
+                    None => quick_create.as_deref(),
+                };
                 for def in &app.defs {
                     if !defs.iter().any(|kept| Arc::ptr_eq(kept, def)) {
                         defs.push(Arc::clone(def));
                     }
                 }
-                let entry = shell.app_head(&app).and_then(|head| {
+                let entry = shell.app_head(app).and_then(|head| {
                     head.map(|mut head| {
-                        shell.providers(&app, quick_create.as_deref()).map(|providers| {
+                        head.insert("suite".to_string(), text_or_null(suite));
+                        shell.providers(app, quick_create).map(|providers| {
                             head.insert("providers".to_string(), providers);
                             head
                         })
@@ -1595,14 +1766,26 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
             value
         }
     };
-    let Some(kind) = kind else {
-        return Ok(all);
-    };
-    // only the kind asked for in each app's providers
     let Value::Map(mut out) = all else {
         return Ok(empty());
     };
     if let Some(Value::List(apps)) = out.get_mut("apps") {
+        let suite_in = |app: &Value| match app {
+            Value::Map(app) => app
+                .get("suite")
+                .filter(|suite| !is_empty(suite))
+                .map(to_plain_string)
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let names: Vec<String> = apps.iter().map(suite_in).collect();
+        if let Some(page) = suites::of_page(names.iter().map(String::as_str)) {
+            apps.retain(|app| suites::is_for(Some(&page), &suite_in(app)));
+        }
+        // only the kind asked for in each app's providers
+        let Some(kind) = kind else {
+            return Ok(Value::Map(out));
+        };
         for app in apps.iter_mut() {
             if let Value::Map(app) = app {
                 if let Some(Value::Map(providers)) = app.get_mut("providers") {
@@ -1649,35 +1832,94 @@ fn row_of(row: &Value) -> Option<Value> {
 /// transition the search runs in.
 fn run_source_in_app(
     app: &App,
+    contexts: &AppContexts,
     source: &PaletteSource,
     text: &str,
     limit: usize,
     doc_types: &[String],
     id_match: bool,
 ) -> Result<Option<Value>, Error> {
-    let required = app.def.authentication == crate::screen::definition::Authentication::Required;
-    run_in_app(&app.def.location, required, || {
+    let found = run_in_app(&app.runs_as(), contexts, || {
         run_source(source, text, limit, doc_types, id_match)
-    })
+    })?;
+    Ok(found.flatten())
 }
 
-/// Run `body` as the app root at `location`: its screen is pushed as the artifact the call runs under, so the app's
+/// What the `context-service` of each app root set, for the providers of one search or call: it is called once for each app.
+#[derive(Default)]
+pub struct AppContexts(std::cell::RefCell<BTreeMap<String, Option<BTreeMap<String, Value>>>>);
+
+/// Set what a provider of `app` is of, in the app's frame, by its root's `context-service`: a service called with `appName` and what the
+/// request's header says of the page parameters the root declares, which leaves it in `ec.user.context`. False when it
+/// answers `available` false: the app has nothing for this user now, and its providers are left out.
+fn enter_context(app: &ProviderApp, contexts: &AppContexts) -> Result<bool, Error> {
+    if app.context_service.is_empty() {
+        return Ok(true);
+    }
+    let known = contexts.0.borrow().get(&app.name).cloned();
+    if let Some(kept) = known {
+        let is_available = kept.is_some();
+        if let Some(kept) = kept {
+            ExecutionContext::with_current(|ec| *ec.user_context() = kept);
+        }
+        return Ok(is_available);
+    }
+    let mut parameters = BTreeMap::from([("appName".to_string(), Value::string(&app.name))]);
+    // the request is the page's only while this context works for one (not for work done as another user)
+    if ExecutionContext::with_current(ExecutionContext::page_suite)
+        .flatten()
+        .is_some()
+    {
+        for name in &app.page_parameters {
+            if let Some(value) = web::page_parameter(name) {
+                parameters.insert(name.clone(), Value::string(value));
+            }
+        }
+    }
+    let options = crate::service::call::CallOptions {
+        require_new_transaction: Some(true),
+        ..Default::default()
+    };
+    let answer = crate::service::shell::call_tolerant_with(&app.context_service, &parameters, &options)?;
+    let is_available = answer
+        .get("available")
+        .is_none_or(|available| is_empty(available) || to_plain_string(available) != "false");
+    let set = is_available
+        .then(|| ExecutionContext::with_current(|ec| ec.user_context().clone()))
+        .flatten();
+    contexts.0.borrow_mut().insert(app.name.clone(), set);
+    Ok(is_available)
+}
+
+/// Run `body` as the app root `app`: its screen is pushed as the artifact the call runs under, so the app's
 /// authorization record and entity filters apply, then popped. The app's frame is a check, not a hit: untracked
 /// before the body runs, so the body's spans are children of the request's.
 ///
 /// The body's authorization toggles end with it, as its frame does, however it ends (a return, an error, a panic that
 /// unwinds through it): a `disableAuthz()` or `enableAuthz()` of its scripts, or of a service it calls, never reaches
-/// the caller or the next provider ([`ExecutionContext::keep_authz`]).
+/// the caller or the next provider ([`ExecutionContext::keep_authz`]). So does what it sets in `ec.user.context`, such as the
+/// organization the entity filters hold it to ([`ExecutionContext::keep_user_context`]).
+///
+/// The body begins with the caller's user context, what the page is of. An app of another suite than the page's begins with an empty
+/// one, as with no page: what the page set is of its own suite. Then the root's `context-service` runs ([`enter_context`]);
+/// None when it says that the app has nothing for this user.
 ///
 /// # Errors
 ///
-/// Returns an error when the user may not view the app root, or the body's error.
+/// Returns an error when the user may not view the app root, the context service's error, or the body's.
 pub fn run_in_app<T>(
-    location: &str,
-    requires_authentication: bool,
+    app: &ProviderApp,
+    contexts: &AppContexts,
     body: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
+) -> Result<Option<T>, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::keep_authz);
+    let _user = ExecutionContext::with_current(ExecutionContext::keep_user_context);
+    ExecutionContext::with_current(|ec| {
+        let page = ec.page_suite().unwrap_or_default();
+        if !page.is_empty() && !app.suite.is_empty() && page != app.suite {
+            ec.user_context().clear();
+        }
+    });
     ExecutionContext::with_current(|ec| {
         // The app's frame is decided by the user's own authorization records, as the shell decides the apps the user may
         // open, not inherited from the caller: an inheritable always-allow below it (a service group's, such as the XMPP
@@ -1686,9 +1928,9 @@ pub fn run_in_app<T>(
         let base = ec.begin_isolated_check();
         let pushed = ec.push_checked(
             "AT_XML_SCREEN",
-            location,
+            &app.location,
             "view",
-            Authz::required_if(requires_authentication),
+            Authz::required_if(app.requires_authentication),
             Tarpit::Skip,
             None,
         );
@@ -1699,7 +1941,11 @@ pub fn run_in_app<T>(
     })
     .unwrap_or(Ok(()))?;
     let frame = AppFrame { pushed: true };
-    let answer = body();
+    let answer = match enter_context(app, contexts) {
+        Ok(true) => body().map(Some),
+        Ok(false) => Ok(None),
+        Err(err) => Err(err),
+    };
     frame.pop()?;
     answer
 }
@@ -1711,8 +1957,12 @@ pub fn run_in_app<T>(
 /// # Errors
 ///
 /// Returns an error when the user may not view one of the screens, or the body's error.
-pub fn run_in_provider<T>(declared: &DeclaredProvider, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-    run_in_app(&declared.app_location, declared.app_requires_authentication, || {
+pub fn run_in_provider<T>(
+    declared: &DeclaredProvider,
+    contexts: &AppContexts,
+    body: impl FnOnce() -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    run_in_app(&declared.app, contexts, || {
         let mut frames = Vec::with_capacity(declared.guards.len());
         for (at, (location, requires_authentication)) in declared.guards.iter().enumerate() {
             let required = *requires_authentication && at + 1 == declared.guards.len();
@@ -1807,7 +2057,8 @@ fn run_source(
 /// was sent for a request with no user. The sources are the `palette-source` providers of the app roots the user may
 /// open, in sequence order, narrowed to `groups` (a comma list of group names) when given. Each gets the text, the
 /// limit (default 5) and the union of those apps' `palette-type` document types; one with an `id-pattern` runs only
-/// when the whole text matches it, with `idMatch`. A source that fails is logged by group and service and left out,
+/// when the whole text matches it, with `idMatch`. On a page of a suite only the apps of the suite and of none are asked, before a source
+/// that two apps register is taken once. A source that fails is logged by group and service and left out,
 /// and so is one that answers no rows. An empty text runs nothing.
 ///
 /// # Errors
@@ -1833,7 +2084,10 @@ pub fn shell_search(state: &RenderState, text: &str, groups: &str, limit: &str) 
     let mut out_groups = Vec::new();
     if !text.is_empty() {
         let shell = Shell::new(state)?;
-        let apps = shell.apps();
+        let mut apps = shell.apps();
+        let page = suites::of_page(apps.iter().map(|app| suites::suite_of(&app.def)));
+        apps.retain(|app| suites::is_for(page.as_deref(), suites::suite_of(&app.def)));
+        let contexts = AppContexts::default();
         let mut doc_types: Vec<String> = Vec::new();
         let mut sources: Vec<(&App, &PaletteSource)> = Vec::new();
         for app in &apps {
@@ -1876,7 +2130,7 @@ pub fn shell_search(state: &RenderState, text: &str, groups: &str, limit: &str) 
                     }
                 }
             }
-            match run_source_in_app(app_root, source, text, limit, &doc_types, id_match) {
+            match run_source_in_app(app_root, &contexts, source, text, limit, &doc_types, id_match) {
                 Ok(Some(group)) => out_groups.push(group),
                 Ok(None) => {}
                 Err(err) => tracing::error!(

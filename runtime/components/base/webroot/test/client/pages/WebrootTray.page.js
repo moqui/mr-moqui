@@ -22,7 +22,7 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 // the drawers docked beside the page, as the menu's and Assist's: their widths, 0 for one that is shut
 const beside = Vue.reactive({ left: 0, right: 0 });
-const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs}, methods: options.methods, provide: options.provide,
+const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs, shellSuite: options.watch.shellSuite}, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header>' +
         '<q-drawer v-for="side in [\'left\', \'right\']" :key="side" :side="side" :model-value="beside[side] > 0" :width="beside[side] || 100" :breakpoint="0"></q-drawer>' +
         '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayTabs.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
@@ -360,6 +360,25 @@ test("the Call tab counts the missed calls and links to them while there are som
     vm.closeTray();
     vm.shellData.shell = shell;
     vm.shellCounts = counts;
+    await settle();
+});
+
+test("in an app of another suite the open tab shows that suite's screen, and back the one before", async () => {
+    vm.openTray("today");
+    await settle();
+    const first = body("today").querySelector("#m-tray-today");
+    vm.shellData.suites = { home: { shell: { trayToday: "/qapps/House/Panel/Today" }, counts: { today: 4 } } };
+    vm.shellData.apps = [{ name: "House", title: "House", suite: "home", path: "/qapps/House", menu: [] }];
+    vm.lastSuite = "home";
+    await settle();
+    assert.deepEqual(tabs(), ["Today"]);
+    assert.equal(vm.trayTabs[0].loadUrl, "/apps/House/Panel/Today");
+    assert.notEqual(body("today").querySelector("#m-tray-today"), first, "another screen, loaded anew");
+    vm.shellData.apps = [];
+    vm.shellData.suites = {};
+    await settle();
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
+    vm.closeTray();
     await settle();
 });
 

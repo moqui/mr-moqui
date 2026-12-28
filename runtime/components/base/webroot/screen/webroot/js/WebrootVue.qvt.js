@@ -15023,7 +15023,7 @@
                                     '<q-item-section avatar><q-icon name="sym_o_phone_missed" color="negative"></q-icon></q-item-section>' +
                                     '<q-item-section>{{$root.labels.missedCalls}}</q-item-section>' +
                                     '<q-item-section side><q-badge color="negative" rounded>{{$root.missedCalls.count}}</q-badge></q-item-section></q-item>' +
-                                '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
+                                '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :key="tab.loadUrl" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
                             '</div>' +
                         '</teleport>' +
                     '</template>' +
@@ -15606,6 +15606,9 @@
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
+                // the counts of each shell ("": the theme's; a suite's by its name), of which shellCounts is the page's; and the
+                // suite this tab was last in (pageSuite)
+                countsBySuite: {}, lastSuite: moqui.keptSuite(),
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
                 recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
@@ -15866,9 +15869,12 @@
                 return moqui.request(this.appRootPath + "/shellData").then((result) => {
                     const data = result.json && moqui.isPlainObject(result.json) ? result.json : null;
                     if (!data) return;
+                    const suites = moqui.isPlainObject(data.suites) ? data.suites : {};
                     this.shellData = { apps: Array.isArray(data.apps) ? data.apps : [], shell: moqui.isPlainObject(data.shell) ? data.shell : {}, counts: data.counts,
-                        tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
-                    this.shellCounts = moqui.isPlainObject(data.counts) ? data.counts : {};
+                        suites, tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
+                    moqui.pageSuite = this.pageSuite;
+                    this.countsBySuite = {};
+                    this.takeCounts(data.counts, Object.fromEntries(Object.keys(suites).map((suite) => [suite, suites[suite].counts])));
                     this.shellData.apps.forEach((app) => { if (Array.isArray(app.pageParameters)) moqui.pageParameterNames[app.name] = app.pageParameters; });
                     this.registerProviderKeys();
                     this.restoreTray();
@@ -15968,11 +15974,19 @@
             },
             // the counts alone, for the poll while the notification socket is down; nothing without a counts service
             loadShellCounts() {
-                if (!this.shellData || this.shellData.counts === null || this.shellData.counts === undefined) return null;
+                const data = this.shellData;
+                if (!data || ![data.counts].concat(Object.values(data.suites || {}).map((suite) => suite.counts)).some((counts) => counts !== null && counts !== undefined)) return null;
                 return moqui.request(this.appRootPath + "/shellCounts").then((result) => {
-                    const counts = result.json && moqui.isPlainObject(result.json.counts) ? result.json.counts : null;
-                    if (counts) this.shellCounts = counts;
+                    if (moqui.isPlainObject(result.json)) this.takeCounts(result.json.counts, result.json.suites);
                 }, (err) => console.info("shell counts not loaded", err && err.status));
+            },
+            // the counts of the theme's shell and those of each suite with its own, by its name; one with no answer keeps what it has
+            takeCounts(counts, suites) {
+                const taken = Object.assign({}, this.countsBySuite);
+                Object.entries(Object.assign({}, moqui.isPlainObject(suites) ? suites : {}, { "": counts }))
+                    .forEach(([suite, one]) => { if (moqui.isPlainObject(one)) taken[suite] = one; });
+                this.countsBySuite = taken;
+                this.shellCounts = taken[this.shellSuite] || {};
             },
             pollShellCounts() {
                 if (this.notificationClient && this.notificationClient.isOpen()) return;
@@ -15997,11 +16011,18 @@
                 if (topic === "shellCounts") {
                     let counts = jsonObj.message;
                     if (moqui.isString(counts)) { try { counts = JSON.parse(counts); } catch (err) { counts = null; } }
-                    if (moqui.isPlainObject(counts)) this.shellCounts = counts;
+                    if (moqui.isPlainObject(counts)) { const { suites, ...own } = counts; this.takeCounts(own, suites); }
                     this.reloadShownTrayTabs();
                 } else if (topic === "todayItems") this.reloadTrayTab("today");
                 else if (topic.indexOf("chatRoom:") === 0) { if (!moqui.chat || moqui.chat.trayReloads(jsonObj)) this.reloadTrayTab("chat"); }
                 else if (topic === "notifications" || this.shellNotificationTopics.indexOf(topic) >= 0) this.reloadTrayTab("notifications");
+            },
+            // whether an app's providers are for the page: those of its suite and of the apps of none, all while it has none
+            isOfPage(app) { return !app.suite || !this.pageSuite || app.suite === this.pageSuite; },
+            // the screens of a suite's own shell, else the theme's
+            shellValuesOf(suite) {
+                const data = this.shellData || {};
+                return (suite && data.suites && data.suites[suite] && data.suites[suite].shell) || data.shell || {};
             },
             // a count of shellCounts: a number, or a map's total or count
             countOf(key) {
@@ -16318,7 +16339,7 @@
                 return false;
             },
             shellPopupOpen() { return !!(root.document && root.document.querySelector(".q-dialog, .q-menu")); },
-            // The keymap providers of the apps: a "global" scope is on everywhere, another while its app is the current one.
+            // The keymap providers of the apps: a "global" scope is on everywhere in the app's suite, another while its app is the current one.
             registerProviderKeys() {
                 (this.providerKeysOff || []).forEach((off) => off());
                 this.providerKeysOff = [];
@@ -16326,7 +16347,7 @@
                     const keymaps = app.providers && Array.isArray(app.providers.keymaps) ? app.providers.keymaps : [];
                     keymaps.forEach((map) => {
                         const scope = map.scope || "global";
-                        const when = scope === "global" ? null : () => this.currentAppName === app.name || this.currentAppName === scope;
+                        const when = scope === "global" ? () => this.isOfPage(app) : () => this.currentAppName === app.name || this.currentAppName === scope;
                         const bindings = (map.keys || []).map((key) => ({
                             keys: key.keys, label: key.label, action: key.action || null, when,
                             run: () => {
@@ -16658,6 +16679,25 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
+            // Another suite's app, another shell: its counts, and its tray, whose tabs not in view load as they are opened. A tab
+            // whose screen is the same in both stays as it is.
+            shellSuite(suite, before) {
+                this.shellCounts = this.countsBySuite[suite] || {};
+                const values = this.shellData ? this.shellValuesOf(before) : {}, now = this.shellValues;
+                [["today", "trayToday"], ["notifications", "trayNotifications"], ["chat", "trayChat"], ["dialer", "trayDialer"]].forEach(([key, value]) => {
+                    if (values[value] === now[value]) return;
+                    delete this.trayScroll[key];
+                    if (!this.trayFloating[key] && !(this.trayOpen && this.trayTab === key)) delete this.trayLoaded[key];
+                });
+            },
+            // the suite goes with the page's requests, and is the tab's own for the apps of none
+            pageSuite: { immediate: true, handler(suite, before) {
+                moqui.pageSuite = suite;
+                if (!this.shellData) return;
+                this.lastSuite = suite;
+                moqui.keepSuite(suite);
+                if (before) this.loadShellIndicators();
+            } },
             // A changed theme can remove or replace tabs while the windows are open.
             trayTabs(tabs) {
                 const floats = moqui.floats;
@@ -16820,6 +16860,18 @@
 
             // ---- the suite shell ----
             shellApps() { return this.shellData ? this.shellData.apps : []; },
+            // The suite of the page (docs/ui/Qvt-Client.md, "Suites"): the current app's; in an app of every suite, or none, the one
+            // the person came from, else their only one. "" where no app says one.
+            pageSuite() {
+                if (!this.shellData) return this.lastSuite;
+                if (this.currentApp && this.currentApp.suite) return this.currentApp.suite;
+                const suites = Array.from(new Set(this.shellApps.map((app) => app.suite).filter(Boolean)));
+                return suites.includes(this.lastSuite) ? this.lastSuite : suites.length === 1 ? suites[0] : "";
+            },
+            // the suite whose own shell the page has, "" for the theme's
+            shellSuite() { return this.shellData && this.shellData.suites && this.shellData.suites[this.pageSuite] ? this.pageSuite : ""; },
+            // the apps of the page's suite and of every one, whose providers the shell offers here
+            suiteApps() { return this.shellApps.filter((app) => this.isOfPage(app)); },
             // the drawer as a rail: the user's QUASAR_LEFT_MINI where the drawer is docked (wider than its breakpoint, as Quasar has it)
             leftMiniShown() { return this.leftMini && !!(this.$q && this.$q.screen && this.$q.screen.width > 1023); },
             // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
@@ -16828,7 +16880,7 @@
             // the tray's, in the room it has now (trayWidthFor): trayWidth is the user's own, which comes back with the room
             trayWidthShown() { return this.trayWidthFor(this.trayWidth); },
             trayWidthMax() { return this.trayWidthFor(Number.MAX_SAFE_INTEGER); },
-            shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
+            shellValues() { return this.shellValuesOf(this.shellSuite); },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
             // the current app's title in the header; the theme's title outside an app (the AppList)
@@ -16836,7 +16888,7 @@
             // the apps with the current one first, for the + menu and the account menu
             shellAppsCurrentFirst() {
                 const current = this.currentApp;
-                return current ? [current].concat(this.shellApps.filter((app) => app !== current)) : this.shellApps;
+                return current ? [current].concat(this.suiteApps.filter((app) => app !== current)) : this.suiteApps;
             },
             // the + menu: the quick-create kinds of the apps, the current app's first, once per screen; a kind that needs a record
             // only with one in the screen context
@@ -16864,10 +16916,10 @@
             },
             shellNotificationTopics() {
                 const out = [];
-                this.shellApps.forEach((app) => ((app.providers && app.providers.notificationTopics) || []).forEach((topic) => { if (out.indexOf(topic) < 0) out.push(topic); }));
+                this.suiteApps.forEach((app) => ((app.providers && app.providers.notificationTopics) || []).forEach((topic) => { if (out.indexOf(topic) < 0) out.push(topic); }));
                 return out;
             },
-            // the tabs of the tray: the screens the theme names (STRT_TRAY_TODAY, STRT_TRAY_CHAT, STRT_TRAY_NOTIFICATIONS, STRT_TRAY_DIALER)
+            // the tabs of the tray: the screens the suite's shell or the theme names (STRT_TRAY_TODAY, STRT_TRAY_CHAT, STRT_TRAY_NOTIFICATIONS, STRT_TRAY_DIALER)
             trayTabs() {
                 const values = this.shellValues;
                 const labels = this.labels;
@@ -16947,14 +16999,14 @@
             myPresence() { return moqui.chat && this.userId ? moqui.chat.myPresence() : ""; },
             paletteSources() {
                 const out = [];
-                this.shellApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
+                this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
                     if (!out.some((other) => other.group === source.group)) out.push(source);
                 }));
                 return out;
             },
-            paletteScreens() { return palette.screens(this.shellApps); },
+            paletteScreens() { return palette.screens(this.suiteApps); },
             // the current app's switcher groups, first in the palette with no prefix (Comms' Chat rooms)
-            paletteLead() { return palette.leadGroups(this.shellApps, this.currentAppName); },
+            paletteLead() { return palette.leadGroups(this.suiteApps, this.currentAppName); },
             paletteActions() {
                 const seen = {};
                 const out = [];
@@ -16995,7 +17047,9 @@
             // current one, newest first
             paletteRecent() {
                 const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
-                return palette.recentRows(this.recentRecords, this.shellApps, this.linkBasePath, history, this.screenRecord);
+                const others = this.shellApps.filter((app) => !this.isOfPage(app)).map((app) => app.name);
+                const recent = others.length && this.recentRecords ? this.recentRecords.filter((record) => !record || !others.includes(record.app)) : this.recentRecords;
+                return palette.recentRows(recent, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },
             // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
             // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document

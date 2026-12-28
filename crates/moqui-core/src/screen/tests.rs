@@ -1703,6 +1703,7 @@ mod session_limits;
 mod shell;
 mod statics;
 mod stream;
+mod suites;
 mod tarpit;
 mod tui;
 mod vault_pages;

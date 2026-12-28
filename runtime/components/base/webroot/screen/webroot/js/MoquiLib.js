@@ -948,8 +948,25 @@
         },
 
         // The header that says which tab of the browser a request to this server is of (WebrootWatch.js), for a fetch of one's own.
-        // With it go the page parameters, as moqui.request sends them.
-        tabHeaders: () => Object.assign(moqui.watch ? moqui.watch.headers() : {}, moqui.pageHeaders()),
+        // With it go the page parameters and the suite, as moqui.request sends them.
+        tabHeaders: () => Object.assign(moqui.watch ? moqui.watch.headers() : {}, moqui.pageHeaders(), moqui.suiteHeaders()),
+
+        // The suite of apps the page is of (docs/ui/Qvt-Client.md, "Suites"), which the shell of WebrootVue.qvt.js keeps: for a request
+        // to this site whose path says none (the palette's search, an app of every suite). None where no app says one.
+        PAGE_SUITE: "X-Moqui-Suite",
+        pageSuite: "",
+        suiteHeaders: () => (moqui.pageSuite ? { [moqui.PAGE_SUITE]: moqui.pageSuite } : {}),
+        // the suite this tab was last in, else the browser's last (a new tab); a user with no app of it has it left out
+        keptSuite() {
+            try { return root.sessionStorage.getItem("moqui.suite") || root.localStorage.getItem(moqui.scopedKey("moqui.suite")) || ""; } catch (err) { return ""; }
+        },
+        keepSuite(suite) {
+            if (!suite) return;
+            try {
+                root.sessionStorage.setItem("moqui.suite", suite);
+                root.localStorage.setItem(moqui.scopedKey("moqui.suite"), suite);
+            } catch (err) { /* no storage */ }
+        },
 
         // ---- page parameters (docs/ui/Qvt-Client.md, "Page parameters") ----
 
@@ -1031,8 +1048,8 @@
                 } catch (_) { /* the ordinary fetch path reports malformed URLs */ }
             }
             // what the page was opened for, or pageParameters (options) for a request that is not of the page as it is now
-            const pageHeaders = moqui.pageHeaders(opts.pageParameters);
-            if (pageHeaders[moqui.PAGE_PARAMETERS] && !moqui.isOtherSite(url)) Object.assign(headers, pageHeaders);
+            const pageHeaders = Object.assign(moqui.pageHeaders(opts.pageParameters), moqui.suiteHeaders());
+            if (Object.keys(pageHeaders).length && !moqui.isOtherSite(url)) Object.assign(headers, pageHeaders);
             if (method !== "GET" && moqui.sessionToken && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = moqui.sessionToken;
             // a page opened as a preview of proposed screen text (moquiPreview in its URL, a dev instance) asks for every
             // part of itself the same way (plans/archive/design-dev-aide.md F14)

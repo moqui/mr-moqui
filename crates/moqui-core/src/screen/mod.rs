@@ -62,6 +62,7 @@ pub mod stamp;
 pub mod static_ast;
 pub mod static_files;
 pub mod statics;
+pub(crate) mod suites;
 pub mod token_route;
 pub(crate) mod tree;
 mod url;
@@ -118,6 +119,7 @@ pub use render::{
 pub use root_parameters::PAGE_PARAMETERS_HEADER;
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
+pub use suites::SUITE_HEADER;
 pub use url::{encode_path_name, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 pub use urls::{PathDecision, PathRefusal};
 

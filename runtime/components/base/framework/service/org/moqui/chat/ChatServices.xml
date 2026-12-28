@@ -454,8 +454,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (SEC-COM-01): of userIdList, the users the current user may not reach, whom the people
             search leaves out and create#Room, add#Member and a public room's mentions answer as users that do not exist:
             those a provider of hook (chat-target, or call-target for the Calls pickers) of the apps the user may open
-            refuses (org.moqui.ui.ShellServices.call#Providers; a provider that fails refuses them all, as call-target does
-            in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with. The current user is
+            refuses (refusedUserIdList of org.moqui.ui.ShellServices.call#Providers, which says how two suites and a provider that
+            fails count, as for call-target in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with. The current user is
             never refused. A caller with authorization disabled (internal work) is refused no one; with no user everyone is
             refused.</description>
         <in-parameters>
@@ -505,13 +505,9 @@ along with this software (see the LICENSE.md file). If not, see
                     const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: hookName,
                         parameters: {userIdList: open}}).disableAuthz().call() || {}
                     if (out.unavailable !== true) {
-                        if (Array.from(out.failedParts || []).length) {
-                            ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: every one is refused`)
-                            open.forEach((id) => refused.add(id))
-                        } else {
-                            for (const answer of Array.from(out.results || []))
-                                for (const id of Array.from(answer?.refusedUserIdList || [])) if (open.includes(String(id))) refused.add(String(id))
-                        }
+                        if (Array.from(out.failedParts || []).length)
+                            ec.logger.warn(`A ${hookName} provider failed for ${open.join(', ')}: its suite refuses every one`)
+                        for (const id of Array.from(out.refusedUserIdList || [])) refused.add(String(id))
                     }
                 } catch (err) {
                     ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: ${err && err.message ? err.message : err}`)

@@ -491,6 +491,7 @@ once per page load:
 
 ```
 { apps: [ { name, title, image, imageType, path,                       // an app root, as the app list shows it; path /qapps/<name>
+            suite,                                                     // the suite of apps it is of, or null (Suites, below)
             menu: [ { title, path, image, imageType, depth } ],        // its menu, depth 1 and 2, each entry followed by its children
             providers: {
               quickCreate:      [ { kind, label, icon, url, requiresRecord, sequence } ],
@@ -506,7 +507,8 @@ once per page load:
                              recordFiles: { url, renderModes } | null } } ],
   shell: { trayToday, trayChat, trayNotifications, quickCreate, mailScreen, messagesScreen,   // links, or null
            chatterScreen, recordFilesScreen },                                     // subscreen names under the current app root, or null
-  counts: { ... } | null }
+  counts: { ... } | null,
+  suites: { <suite>: { shell, counts } } }                                         // each suite with a shell of its own (Suites, below)
 ```
 
 - `apps` are the subscreens of the apps root (`/apps`, `webroot/apps.xml`) in menu order that are in the menu, need no parameter (none is
@@ -640,6 +642,50 @@ or find form, the current URL parameters with a value that are its find fields (
 companions). `selection.ids` are the values of the checked rows of the selection-form list (`rows` for an `m-form-list`). A dialog's
 screen with a context registers after the page's and is the latest until it is unmounted.
 
+### Suites
+
+A server may have several suites of apps, as IronStone BOSS for a business and IronStone HOME for a household, and one person may use both.
+The shell of a page is that of the suite of its app. An app root says which it is of:
+
+```xml
+<shell-providers suite="home" context-service="ironstone.home.ContextServices.enter#Provider">
+    <shell-suite tray-today="Today/Panel/Today" quick-create="Today/QuickCreate" counts-service="ironstone.home.TodayServices.get#ShellCounts"/>
+```
+
+- `suite` is one name for all roots of a suite. A root that says none is of every one: its providers are offered everywhere, and its pages
+  (Maps, System) keep the suite the person came from.
+- `shell-suite`, on one root of the suite, is its shell: the screens of its tray and buttons and its counts service, in place of the theme's
+  values, for whoever may open that root. A screen it does not name is one the suite does not have. A suite with none has the theme's shell,
+  as every page has where no app says a suite. `chatterScreen` and `recordFilesScreen` stay the theme's.
+- `context-service` sets what the root's providers are of (`org.moqui.ui.ShellServices.enter#ProviderContext`), since a provider does not run
+  the root's `always-actions`: it is called before one, as the app, with `appName` and the [page parameters](#page-parameters) of the root that the
+  request's header names, once for each app in one search or call. An answer of `available` false leaves the root's providers out.
+- What a provider or a context service sets in `ec.user.context` ends with it, and so does what a render within a request or a service sets.
+  A provider begins with the user context of the page, one of another suite than the page's with an empty one.
+
+**What the server leaves out.** On a page of a suite, the apps of another are left out of `getShellData` and `getShellProviders` as a screen reads
+them, of `/shellSearch`, and of the providers `call#Providers` and `get#Providers` find, before what two apps register is taken once. `/shellData`
+itself lists every app with its `suite`, for the client that goes from one to the other. `sms-consent` asks every suite: what the owner of a number
+agreed to is the same in each.
+A notification topic that only apps of the other shell register is neither listed, counted nor marked read on a page of this one
+(`get#OtherSuiteTopics`); one of both, or of no app, is in both. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
+each suite's own under `suites`.
+
+**Who may be reached** (`chat-target`, `call-target`). A page of a suite asks the providers of that suite: a colleague is reached in the business's apps
+and a relative in the household's. Without a page (an XMPP client, an invite link, a job), and on a page of no suite, a person is refused only when every suite
+with a provider refuses them; `refusedUserIdList` of `call#Providers` is that answer. A provider that fails, or whose app is not available, refuses
+everybody in its suite. A suite with no provider of the hook does not answer for the others: their providers are asked.
+
+**How a request says its suite.** By its path, where that is under an app root that names one. For the rest (`/shellSearch`, REST, Maps) the client sends
+the suite of the page in the header `X-Moqui-Suite` (`moqui.request`, `moqui.tabHeaders()`; the terminal and the native clients too). The header is the
+caller's word, and [chooses only among what the user has](../security/Attack-Surface-Web.md#the-suite-of-a-page).
+
+**In the client.** `pageSuite` is the suite of the page: the current app's, else the one this tab was last in (`sessionStorage`; a new tab the browser's
+last), else the user's only one. The tray, the header's buttons and `shellCounts` are those of `shellSuite` (the suite when it has its own shell); the
+`+` and account menus, the go-to keys, the notification topics and the palette take the providers of `suiteApps`. A tray tab open while the suite
+changes shows the other suite's screen. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
+its Comms app.
+
 ### The shell in the client
 
 `m-qapps-root` fetches `/shellData` once when the page starts and again after a re-login, and keeps it as `shellData` (`shellCounts` holds the
@@ -647,7 +693,7 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
 
 - **Launcher**: the theme's logo as a button to the AppList ("All applications"); the drawer lists the apps. The title is the current app's (`currentApp`, the first path name), the theme's outside one.
 - **Search** opens the palette; a label and the key hint (Ctrl K, ⌘K on a Mac) from 1024 px, the icon alone below.
-- **`+`**: the `quickCreate` kinds of every app, the current app's first, once per link; a `requiresRecord` kind only while there is a record
+- **`+`**: the `quickCreate` kinds of every app of the page's [suite](#suites), the current app's first, once per link; a `requiresRecord` kind only while there is a record
   in the screen context. A kind opens its link (as `/apps/...`) in `m-shell-quick-create`, an `m-dialog` with an `m-dynamic-container`, with
   `recordEntity`, `recordId` and `recordTitle` from the screen context. An `m-form` in it with no `submit-hide-id` closes it when the answer has
   no errors (it injects `mSubmitHide`); going to another screen closes it too. A quick-create screen answers its form with JSON (messages in
@@ -1981,7 +2027,7 @@ the chat tab (`moqui.chat.canShowRoom()`).
   server does now. "As of 7:04" and "5 min ago", the range of a report that ends now, and the values of fields no control
   shows need no mark.
 - A page with an `m-page-refresh` reads itself again, so it is not told.
-- `moqui.tabHeaders()` gives the header that names the tab (and that of the [page parameters](#page-parameters)), for a `fetch` that does not go through `moqui.request`. Without
+- `moqui.tabHeaders()` gives the header that names the tab (and those of the [page parameters](#page-parameters) and the [suite](#suites)), for a `fetch` that does not go through `moqui.request`. Without
   it a save made there is told to its own tab as one made elsewhere. Send it to the page's own server alone.
 - `m-watch-layer` in the shell's root draws the chips, the question about fields both changed and, where nothing floats (a
   phone), the notice as a bar; `m-watch-notice` is the notice in its floating window.

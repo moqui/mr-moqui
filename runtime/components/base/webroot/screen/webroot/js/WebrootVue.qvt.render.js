@@ -16652,7 +16652,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "785abc82", make: function (Vue) {
+        "m-shell-tray": { hash: "3ff14ca", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -16873,7 +16873,7 @@
                                     : _createCommentVNode("", true),
                                   (_ctx.$root.trayLoaded[tab.key])
                                     ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
-                                        key: 1,
+                                        key: tab.loadUrl,
                                         ref_for: true,
                                         ref: (vm) => { _ctx.containers[tab.key] = vm; },
                                         id: 'm-tray-' + tab.key,

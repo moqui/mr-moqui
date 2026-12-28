@@ -317,6 +317,9 @@ test("what the page was opened for goes with its requests to this site and in th
         await moqui.request("/apps/home/send", { pageParameters: {} });
         assert.deepEqual(sent, ["placeId=P%201", "placeId=P%201", undefined, undefined]);
         assert.deepEqual(moqui.tabHeaders(), { [moqui.PAGE_PARAMETERS]: "placeId=P%201" });
+        moqui.pageSuite = "home";
+        assert.deepEqual(moqui.tabHeaders(), { [moqui.PAGE_PARAMETERS]: "placeId=P%201", [moqui.PAGE_SUITE]: "home" });
+        moqui.pageSuite = "";
         const linked = [["/apps/home/Find", "/apps/home/Find?placeId=P%201"], ["/qapps/home?a=1&placeId=#top", "/qapps/home?a=1&placeId=P%201#top"],
             ["/apps/home/Find?placeId=P2", "/apps/home/Find?placeId=P2"], ["/apps/plain?a=1", "/apps/plain?a=1"], ["/apps/homestead", "/apps/homestead"]];
         linked.forEach(([url, expected]) => assert.equal(moqui.withPageParameters(url), expected));

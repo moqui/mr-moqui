@@ -621,6 +621,7 @@ impl ExecutionContextFactory {
                 artifacts: RefCell::new(ArtifactStack::new()),
                 session: RefCell::new(crate::user::Memory::default()),
                 user_context: RefCell::new(std::collections::BTreeMap::new()),
+                page_suite: RefCell::new(None),
                 install_worker: std::cell::Cell::new(false),
                 spec_fixture: server_spec.then(RefCell::default),
                 agent_origin: RefCell::new(None),
@@ -1409,6 +1410,8 @@ struct ContextState {
     /// `ec.user.context`: values for this execution context's user, such as the organizations `setup#UserOrganizationInfo`
     /// finds, that entity filter maps read.
     user_context: RefCell<std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+    /// The suite of apps of the page this context works for ([`ExecutionContext::page_suite`]).
+    page_suite: RefCell<Option<String>>,
     /// A continuation of an unrestricted data file, set on its own worker context by the queue only.
     install_worker: std::cell::Cell<bool>,
     /// An explicit disableAuthz in the JS spec itself binds its fixture grant to one signed-in actor.
@@ -1430,6 +1433,32 @@ struct ContextState {
     /// The guard of a script's `ec.artifactExecution.disableAuthz()`, held until `enableAuthz()`, the end of the
     /// [`AuthzScope`] it was taken in (which sets the caller's aside and puts it back) or the end of the context.
     script_authz: Rc<RefCell<Option<AuthzGuard>>>,
+}
+
+/// [`ExecutionContext::keep_user_context`].
+#[must_use = "dropping the guard puts the user context back"]
+pub struct UserContextScope {
+    saved: std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    state: Rc<ContextState>,
+}
+
+impl Drop for UserContextScope {
+    fn drop(&mut self) {
+        *self.state.user_context.borrow_mut() = std::mem::take(&mut self.saved);
+    }
+}
+
+/// [`ExecutionContext::enter_page_suite`].
+#[must_use = "dropping the guard puts the page's suite back"]
+pub(crate) struct PageSuiteScope {
+    saved: Option<String>,
+    state: Rc<ContextState>,
+}
+
+impl Drop for PageSuiteScope {
+    fn drop(&mut self) {
+        self.state.page_suite.replace(self.saved.take());
+    }
 }
 
 impl ExecutionContext {
@@ -1466,6 +1495,30 @@ impl ExecutionContext {
     /// The `ec.user.context` map.
     pub fn user_context(&self) -> RefMut<'_, std::collections::BTreeMap<String, moqui_lib::object::Value>> {
         self.state.user_context.borrow_mut()
+    }
+
+    /// The `ec.user.context` map as it is, put back when the guard drops however the work ends: a nested render or a shell
+    /// provider sets what its own app is of, which is never what its caller goes on with.
+    pub fn keep_user_context(&self) -> UserContextScope {
+        UserContextScope {
+            saved: self.state.user_context.borrow().clone(),
+            state: Rc::clone(&self.state),
+        }
+    }
+
+    /// The suite of apps (`shell-providers` `suite`) of the page this context works for, as [`crate::screen::shell`] settles it from the
+    /// request; empty for the shell of the theme. None with no page: a job, a socket, work done as another user, whose
+    /// context is one of its own.
+    pub fn page_suite(&self) -> Option<String> {
+        self.state.page_suite.borrow().clone()
+    }
+
+    /// Work for a page of `suite` until the guard drops.
+    pub(crate) fn enter_page_suite(&self, suite: Option<String>) -> PageSuiteScope {
+        PageSuiteScope {
+            saved: self.state.page_suite.replace(suite),
+            state: Rc::clone(&self.state),
+        }
     }
 
     pub(crate) fn install_worker(&self) -> bool {
