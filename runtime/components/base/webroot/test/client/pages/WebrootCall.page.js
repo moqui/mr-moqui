@@ -413,6 +413,11 @@ test("the bar of a call the user is in elsewhere is not shown over that call's o
         state.held = { callSessionId: "T1", legId: "L7" };
         state.current = "T2";
         assert.deepEqual([page(["Chat"]), canLeave("T1"), canLeave("T2")], [[], false, false], "on hold here, and in it");
+        // a page that asks in its own way, twice over for a moment
+        Object.assign(state, { held: null, current: null, panel: null });
+        const ends = [call.showLobby("T1"), call.showLobby("T1"), call.showLobby(null)];
+        const seen = ends.map((end) => { const now = page(["hall"]); end(); end(); return now; });
+        assert.deepEqual([...seen, page(["hall"])], [["T2"], ["T2"], ["T1", "T2"], ["T1", "T2"]]);
         for (const word of ["m-call-move", "m-call-here-too", "m-call-leave-elsewhere"]) assert.ok(lobby.template ? lobby.template.includes(word) : String(lobby.render).includes(word), word);
     } finally {
         reset();

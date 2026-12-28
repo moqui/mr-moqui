@@ -90,6 +90,8 @@
         volumes: {},
         // the calls of the chat rooms this page watches (watchRooms), by chatRoomId: {callSessionId or null, inCount}
         roomCalls: {},
+        // the calls whose lobby a page of its own shows (showLobby), {callSessionId: how many}
+        lobbies: {},
         // push-to-talk (settings.pushToTalk): the talk key or button held now, and the hint that the user speaks while
         // it is not
         talking: false,
@@ -227,6 +229,19 @@
                 for (const [id, path] of Object.entries(JSON.parse(root.sessionStorage.getItem(moqui.scopedKey(PATHS_KEY))) || {})) paths[id] = call.pathOf(path);
             } catch (e) { /* none, or not ours */ }
             return paths;
+        },
+        // A page that asks in its own way whether the user comes into a call says so, for as long as it does: the bar "You are
+        // in a call" is not over it, which offers the same. Answers the function that ends it
+        showLobby(callSessionId) {
+            if (!callSessionId) return () => {};
+            const { lobbies } = state;
+            lobbies[callSessionId] = (lobbies[callSessionId] || 0) + 1;
+            let ended = false;
+            return () => {
+                if (ended) return;
+                ended = true;
+                if (!--lobbies[callSessionId]) delete lobbies[callSessionId];
+            };
         },
         callUrl(callSessionId) {
             return call.appRoot() + "/Calls/Call?callSessionId=" + encodeURIComponent(callSessionId);
@@ -4349,7 +4364,7 @@
             lobbies() {
                 const params = this.$root.currentParameters || {};
                 const list = this.$root.currentPathList || [];
-                return [list[list.length - 1] === "Call" ? String(params.callSessionId || "") : null, this.panelShown ? this.call.panel : null].filter((id) => id);
+                return [list[list.length - 1] === "Call" ? String(params.callSessionId || "") : null, this.panelShown ? this.call.panel : null].filter((id) => id).concat(Object.keys(this.call.lobbies));
             },
             remotes() {
                 return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId));
