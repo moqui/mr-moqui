@@ -229,6 +229,11 @@ impl Sfu {
         Ok(())
     }
 
+    /// Whether the room ended here a short while ago: what another node still says of it is late.
+    pub fn room_ended(&self, room: &str) -> bool {
+        self.fences.is_ended(room)
+    }
+
     /// The links of a room: the node at the other end, this node's side, and whether it is connected.
     pub fn relays(&self, room: &str) -> Vec<(Arc<str>, RelayRole, bool)> {
         self.relays

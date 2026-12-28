@@ -148,7 +148,9 @@ impl RelayBucket {
     }
 }
 
-/// What the legs of a room last said of themselves, kept until each leaves the call.
+/// What the legs of a room last said of themselves, kept until each leaves the call. A leg node (W7) keeps of another
+/// node's leg only what it said while that leg is connected: it hears nothing of it while its link is down, and is told
+/// again with the leg.
 #[derive(Default)]
 struct Said {
     /// Each leg's last `mute`, as it was relayed.
@@ -487,6 +489,10 @@ impl Driver<'_> {
                 frame,
                 notice,
             } => {
+                if self.sfu.room_ended(&room) {
+                    // on its way as the call ended: nothing of the room is kept again
+                    return;
+                }
                 if frame["rtc"] == "participantQuery" {
                     // a leg node's leg joined: the legs connected here and on the other leg nodes
                     let connected: Vec<&String> =
@@ -504,8 +510,14 @@ impl Driver<'_> {
                         // the answer has this node's own legs too
                         connected.entry(other.to_string()).or_insert_with(|| Some(from.clone()));
                     }
+                    // of its own legs this node knows the last word, which may be on its way to the one that answers
+                    let own = |one: &Json| {
+                        one["from"]
+                            .as_str()
+                            .is_some_and(|leg| connected.get(leg) == Some(&None))
+                    };
                     let said = self.said.entry(room.clone()).or_default();
-                    for one in frame["said"].as_array().into_iter().flatten() {
+                    for one in frame["said"].as_array().into_iter().flatten().filter(|one| !own(one)) {
                         said.keep(one);
                     }
                     let key = LegKey::new(&room, leg);
@@ -1048,6 +1060,7 @@ impl Driver<'_> {
         let Some(leg) = frame["callLegId"].as_str() else {
             return;
         };
+        let mut forget = frame["left"] == true;
         if frame["connected"] == true {
             self.connected
                 .entry(room.to_string())
@@ -1060,17 +1073,23 @@ impl Driver<'_> {
                     self.connected.remove(room);
                 }
             }
-            if frame["left"] == true {
-                if let Some(said) = self.said.get_mut(room) {
-                    said.mutes.remove(leg);
-                    said.hands.remove(leg);
-                }
-            }
+            forget |= from.is_some() && self.origins.contains_key(room);
+        }
+        if forget {
+            self.forget_said(room, leg);
+        }
+    }
+
+    fn forget_said(&mut self, room: &str, leg: &str) {
+        if let Some(said) = self.said.get_mut(room) {
+            said.mutes.remove(leg);
+            said.hands.remove(leg);
         }
     }
 
     /// The room's link to `node` is gone: the legs that node told of are no longer connected here, which the legs here
-    /// and on the room's other nodes are told. Not `node` itself, which may have linked again and knows its own.
+    /// and on the room's other nodes are told. Not `node` itself, which may have linked again and knows its own. A leg node
+    /// forgets what they said too: a hand that goes down meanwhile is not told here.
     fn forget_legs_of(&mut self, room: &str, node: &str) {
         let Some(legs) = self.connected.get_mut(room) else {
             return;
@@ -1082,7 +1101,11 @@ impl Driver<'_> {
         if legs.is_empty() {
             self.connected.remove(room);
         }
+        let leg_node = self.origins.get(room).is_some_and(|origin| origin == node);
         for leg in gone {
+            if leg_node {
+                self.forget_said(room, &leg);
+            }
             let frame = json!({"rtc": "participant", "callLegId": leg, "connected": false});
             self.spread(room, None, frame, None, Some(node));
         }

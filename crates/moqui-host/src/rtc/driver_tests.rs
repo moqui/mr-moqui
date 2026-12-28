@@ -432,6 +432,89 @@ fn a_leg_node_has_the_calls_media_node_number_its_hands() {
     assert_eq!(to(&sent, 2, "mute")[0]["from"], "O");
 }
 
+/// A leg node keeps what another node's leg said only while it hears of that leg: a hand that goes down while its link is
+/// down, or while that leg's connection is gone, is not told to one who joins later. What it knows of its own leg stands
+/// against an older word of the call's node.
+#[test]
+fn a_leg_node_forgets_what_was_said_as_it_hears_no_more_of_the_leg() {
+    let ctx = ExecutionContextFactory::test_context();
+    let from_origin = |frame: Json| Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: "node-0".to_string(),
+        except: None,
+        frame,
+        notice: None,
+    };
+    let connected = |on: bool| from_origin(json!({"rtc":"participant","callLegId":"O","connected":on}));
+    let state = |said: Json| from_origin(json!({"rtc":"participantState","leg":"C","connected":["A","O"],"said":said}));
+    let hand_of_o = json!({"rtc":"hand","from":"O","callLegId":"O","raised":true,"handOrder":1});
+    let down = |reason: &str| moqui_rtc::SfuEvent::RelayDown {
+        room: ROOM.into(),
+        node: "node-0".into(),
+        reason: reason.to_string(),
+    };
+    for gone in ["empty", "lost", "a lost connection"] {
+        let mut d = driver(ctx.factory());
+        d.origins.insert(ROOM.to_string(), "node-0".to_string());
+        d.command(connected(true));
+        d.command(from_origin(hand_of_o.clone()));
+        d.command(from_origin(
+            json!({"rtc":"mute","from":"O","callLegId":"O","audioMuted":true}),
+        ));
+        match gone {
+            "a lost connection" => d.command(connected(false)),
+            reason => d.event(down(reason)),
+        }
+        // O lowers it meanwhile, and C joins here
+        add_leg(&mut d, "C", 3, true, false);
+        take_sent();
+        d.command(state(json!([])));
+        let sent = take_sent();
+        assert_eq!(to(&sent, 3, "participant").len(), 2, "{gone}: {sent:?}");
+        assert!(
+            hands(&sent, 3).is_empty() && to(&sent, 3, "mute").is_empty(),
+            "{gone}: {sent:?}"
+        );
+    }
+
+    let mut d = driver(ctx.factory());
+    d.origins.insert(ROOM.to_string(), "node-0".to_string());
+    add_leg(&mut d, "A", 1, true, false);
+    connect(&mut d, "A");
+    add_leg(&mut d, "C", 3, true, false);
+    d.frame(route(1), ROOM, "A", 1, "", &json!({"rtc":"mute","audioMuted":false}));
+    take_sent();
+    d.command(state(
+        json!([{"rtc":"mute","from":"A","callLegId":"A","audioMuted":true}, hand_of_o]),
+    ));
+    let sent = take_sent();
+    assert_eq!(to(&sent, 3, "mute")[0]["audioMuted"], false, "{sent:?}");
+    assert_eq!(hands(&sent, 3), [("O".to_string(), Some(1))]);
+}
+
+/// What another node says of a call that ended here is late, and nothing of the call is kept again.
+#[test]
+fn a_frame_on_its_way_as_the_call_ends_keeps_nothing() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    add_leg(&mut d, "A", 1, true, false);
+    d.command(Command::CloseRoom { room: ROOM.to_string() });
+    for frame in [
+        json!({"rtc":"mute","from":"B","callLegId":"B","audioMuted":true}),
+        json!({"rtc":"hand","from":"B","callLegId":"B","raised":true}),
+        json!({"rtc":"participant","callLegId":"B","connected":true}),
+    ] {
+        d.command(Command::RoomFrame {
+            room: ROOM.to_string(),
+            from: "node-2".to_string(),
+            except: None,
+            frame,
+            notice: None,
+        });
+    }
+    assert!(d.said.is_empty() && d.connected.is_empty());
+}
+
 /// The legs heard of over a node's link are no longer connected as that link goes: those in the call are told, and a leg
 /// that joins later is not told of them. This node's own leg and one of another node stay.
 #[test]
