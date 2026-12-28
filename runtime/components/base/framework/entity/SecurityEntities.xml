@@ -905,7 +905,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="byUserId" type="id"><description>Who made the change, when it was not the account's own user</description></field>
         <field name="detail" type="text-short"><description>What it is about: a factor's type, a key's kind and
             scope</description></field>
-        <field name="label" type="text-medium"><description>The name of the key or token as its user wrote it</description></field>
+        <field name="label" type="text-medium"><description>The name of the key or token as its user wrote it; of a sign-in code, the
+            name of who made it</description></field>
         <field name="priorAddress" type="text-medium"><description>The email address before the change, which is told
             too</description></field>
         <field name="failedCount" type="number-integer"><description>The failed attempts before a sign-in</description></field>
@@ -924,6 +925,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType enumTypeId="AccountNoticeKind" description="Notice to an Account's Owner"/>
             <moqui.basic.Enumeration enumId="AnkLocked" enumTypeId="AccountNoticeKind" sequenceNum="1" description="Locked for a while after wrong attempts"/>
             <moqui.basic.Enumeration enumId="AnkLockedInside" enumTypeId="AccountNoticeKind" sequenceNum="12" description="Locked by wrong attempts of a signed-in session"/>
+            <moqui.basic.Enumeration enumId="AnkSignInCode" enumTypeId="AccountNoticeKind" sequenceNum="13" description="Password set with a sign-in code"/>
             <moqui.basic.Enumeration enumId="AnkNoCode" enumTypeId="AccountNoticeKind" sequenceNum="2" description="Right password without the second factor"/>
             <moqui.basic.Enumeration enumId="AnkAfterFailures" enumTypeId="AccountNoticeKind" sequenceNum="3" description="Signed in after wrong attempts"/>
             <moqui.basic.Enumeration enumId="AnkPassword" enumTypeId="AccountNoticeKind" sequenceNum="4" description="New password"/>
@@ -985,15 +987,23 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="USER_PWD_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
     <entity entity-name="UserResetPassword" package="moqui.security" use="nontransactional" cache="never">
-        <description>The reset passwords mailed before UserAccount.resetPassword, the last one: each stays good for its own
-            password.@email-expire-hours, so a request by someone else does not end the one the owner has. reset#Password
-            keeps the few in date, and a password change deletes them.</description>
+        <description>What changes the password of an account in place of the old one, and is deleted with the change: the reset
+            passwords mailed before UserAccount.resetPassword, the last one, each good for its own password.@email-expire-hours,
+            so a request by someone else does not end the one the owner has (reset#Password keeps the few in date); and the
+            sign-in code that somebody made for the account and handed over (issue#SignInCode), one at a time, which has
+            issuedByUserId and expireDate and which reset#Password leaves alone.</description>
         <field name="userResetPasswordId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserResetPassword')"/>
         <field name="userId" type="id" not-null="true" create-only="true"/>
         <field name="resetPassword" type="text-medium" create-only="true"><description>Its argon2 hash</description></field>
         <field name="fromDate" type="date-time" not-null="true" create-only="true"/>
+        <field name="expireDate" type="date-time" create-only="true"><description>When a sign-in code ends; empty for a mailed
+            reset password</description></field>
+        <field name="issuedByUserId" type="id" create-only="true"><description>Who made the sign-in code; empty for a mailed reset
+            password</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="IssuedBy" related="moqui.security.UserAccount">
+            <key-map field-name="issuedByUserId" related="userId"/></relationship>
         <index name="USER_RESET_PWD_USER"><index-field name="userId"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Access#dkodr -->

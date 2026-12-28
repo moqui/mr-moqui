@@ -18,6 +18,7 @@ deployer sets is in [Run-Deploy](../Run-Deploy.md#account-notices).
 | A second factor added or ended, codes to print made | At the change; a phone when a code came back from it | The same |
 | A new app password, access token, SSH key, key for one service, or connection of an assistant (MCP) | When it is made | The same |
 | Printed codes, an access token, an SSH key, a program's key for one service (the AI gateway, tasks, a terminal, Git), a second factor or the password ends soon | 30, 7 and 1 days before (`reminder-days`), each once; not for one made for less time than that | The account's address |
+| The password was set with a sign-in code that somebody made for the account ([Sign-In-Pathways](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps)) | When it is used: who made the code, by name, and when | The application alone, also with `enabled` off; the new password itself is told as any |
 
 Whether the person or somebody else made a change makes no difference; the mail says when it was another user. A notice says
 what happened, when, from which browser and network (never the whole address), and what to do if it was not the reader. It

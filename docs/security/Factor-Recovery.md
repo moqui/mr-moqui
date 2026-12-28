@@ -13,6 +13,10 @@ without it, `/Login`, `/SecondFactor` and `/FactorRecovery` of the webroot, and 
 The code is taken on web pages only: the server's sign-in page and a PASS site's. The terminal's sign-in dialog, `ssh`,
 `/rest/login` and the client apps' own forms do not take it.
 
+A lost **password** is another matter: a reset password by mail, or for a child in a household a
+[sign-in code](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps). Neither replaces a second factor: the password change asks
+for it, and who has lost both is recovered here first.
+
 ## In short
 
 - A recovery ends nothing by itself. The present second factors work until the new one is set up, and signing in with one of

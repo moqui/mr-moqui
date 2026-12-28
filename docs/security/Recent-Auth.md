@@ -10,7 +10,8 @@ password, issuing its codes, adding or ending its factors, changing its email ad
 and Login as. So do registering a shared device and showing its code, uploading and importing a data snapshot, which writes any record, and making or downloading one,
 which holds any; the operations of [an administrator's tools](#administrators-tools): data exports, backups, the SQL
 Runner, the command line and the server's terminals, component deploys, conf edits, settings and grants of access; approving
-[an agent's action](#an-agents-action) that is one of these; and [money](#money): payment runs, payroll and bank accounts. A
+[an agent's action](#an-agents-action) that is one of these; making a [sign-in code](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps)
+for a child, an organizer or who looks after the money in a household; and [money](#money): payment runs, payroll and bank accounts. A
 stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
 sensitive action.
 What else a decision looks at is in [Access-Context](Access-Context.md).
@@ -169,6 +170,15 @@ outside a payment run, and an organization's own accounting settings.
 **Approvals from the notifications.** `NotificationTopic.approveRecentAuth` says that a topic's approve service asks (a pay
 run, a pay adjustment), so BOSS's and Marble's lists ask before an Approve is sent, and Approve selected asks once, before it
 approves any. The service asks by itself whatever the topic says.
+
+### A household
+
+mr-mantle asks where these are done, after who may not is told that (`party/Household.js`, `party/HouseholdSignIn.js`):
+
+| Operation | Asked at | Not asked |
+| --- | --- | --- |
+| A [sign-in code](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for a child (`HouseholdServices.issue#SignInCode`) | each | ending one |
+| Making somebody an organizer, or the one who looks after the money (`change#MemberKind`, `store#MemberPermissions`, and a new person or household with such a start) | each | every other capability, an app turned on or off, and taking one away |
 
 ### A service of a component
 

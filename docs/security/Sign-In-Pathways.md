@@ -23,12 +23,13 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | Pathway | What is proved | Second factor | Limit on tries | Turned on or off | Code |
 | --- | --- | --- | --- | --- | --- |
 | **Ends in a signed-in user, web** | | | | | |
-| Login form | password, or mailed reset password | asked when the account has one | count; web limits | always on | `Login.xml` login; `login.rs` |
+| Login form | password | asked when the account has one | count; web limits | always on | `Login.xml` login; `login.rs` |
 | `/rest/login` with sendOtp, verifyOtp | password | asked | count; web limits | always on | `screen/dispatch.rs` |
 | SecondFactor page | password step in this session | this is it | count; web limits | when a factor is required | `SecondFactor.xml`; `factor.rs` |
 | Recovery of a lost factor, web and PASS | password in this session, and a one-time code an administrator gave or the mailbox received after a wait | replaced: its first code finishes the sign-in ([Factor-Recovery](Factor-Recovery.md)) | count; web limits | always for staff; `factor-recovery@customer-enabled` | `FactorRecovery.js`; `login.rs` |
 | HTTP Basic, `authUsername` | password | left signed out when one is owed | count; ban | always on | `screen/mod.rs` `authenticate` |
-| Login changePassword | old or reset password | asked | count | always on | `Login.xml` |
+| Login changePassword | old or reset password, or a sign-in code; then signed in with the new one | asked | count | always on | `Login.xml` |
+| Sign-in code made for a child, on the two pages that change a password | sixteen digits that an organizer of the child's household had made, once, for 15 minutes; they set a new password and sign nobody in ([below](#a-sign-in-code-from-somebody-who-helps)) | asked | count | an application's; none makes one without households | `SignInCode.js`; `login.rs` `reset_proof`; mr-mantle `HouseholdSignIn.js` |
 | `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
 | Device key | key made after a sign-in | at its making | ban | per device; 2160 h, renewed | `login.rs`; `user_keys.rs` |
 | Scoped key (Git, tasks, gateway) | key, on its declared paths, one request | none | ban | per key | `login.rs`; `key-scope` in `.rest.xml` |
@@ -40,7 +41,7 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | Presenter window | one-time key, 60 s | none | once | presenter use | `moqui-host` `presenter/services.rs` |
 | **Confirms a user, no new sign-in** | | | | | |
 | ReAuth | password, then code; or provider | asked | count; web limits on the password | always on | `ReAuth.xml`; `recent_auth.rs` |
-| ChangePassword page | old or reset password | asked | count; web limits | always on | `ChangePassword.xml` |
+| ChangePassword page | old or reset password, or a sign-in code | asked | count; web limits | always on | `ChangePassword.xml` |
 | **Shared device** | | | | | |
 | Registration and `moqui.device` cookie | registration code once, then device credential | none; a display account | code once; each refusal counts for the ban | per registered device | `user/device.rs`; `/Device` |
 | **PASS** | | | | | |
@@ -119,6 +120,32 @@ given once: by the sign-in that makes the account or first links it, when no map
 account's memberships takes its access away while its account at the provider still works: it signs in with no groups. A
 person who loses the last mapped role is in no group either; map a role everybody has where all should keep a group.
 Closing the account keeps the person out altogether.
+
+## A sign-in code from somebody who helps
+
+A mailed reset password helps nobody without a mailbox, such as a child. For them an application can let somebody who helps
+have a **sign-in code** made and hand it over (`org.moqui.impl.UserServices.issue#SignInCode`). The user gives it with their
+username as the old password, where a password is changed, and chooses a new one.
+
+- **What it is.** Sixteen digits (53 bits), shown once to who had it made, kept as an argon2 hash, and in no mail, log or
+  audit row. It ends after 15 minutes, with one password change, when another is made, and with everything that ends a reset
+  password ([Credentials](Credentials.md)).
+- **What it does.** It changes the password and never signs in by itself. A wrong one counts as a failed sign-in, a locked
+  account takes it once the lock ends, and a second factor is still asked for. The change ends the account's other sessions,
+  login keys and app passwords, as one with a mailed reset password does.
+- **Beside the mailed ones.** It takes no place among the three reset passwords in date, and `reset#Password` answers the same
+  with one open.
+- **Who made it is told.** Once it is used, a notification in the application names who made it and when, whatever the settings
+  of the other notices, and never by mail ([Account-Notices](Account-Notices.md)). The audit log of the account has who made, ended
+  and used one.
+- **Who may have one made** is asked by the application, with a recent sign-in. The service is not remote, runs only for a
+  caller with authorization disabled, and refuses one's own account, a closed one, and one that holds access its maker lacks.
+
+Mantle has the one use of it: an organizer of a household, for a child whose account that household made
+(`mantle.party.HouseholdServices.issue#SignInCode`). It is refused for an account that reaches anything beside households: a
+user group that `mantle@household-account-groups` does not name, an organization that is no household, a public site. The organizer
+is not told which; the server's log says it. Whoever hands a child the code could type it themselves. They would be setting a
+password the child does not know, and the child finds the notice, and that their password changed.
 
 ## What a new password may not be
 

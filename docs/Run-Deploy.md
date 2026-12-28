@@ -1248,7 +1248,7 @@ the address people use; Admin's Readiness says when they cannot be sent. The att
 
 | Setting | Default | What it does |
 |---|---|---|
-| `enabled` | `true` | `false` tells nothing of these; the notice of a sign-in from a new device stays |
+| `enabled` | `true` | `false` tells nothing of these; the notices of a sign-in from a new device and of a used sign-in code stay |
 | `attempt-hours` | 24 | The hours in which one mail of a kind of attempt goes to an account; more are counted and told together after them |
 | `failures-before` | 3 | How many failed attempts before a sign-in are told of |
 | `change-minutes` | 15 | The minutes in which one mail of a kind of change goes to an account |

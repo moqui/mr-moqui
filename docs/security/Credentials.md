@@ -220,7 +220,7 @@ touched.
 | File links | - | Yes | Yes | - | - | - | - |
 | An open recovery of a second factor, with its code and links | - | Cancelled | Cancelled | Cancelled | Cancelled | - | - |
 | Chat invite links | - | Yes | Yes | Refused | - | - | - |
-| What was mailed or handed out and not used yet: reset passwords, sign-in codes, registration links, app codes, staff and site invitations | - | Yes | Yes | Yes; when an end date passes they are refused, but open invitations stay | The reset passwords | - | When the account is closed with it |
+| What was mailed or handed out and not used yet: reset passwords, sign-in codes (sent for a second factor, or [made for a child](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps)), registration links, app codes, staff and site invitations | - | Yes | Yes | Yes; when an end date passes they are refused, but open invitations stay | The reset passwords | - | When the account is closed with it |
 | Agents that run as the account | - | Paused | Paused | Refused | - | - | - |
 | CI pool, runner and job tokens, a deployment's fetch token; service jobs | - | - | Yes; jobs paused | - | - | - | - |
 | Pairing codes of edge nodes, instances and shared devices; one-use tokens of a sign-in between servers | - | - | Yes | - | - | - | - |

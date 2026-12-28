@@ -8,11 +8,16 @@
 // One mailed before another stays good for its own time, with at most three in date, and a change deletes them all.
 // Nor does a reset password become the new password: update#PasswordInternal refuses it, as the current password and
 // those in the history.
+// Beside them stands a sign-in code (issue#SignInCode, impl/SignInCode.js): made by another user, shown once and mailed to
+// nobody, good for one change and fifteen minutes; neither it nor the mailed ones stand in the other's way, and the account is
+// told in the application who made it.
 // Run: ./moq test framework --spec ResetPassword
 const ONCE = "RESETPW_SPEC_ONCE"
 const LATE = "RESETPW_SPEC_LATE"
 const SAME = "RESETPW_SPEC_SAME"
 const AGAIN = "RESETPW_SPEC_AGAIN"
+const CODE = "RESETPW_SPEC_CODE"
+const MAKER = "RESETPW_SPEC_MAKER"
 // a reset password as one could come out of randomString(22) that the password rules
 // take, so only the reset password check can refuse it as the new password
 const PROBE_RESET = "Qz7_lagoonK-41xWvTb9mE"
@@ -70,6 +75,30 @@ function makeUser(userId) {
         ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
     })
 }
+const find = (entity, conditions) => sys(() => Array.from(ec.entity.find(entity).condition(conditions).useCache(false).list()))
+// a sign-in code for the account by MAKER, as a service calls that asked who may; then nobody is signed in
+function byMaker(service, userId = CODE, checked = true) {
+    ec.user.internalLoginUser(username(MAKER))
+    const out = checked ? sys(() => run(service, {userId})) : run(service, {userId})
+    ec.user.logoutUser()
+    return out
+}
+const codeRows = () => find("moqui.security.UserResetPassword", {userId: CODE}).filter((row) => row.issuedByUserId)
+// the open code as if its time had passed: its dates are not updated, so the row is made again
+function passCode() {
+    sys(() => {
+        const row = codeRows()[0]
+        const fields = {userId: CODE, resetPassword: row.resetPassword, fromDate: row.fromDate, issuedByUserId: MAKER,
+            expireDate: new Date(Date.now() - 1000)}
+        row.delete()
+        const past = ec.entity.makeValue("moqui.security.UserResetPassword")
+        past.setFields(fields, true, null, null)
+        past.setSequencedIdPrimary()
+        past.create()
+    })
+}
+const told = () => find("moqui.security.user.NotificationMessageByUser", {userId: CODE, topic: "AccountSecurity"})
+    .map((row) => String(row.messageJson)).filter((message) => message.includes("sign-in code"))
 function setTemplateFrom(address) {
     sys(() => {
         const template = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "PASSWORD_RESET").one()
@@ -95,6 +124,8 @@ spec({
         makeUser(LATE)
         makeUser(SAME)
         makeUser(AGAIN)
+        makeUser(CODE)
+        makeUser(MAKER)
         templateFrom = sys(() => ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "PASSWORD_RESET")
             .one().fromAddress)
         setTemplateFrom("accounts@reset-spec.example.test")
@@ -266,5 +297,116 @@ feature("each reset password mailed stays good for its own time, three are in da
         matches(NEW_PASSWORD, after.currentPassword)
         after.resetPassword == null
         left == 0
+    }
+})
+
+feature("a sign-in code is made for another account by a service that asked who may, and shown once", {
+    when() {
+        const out = byMaker("issue#SignInCode")
+        return {out, rows: codeRows(), signedIn: ec.user.loginUser(username(CODE), String(out.signInCode)),
+            unasked: byMaker("issue#SignInCode", CODE, false), own: byMaker("issue#SignInCode", MAKER)}
+    },
+    then({out, rows, signedIn, unasked, own}) {
+        /^(\d{4} ){3}\d{4}$/.test(out.signInCode)
+        out.username == username(CODE)
+        rows.length == 1
+        matches(out.signInCode.replace(/ /g, ""), rows[0].resetPassword)
+        rows[0].issuedByUserId == MAKER
+        Math.abs(ec.user.timestampMillis(out.expireDate) - Date.now() - 15 * 60000) < 60000
+        !JSON.stringify(find("moqui.entity.EntityAuditLog", {pkPrimaryValue: CODE})).replace(/ /g, "").includes(out.signInCode.replace(/ /g, ""))
+        signedIn == false
+        unasked.signInCode == null
+        own.signInCode == null
+    }
+})
+
+feature("a code and the mailed reset passwords stand side by side, and the code changes the password once", {
+    when() {
+        const {signInCode} = byMaker("issue#SignInCode")
+        const mails = () => Array.from(capture.getMessages()).filter((sent) => Array.from(sent.toList).includes(email(CODE)))
+        const asked = []
+        for (let i = 0; i < 3; i++) {
+            asked.push(run("reset#Password", {username: username(CODE)}))
+            const deadline = Date.now() + 10000
+            while (mails().length < i + 1 && Date.now() < deadline) sleep(20)
+            sys(() => {
+                const row = ec.entity.find("moqui.security.UserAccount").condition("userId", CODE).one()
+                row.set("resetPasswordSetDate", new Date(Date.now() - (60 - i * 10) * 60000))
+                row.update()
+            })
+        }
+        const mailCount = mails().length
+        const kept = codeRows().length
+        ec.user.internalLoginUser(username(CODE))
+        ec.user.getLoginKey(1)
+        ec.user.logoutUser()
+        const taken = change(CODE, signInCode, signInCode.replace(/ /g, "-"))
+        // with the other notices turned off, this one is told all the same
+        const changed = withConf("user-facade/account-notices@enabled", "false", () =>
+            change(CODE, signInCode.replace(/ /g, ""), NEW_PASSWORD))
+        const again = change(CODE, signInCode, NEWER_PASSWORD)
+        ec.factory.waitWorkerPoolEmpty(50)
+        const keys = find("moqui.security.UserLoginKey", {userId: CODE})
+            .filter((row) => !row.thruDate || ec.user.timestampMillis(row.thruDate) > Date.now())
+        return {asked, mailCount, kept, taken, changed, again, after: account(CODE), keys: keys.length, notices: told(),
+            left: find("moqui.security.UserResetPassword", {userId: CODE}).length, maker: account(MAKER).userFullName,
+            mailed: mails().map((sent) => `${sent.subject} ${sent.bodyText} ${sent.body}`).join(" ")}
+    },
+    then({asked, mailCount, kept, taken, changed, again, after, keys, notices, left, maker, mailed}) {
+        asked.every((out) => out.said == asked[0].said)
+        mailCount == 3
+        kept == 1
+        taken.said.includes("New password is the sign-in code")
+        changed.updateSuccessful == true
+        matches(NEW_PASSWORD, after.currentPassword)
+        after.resetPassword == null
+        left == 0
+        keys == 0
+        again.said == REFUSED
+        // who made it, in the application alone
+        notices.length == 1
+        notices[0].includes(maker)
+        !mailed.includes(maker)
+    }
+})
+
+feature("a code ends by its time, by the next one and by who made it, and a second factor is still asked for", {
+    when() {
+        // the wrong ones count and lock the account, which is not what refuses here
+        const unlocked = (test) => {
+            sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", CODE)
+                .updateAll({successiveFailedLogins: 0, disabled: "N", disabledDateTime: null}))
+            return test()
+        }
+        const first = byMaker("issue#SignInCode").signInCode
+        const second = byMaker("issue#SignInCode").signInCode
+        const replaced = unlocked(() => change(CODE, first, NEWER_PASSWORD))
+        const ended = byMaker("end#SignInCode")
+        const afterEnd = unlocked(() => change(CODE, second, NEWER_PASSWORD))
+        const third = byMaker("issue#SignInCode").signInCode
+        passCode()
+        const late = unlocked(() => change(CODE, third, NEWER_PASSWORD))
+        const counted = account(CODE).successiveFailedLogins
+        const fourth = byMaker("issue#SignInCode").signInCode
+        sys(() => {
+            const factor = ec.entity.makeValue("moqui.security.UserAuthcFactor")
+            factor.setFields({userId: CODE, factorTypeEnumId: "UafTotp", factorOption: "JBSWY3DPEHPK3PXP", fromDate: 0, needsValidation: "N"},
+                true, null, null)
+            factor.setSequencedIdPrimary()
+            factor.create()
+        })
+        const factor = unlocked(() => change(CODE, fourth, NEWER_PASSWORD))
+        return {replaced, ended, afterEnd, late, counted, factor, after: account(CODE), notices: told()}
+    },
+    then({replaced, ended, afterEnd, late, counted, factor, after, notices}) {
+        replaced.said == REFUSED
+        ended.ended == true
+        afterEnd.said == REFUSED
+        late.said == REFUSED
+        counted == 1
+        factor.updateSuccessful != true
+        factor.said.includes("Authentication code required")
+        matches(NEW_PASSWORD, after.currentPassword)
+        notices.length == 1
     }
 })

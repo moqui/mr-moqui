@@ -32,8 +32,10 @@ pub(crate) const PRE_AUTHC_USERNAME: &str = "moquiPreAuthcUsername";
 pub(crate) const AUTHC_FACTOR_REQUIRED: &str = "moquiAuthcFactorRequired";
 pub(super) const PASSWORD_CHANGE_REQUIRED: &str = "moquiPasswordChangeRequired";
 pub(super) const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
-/// The marker itself: `{userId, proof, at, standing, attempt}`.
+/// The marker itself: `{userId, proof, at, standing, attempt}`, and [`SIGN_IN_CODE`] for that proof.
 pub(super) const PRE_AUTHC: &str = "moquiPreAuthc";
+/// Which code [`Proof::SignInCode`] is of: its `userResetPasswordId`.
+const SIGN_IN_CODE: &str = "signInCode";
 
 /// How long a proof waits for its next step: time for a mailed or texted code to arrive.
 const WAIT_MILLIS: i64 = 10 * 60 * 1000;
@@ -50,6 +52,9 @@ pub enum Proof {
     Password,
     /// The reset password that was mailed (`reset#Password`): a new password follows, never a sign-in.
     ResetPassword,
+    /// The sign-in code that somebody made for the account (`issue#SignInCode`), while it is open: a new password follows,
+    /// never a sign-in.
+    SignInCode,
     /// A key, an app password or an identity provider, whose account must change its password first. It names the user
     /// for the form; the change asks for the old password.
     Credential,
@@ -64,6 +69,7 @@ impl Proof {
             Self::SignIn => "signIn",
             Self::Password => "password",
             Self::ResetPassword => "resetPassword",
+            Self::SignInCode => "signInCode",
             Self::Credential => "credential",
             Self::FactorRecovery => "factorRecovery",
         }
@@ -73,7 +79,7 @@ impl Proof {
     fn wait_millis(self) -> i64 {
         match self {
             Self::FactorRecovery => ENROL_MILLIS,
-            Self::SignIn | Self::Password | Self::ResetPassword | Self::Credential => WAIT_MILLIS,
+            Self::SignIn | Self::Password | Self::ResetPassword | Self::SignInCode | Self::Credential => WAIT_MILLIS,
         }
     }
 
@@ -82,6 +88,7 @@ impl Proof {
             Self::SignIn,
             Self::Password,
             Self::ResetPassword,
+            Self::SignInCode,
             Self::Credential,
             Self::FactorRecovery,
         ]
@@ -114,7 +121,10 @@ impl Step {
     fn takes(self, proof: Proof) -> bool {
         match self {
             Self::SignIn => proof == Proof::SignIn,
-            Self::PasswordChange => matches!(proof, Proof::SignIn | Proof::Password | Proof::ResetPassword),
+            Self::PasswordChange => matches!(
+                proof,
+                Proof::SignIn | Proof::Password | Proof::ResetPassword | Proof::SignInCode
+            ),
             Self::Enrol => proof == Proof::FactorRecovery,
         }
     }
@@ -232,6 +242,12 @@ fn standing(marker: &Json) -> Result<Option<(EntityValue, Proof)>, Error> {
     let Some(account) = account_now(&login::entity_facade()?, text("userId"))? else {
         return Ok(None);
     };
+    // a sign-in code that ended meanwhile, or another made since, is no proof any more
+    if proof == Proof::SignInCode
+        && login::open_sign_in_code(&login::entity_facade()?, text("userId"))?.as_deref() != Some(text(SIGN_IN_CODE))
+    {
+        return Ok(None);
+    }
     let now = PasswordStanding::with_or_without_password(&account)?;
     Ok(proved.is_still(&now).then_some((account, proof)))
 }
@@ -243,16 +259,23 @@ fn standing(marker: &Json) -> Result<Option<(EntityValue, Proof)>, Error> {
 ///
 /// Returns a storage error, and an error when there is no such account.
 pub fn keep_password_proof(user_id: &str, proof: Proof) -> Result<(), Error> {
-    if !matches!(proof, Proof::Password | Proof::ResetPassword) {
+    if !matches!(proof, Proof::Password | Proof::ResetPassword | Proof::SignInCode) {
         return Err(Error::new(
-            "A password change waits only on a password or a reset password",
+            "A password change waits only on a password, a reset password or a sign-in code",
         ));
     }
     let _authz = login::without_authz();
-    let account = login::find_user_id(&login::entity_facade()?, user_id)?
-        .ok_or_else(|| Error::new(format!("No account {user_id}")))?;
+    let facade = login::entity_facade()?;
+    let account = login::find_user_id(&facade, user_id)?.ok_or_else(|| Error::new(format!("No account {user_id}")))?;
     session::set_session_attribute(AUTHC_FACTOR_REQUIRED, None);
-    note(&account, proof)
+    note(&account, proof)?;
+    if proof == Proof::SignInCode {
+        if let Some(mut marker) = session::session_attribute_values().remove(PRE_AUTHC) {
+            marker[SIGN_IN_CODE] = json!(login::open_sign_in_code(&facade, user_id)?);
+            session::set_session_attribute_json(PRE_AUTHC, Some(marker));
+        }
+    }
+    Ok(())
 }
 
 /// Turn this session's sign-in, which waits for the second factor's code of `user_id`, into the enrolment of a new factor
