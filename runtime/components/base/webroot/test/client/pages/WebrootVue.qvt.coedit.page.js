@@ -613,3 +613,53 @@ test("rejoin false joins again with the same doc while the room's seed is the sa
         ed.done();
     }
 });
+
+test("a page's picture is shown from its own address, while the shared document, its HTML and a copied piece keep _attachments/x.png", async () => {
+    const picture = (name) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><title>' + name + "</title></svg>");
+    const doc = new Y.Doc();
+    const awareness = new T.Awareness(doc);
+    const image = new Y.XmlElement("image");
+    image.setAttribute("src", "_attachments/x%201.png");
+    image.setAttribute("alt", "The shelf");
+    const other = new Y.XmlElement("image");
+    other.setAttribute("src", picture("own"));
+    typeParagraph(doc, "Read it");
+    doc.getXmlFragment("default").push([image, other]);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = Vue.createApp({
+        data: () => ({ collab: { doc, awareness, user: { name: "Ann", color: "#1e88e5" } } }),
+        methods: { imageSource(src) { const name = moqui.markdown.attachmentName(src); return name && picture(name); } },
+        template: '<m-rich-text ref="rich" :collab="collab" :image-source="imageSource"></m-rich-text>'
+    });
+    app.use(Quasar);
+    Object.entries(moqui.qvt.components).forEach(([name, component]) => app.component(name, component));
+    const vm = app.mount(host);
+    try {
+        for (let i = 0; i < 200 && !vm.$refs.rich.editor; i++) await sleep(10);
+        const editor = vm.$refs.rich.editor;
+        const shown = () => Array.from(host.querySelectorAll(".ProseMirror img")).map((el) => [el.getAttribute("src"), el.getAttribute("alt")]);
+        assert.deepEqual(shown(), [[picture("x 1.png"), "The shelf"], [picture("own"), null]]);
+        const saved = '<img src="_attachments/x%201.png" alt="The shelf">';
+        assert.ok(editor.getHTML().includes(saved), editor.getHTML());
+        // copied and pasted over it, as the browser does
+        const at = editor.state.doc.firstChild.nodeSize;
+        editor.commands.setNodeSelection(at);
+        const copied = editor.view.serializeForClipboard(editor.state.selection.content()).dom.innerHTML;
+        assert.ok(copied.includes('src="_attachments/x%201.png"') && !copied.includes(picture("x 1.png")), copied);
+        editor.view.pasteHTML(copied);
+        assert.ok(paragraphs(doc).includes('src="_attachments/x%201.png"'), paragraphs(doc));
+        // another address of the image is shown as that one's
+        editor.chain().setNodeSelection(at).updateAttributes("image", { src: "_attachments/y.png" }).run();
+        assert.equal(shown()[0][0], picture("y.png"));
+        const text = paragraphs(doc);
+        assert.ok(text.includes("_attachments/y.png") && !text.includes("x%201") && !text.includes(picture("y.png")), text);
+    } finally {
+        app.unmount();
+        host.remove();
+        awareness.destroy();
+        doc.destroy();
+    }
+    const named = ["_attachments/a.png", "./_attachments/a%2Bb+c.png", "_attachments/50%.png", "_attachments/", "_attachments/a/b.png", "x/_attachments/a.png", "https://example.com/_attachments/a.png", null];
+    assert.deepEqual(named.map(moqui.markdown.attachmentName), ["a.png", "a+b+c.png", "50%.png", null, null, null, null, null]);
+});
