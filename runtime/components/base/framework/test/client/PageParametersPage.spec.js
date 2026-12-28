@@ -116,17 +116,26 @@ feature("two tabs on two places each stay on theirs, and one opened with none sa
     }
 })
 
-feature("a write that names no place, or two, is refused and says what to do", {
+feature("the app is in the App List, though it takes a parameter", {
+    expect() {
+        // the page alone, as the menu of the pages around it lists the apps too
+        session(PERSON).get("/apps/AppList?lastStandalone=true").text.includes("/apps/pageParameterTest") == true
+    }
+})
+
+feature("a write that names no place, two, or one the user does not have, is refused and says what to do", {
     when() {
         const person = session(PERSON)
         const keep = (form, headers) => person.post("/apps/pageParameterTest/Page/keep", {form, accept: "json", headers}).text
         return {
             none: keep({note: "a"}),
-            two: keep({note: "a", testPlaceId: "PLACE_A"}, {"X-Moqui-Page-Parameters": "testPlaceId=PLACE_B"})
+            two: keep({note: "a", testPlaceId: "PLACE_A"}, {"X-Moqui-Page-Parameters": "testPlaceId=PLACE_B"}),
+            gone: keep({note: "a"}, {"X-Moqui-Page-Parameters": "testPlaceId=PLACE_GONE"})
         }
     },
-    then({none, two}) {
+    then({none, two, gone}) {
         none.includes("Open this page again") == true
         two.includes("Open this page again") == true
+        gone.includes("Open this page again") == true
     }
 })

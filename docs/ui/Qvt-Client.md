@@ -156,11 +156,14 @@ other, and one with a `required` parameter is in neither.
 
 - **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares.
   In qvt, html and tui a single form, a list's header form, its Clear, its columns form, its row forms and its saved finds have it too,
-  but for a form with a field of that name, whose value goes. A template gets it with `getPageParameterMap()` of a URL.
+  but for a form with a field of that name, whose value goes. Under a root that checks writes such a field may hold only the page's
+  own value: for the choice of another one (the household a record moves to) give the field another name, such as `toPlaceId`. A
+  template gets it with `getPageParameterMap()` of a URL.
 - **Requests of the page.** Every request of `moqui.request` to this site, and of a fetch or an upload of a screen's own that takes
   `moqui.tabHeaders()`, has the header `X-Moqui-Page-Parameters` (`placeId=PLACE_B`, a query string). The server reads it only for a path under
   a root that declares the name, and only where the request does not say it itself; then it is a parameter of the request as any
-  other. What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.
+  other. What a response saved in the session for the next request (`save-parameters`) never counts: that one may be another tab's.
+  What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.
 - **What the page is of.** The menu data's answer says the values the root settled on, in the same header, with a name that has
   none left blank. The first is the page's (`moqui.pageParameters`) until it loads anew, and it is put in the address when that said
   none, so a bookmark, a reload and Back open the same page. `$root.setUrl`, `m-link` and the other links of the shell add it to a URL of
@@ -169,11 +172,15 @@ other, and one with a `required` parameter is in neither.
   has that one), opens it as a new document, so nothing drawn or half typed for one is shown or sent in the other. A notification's link is such a URL;
   one that names none opens for the value of the page it is clicked in.
 - **Writes.** With `required-on-write` (`true`, or a condition read after the always-actions of the path), a transition with actions that is
-  not `read-only` is refused when it is sent no value, or two that differ (a form of one page sent from another), with a message to
-  open the page again. Nothing of it runs; for two values not even the always-actions. The address of a write never needs the parameter
+  not `read-only` is refused when it is sent no value, two that differ (a form of one page sent from another), or one that the root did
+  not settle on (the user no longer has that one), with a message to open the page again. Nothing of it runs; for two values not even
+  the always-actions. The last holds whatever the condition says. So the root may fall back to another value for a read, as above, and
+  a write is never saved under it. The address of a write never needs the parameter
   (one with a query is refused): its form or the header has it.
 - **Later sends.** Chat's outbox keeps the page's values with each message, so one sent later, from another tab or by the desktop app,
   goes where it was written.
+- **Scheduled finds.** A saved find sent by email keeps the page's values (`ScreenScheduled.pageParameters`): it renders for them, and
+  sends nothing once the root settles on others.
 - **The terminal client** learns them from the header of a screen's answer and names them in what it asks from there.
 
 `moqui.request`'s option `pageParameters` sends other values than the page's (`{}` for none).

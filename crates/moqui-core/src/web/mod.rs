@@ -19,7 +19,7 @@
 
 use crate::context::conf_env;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -283,6 +283,10 @@ struct WebSlot {
     parameters: BTreeMap<String, Value>,
     /// [`set_page_parameters`].
     page_parameters: Vec<(String, String)>,
+    /// [`set_saved_names`].
+    saved_names: BTreeSet<String>,
+    /// [`own_page_parameter`].
+    page_names: BTreeSet<String>,
     /// Uploaded files by field name, and `_fileUploadList`.
     multipart: BTreeMap<String, Value>,
     /// What the last response saved for this page, taken from the session when first asked for.
@@ -369,6 +373,8 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
         slot.borrow_mut().replace(WebSlot {
             parameters,
             page_parameters: Vec::new(),
+            saved_names: BTreeSet::new(),
+            page_names: BTreeSet::new(),
             multipart: BTreeMap::new(),
             saved: None,
             error_parameters: BTreeMap::new(),
@@ -438,6 +444,39 @@ pub(crate) fn page_parameter(name: &str) -> Option<String> {
                 .map(|(_, value)| value.clone())
         })
     })
+}
+
+/// Keep the names of the parameters the request does not have itself: the last response of its session saved them, which
+/// may be one of another tab.
+pub(crate) fn set_saved_names(names: BTreeSet<String>) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.saved_names = names;
+        }
+    });
+}
+
+/// Take `name` as a page parameter (`screen/root_parameters.rs`), which the session never keeps for a request: a value of
+/// it the last response saved is dropped, and this one saves none ([`is_page_parameter`]). Whether there was such a value.
+pub(crate) fn own_page_parameter(name: &str) -> bool {
+    WEB.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(web) = slot.as_mut() else {
+            return false;
+        };
+        web.page_names.insert(name.to_string());
+        web.error_parameters.remove(name);
+        let saved = web.saved_names.contains(name);
+        if saved {
+            web.parameters.remove(name);
+        }
+        saved
+    })
+}
+
+/// Whether the request's screens declare `name` as a page parameter ([`own_page_parameter`]).
+pub(crate) fn is_page_parameter(name: &str) -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_names.contains(name)))
 }
 
 pub fn parameters() -> BTreeMap<String, Value> {

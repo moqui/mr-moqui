@@ -34,6 +34,8 @@ use crate::context::{Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::script;
 
+use super::url::ScreenUrlInfo;
+
 pub(super) fn facade() -> Result<EntityFacade, Error> {
     ExecutionContext::with_current(|ec| ec.factory().entity())
         .flatten()
@@ -373,7 +375,8 @@ pub(crate) fn user_default_find_id(screen_location: &str) -> Result<Option<Strin
 }
 
 /// The newest `ScreenScheduled` of a saved find for the user, else for one of the user's groups, as
-/// `ScreenForm.getFormListFindScreenScheduled`: `{renderMode, cronExpression, cronDescription}`, or None.
+/// `ScreenForm.getFormListFindScreenScheduled`: `{renderMode, cronExpression, cronDescription}`, or None. Under an app root
+/// with page parameters, one of the page's values: a find is scheduled for each of them on its own.
 ///
 /// # Errors
 ///
@@ -384,12 +387,16 @@ pub(crate) fn form_list_find_screen_scheduled(find_id: &str) -> Result<Option<Va
     };
     let facade = facade()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let all = facade
+    let page = super::with_current_render(|state| super::root_parameters::query(&state.url_info)).unwrap_or_default();
+    let all: Vec<EntityValue> = facade
         .find("moqui.screen.ScreenScheduled")?
         .eq("formListFindId", Value::string(find_id))
         .order_by("screenScheduledId", true)
         .list()?
-        .into_values();
+        .into_values()
+        .into_iter()
+        .filter(|row| text(row, "pageParameters") == page)
+        .collect();
     let mut scheduled = all.iter().find(|row| text(row, "userId") == user).cloned();
     if scheduled.is_none() {
         let groups = crate::user::current_user_groups()?;
@@ -598,7 +605,7 @@ fn find_by_group(facade: &EntityFacade, find_id: &str) -> Result<bool, Error> {
 
 /// The `formSaveFind` transition, as `processFormSavedFind`: returns the saved find to show next, if any. It needs a
 /// user, and a find is scheduled or made a default only by a user it belongs to, directly or through a group.
-pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<String>, Error> {
+pub(crate) fn process_saved_find(transition_screen: &str, info: &ScreenUrlInfo) -> Result<Option<String>, Error> {
     let facade = facade()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some(user) = user_id() else {
@@ -622,7 +629,7 @@ pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<Strin
         return delete_find(&facade, &user, &find_id, existing.is_some());
     }
     if context_has("ScheduleFind") {
-        return schedule_find(&facade, &user, find_id, existing.as_ref());
+        return schedule_find(&facade, &user, find_id, existing.as_ref(), info);
     }
     if context_has("ClearDefault") {
         return clear_default(&facade, &user, &find_id);
@@ -753,6 +760,7 @@ fn schedule_find(
     user: &str,
     find_id: String,
     existing: Option<&EntityValue>,
+    info: &ScreenUrlInfo,
 ) -> Result<Option<String>, Error> {
     let Some(find) = existing else {
         add_error(&format!("Saved find with ID {find_id} not found, not scheduling"));
@@ -808,6 +816,10 @@ fn schedule_find(
         ("userId", user.to_string()),
     ] {
         scheduled.set(name, Value::string(value));
+    }
+    let page = super::root_parameters::query(info);
+    if !page.is_empty() {
+        scheduled.set("pageParameters", Value::string(page));
     }
     scheduled.create(facade)?;
     ExecutionContext::with_current(|ec| ec.message().add_message("Saved find scheduled to send by email"));

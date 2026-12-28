@@ -257,7 +257,7 @@ Form responses, database forms and scheduled screen renders.
 | `get#FormResponseStats` | `formId*` → `formResponseCount` and counts by field |
 | `publish#DbForm` | `formId*`, `fromDate`, `fieldNames` → `publishedFieldNames`: start the drafts of a dated form |
 | `evaluate#DbFormDependencies` | `formId*`, `values`, `asOfDate` → `visibleFieldNames`, `hiddenFieldNames`, `requiredFieldNames`, `missingFieldNames` |
-| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing |
+| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing, nor is one who no longer has what the find's page was opened for (`pageParameters`) |
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 

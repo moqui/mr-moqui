@@ -30,7 +30,7 @@ const ROOT: &str = r#"<screen require-authentication="false">
     <transition name="menuData" read-only="true" allow-extra-path="true"><actions><script><![CDATA[
         const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
         if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
-    ]]></script></actions><default-response type="none"/></transition>
+    ]]></script></actions><default-response type="none" save-parameters="true"/></transition>
     <transition name="shellData" read-only="true"><actions><script>ec.web.sendJsonResponse(sri.getShellData())</script></actions>
         <default-response type="none"/></transition>
     <subscreens default-item="apps"/>
@@ -52,6 +52,8 @@ const HOUSES: &str = r#"<screen default-menu-title="Houses">
 
 const FIND: &str = r#"<screen default-menu-title="Find">
     <transition name="look" read-only="true"><actions><script>ec.web.sendJsonResponse({houseId: houseId, asked: ec.web.parameters.houseId || null})</script></actions>
+        <default-response type="none"/></transition>
+    <transition name="schedule" read-only="true"><actions><script>ec.web.sendJsonResponse({schedule: sri.getFormListFindScreenScheduled('HF1')})</script></actions>
         <default-response type="none"/></transition>
     <transition name="save"><actions><script>ec.message.addMessage('saved in ' + houseId)</script></actions><default-response url="."/></transition>
     <actions><script>rows = [{a: 'A1'}]</script></actions>
@@ -87,8 +89,9 @@ impl Site {
         write(
             "Root/apps/plain.xml",
             r#"<screen default-menu-title="Plain">
-                <transition name="look" read-only="true"><actions><script>ec.web.sendJsonResponse({asked: ec.web.parameters.houseId || null, houseId: ec.context.get('houseId') || null})</script></actions>
+                <transition name="look" read-only="true"><actions><script>ec.web.sendJsonResponse({asked: ec.web.parameters.houseId || null, houseId: ec.context.get('houseId') || null, tab: ec.context.get('tab') || null})</script></actions>
                     <default-response type="none"/></transition>
+                <transition name="keep" read-only="true"><default-response type="none" save-parameters="true"/></transition>
                 <widgets><label text="plain"/></widgets></screen>"#,
         );
         let world = World::open("");
@@ -128,6 +131,19 @@ impl Site {
         let response = self.send(username, post, page);
         let answer: Json = serde_json::from_str(&response.body_text()).unwrap_or(Json::Null);
         (response.status, format!("{}{}", answer["messages"], answer["errors"]))
+    }
+
+    /// What Bob's session is answered at `path` with this header, one request after another in one session.
+    fn in_session(&self, session: &mut Option<String>, mut request: WebRequest, page: Option<&str>) -> WebResponse {
+        request.session_cookie.clone_from(session);
+        request.set_header("sec-fetch-site", "same-origin");
+        request.set_header("sec-fetch-dest", "empty");
+        let response = self.send("bob", request, page);
+        if let Some(cookie) = super::header_value(&response, "Set-Cookie") {
+            let pair = cookie.split(';').next().unwrap();
+            *session = pair.split_once('=').map(|(_, value)| value.to_string());
+        }
+        response
     }
 
     fn saved_find(&self) {
@@ -198,7 +214,10 @@ fn a_request_names_the_page_parameter_in_its_header_for_the_root_that_declares_i
     assert_eq!(look(find, &[], Some("houseId=H9"))["houseId"], "H1");
     // no other name, and nothing for a root that declares none
     let plain = look("/apps/plain/look", &[], Some("houseId=H2"));
-    assert_eq!(plain, serde_json::json!({ "asked": null, "houseId": null }));
+    assert_eq!(
+        plain,
+        serde_json::json!({ "asked": null, "houseId": null, "tab": null })
+    );
 }
 
 #[test]
@@ -260,6 +279,91 @@ fn a_write_names_the_page_parameter_once_where_its_root_asks_for_it() {
     // the condition: a person with no house writes with none
     let (status, said) = site.save("nobody", "note=a", None);
     assert!(status == 200 && said.contains("saved in"), "{status} {said}");
+}
+
+/// The root settles on another value for a read; a write that names one it did not take is not saved under that.
+#[test]
+fn a_write_for_what_the_user_no_longer_has_is_not_made_for_another() {
+    let site = Site::new("gone");
+    for (user, body, page) in [
+        ("bob", "houseId=H9", None),
+        ("bob", "note=a", Some("houseId=H9")),
+        ("nobody", "houseId=H1", None),
+    ] {
+        let (_, said) = site.save(user, body, page);
+        assert!(
+            said.contains("Open this page again") && !said.contains("saved in"),
+            "{user} {body} {page:?}: {said}"
+        );
+    }
+}
+
+/// A response may save its request's parameters for the session's next request, as the menu data does, and that may be
+/// another tab's: each request is of what it names itself, in its header here, and one that names none has none.
+#[test]
+fn what_one_tab_was_opened_for_does_not_reach_the_next_request_of_another() {
+    let site = Site::new("tabs");
+    let mut session = None;
+    let mut after_the_other_tab = |saves: &str, next: WebRequest, page: Option<&str>| {
+        let mut first = request("GET", saves);
+        first.query = vec![("houseId".into(), "H2".into()), ("tab".into(), "two".into())];
+        assert_eq!(site.in_session(&mut session, first, None).status, 200, "{saves}");
+        let response = site.in_session(&mut session, next, page);
+        let header = response.header(PAGE_PARAMETERS_HEADER).map(str::to_string);
+        (serde_json::from_str::<Json>(&response.body_text()).unwrap(), header)
+    };
+    let look = |app: &str| request("GET", &format!("/apps/{app}/look"));
+    let save = || {
+        let mut post = form_post("/apps/houses/Find/save", "note=a");
+        post.set_header("accept", "application/json");
+        post
+    };
+    // the menu data of a page of the app, and an answer of an app that knows no houses
+    for saves in ["/menuData/apps/houses/Find", "/apps/plain/keep"] {
+        let (read, _) = after_the_other_tab(saves, look("houses/Find"), Some("houseId=H1"));
+        assert_eq!(read, serde_json::json!({ "houseId": "H1", "asked": "H1" }), "{saves}");
+        let (read, _) = after_the_other_tab(saves, look("houses/Find"), None);
+        assert_eq!(read["asked"], Json::Null, "{saves}");
+        let (_, told) = after_the_other_tab(saves, request("GET", "/menuData/apps/houses/Find"), None);
+        assert_eq!(told.as_deref(), Some("houseId=H1"), "{saves}");
+        let (saved, _) = after_the_other_tab(saves, save(), Some("houseId=H1"));
+        assert!(
+            saved["messages"].to_string().contains("saved in H1"),
+            "{saves}: {saved}"
+        );
+        let (refused, _) = after_the_other_tab(saves, save(), None);
+        assert!(
+            refused.to_string().contains("Open this page again"),
+            "{saves}: {refused}"
+        );
+    }
+    // nor is the page of an app that knows no houses told one, though what else was saved goes on as ever
+    let (plain, _) = after_the_other_tab("/menuData/apps/houses/Find", look("plain"), None);
+    assert_eq!(
+        plain,
+        serde_json::json!({ "asked": null, "houseId": null, "tab": "two" })
+    );
+}
+
+/// A find is scheduled for the value of its page, and shown as scheduled on the pages of that value.
+#[test]
+fn a_scheduled_find_keeps_what_its_page_was_opened_for() {
+    let site = Site::new("scheduled");
+    site.saved_find();
+    let body = "houseId=H2&formListFindId=HF1&ScheduleFind=Y&screenPath=/apps/houses/Find&cronSelected=0+0+6+*+*+%3F";
+    let response = site.send("bob", form_post("/apps/houses/Find/formSaveFind", body), None);
+    assert!(response.status < 400, "{}", response.body_text());
+    let scheduled = site.world.facade.find("moqui.screen.ScreenScheduled").unwrap();
+    let scheduled = scheduled.eq("formListFindId", Value::string("HF1")).list().unwrap();
+    let kept: Vec<_> = scheduled
+        .into_values()
+        .iter()
+        .map(|row| moqui_lib::object::to_plain_string(row.get("pageParameters").unwrap()))
+        .collect();
+    assert_eq!(kept, ["houseId=H2"]);
+    let shown = |page| site.json("/apps/houses/Find/schedule", &[], Some(page))["schedule"].clone();
+    assert_eq!(shown("houseId=H2")["cronExpression"], "0 0 6 * * ?");
+    assert_eq!(shown("houseId=H1"), Json::Null);
 }
 
 #[test]

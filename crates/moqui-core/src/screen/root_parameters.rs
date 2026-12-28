@@ -18,11 +18,12 @@
 //! An app root is a screen right under the apps root (`/apps/<name>`). The `<parameter>` elements it declares with no `from`
 //! or `value` are its page parameters. The links the server builds have them, as those of any screen of a path, and so do its
 //! forms. What a page asks for itself (a `.qvue` screen's fetch, an upload) names them in [`PAGE_PARAMETERS_HEADER`], which
-//! counts only for a path under a root that declares the name, and only where the request does not name it itself. A web
-//! page learns their values from the same header of the menu data's answer, the terminal client from that of a screen's.
+//! counts only for a path under a root that declares the name, and only where the request does not name it itself. What a
+//! response saved in the session for the next request never counts: that request may be another tab's. A web page learns their values from the same header of the menu data's answer, the terminal client from that of a screen's.
 //!
 //! A root that says `required-on-write` on one refuses a write that names two values that differ, before anything of its
-//! path runs, and one that names none, once the path's always-actions ran.
+//! path runs, and once the path's always-actions ran one that names none, or one they settled otherwise: a write is never
+//! of another value than its page shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use moqui_lib::string::url_encode;
 use super::definition::{ParameterDef, ScreenDef};
 use super::render::Job;
 use super::url::ScreenUrlInfo;
-use crate::context::Error;
+use crate::context::{Error, ExecutionContext};
 use crate::web::{self, WebRequest};
 use crate::{l10n, script};
 
@@ -78,13 +79,17 @@ pub(super) fn named_in(request: &WebRequest) -> Vec<(String, String)> {
 }
 
 /// The parameters of `job` with the page parameters its header names that the path's app root declares and the request does
-/// not name itself; none when that adds nothing.
+/// not name itself, and without those only its session kept; none when that changes nothing.
 pub(super) fn filled(job: &Job<'_>, info: &ScreenUrlInfo) -> Option<BTreeMap<String, Value>> {
     let named = named_in(job.request);
     let mut out: Option<BTreeMap<String, Value>> = None;
     for parameter in info.page_parameters() {
         let name = &parameter.name;
-        let own = job.parameters.get(name).is_some_and(|value| !texts(value).is_empty())
+        let kept = web::own_page_parameter(name);
+        if kept {
+            out.get_or_insert_with(|| job.parameters.clone()).remove(name);
+        }
+        let own = (!kept && job.parameters.get(name).is_some_and(|value| !texts(value).is_empty()))
             || info.inline_parameters.get(name).is_some_and(|value| !value.is_empty());
         if own {
             continue;
@@ -103,6 +108,9 @@ pub(super) fn filled(job: &Job<'_>, info: &ScreenUrlInfo) -> Option<BTreeMap<Str
 /// for a request about the page at `info` that is not of its path (the menu data).
 pub(super) fn set_from_header(info: &ScreenUrlInfo) -> Result<(), Error> {
     for parameter in info.page_parameters() {
+        if web::own_page_parameter(&parameter.name) {
+            script::set_context_name(&parameter.name, Value::Null)?;
+        }
         let empty = script::context_value(&parameter.name).is_none_or(|value| moqui_lib::object::is_empty(&value));
         if let Some(value) = web::page_parameter(&parameter.name).filter(|_| empty) {
             script::set_context_name(&parameter.name, Value::string(value))?;
@@ -111,16 +119,45 @@ pub(super) fn set_from_header(info: &ScreenUrlInfo) -> Result<(), Error> {
     Ok(())
 }
 
+/// The value of a page parameter as the always-actions of the path left it, blank for none.
+fn settled(parameter: &ParameterDef) -> String {
+    script::context_value(&parameter.name)
+        .map(|value| l10n::sent_text(&value))
+        .unwrap_or_default()
+}
+
+/// The page parameters of `info` that have a value now, as a query string: what a later render of the page is given
+/// (`ScreenScheduled.pageParameters`).
+pub(super) fn query(info: &ScreenUrlInfo) -> String {
+    let named: Vec<String> = info
+        .page_parameters()
+        .map(|parameter| (&parameter.name, settled(parameter)))
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(&value)))
+        .collect();
+    named.join("&")
+}
+
+/// Keep what the page rendered is of on the shared map, as `_pageParameters`: a render for a value asked earlier (a
+/// scheduled find's) reads there whether the root still took it.
+pub(super) fn note(info: &ScreenUrlInfo) {
+    let mut values = moqui_lib::object::ValueMap::default();
+    for parameter in info.page_parameters() {
+        values.insert(parameter.name.clone(), Value::string(settled(parameter)));
+    }
+    if !values.is_empty() {
+        let _ = ExecutionContext::with_current(|ec| {
+            ec.shared_map()
+                .insert("_pageParameters".to_string(), Value::Map(values));
+        });
+    }
+}
+
 /// Tell the client the page parameters of `info` and their values now, in the answer's header, when its app root declares any.
 pub(super) fn tell(info: &ScreenUrlInfo) {
     let told: Vec<String> = info
         .page_parameters()
-        .map(|parameter| {
-            let value = script::context_value(&parameter.name)
-                .map(|value| l10n::sent_text(&value))
-                .unwrap_or_default();
-            format!("{}={}", url_encode(&parameter.name), url_encode(&value))
-        })
+        .map(|parameter| format!("{}={}", url_encode(&parameter.name), url_encode(&settled(parameter))))
         .collect();
     if !told.is_empty() {
         web::set_header(PAGE_PARAMETERS_HEADER, Some(&told.join("&")));
@@ -168,11 +205,16 @@ pub(super) fn write_differs(job: &Job<'_>, info: &ScreenUrlInfo) -> bool {
     checked(info).any(|(parameter, _)| sent(job, info, parameter).len() > 1)
 }
 
-/// Whether a write names no value of a page parameter its root wants named. Asked once the always-actions of the path ran,
-/// which the condition reads.
-pub(super) fn write_names_none(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<bool, Error> {
+/// Whether a write names no value of a page parameter its root wants named, or one that is not what the root settled on (it
+/// is no more the user's), which would write for another than the page shows. Asked once the always-actions of the path
+/// ran, which the condition reads.
+pub(super) fn write_refused(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<bool, Error> {
     for (parameter, holds) in checked(info) {
-        if sent(job, info, parameter).is_empty() && script::eval_condition(holds)? {
+        let refused = match sent(job, info, parameter).first() {
+            Some(named) => settled(parameter).trim() != named,
+            None => script::eval_condition(holds)?,
+        };
+        if refused {
             return Ok(true);
         }
     }

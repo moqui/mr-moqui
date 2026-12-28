@@ -305,7 +305,7 @@ Forms and lists:
 | `getSavedFindFullLocation(formName)` | The location a saved find is kept under: the screen and form, plus `#entity` or `#service` for a dynamic form |
 | `getUserFormListFinds(formName)` | The saved finds of the user and the user's groups for the form |
 | `getUserDefaultFormListFindId()` | The user's default saved find of the screen, or null |
-| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null |
+| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null; under an app root with page parameters, the one for the page's values |
 
 URLs (`host/urls.rs`):
 

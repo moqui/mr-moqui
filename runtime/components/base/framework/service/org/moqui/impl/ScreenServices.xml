@@ -113,6 +113,13 @@ along with this software (see the LICENSE.md file). If not, see
                 bodyParameters = {pageNoLimit: 'true', emailSubject: emailSubject, title: emailSubject, screenPath: screenPath, webHostName: webHostName}
                 for (const [key, value] of Object.entries(bodyParameters)) context[key] = value
 
+                // What the page the find was scheduled in was opened for, such as one organization of several, and the email's
+                // link has it (ScreenRenderEmail.xml)
+                const pageText = String(screenScheduled.pageParameters || "")
+                const pageParameters = Object.fromEntries(pageText.split("&").filter(Boolean)
+                    .map(pair => pair.split("=").map(part => decodeURIComponent(part.replaceAll("+", " ")))))
+                if (pageText) bodyParameters.pageParameters = pageText
+
                 // The render, and what is read of it after: the attachment, and the form-list counters, which are on the shared
                 // map of the execution context that renders
                 const render = () => {
@@ -121,7 +128,8 @@ along with this software (see the LICENSE.md file). If not, see
                     // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
                     const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
                             .screenPath(screenPath).renderMode(renderMode)
-                    if (formListFindId) screenRender.parameters({formListFindId: formListFindId})
+                    screenRender.parameters(formListFindId ? {...pageParameters, formListFindId: formListFindId} : pageParameters)
+                    ec.context.sharedMap._pageParameters = null
                     // TODO: consider config or something for protocol and port
                     if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)
                     if (renderMode == "xsl-fo") {
@@ -154,6 +162,12 @@ along with this software (see the LICENSE.md file). If not, see
                         if (screenBytes != null && screenBytes.length > 0) {
                             attachment = {fileName: filename, contentType: ec.screen.getMimeTypeByMode(renderMode), contentBytes: screenBytes}
                         }
+                    }
+                    // the root settled on something else than what was scheduled, which the user no longer has: that is not sent
+                    const settled = ec.context.sharedMap._pageParameters
+                    if (Object.entries(pageParameters).some(([name, value]) => String(settled?.[name] ?? "") !== value)) {
+                        ec.logger.warn(`Not sending or saving ScreenScheduled ${screenScheduledId}, ${screenPath} is no longer available to user ${screenScheduled.userId} for ${pageText}`)
+                        attachment = null
                     }
                     return {attachment: attachment, formListRendered: ec.context.sharedMap._formListRendered,
                         formListResultCount: ec.context.sharedMap._formListResultCount}

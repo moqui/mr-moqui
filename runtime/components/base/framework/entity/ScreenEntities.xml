@@ -39,6 +39,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="paused" type="text-indicator"><description>Y: the runner skips it (render#ScheduledScreens), a
             screen schedule or a report schedule alike</description></field>
         <field name="screenPath" type="text-medium"/>
+        <field name="pageParameters" type="text-medium"><description>What the page of the app was opened for when the find was
+            scheduled (docs/ui/Qvt-Client.md, "Page parameters"), a query string: the render is for the same, and nothing is
+            sent once the user may no longer have it</description></field>
         <field name="formListFindId" type="id"/>
         <field name="renderMode" type="text-short"><description>Defaults to 'csv', can also use 'html-print' (or its older name 'xsl-fo'), with PDF rendering through the PDF renderer, or 'xlsx'</description></field>
         <field name="noResultsAbort" type="text-indicator">

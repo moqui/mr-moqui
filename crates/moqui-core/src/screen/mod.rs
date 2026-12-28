@@ -440,6 +440,8 @@ fn handle(
     let error_parameters = user::session::take_error_parameters();
     let once = !saved.is_empty() || !error_parameters.is_empty();
     let own = parameters;
+    let mut saved_names: std::collections::BTreeSet<String> =
+        saved.keys().filter(|name| !own.contains_key(*name)).cloned().collect();
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
     let fixed = device.as_ref().and_then(|device| device.scope().parameter.clone());
@@ -452,6 +454,7 @@ fn handle(
             .collect();
         all.extend(parameters.iter().map(|(name, value)| (name.clone(), value.clone())));
         if let Some((name, value)) = fixed {
+            saved_names.remove(&name);
             all.insert(name, Value::String(value));
         }
         merged = all;
@@ -463,6 +466,7 @@ fn handle(
     }
     web::set_multipart(multipart.clone());
     web::set_once(once);
+    web::set_saved_names(saved_names);
     web::set_error_parameters(error_parameters);
     web::set_host(request.header("host").unwrap_or(""));
     web::set_request_info(request);

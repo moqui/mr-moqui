@@ -1377,6 +1377,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     if state.render_mode == "tui" {
         super::root_parameters::tell(info);
     }
+    super::root_parameters::note(info);
 
     // A screen that sets saveFilename makes the response a download.
     if let Some(filename) = script::context_value("saveFilename").map(|value| text_of(Some(&value))) {
@@ -2485,8 +2486,9 @@ fn run_transition_steps(
     )?;
     frames.hit_detail(Some(&state.content_type), true);
 
-    // nor does one that names none of a page parameter its root wants named, now that the always-actions say whether it does
-    if writes && !path_error_since(mark) && super::root_parameters::write_names_none(job, info)? {
+    // nor does one that names none of a page parameter its root wants named, or one the root did not take, now that the
+    // always-actions say so
+    if writes && !path_error_since(mark) && super::root_parameters::write_refused(job, info)? {
         let refused = super::root_parameters::open_again();
         ExecutionContext::with_current(|ec| ec.message().add_error(refused));
         let response = transition
@@ -2539,7 +2541,7 @@ fn run_transition_steps(
         }
         super::Implicit::FormSaveFind => {
             // The screen with only the saved find, which the render applies; else the screen as it was.
-            let shown = super::saved_finds::process_saved_find(&transition.screen_location)?;
+            let shown = super::saved_finds::process_saved_find(&transition.screen_location, info)?;
             let mut response = implicit_response(".");
             if let Some(id) = shown {
                 response.parameters.push(ParameterDef {
@@ -3243,7 +3245,7 @@ fn validation_map(error: &crate::context::ValidationError) -> BTreeMap<String, S
 
 /// The request parameters of a failed submit ride the session so the form shows what was typed, but for secrets.
 fn save_error_parameters() {
-    user::session::set_error_parameters(web::parameters());
+    user::session::set_error_parameters(kept_parameters());
 }
 
 /// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
@@ -3252,7 +3254,15 @@ fn save_parameters() {
     if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
         return;
     }
-    user::session::save_parameters(web::parameters());
+    user::session::save_parameters(kept_parameters());
+}
+
+/// The request's parameters the session may keep: a page parameter is of the page that sent it, and the session's next
+/// request may be another tab's (root_parameters.rs).
+fn kept_parameters() -> impl Iterator<Item = (String, Value)> {
+    web::parameters()
+        .into_iter()
+        .filter(|(name, _)| !web::is_page_parameter(name))
 }
 
 pub(super) fn with_query(mut location: String, parameters: &BTreeMap<String, String>) -> String {
