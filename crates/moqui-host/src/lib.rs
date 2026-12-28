@@ -1239,6 +1239,10 @@ where
             devtools_cmd::dispatch_autodoc(rest)?;
             Ok(None)
         }
+        [command, rest @ ..] if command == "surface" => {
+            devtools_cmd::dispatch_surface(rest)?;
+            Ok(None)
+        }
         [command, rest @ ..] if command == "term" => {
             #[cfg(all(feature = "devtools", feature = "tui"))]
             {
@@ -1340,6 +1344,21 @@ where
                 let _ = rest;
                 Err(moqui_lib::error::Error::new(
                     "moqui test-load: this build has no load runner (the test-client feature, which every package has)",
+                ))
+            }
+        }
+        [command, rest @ ..] if command == "journey" => {
+            #[cfg(feature = "test-client")]
+            {
+                moqui_core::seal::set_test_run();
+                test_client::dispatch_journey(rest)?;
+                Ok(None)
+            }
+            #[cfg(not(feature = "test-client"))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "moqui journey: this build has no journey runner (the test-client feature, which every package has)",
                 ))
             }
         }

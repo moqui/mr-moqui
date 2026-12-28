@@ -24,7 +24,19 @@ along with this software (see the LICENSE.md file). If not, see
     <q-form @submit="submit">
     <q-card flat bordered>
         <q-card-section>
-            <div class="text-h6">{{codeAsk ? t('Authentication code') : t('Sign in to a server')}}</div>
+            <div class="m-shell-sign-in-header">
+                <div class="text-h6">{{codeAsk ? t('Authentication code') : t('Sign in to a server')}}</div>
+                <q-btn flat round dense icon="sym_o_more_vert" :aria-label="t('More options')">
+                    <q-menu anchor="bottom right" self="top right">
+                        <q-list dense>
+                            <q-item clickable v-close-popup @click="reportIssue">
+                                <q-item-section>{{t('Report an issue')}}</q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
+                </q-btn>
+            </div>
+            <div v-if="reasonText" role="status" class="m-shell-sign-in-reason">{{reasonText}}</div>
             <div v-if="failed || error" role="alert" class="text-negative q-mt-sm">{{error || failed}}</div>
         </q-card-section>
         <q-card-section v-if="!codeAsk" class="q-gutter-y-sm">
@@ -92,12 +104,28 @@ const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) =
 // test tools read), kept only here for the second factor's step, and dropped when that step ends.
 const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
+const REASON_LABELS = {
+    session_expired: 'Your session expired. Sign in again to continue.',
+    unauthorized: 'Sign in again to continue.',
+    account_required: 'Sign in to use account features.'
+};
+const safeReturn = (raw) => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return '';
+    if (trimmed.startsWith('//')) return '';
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
+    if (!trimmed.startsWith('/') && !trimmed.startsWith('#') && !trimmed.startsWith('?')) return '';
+    return trimmed;
+};
 
 module.exports = {
     name: 'DesktopSignIn',
     // asked: Add an account, from the shell of a signed-in one (which Cancel goes back to)
     // retryServer: the server a sign-in that did not finish was to, to try again
-    props: { state: Object, failed: String, asked: Boolean, retryServer: String },
+    // reason: coded or plain reason why sign-in was requested (shown in banner)
+    // returnPath: validated same-origin relative path/hash to navigate back to after sign-in
+    props: { state: Object, failed: String, asked: Boolean, retryServer: String, reason: String, returnPath: String },
     data() {
         const current = this.asked ? null
             : ((this.state && this.state.accounts) || []).find((account) => account.id === (this.state && this.state.current));
@@ -114,12 +142,27 @@ module.exports = {
         asksMode() { return !!(this.state && this.state.deviceMode === 'choose'); },
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
-        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
+        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        safeReturnPath() { return safeReturn(this.returnPath); },
+        reasonText() {
+            const code = String(this.reason || '').trim();
+            if (!code) return '';
+            return t(REASON_LABELS[code] || code);
+        }
     },
     beforeUnmount() { held.delete(this); },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
+        reportIssue() {
+            const bridge = host();
+            if (bridge && typeof bridge.reportIssue === 'function') {
+                Promise.resolve(bridge.reportIssue()).catch((err) => { this.error = message(err); });
+                return;
+            }
+            if (typeof moqui.reportIssue === 'function') { moqui.reportIssue(); return; }
+            if (typeof window.moquiReportIssue === 'function') { window.moquiReportIssue(); }
+        },
         t,
         submit() {
             if (!this.ready || this.busy) return;
@@ -129,11 +172,22 @@ module.exports = {
             host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
-                // signed in: the host shows the account's shell
+                // signed in: the host shows the account's shell or returns to returnPath without clearing local drafts
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                } else held.delete(this);
+                } else {
+                    held.delete(this);
+                    const target = this.safeReturnPath;
+                    if (target) {
+                        const bridge = host();
+                        if (target.startsWith('#')) {
+                            location.hash = target;
+                        } else if (bridge && typeof bridge.openRemote === 'function') {
+                            Promise.resolve(bridge.openRemote(target)).catch(() => {});
+                        }
+                    }
+                }
             }, (err) => {
                 this.busy = false;
                 this.error = message(err);

@@ -78,6 +78,7 @@ mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+mod object_store;
 mod operator;
 pub use operator::call_as_operator;
 pub mod optional;

@@ -1,0 +1,19 @@
+{
+  "id": "experience-frustration",
+  "type": "dataset",
+  "title": "Client frustration",
+  "body": {
+    "folder": "Monitor",
+    "description": "Rage, dead and error clicks and taps (moqui.user_action.frustration) by type, control, screen and version. Groups of fewer than 5 events are suppressed and the events are not listed.",
+    "indexName": "otel_logs",
+    "timeField": "timestamp",
+    "rowFilter": {
+      "field": {
+        "name": "event_name",
+        "op": "eq",
+        "value": "moqui.user_action.frustration"
+      }
+    },
+    "minGroupCount": 5
+  }
+}
