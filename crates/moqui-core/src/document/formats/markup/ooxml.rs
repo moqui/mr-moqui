@@ -70,6 +70,22 @@ impl Named {
     }
 }
 
+/// The sign that stands for the place of an equation's part, which is under, over or between others, where the part starts.
+pub(super) fn equation_sign(name: &str, a: &Attrs) -> Option<char> {
+    match name {
+        "den" => Some('/'),
+        "sup" => Some('^'),
+        "sub" => Some('_'),
+        "d" => Some('('),
+        // the sign of a sum; an accent has no place of its own
+        "chr" => {
+            let is_accent = |sign: &char| matches!(sign, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}');
+            a.get("m:val")?.chars().next().filter(|sign| !is_accent(sign))
+        }
+        _ => None,
+    }
+}
+
 /// The ways a file gives to draw one thing (`AlternateContent`), of which the first that shows something is taken.
 #[derive(Default)]
 pub(super) struct Alternates {

@@ -19,7 +19,7 @@
 use std::rc::Rc;
 
 use super::super::Result;
-use super::PAGE;
+use super::{words_of, PAGE};
 
 /// The most HTML that is written: far more than a page of any document needs, as its Markdown is held to [`PAGE`].
 const MOST: usize = 32 * PAGE;
@@ -174,6 +174,16 @@ impl Words {
         }
         escape(text, &mut self.html);
         self.check()
+    }
+
+    /// More words, after a space.
+    pub fn join(&mut self, mut other: Words) {
+        self.set(Marks::default(), None);
+        self.html.push(' ');
+        other.set(Marks::default(), None);
+        self.html.push_str(&other.html);
+        self.shown += other.shown;
+        self.is_some |= other.is_some;
     }
 
     /// The sign of the note with this number.
@@ -369,8 +379,8 @@ impl Html {
         }
     }
 
-    /// End all that is open but the tables.
-    fn settle(&mut self) {
+    /// End all that is open but the tables, so that a list that follows is another.
+    pub fn settle(&mut self) {
         self.gather(Group::None);
         self.end_lists(0);
     }
@@ -464,5 +474,39 @@ impl Html {
     pub fn finish(mut self) -> String {
         self.settle();
         self.out
+    }
+}
+
+/// The slides of a presentation, each under its title.
+pub(super) struct Slides<'a> {
+    /// What a slide without a title is called, with `${number}`.
+    called: &'a str,
+    pub html: Html,
+    /// The title of the first slide; none before it is there, or when it has none.
+    title: Option<String>,
+}
+
+impl<'a> Slides<'a> {
+    pub fn new(called: &'a str) -> Self {
+        Self {
+            called,
+            html: Html::default(),
+            title: None,
+        }
+    }
+
+    pub fn add(&mut self, number: usize, mut title: Words, slide: Html) -> Result {
+        self.title.get_or_insert_with(|| words_of(title.html()));
+        if title.is_empty() {
+            let called = self.called.replace("${number}", &number.to_string());
+            title.text(&called, Marks::default(), None)?;
+        }
+        self.html.paragraph(Block::Heading(2), title)?;
+        self.html.append(slide)
+    }
+
+    /// The title of the presentation, that of its first slide.
+    pub fn title(&mut self) -> String {
+        self.title.take().unwrap_or_default()
     }
 }

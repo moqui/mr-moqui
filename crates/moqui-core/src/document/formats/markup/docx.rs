@@ -25,7 +25,7 @@ use super::super::office::{main_part, walk, Attrs, Dialect, Item};
 use super::super::Result;
 use super::blocks::{Block, Html, Kind, Look, Mark, Marks, Words};
 use super::docx_styles::{outline_level, read_look, ListOf, Lists, Styles, LEVELS};
-use super::ooxml::{is_on, title, Alternates, Named};
+use super::ooxml::{equation_sign, is_on, title, Alternates, Named};
 use super::{address, leading_heading, page, whole, without, words_of, Converted, Kept, PartPictures, Pick};
 use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, NUMBERING, OBJECTS};
 use super::{PARTS_UNREAD, PICTURES_MISSING, SYMBOLS};
@@ -407,7 +407,7 @@ impl Reader<'_> {
                 }
             }
             "docPr" if a.contains_key("hidden") && is_on(a, "hidden") => {
-                self.note(HIDDEN);
+                self.kept.borrow_mut().note_once(HIDDEN);
                 self.skip = self.depth - 1;
             }
             "docPr" | "cNvPr" | "shape" => {
@@ -430,16 +430,8 @@ impl Reader<'_> {
                 self.skip_this();
             }
             "oMath" => self.note(EQUATIONS),
-            // the parts of an equation stand under or over each other
-            "den" => self.words("/")?,
-            "sup" => self.words("^")?,
-            "sub" => self.words("_")?,
-            "d" => self.words("(")?,
-            // the sign of a sum; an accent has no place of its own
-            "chr" => {
-                let sign = a.get("m:val").and_then(|sign| sign.chars().next());
-                let is_accent = |sign: &char| matches!(sign, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}');
-                if let Some(sign) = sign.filter(|sign| !is_accent(sign)) {
+            "den" | "sup" | "sub" | "d" | "chr" => {
+                if let Some(sign) = equation_sign(name, a) {
                     self.words(sign.encode_utf8(&mut [0; 4]))?;
                 }
             }
@@ -634,8 +626,8 @@ impl Reader<'_> {
             None => (Marks::default(), false),
         };
         if is_hidden {
-            if !text.trim().is_empty() && !self.kept.borrow().notes.contains_key(HIDDEN) {
-                self.note(HIDDEN);
+            if !text.trim().is_empty() {
+                self.kept.borrow_mut().note_once(HIDDEN);
             }
             return Ok(());
         }

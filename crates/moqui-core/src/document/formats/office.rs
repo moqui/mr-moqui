@@ -306,7 +306,8 @@ pub(super) fn is_protected(zip: &mut Package<'_>, doc: &Document) -> Result<bool
     Ok(other || parts != obscured)
 }
 
-fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<Option<String>>> {
+/// The parts of a book or a presentation in their order; none for one that is not in the file.
+pub(super) fn ordered(zip: &mut Package<'_>, epub: bool, doc: &Document) -> Result<Vec<Option<String>>> {
     if epub {
         return Ok(super::markup::epub::Book::of(zip, doc)?.chapters);
     }

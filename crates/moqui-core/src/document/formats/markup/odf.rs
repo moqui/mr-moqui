@@ -232,13 +232,6 @@ impl Reader<'_, '_> {
         self.kept.borrow_mut().note(code);
     }
 
-    /// Note what is told once, however often it is.
-    fn note_once(&mut self, code: &'static str) {
-        if !self.kept.borrow().notes.contains_key(code) {
-            self.note(code);
-        }
-    }
-
     fn story(&mut self) -> &mut Story {
         if self.stories.is_empty() {
             self.stories.push(Story::default());
@@ -296,13 +289,13 @@ impl Reader<'_, '_> {
                     if let (true, Some(paragraph)) = (name == "hidden-paragraph", &mut self.story().paragraph) {
                         paragraph.is_hidden = true;
                     }
-                    self.note_once(HIDDEN);
+                    self.kept.borrow_mut().note_once(HIDDEN);
                     self.skip_this();
                 }
                 return Ok(());
             }
             _ if hidden_element("odt", name, a) => {
-                self.note_once(HIDDEN);
+                self.kept.borrow_mut().note_once(HIDDEN);
                 self.skip_this();
                 return Ok(());
             }
@@ -565,7 +558,7 @@ impl Reader<'_, '_> {
             paragraph.words.text(text, marks, story.link.as_ref())?;
             self.shown += usize::from(!is_blank);
         } else if !is_blank {
-            self.note_once(HIDDEN);
+            self.kept.borrow_mut().note_once(HIDDEN);
         }
         Ok(())
     }

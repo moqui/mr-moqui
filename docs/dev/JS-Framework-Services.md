@@ -509,6 +509,7 @@ Call it with no transaction in place, and have `MalwareScan.js` look at the pict
 | EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The page of contents |
 | DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
 | ODT | As DOCX, an equation as it was typed | As DOCX |
+| PPTX | Each slide under its title or `Slide 3`, its text as nested lists, other boxes as paragraphs, tables, pictures | Dates, footers and numbers of slides, and with a note to the user: hidden slides, speaker notes, comments, and objects as of DOCX |
 
 PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
 there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any

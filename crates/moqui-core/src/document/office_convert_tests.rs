@@ -401,3 +401,128 @@ fn an_open_document_text_keeps_its_structure() {
         Some("limit")
     );
 }
+
+#[cfg(feature = "image")]
+#[test]
+fn a_presentation_is_its_slides_under_their_titles() {
+    let shape = |properties: &str, text: &str| {
+        format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\"/><p:nvPr>{properties}</p:nvPr></p:nvSpPr><p:txBody>{text}</p:txBody></p:sp>"
+        )
+    };
+    let ph = |kind: &str| format!("<p:ph type=\"{kind}\"/>");
+    let p =
+        |properties: &str, text: &str| format!("<a:p><a:pPr {properties}</a:pPr><a:r><a:t>{text}</a:t></a:r></a:p>");
+    let plain = |text: &str| p(">", text);
+    let slide = |shapes: &str| {
+        format!("<p:sld><p:cSld><p:bg><a:blip r:embed=\"a\"/></p:bg><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>")
+    };
+    let first = slide(
+        &[
+            shape("<p:ph idx=\"1\"/>", &(plain("One") + &p("lvl=\"1\">", "under it") + &p("><a:buNone/>", "apart") + "<a:p/>")),
+            shape(
+                &ph("ctrTitle"),
+                r#"<a:p><a:r><a:rPr b="1"/><a:t>Our</a:t></a:r><a:br/><a:r><a:rPr i="1"/><a:t>plan</a:t></a:r></a:p>"#,
+            ),
+            shape(&ph("body"), &plain("A line alone")),
+            shape(&ph("sldNum"), &plain("1")),
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9"/></p:nvGrpSpPr>"#.to_string(),
+            shape(
+                "",
+                &(p("><a:buAutoNum type=\"arabicPeriod\" startAt=\"3\"/>", "three") + &p("><a:buAutoNum type=\"arabicPeriod\"/>", "four")
+                    + r#"<a:p><a:r><a:rPr strike="sngStrike"><a:hlinkClick r:id="web"/></a:rPr><a:t>gone</a:t></a:r><a:r><a:t> on</a:t></a:r></a:p>"#),
+            ),
+            shape("", &p("><a:buAutoNum type=\"romanUcPeriod\"/>", "first")),
+            r#"</p:grpSp><p:sp><p:nvSpPr><p:cNvPr id="3" hidden="1"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>secret</a:t></a:r></a:p></p:txBody></p:sp>"#
+                .to_string(),
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="4" descr="A map"><a:hlinkClick r:id="web"/></p:cNvPr></p:nvPicPr><p:blipFill><a:blip
+                r:embed="a"/></p:blipFill></p:pic>"#
+                .to_string(),
+        ]
+        .concat(),
+    );
+    let cell = |properties: &str, text: &str| format!("<a:tc {properties}><a:txBody>{}</a:txBody></a:tc>", plain(text));
+    let second = slide(&format!(
+        "<p:graphicFrame><a:tbl><a:tr>{}{}{}</a:tr><a:tr>{}{}{}</a:tr></a:tbl></p:graphicFrame>\
+         <mc:AlternateContent><mc:Choice><p:graphicFrame><c:chart r:id=\"c\"/></p:graphicFrame></mc:Choice>\
+         <mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+        cell("gridSpan=\"2\"", "wide"),
+        cell("hMerge=\"1\"", ""),
+        cell("rowSpan=\"2\"", "tall"),
+        cell("", "a"),
+        cell("", "b"),
+        cell("vMerge=\"1\"", "covered"),
+        shape("", &plain("a chart")),
+    ));
+    let hidden = "<p:sld show=\"0\"><p:cSld/></p:sld>";
+    let spoken = format!(
+        "<p:notes>{}{}</p:notes>",
+        shape(&ph("sldNum"), &plain("1")),
+        shape(&ph("body"), &plain("Say so"))
+    );
+    let silent = format!("<p:notes>{}</p:notes>", shape(&ph("sldNum"), &plain("2")));
+    let ids: String = ["1", "2", "3", "4", "none"]
+        .iter()
+        .map(|id| format!("<p:sldId r:id=\"{id}\"/>"))
+        .collect();
+    let main = format!("<p:presentation>{ids}</p:presentation>");
+    let slides = relations(&[
+        ("1", "slide", "slides/slide7.xml", false),
+        ("2", "slide", "slides/slide2.xml", false),
+        ("3", "slide", "slides/slide3.xml", false),
+        ("4", "slide", "slides/slide4.xml", false),
+    ]);
+    let of_first = relations(&[
+        ("a", "image", "../media/map.png", false),
+        ("web", "hyperlink", "https://x.example/", true),
+        ("n", "notesSlide", "../notesSlides/n1.xml", false),
+        ("k", "comments", "../comments/c.xml", false),
+    ]);
+    let of_third = relations(&[("n", "notesSlide", "../notesSlides/n2.xml", false)]);
+    let one = png(1);
+    let file = zipped(&[
+        ("ppt/presentation.xml", main.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", slides.as_bytes()),
+        ("ppt/slides/slide7.xml", first.as_bytes()),
+        ("ppt/slides/_rels/slide7.xml.rels", of_first.as_bytes()),
+        ("ppt/slides/slide2.xml", hidden.as_bytes()),
+        ("ppt/slides/slide3.xml", second.as_bytes()),
+        ("ppt/slides/_rels/slide3.xml.rels", of_third.as_bytes()),
+        ("ppt/slides/slide4.xml", b"<p:sld><p:cSld>"),
+        ("ppt/notesSlides/n1.xml", spoken.as_bytes()),
+        ("ppt/notesSlides/n2.xml", silent.as_bytes()),
+        (
+            "ppt/comments/c.xml",
+            b"<p:cmLst><p:cm><p:text>Why</p:text></p:cm></p:cmLst>",
+        ),
+        ("ppt/media/map.png", &one),
+    ]);
+    let made = made("a.pptx", &file).unwrap();
+    assert_eq!((made.format.as_str(), made.title.as_str()), ("pptx", "Our plan"));
+    assert_eq!(
+        made.sections[0].markdown,
+        "## Our *plan*\n\n- One\n  - under it\n\napart\n\nA line alone\n\n3. three\n4. four\n\n\
+         [~~gone~~](https://x.example/) on\n\n1. first\n\n[![A map](_attachments/map.png)](https://x.example/)\n\n\
+         ## Slide 3\n\n| wide |  | tall |\n| --- | --- | --- |\n| a | b |  |\n"
+    );
+    assert_eq!(filenames(&made), ["map.png"]);
+    assert_eq!(
+        notes(&made),
+        [
+            ("comments", 1),
+            ("hidden", 1),
+            ("hiddenSlides", 1),
+            ("numbering", 1),
+            ("objects", 1),
+            ("partsUnread", 2),
+            ("speakerNotes", 1),
+        ]
+    );
+    let apart = crate::apart::tests::apart(|| super::made("a.pptx", &file));
+    assert_eq!(apart, Ok(made));
+    let none = zipped(&[
+        ("ppt/presentation.xml", main.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", slides.as_bytes()),
+    ]);
+    assert_eq!(super::made("a.pptx", &none).err(), Some("malformed"));
+}
