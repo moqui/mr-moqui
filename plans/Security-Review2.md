@@ -803,6 +803,10 @@ left:
 - **And the tabs of one user in a meeting in 3D** (mr-three `cbc8988`, `80346c9`; mr-moqui `770ced15b`, `b0db94f5a`): what `place` of
   `screen/venue.xml` tells a user of their own legs by the tab that asks (`ownLegs` in `script/Meetings.js`: nobody else's, and no tab's
   id whole), and that `without` of `moqui.call.join` only hides controls: the screen's own transitions are what may be asked.
+- **And who may ask what of a call from that page** (mr-three `95aceaf`, `f80734f`, `dc58c61`; mr-moqui `f0a07d496`, `9cd698b72`): `check` and
+  `isInCall` in `script/Meetings.js` (who is in a call by an answered leg is let past the right to come in, so `COMING_IN` must name each
+  transition that lets somebody in), `membersOnly` and `closedTo` in `Calls.js` at each way into a call (a link, by hand, a number, a merge), and whom
+  `callQuietRoom` rings.
 - **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
   does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
   ([Routes](../docs/security/Attack-Surface-Routes.md)).
