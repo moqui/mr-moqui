@@ -360,11 +360,16 @@ fn handle(
         .transpose()?
         .flatten();
     // a visit this request starts (at the bind, or at a login on a session that put it off) records the request
-    // with a token route's token left out of its initialRequest and initialReferrer, as out of the request log
+    // with a token route's token left out of its initialRequest and initialReferrer, as out of the request log, and of
+    // the address of a private page its path alone, since its query may name a room or a meeting
     let mut visit_request = web::visit_request(request);
+    let private = crate::telemetry::private_path::private_paths(factory);
     for url in [&mut visit_request.url, &mut visit_request.referrer] {
         if let std::borrow::Cow::Owned(redacted) = token_route::redact(factory, url) {
             *url = redacted;
+        }
+        if private.matches(url) {
+            url.truncate(url.find(['?', '#']).unwrap_or(url.len()));
         }
     }
     let _visit_request = user::session::VisitRequestGuard::set(visit_request);

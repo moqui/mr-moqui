@@ -241,9 +241,15 @@ and for each page.
   form that a browser sends without its page is refused, as nobody can tell where it was. All are counted as
   `client_events_refused{reason="private"}`. The server's own client events (`moqui.form.validation`, `moqui.search`, `moqui.export`) are
   not written in a request for a private path.
+- **A visit** has the first address it asked for (`initialRequest`) and the page that led there (`initialReferrer`). Of
+  one that is private it has the path alone, without its query and fragment, as these can name a room or a meeting. Each of the
+  two is judged by its own path.
 - **What stays:** the server's traces, logs and visits have the requests for these pages as they have every request, with the
-  account and the time. For an id in a path that they should not hold, use a `token-path`
-  ([Revision-Management](../data/Revision-Management.md#token-routes-and-the-public-shell)).
+  account and the time. A trace has the names of a query's parameters, and their values only with `query-values` `all`. For an id
+  in a path that they should not hold, use a `token-path`
+  ([Revision-Management](../data/Revision-Management.md#token-routes-and-the-public-shell)). Traces go after their
+  retention days; visits are kept until days are set for the job `purge_Visit_daily` (0 at first, which keeps all), and
+  then also as long as another record, such as a sign-in, refers to them.
 
 ## Turning it on and sampling
 
