@@ -241,6 +241,29 @@ answer that is another screen, are as for any form. A form with a `submit-reload
 (`_screen` loads the page). Entity Watch takes the user's own save as seen and draws nothing for it, so such a form is only for a save
 that changes nothing else on the page ([Practices-App-Dev](../dev/Practices-App-Dev.md#5-screens)).
 
+**Pages updated in place** (`update-in-place="true"` on a screen; `moqui.inPlace`). A save whose answer is the page shown makes that
+page anew: its elements, its panels' data, and what was typed elsewhere on it are gone. A screen with the attribute answers its merged
+`.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
+(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it.
+
+- **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
+  parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
+  answer loads as before, and so does one while the page's list shows a board, a calendar or lanes, or while moves in a list or tree
+  wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
+- **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
+  (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
+  key is the new one; what was typed in other forms stays, in a list by the row's record. When a further save is answered meanwhile
+  the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **Panels that load their own data**: a component in the page with a `shellRefresh()` method is asked to read again
+  (`inPlace.panels`; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container` loads its screen again, in
+  place when that screen has the attribute too.
+- **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
+  the Peek pane stays, and shows its record again in place.
+- **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
+  `mInPlace.count`, as `m-editable` does, or watches the property.
+- **Not for** a server-static screen, whose template does not have the values.
+
 **Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
 entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
 which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to

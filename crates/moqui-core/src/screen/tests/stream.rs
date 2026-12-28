@@ -194,6 +194,37 @@ fn a_client_component_past_the_threshold_is_sent_whole_with_its_headers() {
     assert!(seen.head.is_none() && seen.body.is_empty() && !seen.finished);
 }
 
+/// A screen's `update-in-place` goes to the client with its page: a header of the qvt answer, a setting of the tui document.
+#[test]
+fn a_screen_updated_in_place_says_so_to_each_client() {
+    let world = World::open(SMALL_THRESHOLD);
+    world.user("ann", None);
+    let screen = |attributes: &str| format!(r#"<screen {attributes}><widgets><label text="Task"/></widgets></screen>"#);
+    let root = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
+    let [task, plain] = [screen(r#"update-in-place="true""#), screen("")];
+    let site = Site::new("inplace", root, &[("Site/Task.xml", &task), ("Site/Plain.xml", &plain)]);
+    let get = |path: &str| {
+        let mut asked = request("GET", path);
+        asked.set_header("authorization", super::basic("ann"));
+        serve_at(&world.factory, asked, &site.root)
+    };
+    for (name, says) in [("Task", true), ("Plain", false)] {
+        let page = get(&format!("/{name}.qvt?lastStandalone=true"));
+        assert_eq!(
+            page.header("X-Moqui-In-Place"),
+            says.then_some("true"),
+            "{name}: {}",
+            page.body_text()
+        );
+        let document = get(&format!("/{name}.tui?lastStandalone=true"));
+        let document: serde_json::Value = serde_json::from_str(&document.body_text()).unwrap();
+        let set = document["screen"]
+            .get("updateInPlace")
+            .and_then(serde_json::Value::as_bool);
+        assert_eq!(set, says.then_some(true), "{name}: {document}");
+    }
+}
+
 /// A merged qvt render past the threshold is one user's render: it is not sent as it is written (a vue mode keeps its
 /// response whole), so it goes with `X-Moqui-Qvt: merged-fragment` and `Cache-Control: private, no-store`, as a small one
 /// does (Big-Reviews1 batch 1B's lead: a streamed one would have had neither).

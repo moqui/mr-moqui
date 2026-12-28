@@ -232,6 +232,9 @@ pub struct ScreenMeta {
     /// The screen's `render-modes`; `all` when it names none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub render_modes: Vec<String>,
+    /// The screen's `update-in-place`: a save answered with this screen again keeps what is typed elsewhere in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_in_place: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

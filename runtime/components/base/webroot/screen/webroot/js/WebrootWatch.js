@@ -837,7 +837,8 @@
             return Object.values((vm && vm.activeContainers) || {}).filter((one) => one && one.isShown && one.$options && one.$options.name === name);
         },
         anyDialog: () => watch.openDialogs("mDynamicDialog").length + watch.openDialogs("mContainerDialog").length > 0,
-        dialogsIn: (part) => (part.kind === "screen" ? watch.openDialogs("mContainerDialog").filter((dialog) => watch.within(dialog, part.vm)) : []),
+        // the dialogs of a page that is made anew, which open again: those of one drawn in place stay open
+        dialogsIn: (part) => (part.kind === "screen" && !(moqui.inPlace && moqui.inPlace.of(part.vm)) ? watch.openDialogs("mContainerDialog").filter((dialog) => watch.within(dialog, part.vm)) : []),
         // The parts an Apply takes now: those behind an open dialog wait until it is closed.
         applicable() {
             const over = watch.openDialogs("mDynamicDialog");
@@ -1058,6 +1059,7 @@
                 if (!text) return;
                 const inside = parts.some((part) => {
                     if (part.follow && part.follow.changed) return false;
+                    if (moqui.inPlace && moqui.inPlace.of(part.vm)) return false;
                     const vm = watch.ownerOf(part);
                     // the rows of a view are made anew, not the list, its pane and its other views
                     if (part.vm.watchRows) return !!(vm.$el && vm.$el.contains && vm.$el.contains(el)) && !!el.closest(part.vm.watchRows);
@@ -1263,6 +1265,20 @@
             setTimeout(() => { watch.spared = null; }, SECOND);
             watch.mergeUntil = watch.now() + SECOND;
             setTimeout(() => { if (moqui.together) moqui.together.stays(vm.watchPart_); }, 0);
+        },
+        // What vm shows is drawn (draw) with another answer of its screen, in which its forms stay (moqui.inPlace): what was typed since
+        // the page came goes on in them, in a row's form by the row's record, and what cannot be told apart is shown to be copied. Also
+        // with Entity Watch turned off.
+        redraws(vm, draw) {
+            const here = moqui.stillHere();
+            const typed = watch.forms().filter((form) => watch.within(form, vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
+            const lost = typed.filter((item) => !keepable(item));
+            lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
+            if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
+            draw();
+            watch.merging(vm);
+            // a row that has another number now has another form
+            if (typed.length) vm.$nextTick(() => watch.forms().forEach((form) => { if (watch.kept.length && watch.within(form, vm)) watch.carry(form); }));
         },
         // The fields both changed show the others' values now: ask.
         ask() {

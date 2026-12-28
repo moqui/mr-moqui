@@ -767,6 +767,14 @@ archived plan:
     forms with no change to their screens, renew the hidden versions, and keep focus, scroll and other edits. It needs an answer for users who
     turned Entity Watch off, for entities it does not watch (`cache="true"`, configuration) and for new rows, which it does not tell of. Where
     one part of a page holds all that changes, a `dynamic-container` with `background-reload-id` is enough.
+  - **Started 2026-12-27: `update-in-place` on a screen** ([Qvt-Client](../docs/ui/Qvt-Client.md), Pages updated in place) reads the page
+    once after a save and draws what differs, with Entity Watch on or off, new rows and versions included. It is set per screen, for review:
+    mr-boss's task page (`WorkItemDetail`) and order page (`OrderDetail`) in every app that shows them, `OrderChangeDetail`, the task
+    lists of Projects and Commons, and the order lists of Sales, Customer Service, Commerce and Purchasing.
+  - **Left:** a list shown as a board, a calendar or lanes, whose page still loads anew; the Backlog and Timeline, which are `.qvue`
+    screens with loads of their own; saves that go to another record (Copy, Order again, Convert to request, Delete), which leave the page as
+    they should; the other record pages (requests, returns, shipments, invoices, projects) and mr-marble's, one at a time by the
+    checks in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens).
   - **Dialogs to look at by hand:** one whose form should stay open after a save (mr-marble's Change Password: Send code closes it and drops the
     passwords typed).
 

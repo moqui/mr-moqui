@@ -595,6 +595,12 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   one, no rounding); and the form posts no version of its record or key of the operation (`lastUpdatedStamp`, `expectedRevision`,
   `operationKey`), which the next save would send again. Settings and preferences are the usual case. When what changes is in one
   `dynamic-container`, name it in `background-reload-id`: it loads, and not the page.
+- **A page people stay on while they save** (a record's page with comments, dialogs and fields edited in place; a list with a Peek pane):
+  `update-in-place="true"` on the `screen`. A save answered with the page draws what changed and keeps the rest, with what is typed
+  ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place). It is per screen so that each is looked at. Before setting it: do each
+  kind of save the page has and compare the page with a fresh load of it in another tab; give a `.qvue` panel that shows something
+  the saves change a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version
+  or an operation key. The transitions need no change: their answer stays `url="."`.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
