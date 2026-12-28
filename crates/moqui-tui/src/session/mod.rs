@@ -653,6 +653,7 @@ impl Session {
             (Purpose::Level, Reply::Level(result)) => self.level_reply(id, result, back),
             (Purpose::Level, Reply::Raw(result)) => {
                 self.intents.remove(&id);
+                self.follow_editors();
                 match result {
                     Ok(body) => self.downloads.push(body),
                     Err(err) => self.set_message(format!("The download failed: {err}"), true),
@@ -2371,6 +2372,7 @@ impl Session {
             Ok(model) => model,
             Err(err) => {
                 self.set_message(err.to_string(), true);
+                self.follow_editors();
                 self.assist_after_level(false);
                 return;
             }

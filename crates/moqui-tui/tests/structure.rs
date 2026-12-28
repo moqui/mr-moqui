@@ -725,24 +725,28 @@ fn a_code_editor_shows_what_its_field_holds_after_a_reload_brings_another_text()
     }
 }
 
-/// A screen with a form-bound code editor over `text`, in its own level or in the container `Tui`, whose body is then
-/// another level.
+const EDIT: &str = "/apps/app/files/edit";
+
+/// A screen under a parent, with a form-bound code editor over `text`, in its own level or in the container `Tui`, whose
+/// body is then another level.
 fn editor_link(contained: bool, text: &str) -> FakeLink {
     let form = r#"{"t":"form","id":"EditFile","name":"EditFile","transitionUrl":"/edit/save","c":[
         {"t":"field","id":"EditFile.body","name":"body","w":{"kind":"hidden","value":"TEXT"}},
         {"t":"component","id":"Editor","name":"code","base":"/edit","props":{"text":"TEXT","form":"EditFile","field":"body"}}]}"#;
     let form = form.replace("TEXT", text);
-    let level =
-        |path: &str, nodes: &str| format!(r#"{{"v":1,"screen":{{"path":"{path}","title":"Edit"}},"c":[{nodes}]}}"#);
+    let level = |path: &str, nodes: &str| {
+        let list = serde_json::json!(path.split('/').skip(1).collect::<Vec<_>>());
+        format!(r#"{{"v":1,"screen":{{"path":"{path}","pathList":{list},"title":"Edit"}},"c":[{nodes}]}}"#)
+    };
     let part = r#"{"t":"dynamicContainer","id":"Tui","url":"/part"}"#;
     let levels = if contained {
-        [level("/edit", part), level("/part", &form)]
+        [level(EDIT, part), level("/part", &form)]
     } else {
-        [level("/edit", &form), level("/part", "")]
+        [level(EDIT, &form), level("/part", "")]
     };
-    let link = FakeLink::from_json(&[&levels[0], &levels[1]]).unwrap();
+    let link = FakeLink::from_json(&[&levels[0], &levels[1], &level("/apps/app/files", "")]).unwrap();
     let mut saved = TransitionOutcome::saved("Saved");
-    saved.screen_url = "/edit".to_string();
+    saved.screen_url = EDIT.to_string();
     link.answer_transition("/edit/save", saved);
     link
 }
@@ -755,7 +759,7 @@ fn a_code_editor_keeps_its_place_over_a_save_and_a_reload() {
         let (before, after) = (editor_link(contained, r"a\nb\nc"), editor_link(contained, r"a\nb\nxc"));
         let id = |id: &str| if contained { format!("Tui/{id}") } else { id.to_string() };
         let editor = id("Editor");
-        let mut session = Session::start("/edit");
+        let mut session = Session::start(EDIT);
         session.run_now(&before);
         focus(&mut session, &before, &editor);
         press(&mut session, &before, Key::Down);
@@ -782,6 +786,12 @@ fn a_code_editor_keeps_its_place_over_a_save_and_a_reload() {
         press(&mut session, &after, Key::Char('z'));
         assert_eq!(kept(&session, "text"), "za\nb\nxc", "contained {contained}");
         assert_eq!(session.buffer(&id("EditFile.body")), "za\nb\nxc");
+        // saved, and the screen does not come: the editor and its field have one text
+        let down = FakeLink::from_json(&[]).unwrap();
+        session.press(&KeyPress::with_ctrl(Key::Char('s')), &down);
+        assert_eq!(session.buffer(&id("EditFile.body")), "a\nb\nxc");
+        press(&mut session, &down, Key::Down);
+        assert_eq!(kept(&session, "text"), "a\nb\nxc", "contained {contained}");
     }
 }
 
@@ -791,11 +801,11 @@ fn a_code_editor_keeps_its_place_over_a_save_and_a_reload() {
 fn a_text_typed_in_a_code_editor_stays_when_its_container_comes_without_the_form() {
     let link = editor_link(true, "one");
     let gone = FakeLink::from_json(&[
-        r#"{"v":1,"screen":{"path":"/edit","title":"Edit"},"c":[{"t":"dynamicContainer","id":"Tui","url":"/part"}]}"#,
+        r#"{"v":1,"screen":{"path":"/apps/app/files/edit","title":"Edit"},"c":[{"t":"dynamicContainer","id":"Tui","url":"/part"}]}"#,
         r#"{"v":1,"screen":{"path":"/part"},"c":[{"t":"text","id":"Note","text":"This file is not there"}]}"#,
     ])
     .unwrap();
-    let mut session = Session::start("/edit");
+    let mut session = Session::start(EDIT);
     session.run_now(&link);
     focus(&mut session, &link, "Tui/Editor");
     press(&mut session, &link, Key::Char('x'));

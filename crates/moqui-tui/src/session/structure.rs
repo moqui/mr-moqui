@@ -1008,6 +1008,8 @@ impl Session {
     /// The code editors bound to a form field show what the field holds ([`crate::components::code::follow`]): after a
     /// reload, whose edits stay in the fields, and after an answer that keeps, takes or gives up a field's text.
     pub(super) fn follow_editors(&mut self) {
+        // after a save the fields have the text from before it until the screen comes again, which its parents may do first
+        let is_coming = self.lanes.busy(&Purpose::Level);
         for (id, info) in &self.index.components {
             let Some(key) = self.editor_field(info) else {
                 continue;
@@ -1015,7 +1017,7 @@ impl Session {
             let edited = self.edits.is_dirty(&key).then(|| self.edits.get(&key));
             let text = info.props["text"].as_str().unwrap_or("");
             // a field that came without the editor's text, or was saved while the screen stayed, says nothing of the props'
-            if edited.is_none() && self.edits.get(&key) != text.replace("\r\n", "\n") {
+            if edited.is_none() && (is_coming || self.edits.get(&key) != text.replace("\r\n", "\n")) {
                 continue;
             }
             if let Some(state) = self.components.get_mut(id) {
