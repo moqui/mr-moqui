@@ -212,7 +212,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.UomConversion uomConversionId="VEL_fur_min_m_s" uomId="VEL_fur_min" toUomId="VEL_m_s" conversionFactor="3.3528"/>
     <moqui.basic.UomConversion uomConversionId="VEL_fur_s_m_s" uomId="VEL_fur_s" toUomId="VEL_m_s" conversionFactor="201.168"/>
     <moqui.basic.UomConversion uomConversionId="VEL_kn_m_s" uomId="VEL_kn" toUomId="VEL_m_s" conversionFactor="0.514444444444"/>
-    <moqui.basic.UomConversion uomConversionId="VEL_M_m_s" uomId="VEL_M" toUomId="VEL_m_s" conversionFactor="0.514444444444"/>
+    <!-- Mach 1 at sea level in the standard atmosphere (15 C); the speed of sound changes with the temperature of the air -->
+    <moqui.basic.UomConversion uomConversionId="VEL_M_m_s" uomId="VEL_M" toUomId="VEL_m_s" conversionFactor="340.29"/>
     <moqui.basic.UomConversion uomConversionId="VEL_MPH_m_s" uomId="VEL_MPH" toUomId="VEL_m_s" conversionFactor="0.44704"/>
     <moqui.basic.UomConversion uomConversionId="VEL_mi_min_m_s" uomId="VEL_mi_min" toUomId="VEL_m_s" conversionFactor="26.8224"/>
     <moqui.basic.UomConversion uomConversionId="VEL_mi_s_m_s" uomId="VEL_mi_s" toUomId="VEL_m_s" conversionFactor="1609.344"/>

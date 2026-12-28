@@ -2,7 +2,7 @@
 // the conversions of Mantle read; Big-Reviews1 3.9): the direct row, else the inverse one (reverse), the row's own factor
 // and offset; of two rows that start at the same moment the one of the greater uomConversionId; a direct row before an
 // inverse one; an ended row not at all; and nothing (all null) for units no row relates. The spec's own units, and the
-// imperial volumes and the troy ounce of UnitData.xml.
+// imperial volumes, the troy ounce and Mach of UnitData.xml.
 // Run: ./moq test framework --spec UomConversionFactor
 const S = "org.moqui.impl.BasicServices."
 const units = ["UCF_M", "UCF_CM", "UCF_KM", "UCF_MM", "UCF_IN", "UCF_FT", "UCF_C", "UCF_F", "UCF_YD"]
@@ -167,5 +167,14 @@ feature("the troy ounce shipped: 175 are 12 pounds (avoirdupois), and as many gr
     then({pounds, grams}) {
         Math.abs(pounds - 12) < 0.000001
         Math.abs(grams - 12 * 453.59237) < 0.0001
+    }
+})
+
+feature("Mach 1 shipped: the speed of sound at sea level, 340.29 metres a second", {
+    when() {
+        return {mach: converted("VEL_M", "VEL_m_s", 1)}
+    },
+    then({mach}) {
+        mach == 340.29
     }
 })
