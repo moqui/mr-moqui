@@ -41,6 +41,9 @@ feature("room boards follow current membership and survive room archival", {
         const timeline = ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId,eventTypeEnumId:"CetBoard"}).disableAuthz().count()
         const wiki="org.moqui.resource.WikiServices."
         const access=()=>boardCall(wiki+"get#WikiPageAccess",{wikiPageId:board.wikiPageId})
+        // a board of the room that the user made is one they changed lately, while they may still change it
+        const changed=()=>boardCall("org.moqui.comms.BoardServices.find#ChangedBoards",{}).boardList.some(b=>b.wikiPageId===board.wikiPageId && b.title==="Room sketch")
+        const changedFirst=changed()
         // a room open to every user: its readers see its boards, and only its members change them
         boardCall("update#moqui.chat.ChatRoom",{chatRoomId,visibilityEnumId:"CrvUsers"})
         ec.artifactExecution.disableAuthz()
@@ -58,15 +61,16 @@ feature("room boards follow current membership and survive room archival", {
         const archived=access()
         const member=ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId,userId:ec.user.userId}).disableAuthz().one()
         boardCall("update#moqui.chat.ChatRoomMember",{chatRoomId,chatActorId:member.chatActorId,leftDate:ec.user.nowTimestamp})
-        const departed=access()
+        const departed=access(), changedLast=changed()
         const scope=boardCall(wiki+"get#WikiViewScope",{})
-        return {list, archived, departed, scope, wikiSpaceId, grants, timeline, reader, readerList}
+        return {list, archived, departed, scope, wikiSpaceId, grants, timeline, reader, readerList, changedFirst, changedLast}
     },
     then(r) {
         r.list.boards[0].title === "Room sketch"
         r.grants === 0 && r.timeline === 1
         r.reader.canView && !r.reader.canUpdate && r.readerList.boards.length === 1 && !r.readerList.canCreate
         r.archived.canView && !r.archived.canUpdate
+        r.changedFirst && !r.changedLast
         !r.departed.canView && !r.scope.viewSpaceIdList.includes(r.wikiSpaceId)
     }
 })
@@ -159,6 +163,50 @@ feature("a saved board version takes its preview, links from markdown and leaves
         JSON.stringify(r.removed) === '["stale.png"]'
         r.after.includes("used.png") && !r.after.includes("stale.png") && r.after.includes("_board.svg")
         r.html.includes('href="/apps/Comms/Boards/Board?wikiPageId=' + r.wikiPageId)
+    }
+})
+
+// "Add to a board" of the menus of files: the page reads the file with boardFile, which answers it as a board takes it and changes nothing.
+feature("a file of one's own is read for a board as a picture or a text, and one of another's as one that is not there", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const {driveId} = boardCall("org.moqui.resource.FileServices.ensure#PersonalDrive", {})
+        const folder = ec.entity.find("moqui.resource.ResourceDrive").condition({driveId}).disableAuthz().one().rootLocation.replace(/\/+$/, "")
+        const files = {
+            // two pixels, which no browser's board takes as they are
+            "dot.bmp": new Uint8Array([66, 77, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0,
+                ...Array(24).fill(0), 0, 0, 200, 0, 200, 0, 0, 0]),
+            // a picture by its name alone, and one of another type than its name says
+            "page.png": "<html>", "real.png": "GIF89a" + "x".repeat(20), "flow.mmd": "\uFEFFflowchart LR; A-->B", "long.mmd": "a".repeat(50001),
+            "sketch.excalidraw": '{"type":"excalidraw","elements":[]}', "notes.txt": "words"}
+        const at = name => ec.resource.getLocationReference(folder + "/board files/" + name)
+        ec.artifactExecution.disableAuthz()
+        for (const [name, content] of Object.entries(files)) typeof content === "string" ? at(name).putText(content) : at(name).putBytes(content)
+        ec.artifactExecution.enableAuthz()
+        const source = name => JSON.stringify({kind: "drive", driveId, path: "board files/" + name})
+        const screen = () => ec.screen.makeTest().rootScreen("component://basic-comms/screen/BasicComms.xml")
+        const read = (name, more = {}) => JSON.parse(String(screen().render("Boards/Board/boardFile", {fileSource: source(name), ...more}, "get").output))
+        const mine = Object.fromEntries(Object.keys(files).map(name => [name, read(name)]))
+        const info = read("dot.bmp", {info: "true"}), gone = read("none.png")
+        const tui = String(screen().renderMode("tui").render("Boards/Board", {fileSource: source("dot.bmp"), lastStandalone: "-2"}, null).output)
+        ec.user.internalLoginUser("basic.comms.board.reader")
+        // the reader has no grant of the app: what the transition calls, as them
+        const others = ec.resource.script("component://basic-comms/service/org/moqui/comms/BoardFile.js").read({fileSource: source("dot.bmp")})
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const name of Object.keys(files)) at(name).delete()
+        ec.artifactExecution.enableAuthz()
+        ec.message.clearErrors()
+        return {mine, info, gone, others, tui}
+    },
+    then({mine, info, gone, others, tui}) {
+        mine["dot.bmp"].mimeType === "image/png" && mine["dot.bmp"].base64.startsWith("iVBORw0KGgo") && mine["dot.bmp"].width === 2 && mine["dot.bmp"].height === 1
+        mine["real.png"].mimeType === "image/gif" && mine["page.png"].message === "This picture could not be read" && !mine["page.png"].base64
+        mine["flow.mmd"].text === "flowchart LR; A-->B" && mine["long.mmd"].message === "This diagram is too long to add to a board"
+        mine["sketch.excalidraw"].text.startsWith('{"type"') && mine["notes.txt"].message.startsWith("A board takes pictures") && !mine["notes.txt"].text
+        JSON.stringify(info) === '{"name":"dot.bmp","kind":"picture"}'
+        gone.message === "This file is not there, or you may not open it." && JSON.stringify(others) === JSON.stringify(gone)
+        tui.includes("A file is added to a board in the browser")
     }
 })
 

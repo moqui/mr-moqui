@@ -37,6 +37,12 @@ along with this software (see the LICENSE.md file). If not, see
             <response>everyone who has it open sees each change at once</response>
             <link type="designs" ref="story/DrawOnBoards#ae808" pin="fcf0fa03"/>
         </element>
+        <element id="efb7q" kind="form" label="Add a file to this board">
+            <shows>the file's name, and the pages to take of a PDF</shows>
+            <interaction>Add pressed, or another board chosen</interaction>
+            <response>the file is on the board as shapes or pictures; what a board does not take is named</response>
+            <link type="designs" ref="story/DrawOnBoards#afa3k" pin="accd6c46"/>
+        </element>
         <element id="evfli" kind="button" label="Ask Assist">
             <interaction>what is to be drawn or changed said in words</interaction>
             <response>Assist draws on the open board; Take back undoes a step</response>
