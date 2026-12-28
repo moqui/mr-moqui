@@ -157,10 +157,22 @@
     const linkOf = link => typeof link === "string" && link.length <= 2000 && !/[\s\u0000-\u001f\u007f]/.test(link) &&
         /^(https?:\/\/|mailto:|\/(?![/\\]))/i.test(link) ? link : null;
     // elements and sceneChars: what a board may hold with the drawing added. The server reads the whole board in one script to save a
-    // version, whose memory (resource-facade@script-heap-cap-mib) a board of about twice that fills. drawnPixels: Excalidraw draws each
-    // shape on a canvas of its own, as large as the shape up to 16 million pixels.
+    // version, whose memory (resource-facade@script-heap-cap-mib) a board of about twice that fills. drawnPixels and fillLines: what a
+    // browser draws in about two seconds each (sceneCost). Excalidraw draws each shape on a canvas of its own, as large as the shape up
+    // to 16 million pixels, and hatching line by line.
     board.sceneLimits = {elements: 4000, elementChars: 200000, sceneChars: 2000000, fillLines: 100000, drawnPixels: 300e6,
         pictures: 200, pixels: 64e6, allPixels: 300e6};
+    // What an element made of a file takes to draw: {pixels, fill, dashes}, the last two in lines of hatching. Of a line all grow with its
+    // points: each is an edge of the outline, and hatching goes through the edges for every step over the shape and is cut where it meets
+    // one, a rounded line at more edges than it has points. Of dashes the browser draws no more than a million for one shape.
+    function sceneCost(made) {
+        const points = made.points || [], count = points.length, sides = Math.abs(made.width) + Math.abs(made.height);
+        const edges = made.roundness ? 2 * count : count, hatched = made.fillStyle !== "solid" && made.backgroundColor !== "transparent";
+        const long = count ? points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0, 0) : 2 * sides;
+        return {pixels: Math.min(16e6, Math.abs(made.width * made.height)) * (1 + count / 1000),
+            fill: hatched ? (made.fillStyle === "hachure" ? 1 : 2) * sides * Math.max(Math.max(1, edges / 10) / (4 * made.strokeWidth), edges / 1000) : 0,
+            dashes: made.strokeStyle === "solid" ? 0 : Math.min(1e6, long / (8 + made.strokeWidth)) / 60};
+    }
     // One element made anew from the fields its type is drawn with, each held to what it may be, so that nothing else of the file
     // reaches the page or the board: no other key, no depth, no number that is none or would take a drawing without end. null for
     // one that cannot be drawn.
@@ -189,6 +201,14 @@
             if (!Array.isArray(given) || given.length < (type === "freedraw" ? 1 : 2) || given.length > board.sceneLimits.elementChars / 6) return null;
             made.points = given.map(pointOf);
             if (made.points.includes(null)) return null;
+            // it is drawn from its points, whatever sides the file states
+            const span = side => {
+                let low = Infinity, high = -Infinity;
+                for (const p of made.points) { low = Math.min(low, p[side]); high = Math.max(high, p[side]); }
+                return high - low;
+            };
+            Object.assign(made, {width: span(0), height: span(1)});
+            if (made.width > sideMost || made.height > sideMost) return null;
             if (type === "freedraw") {
                 const pressures = own(e, "pressures");
                 made.pressures = Array.isArray(pressures) && pressures.length <= given.length ? pressures.map(p => held(p, 0, 1, 0.5)) : [];
@@ -257,12 +277,13 @@
             const size = JSON.stringify(made).length;
             if (size > limits.elementChars) { leftOut.others++; continue; }
             chars += size;
-            if (made.type !== "frame") drawn += Math.min(16e6, Math.abs(made.width * made.height));
+            const cost = sceneCost(made);
+            if (made.type !== "frame") drawn += cost.pixels;
             if (chars > limits.sceneChars || drawn > limits.drawnPixels) throw Error(moqui.t("This drawing is too large to add to a board"));
-            // hatching is drawn line by line
-            if (made.fillStyle !== "solid" && made.backgroundColor !== "transparent") {
-                lines += (Math.abs(made.width) + Math.abs(made.height)) / (4 * made.strokeWidth);
-                if (lines > limits.fillLines) made.fillStyle = "solid";
+            // past the limit the fill of one is plain and its line whole; one that takes less may follow
+            for (const [part, style] of [["fill", "fillStyle"], ["dashes", "strokeStyle"]]) {
+                if (lines + cost[part] > limits.fillLines) made[style] = "solid";
+                else lines += cost[part];
             }
             if (own(e, "link") && !made.link) leftOut.links++;
             made.id = moqui.randomId();
@@ -319,9 +340,8 @@
             previewOptions: Object,
             stage: Boolean, follow: String, socketClient: Object, legId: String, meetingId:String, guestFiles:Object, userName:String
         },
-        // ready: the Excalidraw API, once the board draws; link-selected: the declared link of the one element selected, or "";
-        // diagram: the Mermaid dialog put its diagram on the board
-        emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected", "diagram"],
+        // ready: the Excalidraw API, once the board draws; link-selected: the declared link of the one element selected, or ""
+        emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected"],
         data() {
             return { ready: false, canEdit: false, error: "", failed: false, source: null, editingFrame: "",
                 selectedMermaid: null, selectedLink: "", previewText: "", converting: false, shown: null };
@@ -329,6 +349,7 @@
         mounted() { this.open(); },
         beforeUnmount() {
             this.closed = true;
+            this.answerMermaid(false);
             cancelAnimationFrame(this.queuedFrame);
             cancelAnimationFrame(this.writeFrame);
             this.flushChanges();
@@ -539,19 +560,24 @@
                 tracked.catch(() => {});
             },
             async upload(file) {
+                const ref = await this.sendFile(file);
+                if (this.closed) return;
+                this.metaFiles[file.id] = ref;
+                if (this.doc) this.doc.getMap("files").set(file.id, ref);
+            },
+            fileName(file) { return file.id + "." + ({"image/svg+xml":"svg", "image/jpeg":"jpg"}[file.mimeType] || file.mimeType.slice(6)); },
+            // uploads a picture and answers its entry in the board's files, which nothing has yet
+            async sendFile(file) {
                 if (!this.uploadUrl || !imageTypes.includes(file.mimeType) || !String(file.dataURL).startsWith("data:" + file.mimeType + ";base64,")) throw Error(this.t("This image cannot be attached"));
                 const blob = await (await fetch(file.dataURL)).blob();
                 const form = new FormData();
-                const ext = {"image/svg+xml":"svg", "image/jpeg":"jpg"}[file.mimeType] || file.mimeType.slice(6);
-                form.append("file", blob, file.id + "." + ext);
+                const name = this.fileName(file);
+                form.append("file", blob, name);
                 if (this.wikiPageId) form.append("wikiPageId", this.wikiPageId);
-                const reply = this.guestFiles ? await this.guestFiles.upload(this.wikiPageId,blob,file.id + "." + ext) : await fetchJson(this.uploadUrl, { method: "POST", body: form, headers: this.token() });
+                const reply = this.guestFiles ? await this.guestFiles.upload(this.wikiPageId,blob,name) : await fetchJson(this.uploadUrl, { method: "POST", body: form, headers: this.token() });
                 if (this.guestFiles && reply.filename) reply.attachmentName=reply.filename;
                 if (!reply.attachmentName) throw Error(this.t("The image attachment was not saved"));
-                if (this.closed) return;
-                const ref = {attachmentName: reply.attachmentName, mimeType: file.mimeType};
-                this.metaFiles[file.id] = ref;
-                if (this.doc) this.doc.getMap("files").set(file.id, ref);
+                return {attachmentName: reply.attachmentName, mimeType: file.mimeType};
             },
             // The images the board shows. One that cannot be read (removed after its element was deleted) is logged and
             // left out: it does not block Save or Download as an upload that failed does.
@@ -656,10 +682,12 @@
                 this.converting = true;
                 try {
                     await this.placeFrame(this.source, {replaceId: this.editingFrame});
+                    this.answerMermaid(true);
                     this.source = null;
-                    this.$emit("diagram");
-                } catch (err) { this.report(err); }
-                finally { this.converting = false; }
+                } catch (err) {
+                    this.report(err);
+                    if (this.source === null) this.answerMermaid(false);
+                } finally { this.converting = false; }
             },
             /**
              * Converts Mermaid into a frame that keeps its source (customData.mermaid). options: links and labels give a
@@ -722,23 +750,43 @@
             takes() { return !!this.api && !this.readOnly && this.canEdit && !this.closed && !this.failed && (!this.provider || this.provider.joined); },
             // Pictures (a list of {id, mimeType, dataURL}) uploaded one after another, as one drawn or pasted is, and only then put
             // on the board (put): one that is refused, or a stop between two, leaves the board as it was. options: progress(n, of)
-            // before the nth, and stopped(), asked before each. Answers false when it was stopped.
+            // before the nth; stopped(), asked before each; room(), asked before the first: {images, bytes, imageBytes}, what the board
+            // takes more; and unused(names), told the files uploaded for nothing. Answers false when it was stopped.
             async addFiles(files, options, put) {
-                const {progress, stopped} = options || {}, created = Date.now();
+                const {progress, stopped, room, unused} = options || {}, created = Date.now(), refs = new Map(), sent = [];
                 const check = () => { if (!this.takes()) throw Error(this.t("The board cannot be changed")); };
                 check();
-                for (const [index, file] of files.entries()) {
-                    if (stopped && stopped()) return false;
-                    if (progress) progress(index + 1, files.length);
-                    await this.upload(file);
-                    check();
+                if (room && files.length) {
+                    const left = await room(), sizes = files.map(({dataURL}) => (dataURL.length - dataURL.indexOf(",") - 1) * 3 / 4 - 2);
+                    if (sizes.some(size => size > left.imageBytes)) throw Error(this.t("Image exceeds the board image size limit"));
+                    if (files.length > left.images || sizes.reduce((sum, size) => sum + size, 0) > left.bytes)
+                        throw Error(this.t("The board has no room for these pictures. Add them to a new board"));
                 }
-                if (stopped && stopped()) return false;
-                if (files.length) this.api.addFiles(files.map(({id, mimeType, dataURL}) => ({id, mimeType, dataURL, created})));
-                const added = this.toRight(put());
-                this.replaceElements([], added);
-                if (added.length) this.api.scrollToContent(added, {fitToContent: true, animate: false});
-                return true;
+                let placed = false;
+                try {
+                    for (const [index, file] of files.entries()) {
+                        if (stopped && stopped()) return false;
+                        check();
+                        if (progress) progress(index + 1, files.length);
+                        sent.push(this.fileName(file));
+                        refs.set(file.id, await this.sendFile(file));
+                    }
+                    if (stopped && stopped()) return false;
+                    check();
+                    const added = this.toRight(put());
+                    placed = true;
+                    // told of first, so that no one is shown a picture with no file, and the editor does not upload them again
+                    for (const [id, ref] of refs) this.metaFiles[id] = ref;
+                    if (this.doc && refs.size) this.doc.transact(() => { for (const [id, ref] of refs) this.doc.getMap("files").set(id, ref); }, this);
+                    if (files.length) this.api.addFiles(files.map(({id, mimeType, dataURL}) => ({id, mimeType, dataURL, created})));
+                    this.replaceElements([], added);
+                    if (added.length) this.api.scrollToContent(added, {fitToContent: true, animate: false});
+                    return true;
+                } finally {
+                    if (!placed && sent.length && unused) {
+                        try { await unused(sent); } catch (err) { console.warn("m-whiteboard: files of pictures not added were left:", err); }
+                    }
+                }
             },
             /**
              * Adds pictures ({mimeType, base64}) to the right of what is drawn: with a title inside a frame of that name, in rows
@@ -786,10 +834,25 @@
                     throw Error(this.t("The board has no room for this drawing. Add it to a new board"));
                 return await this.addFiles(good, options, () => kept) ? leftOut : null;
             },
-            /** The Mermaid dialog with this source in it: nothing changes until Insert diagram is pressed (diagram, emitted). */
+            /**
+             * The Mermaid dialog with this source in it: nothing changes until Insert diagram is pressed. Answers whether it was put on the
+             * board, once the dialog is closed.
+             */
             openMermaid(source) {
+                this.answerMermaid(false);
                 this.editingFrame = "";
                 this.updateSource(source);
+                return new Promise(done => { this.mermaidAsked = done; });
+            },
+            // one still being converted answers when it is done
+            closeMermaid() {
+                this.source = null;
+                if (!this.converting) this.answerMermaid(false);
+            },
+            answerMermaid(inserted) {
+                const done = this.mermaidAsked;
+                this.mermaidAsked = null;
+                if (done) done(inserted);
             }
         },
         render() {
@@ -805,13 +868,13 @@
                 if (!this.wikiPageId && this.saveUrl) toolbar.push(btn("Save", () => this.save().catch(this.report)));
             }
             if (this.selectedLink) toolbar.push(btn(this.selectedLink, () => this.openLink(this.selectedLink)));
-            const dialog = this.source === null ? null : h(c("q-dialog"), {modelValue:true, "onUpdate:modelValue":v => {if (!v) this.source=null;}}, () =>
+            const dialog = this.source === null ? null : h(c("q-dialog"), {modelValue:true, "onUpdate:modelValue":v => {if (!v) this.closeMermaid();}}, () =>
                 h(c("q-card"), {style:"width:min(52rem,95vw)"}, () => [
                     h(c("q-card-section"), {}, () => [h("h2", {class:"text-h6 q-my-none"}, this.t("Mermaid diagram")),
                         h(c("m-text-area"), {modelValue:this.source,"onUpdate:modelValue":this.updateSource,editorType:"code",language:"mermaid",label:this.t("Diagram source")}),
                         this.previewText && h(c("m-mermaid"), {key:this.previewText,text:this.previewText,height:"14rem"}),
                         this.editingFrame && h("p",this.t("Replacing the diagram discards hand edits to its shapes."))]),
-                    h(c("q-card-actions"), {align:"right"}, () => [btn("Cancel",()=>{this.source=null;}),
+                    h(c("q-card-actions"), {align:"right"}, () => [btn("Cancel",()=>this.closeMermaid()),
                         btn(this.editingFrame?"Replace diagram":"Insert diagram",this.insertMermaid,{loading:this.converting,color:"primary"})])
                 ]));
             return h("div", {class:"m-whiteboard"}, [

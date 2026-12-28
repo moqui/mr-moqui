@@ -54,6 +54,18 @@
         if (ec.message.hasError()) ec.web.sendJsonError(400,ec.message.errorsString)
         else ec.web.sendJsonResponse({attachmentName:name})
     ]]></script></actions><default-response type="none"/></transition>
+    <!-- how many images more the board takes, asked before those of a file are uploaded; and those uploaded for an Add that was stopped or
+        refused, taken away again unless the board shows them (WikiBoard.js) -->
+    <transition name="imageRoom" method="get" read-only="true"><actions><script><![CDATA[
+        const room = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js').imageRoom(wikiPageId)
+        if (ec.message.hasError() || !room) ec.web.sendError(404,'Board not found')
+        else ec.web.sendJsonResponse(room)
+    ]]></script></actions><default-response type="none"/></transition>
+    <transition name="removeImages" method="post"><actions><script><![CDATA[
+        const removed = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js').removeUnused(wikiPageId,String(names || '').split(','))
+        if (ec.message.hasError()) ec.web.sendError(404,'Board not found')
+        else ec.web.sendJsonResponse({removed})
+    ]]></script></actions><default-response type="none"/></transition>
     <transition name="image" method="get" read-only="true"><actions><script><![CDATA[
         let location
         if (callSessionId && callLegId) {

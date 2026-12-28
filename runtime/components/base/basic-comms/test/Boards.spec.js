@@ -135,6 +135,7 @@ feature("a saved board version takes its preview, links from markdown and leaves
         const upload = name => boardCall(wiki + "upload#WikiPageAttachment",
             {wikiPageId, attachmentFile:uploadedFile(name, "pixels", "image/png")})
         const uploads = [upload("used.png"), upload("stale.png")].map(u => u.error)
+        const images = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoard.js")
         const scene = {type:"excalidraw", version:2, elements:[{id:"photo", type:"image", fileId:"f1", x:0, y:0, width:4, height:4,
             version:1, versionNonce:1, index:"a0"}], appState:{}, files:{f1:{id:"f1", attachmentName:"used.png", mimeType:"image/png"}}}
         const page = boardCall(wiki + "update#WikiPage", {wikiPageId, wikiSpaceId:info.wikiSpaceId, pagePath:info.pagePath,
@@ -147,6 +148,17 @@ feature("a saved board version takes its preview, links from markdown and leaves
         const removed = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoard.js")
             .pruneFiles(wikiPageId, saved.versionName || page.versionName, 0)
         const after = boardCall(wiki + "get#WikiPageInfo", {wikiPageId}).attachmentList.map(file => file.filename)
+        // what is uploaded and not put on the board goes again, asked by who may change it; what the board shows stays
+        const [unused, seen] = [upload("unused.png").error, upload("another.png").error]
+        ec.artifactExecution.enableAuthz()
+        const room = withConf("board@max-images", "4", () => images.imageRoom(wikiPageId))
+        ec.user.internalLoginUser("basic.comms.board.reader")
+        const refused = Array.from(images.removeUnused(wikiPageId, ["unused.png"]))
+        ec.message.clearErrors()
+        ec.user.internalLoginUser("john.doe")
+        const taken = Array.from(images.removeUnused(wikiPageId, ["unused.png", "used.png", "_board.svg", "gone.png"]))
+        const left = boardCall(wiki + "get#WikiPageInfo", {wikiPageId}).attachmentList.map(file => file.filename)
+        ec.artifactExecution.disableAuthz()
         // the previews saved with each version are not images: they leave the total for images
         const fresh = withConf("board@max-total-image-bytes", "20", () => upload("fresh.png").error)
         const notes = boardCall(wiki + "update#WikiPage", {wikiSpaceId:info.wikiSpaceId, pageName:"Sketch notes",
@@ -154,11 +166,15 @@ feature("a saved board version takes its preview, links from markdown and leaves
         const html = withConf("comms@app-root", "/apps/Comms", () =>
             boardCall(wiki + "render#WikiPage", {wikiPageId:notes.wikiPageId}).pageHtml)
         ec.artifactExecution.enableAuthz()
-        return {uploads, page, saved, shown, removed:Array.from(removed), after, html, wikiPageId, fresh}
+        return {drop: {unused, seen, images: room.images, more: room.bytes < 209715200 && room.imageBytes === 10485760, refused, taken, left: Array.from(left)},
+            uploads, page, saved, shown, removed:Array.from(removed), after, html, wikiPageId, fresh}
     },
     then(r) {
         JSON.stringify(r.uploads) === "[\"\",\"\"]" && r.page.error === "" && r.saved.error === ""
         r.fresh === ""
+        r.drop.unused === "" && r.drop.seen === "" && r.drop.images === 1 && r.drop.more
+        r.drop.refused.length === 0 && r.drop.taken.join() === "unused.png"
+        ["used.png", "another.png", "_board.svg"].every(name => r.drop.left.includes(name)) && !r.drop.left.includes("unused.png")
         r.shown.includes("Client preview")
         JSON.stringify(r.removed) === '["stale.png"]'
         r.after.includes("used.png") && !r.after.includes("stale.png") && r.after.includes("_board.svg")

@@ -60,7 +60,7 @@
         </div>
         <m-whiteboard v-else ref="editor" :key="pageId + ':' + version" :wiki-page-id="version ? undefined : pageId"
             :scene="parsedScene" :read-only="!board.canEdit" :files-url="fileBase + '{name}'" :preview-url="preview"
-            :upload-url="url('uploadImage')" :save-url="url('saveBoard')" @saved="refreshHistory" @diagram="diagramIn"/>
+            :upload-url="url('uploadImage')" :save-url="url('saveBoard')" @saved="refreshHistory"/>
         <q-dialog v-model="saveDialog"><q-card style="width:min(420px,90vw)"><q-card-section>
             <q-input v-model="note" autofocus :label="t('Version note')" @keyup.enter="save"/>
         </q-card-section><q-card-actions align="right">
@@ -82,7 +82,7 @@ module.exports = {
     mqFollowsParameters:true,
     // file: the name and kind of the file to add, or the message why it cannot be; adding, stopping, step: while it is added
     data() { return {board:null,boards:[],changed:[],name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
-        file:null,pages:'1',pagesMost:20,adding:false,stopping:false,step:'',addError:'',diagram:''}; },
+        file:null,pages:'1',pagesMost:20,adding:false,stopping:false,step:'',addError:''}; },
     computed:{
         // the file to add, by its typed keys as the link has them
         source() { return this.pageId === null ? '' : String((this.mScreen?.parameters || this.$root.currentParameters || {}).fileSource || ''); },
@@ -116,9 +116,14 @@ module.exports = {
     beforeCreate() { this.watched=() => { if (this.board && !this.version) this.refreshHistory().catch(() => {}); }; },
     // followed before the first load, which is watched then
     created() {
-        if (moqui.watch) moqui.watch.follow(this,this.base,this.watched);
+        if (moqui.watch) moqui.watch.follow(this,this.base,this.watched,['board','notesBoards']);
         this.$watch('source',() => this.askFile(),{immediate:true});
-        this.$watch('pageId',(id) => { this.version=''; this.board=null; this.stopping=true; this.addError=''; this.diagram=''; if(id===null)++this.requestNumber;else this.load(); },{immediate:true});
+        this.$watch('pageId',(id) => {
+            this.version=''; this.board=null; this.stopping=true; this.addError='';
+            // the page stays when the user goes back to the list: they have the board open no more
+            if (moqui.watch) moqui.watch.unshown(this,[id ? 'notesBoards' : 'board']);
+            if (id === null) ++this.requestNumber; else this.load();
+        },{immediate:true});
     },
     beforeUnmount() { this.closed=true; this.stopping=true; },
     methods:{
@@ -161,15 +166,15 @@ module.exports = {
         // ----- a file to add -----
         async askFile() {
             const source=this.source;
-            this.file=null; this.addError=''; this.pages='1'; this.stopping=true; this.diagram='';
+            this.file=null; this.addError=''; this.pages='1'; this.stopping=true;
             if (!source) return;
             const file=await this.request('boardFile',{fileSource:source,info:true}).catch(() => null);
             if (source === this.source) this.file=file || {message:this.t('This file could not be read')};
         },
         // the link names the file no more, so a reload does not offer it again
         leaveFile() { this.$root.setParameters({fileSource:null}); },
-        // Reads the file and puts it on the board as what is drawn or pasted there: its pictures are uploaded first, so that a
-        // failure, a refusal or Stop leaves the board as it was.
+        // Reads the file and puts it on the board as what is drawn or pasted there: its pictures are uploaded first, when the board has
+        // room for them, so that a failure, a refusal or Stop leaves the board as it was; those uploaded by then are removed.
         async add() {
             const editor=this.$refs.editor, source=this.source, file=this.file;
             if (this.adding || !this.canAdd || !editor) return;
@@ -179,6 +184,9 @@ module.exports = {
             if (!pages) { this.addError=this.t('Give at most ${most} pages, such as 1-3, 5').replace('${most}',this.pagesMost); return; }
             this.adding=true; this.stopping=false; this.step=this.t('Reading the file');
             const stopped=() => this.stopping || this.closed || this.source !== source;
+            const wikiPageId=this.pageId, removeUrl=this.url('removeImages');
+            const options={stopped,room:() => this.request('imageRoom',{wikiPageId}),
+                unused:(names) => moqui.request(removeUrl,{method:'POST',params:{wikiPageId,names:names.join(',')}})};
             const told=(text) => (n,of) => { this.step=this.t(text).replace('${n}',n).replace('${of}',of); };
             try {
                 const parts=[];
@@ -192,14 +200,19 @@ module.exports = {
                         .replace('${page}',none).replace('${pages}',part.pages));
                     parts.push(part);
                 }
-                if (file.kind === 'diagram') { this.diagram=source; editor.openMermaid(parts[0].text); return; }
+                if (file.kind === 'diagram') {
+                    // the user looks at it first, and may close the dialog with nothing added
+                    this.adding=false;
+                    if (await editor.openMermaid(parts[0].text) && !this.closed) this.added(source);
+                    return;
+                }
                 let added=false, left=null;
                 if (file.kind === 'drawing') {
                     let scene;
                     try { scene=JSON.parse(parts[0].text); } catch (e) { throw Error(this.t('This is not a drawing the board can read')); }
-                    left=await editor.addScene(scene,{stopped,progress:(n,of) => told('Adding picture ${n} of ${of}')(n,of)});
+                    left=await editor.addScene(scene,{...options,progress:told('Adding picture ${n} of ${of}')});
                     added=!!left;
-                } else added=await editor.addPictures(parts,file.kind === 'pdf' ? file.name : '',{stopped,progress:told('Adding picture ${n} of ${of}')});
+                } else added=await editor.addPictures(parts,file.kind === 'pdf' ? file.name : '',{...options,progress:told('Adding picture ${n} of ${of}')});
                 if (added && !this.closed) this.added(source,left);
             } catch(e) { if (!this.closed && this.source === source) this.addError=e.message || this.t('This file could not be added'); }
             finally { this.adding=false; this.step=''; }
@@ -211,8 +224,6 @@ module.exports = {
                 {type:'success',message:this.t('Added to the board')}],null);
             if (this.source === source) this.leaveFile();
         },
-        // the Mermaid dialog that Add opened put its diagram on the board
-        diagramIn() { if (this.diagram && this.diagram === this.source) this.added(this.diagram); this.diagram=''; },
         async selectVersion(version) { this.history=false; this.board=null; this.version=version; await this.load(); },
         async save() {
             try { await this.$refs.editor.save(this.note); this.saveDialog=false; this.note=''; }

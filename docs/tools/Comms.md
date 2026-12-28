@@ -809,10 +809,14 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   user at each request (`fileFor`), and changes the board as the editor does, through the board's own upload and co-editing;
   there is no server-side writer. `boardFile` (`org/moqui/comms/BoardFile.js`) answers a picture as PNG or JPEG of at most 2048 pixels
   and 4 MB when it is larger or of a type browsers do not show, one page of a PDF at a time as PNG, or a drawing's text up to 8 MB and
-  a diagram's up to 50,000 characters. Pictures are uploaded before their elements are on the board, so one refused leaves it as it was.
+  a diagram's up to 50,000 characters. Pictures are uploaded before their elements are on the board, and
+  the page asks first whether the board has room for all of them (`imageRoom`). After a refusal or Stop it has those already uploaded removed
+  (`removeImages`, which leaves what the board shows); what a closed browser leaves goes with the unused images when a version is saved.
 - **A drawing from a file** is made anew from the fields a board has, each held to its type and bounds, with new ids
   (`moqui.whiteboard.sceneParts`). It is refused when the board would have over 4,000 shapes or 2,000,000 characters with it, which is what
-  saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take too many pixels.
+  saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take
+  a browser too long, counted from the points of a line and not the sides it states. Hatching and dashes past what is drawn in about two
+  seconds become plain.
   A `.excalidraw` downloaded from a board names its pictures and does not hold them, so they are left out and counted.
 - **A room's space.** `ChatRoom.wikiSpaceId`, made on first use (`org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace`):
   `get#WikiPageAccess` answers for it by the room (members edit, readers view, an archived room is read only), with no
