@@ -249,10 +249,8 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   profile offers, or one over no data that is their own. A decimal of any length in a CSV is a number; a leading zero or more than 15 digits
   before the point keep a column as text. A policy field `calcDocuments` false (Commons) refuses documents, shares and panels. A 32 MB workbook
   fits a script's heap when one array is held at a time. Unsaved sheets are kept by a request marked `X-Moqui-Watch-Check`, which does not keep
-  the sign-in, and for 20 minutes after the page is left. Still open: the page shows the edit tools on a document the person may not change (the
-  edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
-  the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
-  tools should refuse a room its person opened from a file Assist may not open.
+  the sign-in, and for 20 minutes after the page is left. Still open: the same content saved again is told as a
+  conflict, as the workbook holds its time; the terminal saves copies only.
 - **Boards** (E3, E4, 2026-12-28). The page does it: `Boards/Board` with the transitions `boardFile` (get; `info` answers the name and kind
   alone), `imageRoom` (get) and `removeImages` (post, never a picture the board shows). `m-whiteboard` has `takes()`, `addPictures()`,
   `addScene()` and `openMermaid()`, which answers whether the diagram was inserted; pictures are uploaded before anything is placed.
