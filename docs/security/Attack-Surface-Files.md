@@ -123,7 +123,7 @@ A screen that opens or imports a file already on the server gets it as `fileSour
 - **No script reaches the page.** The converter writes Markdown from its own small HTML. A Markdown file passes through it with its raw HTML, so all text is cleaned with `StringUtilities.cleanMarkdown`, also in a space with `allowAnyHtml`; links keep `http`, `https`, `mailto` and `tel` alone, and no SVG is kept.
 - **Files.** A document the user has here is held to the rules for what arrives and scanned again before it is read, as it may have come before they were set; one that is refused is not made a page. The pictures taken out of it are scanned as an upload is, and a refused one leaves its words. The original is kept under a clean name with its own extension, one of those above, and is a download as every file of a page is.
 - **Names are cleaned.** A page's name has only what `update#WikiPage` takes, no dot first, at most 80 characters, and is never `_attachments` or a name that service reads as the space's home page.
-- **Limits.** The converter's ([The process that reads a file](#the-process-that-reads-a-file)), 200 chapters, and 64 MiB of pictures written for one book, however many chapters show them.
+- **Limits.** The converter's ([The process that reads a file](#the-process-that-reads-a-file)), 200 chapters, and 64 MiB of pictures written for one book, however many chapters show them. Markdown and plain text of up to 4 MiB take none of the reader's places (`document-reader@max-concurrent`), as the cleaned text of each page is read again; the work on them, the cleaning too, grows with their length.
 
 ## The `/resources` file manager (elFinder)
 

@@ -277,21 +277,29 @@ feature("a book becomes a page for each chapter, in its order, and a chapter tha
                 parameters(values) { asked.parameters(given = values); return stub },
                 optional(flag) { asked.optional(flag); return stub },
                 disableAuthz() { asked.disableAuthz(); return stub },
-                call: () => name.endsWith("keep#ImportedPage") && given.pageName === "Same (2)" ? {out: null, failure: {reason: "No room"}} : asked.call()
+                call: () => {
+                    if (name.endsWith("keep#ImportedPage") && given.pageName === "Same (2)") return {out: null, failure: {reason: "No room"}}
+                    // a text that was cleaned, read again
+                    if (name.endsWith("convert#Document") && given.fileName === "page.md") return {reasonCode: "limit", message: "Too much text"}
+                    return asked.call()
+                }
             }
             return stub
         }
         const stubbed = {service: {sync: refusing}}
         for (const name of ["resource", "entity", "user", "message", "logger", "l10n"]) stubbed[name] = ec[name]
-        const less = runInContext(ec.resource.getLocationText("component://framework/service/org/moqui/resource/WikiImport.js"), {ec: stubbed})
-            .importPage({wikiSpaceId: "SPWKCAP", file: uploadedFile("Book.epub", text, "", true), split: true})
+        const stubbedImport = runInContext(ec.resource.getLocationText("component://framework/service/org/moqui/resource/WikiImport.js"), {ec: stubbed}).importPage
+        const less = stubbedImport({wikiSpaceId: "SPWKCAP", file: uploadedFile("Book.epub", text, "", true), split: true})
+        stubbedImport({wikiSpaceId: "SPWKCAP", file: uploadedFile("Long.md", "a <script>b</script>", "")})
+        const tooLong = ec.message.getErrorsString()
+        ec.message.clearErrors()
         const chapters = Array.from(ec.entity.find("moqui.resource.wiki.WikiPage").condition("parentWikiPageId", book.wikiPageId).orderBy("sequenceNum").list())
         const links = Array.from(invoke("get#WikiPageLinks", {wikiPageId: book.wikiPageId}).linkList || [])
-        return {less, lessText: pageText(less.wikiPageId), book, whole, text: pageText(book.wikiPageId), files: filesOf(book.wikiPageId), wholeText: pageText(whole.wikiPageId),
+        return {less, tooLong, lessText: pageText(less.wikiPageId), book, whole, text: pageText(book.wikiPageId), files: filesOf(book.wikiPageId), wholeText: pageText(whole.wikiPageId),
             paths: chapters.map(page => page.pagePath), first: pageText(chapters[0].wikiPageId), firstFiles: filesOf(chapters[0].wikiPageId),
             found: links.map(link => !!link.found)}
     },
-    then({less, lessText, book, whole, text, files, wholeText, paths, first, firstFiles, found}) {
+    then({less, tooLong, lessText, book, whole, text, files, wholeText, paths, first, firstFiles, found}) {
         book.error == "" && book.pagePath == "A book" && book.pageCount == 4 && book.imagesKept == 1 && book.failedPaths.length == 0
         paths == ["A book/Same", "A book/Same (2)", "A book/Zero z"]
         text == "# A book\n\n- [Same](A%20book/Same)\n- [Same](A%20book/Same%20%282%29)\n- [Zero (z)](A%20book/Zero%20z)\n"
@@ -299,6 +307,8 @@ feature("a book becomes a page for each chapter, in its order, and a chapter tha
         files == ["Book.epub"]
         first.startsWith("# Same\n\nOne\n") && firstFiles == ["picture.png"]
         less.pagePath == "A book (3)" && less.pageCount == 3 && less.failedPaths == ["A book (3)/Same (2)"]
+        // why a cleaned text was not read again is told as it is
+        tooLong == "Too much text"
         less.warningList.at(-1) == "Chapters that could not be made pages: Same (2)"
         lessText == "# A book\n\n- [Same](A%20book%20%283%29/Same)\n- Same\n- [Zero (z)](A%20book%20%283%29/Zero%20z)\n"
         whole.error == "" && whole.pagePath == "A book (2)" && whole.pageCount == 1

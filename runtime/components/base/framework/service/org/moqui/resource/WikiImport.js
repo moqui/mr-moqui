@@ -125,9 +125,10 @@ function withoutPictures(markdown, filenames) {
     let out = ""
     let from = 0
     for (let at = markdown.indexOf(mark); left.size && at >= 0; at = markdown.indexOf(mark, at + 1)) {
-        const end = markdown.indexOf(")", at)
-        if (end < 0) break
-        if (end - at > 300 || !left.has(markdown.slice(at + mark.length, end))) continue
+        // a name is short: a text of many marks is not searched to its end for each
+        const length = markdown.slice(at, at + 301).indexOf(")")
+        const end = at + length
+        if (length < 0 || !left.has(markdown.slice(at + mark.length, end))) continue
         // back to its own ![, and never past what is written already
         let depth = 1
         let start = at
@@ -180,25 +181,26 @@ function contentsOf(title, pageName, chapters) {
 const convert = parameters =>
     ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document").parameters(parameters).disableAuthz().call() || {}
 
-// The Markdown with no raw HTML and no link that runs, or null when it does not come to an end. What stands in raw HTML is no
-// link to the converter, and may be one once the HTML is taken out, so it reads again what is left until nothing is taken out.
+// {pageText}, the Markdown with no raw HTML and no link that runs, or {failure} with why there is none. What stands in raw HTML
+// is no link to the converter, and may be one once the HTML is taken out, so it reads again what is left until nothing is taken out.
 function safe(markdown) {
     // the pictures are the page's files already, which the converter would take for some beside the file
     const kept = "](https://attachments.invalid/"
     for (let n = 0; n < 5; n++) {
         const cleaned = StringUtilities.cleanMarkdown(markdown)
-        if (cleaned === markdown) return markdown
+        if (cleaned === markdown) return {pageText: markdown}
         const content = StringUtilities.base64Decode(StringUtilities.base64Encode(cleaned.replaceAll("](_attachments/", kept)))
-        const section = convert({fileName: "page.md", content}).sectionList?.[0]
-        if (!section) return null
+        const made = convert({fileName: "page.md", content})
+        const section = made.sectionList?.[0]
+        if (!section) return {failure: made.message || unread()}
         markdown = section.markdown.replaceAll(kept, "](_attachments/")
     }
-    return null
+    return {failure: unread()}
 }
 
-// One page through keep#ImportedPage: what it answers, or {failure} with why.
-function keep(parameters) {
-    if (parameters.pageText === null) return {failure: unread()}
+// One page through keep#ImportedPage: what it answers, or {failure} with why, that of its text too.
+function keep({failure: ofText, ...parameters}) {
+    if (ofText) return {failure: ofText}
     const {out, failure} = ec.service.sync().name(wiki + "keep#ImportedPage").parameters(parameters).optional(true).call()
     return failure || !out?.wikiPageId ? {failure: failure?.reason || L("The page could not be made")} : out
 }
@@ -270,13 +272,13 @@ function importDocument({fileSource, file, wikiSpaceId, parentPath, pageName, sp
             }
         }
         const text = left.length ? withoutPictures(section.markdown, left) : section.markdown
-        return {pageText: safe(headed(text, section.title)), fileList: files}
+        return {...safe(headed(text, section.title)), fileList: files}
     }
     const at = {wikiSpaceId: place.wikiSpaceId, versionNote}
 
     if (!chaptered || sections.length === 1) {
-        const {pageText, fileList} = pageOf({...sections[0], title: title || name})
-        const page = keep({...at, parentPath: place.parentPath, pageName: name, pageText, fileList: fileList.concat(originals)})
+        const {fileList, ...text} = pageOf({...sections[0], title: title || name})
+        const page = keep({...at, ...text, parentPath: place.parentPath, pageName: name, fileList: fileList.concat(originals)})
         if (page.failure) return refuse(page.failure) || {}
         lost = tell(page, originals)
         if (lost) warnings.push(told("Pictures that could not be kept: ${count}", {count: lost}))
@@ -297,9 +299,8 @@ function importDocument({fileSource, file, wikiSpaceId, parentPath, pageName, sp
     tell(book, originals)
     sections.forEach((section, index) => {
         const chapter = chapters[index]
-        const {pageText, fileList} = pageOf(section)
         // in the order of the book, as the tree sorts by it
-        const page = keep({...at, parentPath: book.pagePath, pageName: chapter.name, pageText, fileList, sequenceNum: index + 1})
+        const page = keep({...at, ...pageOf(section), parentPath: book.pagePath, pageName: chapter.name, sequenceNum: index + 1})
         if (page.failure) {
             const path = `${book.pagePath}/${chapter.name}`
             ec.logger.error(`Chapter ${index + 1} of a book was not made the page ${place.wikiSpaceId}/${path}: ${page.failure}`)

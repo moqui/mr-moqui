@@ -518,7 +518,8 @@ other the words stay. `noteList` tells the user what was left out, as localized 
 A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
 Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
 in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
-`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`.
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`. Markdown and plain text of up to 4 MiB take none of
+the reader's places, so they are never `busy`.
 
 ### FileServices
 

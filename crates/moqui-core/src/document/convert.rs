@@ -163,24 +163,25 @@ fn source_of(parameters: &Map) -> std::result::Result<Option<Arc<dyn ByteSource>
     Err(LibError::new("convert#Document needs a location or content"))
 }
 
+/// All of a file, when it is there and no larger than the server reads.
+pub(super) fn bytes_of(source: Option<Arc<dyn ByteSource>>) -> Result<Vec<u8>> {
+    let source = source.ok_or("unavailable")?;
+    if source.len() > max_bytes() as u64 {
+        return Err("limit");
+    }
+    read_all(source.as_ref()).map_err(|err| {
+        tracing::warn!("A file could not be read: {err}");
+        "unavailable"
+    })
+}
+
 fn convert_document(parameters: &Map, _: &EntityFacade) -> std::result::Result<Map, LibError> {
     let text = |name: &str| parameters.get(name).map(to_plain_string).unwrap_or_default();
     let (name, mime) = (text("fileName"), text("contentType"));
     let split = matches!(parameters.get("split"), Some(Value::Bool(true)));
     let started = Instant::now();
-    let converted = match source_of(parameters)? {
-        None => Err("unavailable"),
-        Some(source) => Permit::take().and_then(|_slot| {
-            if source.len() > max_bytes() as u64 {
-                return Err("limit");
-            }
-            let bytes = read_all(source.as_ref()).map_err(|err| {
-                tracing::warn!("A file to convert could not be read: {err}");
-                "unavailable"
-            })?;
-            convert(&name, &mime, &bytes, split, seconds())
-        }),
-    };
+    let source = source_of(parameters)?;
+    let converted = convert_source(source, &name, &mime, split);
     // no name and no text of the file here
     tracing::debug!(
         outcome = converted.as_ref().err().copied().unwrap_or("ok"),
@@ -257,7 +258,7 @@ fn convert_document(parameters: &Map, _: &EntityFacade) -> std::result::Result<M
     ]))
 }
 
-fn seconds() -> Duration {
+pub(super) fn seconds() -> Duration {
     Duration::from_secs(setting("timeout-seconds", 30).min(300) as u64)
 }
 
@@ -273,6 +274,26 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         "odt" => "odt",
         _ => return Err("unsupportedFormat"),
     })
+}
+
+/// Markdown and plain text of up to this take none of the few places of the document reader: they are read in little time and
+/// memory, and WikiImport.js has the Markdown of each page of a book read again, which must not fail for a reading beside it.
+const SMALL_TEXT: usize = 4 * markup::PAGE;
+
+fn takes_place(kind: &str, size: usize) -> bool {
+    size > SMALL_TEXT || !matches!(kind, "md" | "txt")
+}
+
+fn convert_source(source: Option<Arc<dyn ByteSource>>, name: &str, mime: &str, split: bool) -> Result<Converted> {
+    // a large file has its place before it is in memory
+    let is_large = source.as_ref().is_some_and(|source| source.len() > SMALL_TEXT as u64);
+    let early = is_large.then(Permit::take).transpose()?;
+    let bytes = bytes_of(source)?;
+    let _place = match early {
+        None if takes_place(kind_of(name, mime, &bytes)?, bytes.len()) => Some(Permit::take()?),
+        early => early,
+    };
+    convert(name, mime, &bytes, split, seconds())
 }
 
 fn convert(name: &str, mime: &str, bytes: &[u8], split: bool, time: Duration) -> Result<Converted> {

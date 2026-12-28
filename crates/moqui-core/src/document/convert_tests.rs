@@ -70,6 +70,20 @@ fn data(kind: &str, bytes: &[u8]) -> String {
     format!("data:{kind};base64,{coded}")
 }
 
+/// The Markdown of a page is read again while other files are read; a file that takes memory waits its turn.
+#[test]
+fn only_a_small_text_is_read_without_a_place() {
+    for (kind, size, takes) in [
+        ("md", 2 * PAGE, false),
+        ("txt", 0, false),
+        ("md", 5 * PAGE, true),
+        ("html", 1, true),
+        ("docx", 1, true),
+    ] {
+        assert_eq!(takes_place(kind, size), takes, "{kind} {size}");
+    }
+}
+
 fn zipped(parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, data) in parts {
