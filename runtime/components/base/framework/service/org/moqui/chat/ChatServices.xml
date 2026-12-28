@@ -2394,6 +2394,32 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="make" noun="KeptRoom" authenticate="anonymous-all" allow-remote="false">
+        <description>For an application that keeps the people of a room by a record of its own: a private room with nobody in it yet, made
+            for createdByUserId. Whom the application has in it comes in by keep#RoomMember. Called with authorization disabled
+            alone.</description>
+        <in-parameters>
+            <parameter name="roomName" required="true"/>
+            <parameter name="createdByUserId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="chatRoomId"/></out-parameters>
+        <actions><script>chatRoomId = ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').make({roomName, createdByUserId}).chatRoomId</script></actions>
+    </service>
+    <service verb="keep" noun="RoomMember" authenticate="anonymous-all" allow-remote="false">
+        <description>For an application that keeps the people of a room by a record of its own, as a household's room has the household's
+            members (RoomMembers.js): userId is in the room with roleEnumId (CmrOwner, CmrModerator or CmrMember), or out of it
+            with none. Called with authorization disabled alone, by a service that has checked its own rule. Who left by themselves or was taken out by a member stays out
+            until a member adds them, or the application had them out in between. An archived room and an agent stay as they
+            are. changed: in, out, role, or null when nothing was to do.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="roleEnumId"/>
+        </in-parameters>
+        <out-parameters><parameter name="changed"/></out-parameters>
+        <actions><script>changed = ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').keep({chatRoomId, userId, roleEnumId}).changed</script></actions>
+    </service>
+
     <service verb="set" noun="MemberRole">
         <description>Give a member a role (not in a direct room): an owner gives any role, a moderator makes members and
             moderators of those who are not owners. A room keeps at least one owner. agentRef (a moderator) names the service

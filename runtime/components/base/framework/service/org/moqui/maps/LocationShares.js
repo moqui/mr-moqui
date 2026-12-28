@@ -2373,12 +2373,18 @@ function remind() {
  * the room are revoked, and a share of theirs left with no audience is ended. Each share in a transaction of its own.
  */
 function roomLeft(p) {
-    const chatRoomId = text(p.chatRoomId)
-    const userId = text(p.userId)
+    return endEntries("LsaChatRoom", "chatRoomId", text(p.chatRoomId), text(p.userId), "a member who left its room")
+}
+/** end#GroupShares (internal): what userId shared with a user group they are in no more, as roomLeft for a room. */
+function groupLeft(p) {
+    return endEntries("LsaUserGroup", "userGroupId", text(p.userGroupId), text(p.userId), "a member who left its group")
+}
+/** The entries of one audience in the shares of userId are revoked, and a share left with none is ended. Each share on its own. */
+function endEntries(type, field, key, userId, of) {
     let endedCount = 0
-    if (!chatRoomId || !userId) return {endedCount}
+    if (!key || !userId) return {endedCount}
     const listed = Array.from(
-        find(AUDIENCE).condition("audienceTypeEnumId", "LsaChatRoom").condition("chatRoomId", chatRoomId).condition("revokedDate", null)
+        find(AUDIENCE).condition("audienceTypeEnumId", type).condition(field, key).condition("revokedDate", null)
             .selectField("locationShareId").list()
     ).map(row => row.locationShareId)
     for (const shareId of Array.from(new Set(listed))) {
@@ -2387,7 +2393,7 @@ function roomLeft(p) {
                 const now = nowMillis()
                 const share = shareOf(shareId, true, userId)
                 if (!share || share.endedDate != null) return 0
-                const rows = activeAudience(shareId).filter(row => row.audienceTypeEnumId === "LsaChatRoom" && row.chatRoomId === chatRoomId)
+                const rows = activeAudience(shareId).filter(row => row.audienceTypeEnumId === type && row[field] === key)
                 if (!rows.length) return 0
                 revokeRows(share, rows, now)
                 if (activeAudience(shareId).length) return 0
@@ -2397,7 +2403,7 @@ function roomLeft(p) {
             })
             endedCount += Number(ended) || 0
         } catch (err) {
-            ec.logger.error(`Location share ${shareId} was not ended for a member who left its room: ${err && err.message ? err.message : err}`)
+            ec.logger.error(`Location share ${shareId} was not ended for ${of}: ${err && err.message ? err.message : err}`)
         }
     }
     return {endedCount}
@@ -2442,7 +2448,7 @@ function roomJoined(p) {
 }
 
 const operations = {create, update, stop, revoke, report, reportBatch, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status, liveCounts,
-    chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares, remind, roomLeft, roomJoined}
+    chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares, remind, roomLeft, groupLeft, roomJoined}
 
 function execute(op, parameters) {
     if (!operations[op]) throw new Error("Unknown location share operation " + op)
