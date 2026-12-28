@@ -187,6 +187,34 @@ fn the_dev_seal_is_replaced_and_a_cancelled_new_passphrase_keeps_the_old() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A backup's `moqui` that the recovery shares open is given no new passphrase, as the node may run beside it: the app is
+/// not asked for one, and the seal's file stays as it is.
+#[test]
+fn a_tool_the_shares_open_leaves_the_seals_file_as_it_is() {
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-parent-seal").unwrap();
+    let (parent, asked) = scripted(vec![
+        Answer::Passphrase(PASSPHRASE.into()),
+        Answer::Saved,
+        Answer::Saved,
+    ]);
+    open(&keeper_in(&dir), &parent).unwrap();
+    let shares = shares_of(&asked.lock().unwrap());
+    let before = std::fs::read(dir.join("seal.json")).unwrap();
+
+    let keeper = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Shares(shares[..3].to_vec()),
+        Answer::Passphrase(NEW_PASSPHRASE.into()),
+    ]);
+    open(&keeper, &for_tool(&parent)).unwrap();
+    assert!(keeper.is_unsealed());
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[1], r#"{"ask":"opened"}"#);
+    assert_eq!(std::fs::read(dir.join("seal.json")).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A cancel while the new seal's shares are shown ends the boot, though the seal is made and open.
 #[test]
 fn a_cancel_at_the_recovery_shares_ends_the_boot() {

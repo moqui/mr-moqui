@@ -44,6 +44,7 @@ const TRANSCRIPT_CONSENT = 'moqui.call.CallNoticeConsent'
 const TRANSCRIPT = 'moqui.call.CallTranscript'
 const TRANSCRIPT_CONSENT_HISTORY = 'moqui.call.CallNoticeConsentHistory'
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+const isWebLeg = (leg) => WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
 /** How often one person consents again after withdrawing, in this long; a withdrawal is always taken (as CallRecordings.js). */
 const MAX_CONSENTS_AGAIN = 5
 const CONSENTS_AGAIN_MS = 600000
@@ -473,11 +474,11 @@ function getState({ callSessionId }) {
   // the Keep a transcript switch: a host, where captions may be on (§2.9)
   const transcriptAllowed = mayStart && host
   const row = one(CAPTIONS, { callSessionId })
-  const leg = current.transcript ? myLeg(session, userId) : null
+  const consents = current.transcript && row ? myLegs(session, userId).map((leg) => currentConsent(row, leg.callLegId)).filter((c) => c) : []
   return {
     captions: Object.assign({ allowed: mayStart, assistAllowed, transcriptAllowed }, current),
     assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
-    myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
+    myTranscriptConsent: consentView(consents),
     reasonCode: reasonCode || (mayStart ? null : 'notAllowed'),
   }
 }
@@ -578,12 +579,12 @@ function personLegs(callSessionId) {
     .filter((leg) => !['CltBrowser', 'CltAgent'].includes(leg.legTypeEnumId))
 }
 
-/** The user's most recent answered leg of the call. */
-function myLeg(session, userId) {
+/** The user's answered legs of the call, the most recent first: a tab each (join#Call). */
+function myLegs(session, userId) {
   const participant = userId ? one(PARTICIPANT, { callSessionId: session.callSessionId, userId }) : null
-  if (!participant) return null
+  if (!participant) return []
   return Array.from(find(LEG).condition({ callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' })
-    .orderBy('-answeredDate').limit(1).list())[0] || null
+    .orderBy('-answeredDate').list())
 }
 
 /** The leg's notice of the transcript turned on now (the row's transcriptStartedDate). */
@@ -593,9 +594,10 @@ function currentConsent(row, callLegId) {
     transcriptStartedDate: row.transcriptStartedDate }).limit(1).list())[0] || null
 }
 
-function consentView(consent) {
-  return consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
-    withdrawn: !!consent.withdrawnDate } : null
+/** What a person answered, of the consents of all their legs: acknowledged only when each is, as the transcript waits for each. */
+function consentView(consents) {
+  return consents.length ? { noticed: true, ackRequired: consents[0].ackRequired === 'Y', acknowledged: consents.every((c) => c.ackDate),
+    withdrawn: consents.some((c) => c.withdrawnDate) } : null
 }
 
 /**
@@ -616,41 +618,49 @@ function partyLegIds(leg) {
 
 /** Whether the leg's person withdrew and consented again as often as they may for now (as CallRecordings.js). */
 function consentedTooOften(leg) {
-  return find(TRANSCRIPT_CONSENT_HISTORY).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: leg.callSessionId })
+  const again = find(TRANSCRIPT_CONSENT_HISTORY).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: leg.callSessionId })
     .condition('callLegId', 'in', partyLegIds(leg)).condition('withdrawnDate', '>=', new Date(ms(ec.user.nowTimestamp) - CONSENTS_AGAIN_MS))
-    .count() >= MAX_CONSENTS_AGAIN
+    .selectField('withdrawnDate').list()
+  return new Set(Array.from(again).map((row) => ms(row.withdrawnDate))).size >= MAX_CONSENTS_AGAIN
 }
 
 /**
- * The withdrawal a leg's party gave the transcript turned on now on another of its legs, when that was its latest
- * answer: a new leg of someone who withdrew starts withdrawn, so they are not kept again by rejoining.
+ * What a leg's party answered the transcript turned on now on another of its legs, as the fields of a consent (as
+ * CallRecordings.js partyAnswer): the withdrawal, when that was its latest answer, so who withdrew is not kept again by
+ * rejoining; else the acknowledgement of who is in the call with that leg still, in another tab or on the device this one takes
+ * the call from.
  */
-function partyWithdrawal(row, leg) {
+function partyAnswer(row, leg) {
   const others = partyLegIds(leg).filter((id) => id !== leg.callLegId)
-  if (!others.length) return null
+  if (!others.length) return {}
+  const answers = Array.from(find(TRANSCRIPT_CONSENT).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: row.callSessionId,
+    transcriptStartedDate: row.transcriptStartedDate }).condition('callLegId', 'in', others).list())
   let latest = null
   let latestMs = -1
-  for (const answer of find(TRANSCRIPT_CONSENT).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: row.callSessionId,
-    transcriptStartedDate: row.transcriptStartedDate }).condition('callLegId', 'in', others).list()) {
+  for (const answer of answers) {
     const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
     if (at > latestMs) {
       latestMs = at
       latest = answer
     }
   }
-  return latest?.withdrawnDate || null
+  if (latest?.withdrawnDate) return { withdrawnDate: latest.withdrawnDate }
+  if (!isWebLeg(leg)) return {}
+  const inIt = new Set(personLegs(leg.callSessionId).filter((other) => isWebLeg(other) && other.callParticipantId === leg.callParticipantId)
+    .map((other) => other.callLegId))
+  const given = answers.find((answer) => answer.ackDate && !answer.withdrawnDate && inIt.has(answer.callLegId))
+  return given ? { ackDate: given.ackDate, ackMethodEnumId: given.ackMethodEnumId } : {}
 }
 
 /**
  * A leg gets the transcript's notice once per turning on: its CallNoticeConsent row (acknowledged already for the
- * host who turned it on; withdrawn when its party withdrew on another leg), and a phone hears the transcript tone
+ * host who turned it on; with the answer its party gave on another leg, partyAnswer), and a phone hears the transcript tone
  * (twice under the ack policy, asking for 1).
  */
 function transcriptConsent(row, leg, acknowledged) {
   const existing = currentConsent(row, leg.callLegId)
   if (existing) return existing
   const now = ec.user.nowTimestamp
-  const carried = acknowledged ? null : partyWithdrawal(row, leg)
   const phone = PHONE_LEGS.includes(leg.legTypeEnumId)
   const consent = ec.entity.makeValue(TRANSCRIPT_CONSENT)
   consent.setSequencedIdPrimary()
@@ -659,9 +669,9 @@ function transcriptConsent(row, leg, acknowledged) {
     noticeKey: 'transcript:' + row.callSessionId + ':' + leg.callLegId + ':' + ms(row.transcriptStartedDate),
     callSessionId: row.callSessionId, callParticipantId: leg.callParticipantId || null,
     callLegId: leg.callLegId, transcriptStartedDate: row.transcriptStartedDate, keptByUserId: row.transcriptUserId, noticeDate: now,
-    noticeMethodEnumId: WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb') ? 'CnmWeb' : 'CnmVoice',
+    noticeMethodEnumId: isWebLeg(leg) ? 'CnmWeb' : 'CnmVoice',
     ackRequired: row.transcriptAckRequired === 'Y' ? 'Y' : 'N',
-    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null, withdrawnDate: carried,
+    ...(acknowledged ? { ackDate: now, ackMethodEnumId: 'CamClick' } : partyAnswer(row, leg)),
   }, true, null, null)
   consent.create()
   if (phone) {
@@ -708,8 +718,8 @@ function startTranscriptAs(session, userId) {
   row.setFields({ transcriptOn: 'Y', transcriptUserId: userId, transcriptStartedDate: ec.user.nowTimestamp,
     transcriptAckRequired: transcriptAckRequired() ? 'Y' : 'N', transcriptPauseReason: null }, true, null, null)
   row.update()
-  const mine = myLeg(session, userId)
-  for (const leg of personLegs(session.callSessionId)) transcriptConsent(row, leg, mine?.callLegId === leg.callLegId)
+  const mine = new Set(myLegs(session, userId).map((leg) => leg.callLegId))
+  for (const leg of personLegs(session.callSessionId)) transcriptConsent(row, leg, mine.has(leg.callLegId))
   settleTranscript(row)
   tellTranscript(session, row)
   return { repeated: false }
@@ -741,30 +751,31 @@ function stopTranscript({ callSessionId }) {
 }
 
 /**
- * Who answers a transcript's notice, and their leg: a guest by its page's credential, or the signed-in user in the
- * call. { session, leg, row } or { refusal }.
+ * Who answers a transcript's notice, and their legs: a guest by its page's credential, or the signed-in user in the
+ * call, whose answer in one tab is theirs in every other. { session, legs, row } or { refusal }.
  */
 function answering(p) {
   let session = null
-  let leg = null
+  let legs = []
   if (p.credential) {
     const guest = ec.service.sync().name('org.moqui.call.CallServices.get#GuestState').parameter('credential', p.credential)
       .disableAuthz().call() || {}
     ec.message.clearErrors()
     if (guest.admission !== 'admitted' || !guest.callSessionId) return { refusal: refuse('notFound', 'Call not found') }
     session = find(SESSION).condition('callSessionId', guest.callSessionId).forUpdate(true).one()
-    leg = guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null
+    legs = [guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null]
   } else {
     const userId = ec.user.userId
     if (!userId) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
     session = p.callSessionId ? find(SESSION).condition('callSessionId', p.callSessionId).forUpdate(true).one() : null
     if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
-    leg = myLeg(session, userId)
+    legs = myLegs(session, userId)
   }
-  if (!session || !leg || leg.statusId !== 'ClsAnswered') return { refusal: refuse('notInCall', 'You are not in this call') }
+  legs = legs.filter((leg) => leg?.statusId === 'ClsAnswered')
+  if (!session || !legs.length) return { refusal: refuse('notInCall', 'You are not in this call') }
   const row = one(CAPTIONS, { callSessionId: session.callSessionId })
   if (!row || row.captionsOn !== 'Y' || row.transcriptOn !== 'Y') return { refusal: refuse('notKept', 'No transcript is kept of this call') }
-  return { session, leg, row }
+  return { session, legs, row }
 }
 
 /** The leg acknowledges (CamClick or CamDtmf); an earlier answer it replaces after a withdrawal is kept as history. */
@@ -787,26 +798,26 @@ function acknowledgeTranscript(consent, method) {
 function ackTranscript(p) {
   const got = answering(p)
   if (got.refusal) return got.refusal
-  const consent = transcriptConsent(got.row, got.leg, false)
-  if (consent.withdrawnDate && consentedTooOften(got.leg)) {
+  const consents = got.legs.map((leg) => transcriptConsent(got.row, leg, false))
+  if (consents.some((consent) => consent.withdrawnDate) && consentedTooOften(got.legs[0])) {
     return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
   }
-  if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
+  for (const consent of consents) if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
   if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
-  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consents) }
 }
 
 /** withdraw#TranscriptConsent: a leg withdraws its consent; nothing is kept while it is in the call. */
 function withdrawTranscript(p) {
   const got = answering(p)
   if (got.refusal) return got.refusal
-  const consent = transcriptConsent(got.row, got.leg, false)
-  if (!consent.withdrawnDate) {
+  const consents = got.legs.map((leg) => transcriptConsent(got.row, leg, false))
+  for (const consent of consents.filter((one) => !one.withdrawnDate)) {
     consent.set('withdrawnDate', ec.user.nowTimestamp)
     consent.update()
   }
   if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
-  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consents) }
 }
 
 /**
@@ -831,7 +842,8 @@ function legAckTranscript({ callSessionId, callLegId }) {
 /**
  * note#TranscriptChange (Calls.js, in its transaction; tolerant): a leg bound or left. A leg bound while a transcript is
  * kept gets its notice, and may hold it (ack); one that left no longer does. A host's leg bound in a call of a room
- * that keeps transcripts (keepCallTranscript), where none was turned on yet, starts it as that host.
+ * that keeps transcripts (keepCallTranscript), where none was turned on yet, starts it as that host; not in a call that
+ * started quietly (start#Call quiet), which keeps one only when a host asks.
  */
 function transcriptChange({ callSessionId, change, callLegId }) {
   ec.message.pushErrors()
@@ -847,8 +859,8 @@ function transcriptChange({ callSessionId, change, callLegId }) {
       if (settleTranscript(row)) tellTranscript(session, row)
       return {}
     }
-    // the room's default: once in the call, when a host's leg binds
-    if (change !== 'legBound' || row?.transcriptStartedDate || !session.chatRoomId || !leg) return {}
+    // the room's default: once in the call, when a host's leg binds; not in a call that started quietly, where a host asks
+    if (change !== 'legBound' || row?.transcriptStartedDate || !session.chatRoomId || session.quiet === 'Y' || !leg) return {}
     const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
     if (room?.keepCallTranscript !== 'Y' || !enabled() || !serverReadable(session) || !session.mediaNodeId) return {}
     const participant = leg.callParticipantId ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null

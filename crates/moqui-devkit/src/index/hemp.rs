@@ -180,10 +180,10 @@ pub fn is_link_target_kind(kind: &str) -> bool {
 }
 
 /// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's or a crate's
-/// `src/`, a `.qvue`, a `.fancy` template, client JavaScript and CSS (webroot's, and a screen directory's static files),
-/// and a documentation page ([`is_doc_page`]). A template directory's XML that has no widget templates is read so too,
-/// which only its text tells. Generated bundles (`*.qvt.*`, `*.render.js`, `*.min.js`, `*.min.css`) and webroot's
-/// `test/` scripts are not read.
+/// `src/`, a `.qvue`, a `.fancy` template, client JavaScript, its modules (`.mjs`) too, and CSS (webroot's, and a screen directory's
+/// static files), and a documentation page ([`is_doc_page`]). A template directory's XML that has no widget templates is
+/// read so too, which only its text tells. Generated bundles (`*.qvt.*`, `*.render.js`, `*.min.js`, `*.min.css`, and as
+/// `.mjs`) and webroot's `test/` scripts are not read.
 #[must_use]
 pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     let relative = location
@@ -193,10 +193,9 @@ pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
         .map_or(location, |(_, relative)| relative);
     let name = relative.rsplit('/').next().unwrap_or(relative);
     let client = || {
-        (name.ends_with(".js")
-            && !name.contains(".qvt.")
-            && !name.ends_with(".render.js")
-            && !name.ends_with(".min.js"))
+        // a module of a page is one as a script is
+        let script = name.strip_suffix(".mjs").or_else(|| name.strip_suffix(".js"));
+        script.is_some_and(|stem| !name.contains(".qvt.") && !stem.ends_with(".render") && !stem.ends_with(".min"))
             || (name.ends_with(".css") && !name.ends_with(".min.css"))
     };
     match kind {

@@ -695,7 +695,9 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         let own = |key: &TabKey| {
             change.origin.tab.as_ref() == Some(&key.tab) && change.origin.user.as_ref() == Some(&key.user)
         };
-        held.old = !key.is_some_and(own);
+        let is_own = key.is_some_and(own);
+        held.old = !is_own;
+        held.passed |= is_own;
     }
     let Some(held) = tabs.sets.get(set) else {
         return false;

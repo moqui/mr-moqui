@@ -329,12 +329,22 @@ feature("a caption is the transcript's only while its leg allows it, and a withd
             const afterRejoin = store(rejoined.callLegId, false)
             const again = captions(B, "ack#TranscriptNotice", theCall)
             const consentedAgain = store(rejoined.callLegId, false)
+            // a tab of B's beside it: the consent B gave is of that too, and the transcript is kept on
+            const tab = make(LEG, {callLegId: P + "B_TAB", callSessionId: theCall.callSessionId, callParticipantId: legB.callParticipantId,
+                legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+            sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: tab.callLegId}))
+            const [first, second] = [rejoined, tab].map(leg => rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0])
+            const beside = {first, second, state: captions(B, "get#CaptionState", theCall)}
+            sys(() => tab.set("statusId", "ClsLeft").update())
             const kept = rows("moqui.call.CallTranscript", {callSessionId: theCall.callSessionId})
             sys(() => ec.entity.find("moqui.call.CallTranscript").condition("callSessionId", theCall.callSessionId).deleteAll())
-            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}
+            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}
         })
     },
-    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}) {
+    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}) {
+        beside.second.ackDate != null && String(beside.second.ackDate) == String(beside.first.ackDate)
+        beside.state.captions.transcript.state == "kept" && beside.state.myTranscriptConsent.acknowledged == true
         allowed.kept == true
         allowed.forTranscript == true
         withdrawn.kept == false
@@ -482,7 +492,7 @@ feature("an end-to-end encrypted call keeps no transcript", {
     }
 })
 
-feature("a room keeps a transcript of its calls from a host's bind; not one whose calls are encrypted", {
+feature("a room keeps a transcript of its calls from a host's bind; not of one that began quietly until its host asks, nor one whose calls are encrypted", {
     requires: ["llm"],
     when() {
         ec.user.internalLoginUser(username(A))
@@ -496,17 +506,30 @@ feature("a room keeps a transcript of its calls from a host's bind; not one whos
         const bound = on(() => as(A, "org.moqui.call.CallServices.bind#Connection", {callSessionId: roomCall.callSessionId, callLegId: leg.callLegId}))
         const kept = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", roomCall.callSessionId).one())
         as(A, "org.moqui.call.CallServices.end#Call", {callSessionId: roomCall.callSessionId})
+        // someone walks in (start#Call quiet): none starts by itself, for them or for one who comes later, until the host asks
+        const captionsRow = callSessionId => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callSessionId).one())
+        const quiet = as(B, "org.moqui.call.CallServices.start#Call", {chatRoomId, quiet: true})
+        const callSessionId = quiet.callSessionId
+        on(() => as(B, "org.moqui.call.CallServices.bind#Connection", {callSessionId, callLegId: quiet.callLegId}))
+        const second = as(A, "org.moqui.call.CallServices.join#Call", {callSessionId})
+        on(() => as(A, "org.moqui.call.CallServices.bind#Connection", {callSessionId, callLegId: second.callLegId}))
+        const byItself = captionsRow(callSessionId)?.transcriptOn || null
+        const asked = on(() => captions(B, "start#CallTranscript", {callSessionId}))
+        const quietly = {byItself, asked: captionsRow(callSessionId)?.transcriptOn, errors: asked.errors}
+        as(B, "org.moqui.call.CallServices.end#Call", {callSessionId})
         captions(A, "set#RoomCallTranscript", {chatRoomId, keep: false})
         as(A, "org.moqui.call.CallServices.set#RoomCallEncryption", {chatRoomId, required: true})
         const encrypted = captions(A, "set#RoomCallTranscript", {chatRoomId, keep: true})
-        return {byMember, byOwner, bound, kept, encrypted}
+        return {byMember, byOwner, bound, kept, quietly, encrypted}
     },
-    then({byMember, byOwner, bound, kept, encrypted}) {
+    then({byMember, byOwner, bound, kept, quietly, encrypted}) {
         byMember.reasonCode == "notAllowed"
         byOwner.keep == true
         bound.errors == ""
         kept.transcriptOn == "Y"
         kept.transcriptUserId == A
+        quietly.byItself == null
+        quietly.errors == "" && quietly.asked == "Y"
         encrypted.reasonCode == "encrypted"
     }
 })

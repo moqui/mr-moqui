@@ -18,6 +18,32 @@
 })(globalThis, function (root, moqui) {
     "use strict";
 
+    // Which of the user's browser tabs this page is in: {id: 12 random hexadecimal digits, label: its first four, which people
+    // are shown}. The server tells the tabs of a user apart by it (a call's legs, who is typing), so the whole id goes only to
+    // the server, in a request's body: never in an address, which is logged. A page of the tab loaded within ten seconds has the
+    // id of the one before (a reload, a link). The id is in the tab's storage only while no page is there: a copy of an open
+    // tab, whose storage is copied with it, gets an id of its own. Without storage it lasts as long as the page.
+    const TAB_KEY = "moqui.tab";
+    const TAB_KEPT = 10000;
+    moqui.tabOf = (page, now = Date.now) => {
+        const keep = (change) => {
+            try { return change(page.sessionStorage); } catch (err) { return null; }
+        };
+        const take = () => keep((store) => {
+            const [id, at] = (store.getItem(TAB_KEY) || "").split(" ");
+            store.removeItem(TAB_KEY);
+            return Math.abs(now() - at) < TAB_KEPT ? id : null;
+        });
+        const kept = take();
+        const id = /^[0-9a-f]{12}$/.test(kept || "") ? kept
+            : Array.from(page.crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        page.addEventListener("pagehide", () => keep((store) => store.setItem(TAB_KEY, id + " " + now())));
+        // one the browser brings back as it was left is there again
+        page.addEventListener("pageshow", (event) => { if (event.persisted) take(); });
+        return { id, label: id.slice(0, 4) };
+    };
+    if (root.document && root.addEventListener && root.crypto) moqui.tab = moqui.tabOf(root);
+
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
     // if scrolled to the start. A float, a reserved page or a framed one scrolls locally, independently of the document.
     // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a

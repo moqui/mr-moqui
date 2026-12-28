@@ -65,6 +65,8 @@ pub struct Shown {
     pub age: u64,
     /// The loads of the parts it is in whose record nobody else changed since: what such a part shows is what that has.
     pub current: Vec<u64>,
+    /// Those of them whose record the tab itself changed since.
+    pub passed: Vec<u64>,
 }
 
 impl Shown {
@@ -72,6 +74,13 @@ impl Shown {
     #[must_use]
     pub fn is_old(&self, load: Option<u64>) -> bool {
         load.map_or_else(|| self.current.is_empty(), |load| !self.current.contains(&load))
+    }
+
+    /// Whether the record has what the tab read as of its load `load`: nobody changed that since, nor did the tab itself, whose
+    /// word of what it read may come after its save.
+    #[must_use]
+    pub fn is_as_read(&self, load: u64) -> bool {
+        self.current.contains(&load) && !self.passed.contains(&load)
     }
 }
 
@@ -129,7 +138,8 @@ impl Tabs {
         let (form, made) = with_form()
             .map(|(form, set)| (form, set.made))
             .max_by_key(|(_, made)| *made)?;
-        let current = with_form().filter(|(_, set)| !set.old).map(|(_, set)| set.load);
+        let current = || with_form().filter(|(_, set)| !set.old).map(|(_, set)| set);
+        let passed = current().filter(|set| set.passed).map(|set| set.load);
         let hidden = sets().any(|set| set.focus.iter().any(|focus| focus.key == form.record && !focus.viewers));
         (!hidden).then(|| Shown {
             form: Arc::clone(form),
@@ -137,7 +147,8 @@ impl Tabs {
                 .people_at(place, form.record)
                 .map_or(form.record, |focus| focus.key),
             age: now().saturating_sub(made),
-            current: current.collect(),
+            current: current().map(|set| set.load).collect(),
+            passed: passed.collect(),
         })
     }
 

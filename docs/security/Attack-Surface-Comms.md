@@ -61,9 +61,16 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 `org.moqui.call.CallServices` (logic in `runtime/components/base/framework/service/org/moqui/call/Calls.js`) are reached from the BasicComms `Calls` screens and from `/notws` and `/callws`.
 
 - **Who sees a call.** A user sees a call they are a participant of and were not removed from, a meeting whose call link they own, and a group call of a room they are a current member of (not a direct or phone call). Any other call is "not found". Someone who leaves a room or is taken out of it (`remove#Member`) is out of its group calls and meetings that go on once that commits (`leave#RoomCalls`): their legs close, they hear no more of the call's state, and they join again only as a member of the room again; the owner of the meeting's call link stays.
+- **A room's call.** `get#RoomCalls` (the `roomCalls` transition, 100 ids at most) answers that a call goes on in a room, its id, since when and how many are in it, to who may join it by the rule above, and for no call to the room's current members; an external user has nothing of a record's room. Every other id is left out of the answer, a room that is not there and one that is not the user's alike; the service starts from the user's own member and participant rows and reads neither the room nor its calls for any other id, so the time does not tell them apart. The push of the same (`roomCall` on `chatUser:<userId>`, `send#RoomCall`, internal) goes to the same people by a query of its own over the room's members, without those who have the room in Spam & blocked. Neither names anyone. `start#Call` for a room locks the room's row, so two starts at once make one call, and refuses (`notAllowed`) who may not join the call that goes on there, as one its host removed. With `quiet` it asks and rings nobody but the one who starts it. The room's line of the call names who began it, for the members of the room, and who was in it has a row of it in their history. Without `quiet`, for a room whose quiet call goes on, it rings the members who are not in it, but those who blocked the caller and those the host removed, and the call is quiet no more, so nobody rings the room by it again. A room with `ChatRoom.callMembersOnly` takes nobody into its call but its current members: `addParticipant`, `mergeCalls` and `create#CallLink` are refused `notAllowed`, a link the room has does not lead into its call, and a participant who is no member sees the call no longer (`membersOnly` in `Calls.js`). The view's `roomName` is for a member of the room alone.
+- **Transitions of a call in other screens.** `basic-comms/template/CallTransitions.xml` is a library: a screen that includes `startCall`, `joinCall` and the others opens them to whom it is open, without Comms; `startCall`, `addParticipant` and `transferCall` reach people and phone numbers outside a room, `searchUsers` runs with the screen's own authorization. Each runs its service with authorization off and as the signed-in user, whose part in the call the service checks; the including screen checks that the room and the call are the ones it is for.
 - **Binding a leg.** `bind#Connection` needs the leg to be the caller's, in that call, admitted and answered. The ICE servers go to an admitted participant with an answered leg.
-- **Hosts and guests.** Only a call's host or the link's owner removes a participant. Someone with an answered leg in the call, or the link's owner, admits or denies a waiting guest.
-- **Call links.** A call link belongs to its maker (`create#CallLink`; with a room, only one the user may post in). It lasts 1 hour to 90 days, a week by default. `find#CallLinks`, `revoke#CallLink` and `open#CallLink` act on the caller's own links.
+- **Several tabs of one user.** A page says its browser tab's random id (`tab`: 8 to 32 hexadecimal digits, else none) in `start#Call`, `answer#Call`, `join#Call` and `move#Call`, in the request's body. The id is kept in `CallLeg.tabId` while the leg is open, is in no view, push or log, and is no credential: it chooses only among the caller's own legs. Who sees the call is told its first four digits, and only of a participant with more than one answered browser leg, so that the others know the person has two pages in the call and nothing more. A tab is never answered with the leg of another tab, so one page does not take the connection of another. A user has four browser legs in a call at most (`MAX_TABS`). `remove#Participant` closes all legs of the person, and a withdrawal of consent to a recording or a kept transcript is the person's in every tab. So is an acknowledgement, for a browser leg of the same participant only and while one it was given for is in the call (`partyAnswer`): never for another person, a phone, or somebody who left and came back.
+- **Typing in several tabs.** `signal#Typing` takes the same `tab`. Those who are told that a user types (the room's members but those who blocked them) are told the first four digits of the tabs only while the user types in two or more: that tells them that the user types in more than one tab, and nothing of who has the room open. The user's own tabs hear of each. Which tabs type is held for ten seconds at most in the cache `moqui.chat.typing.tabs`, by those four digits; no message carries any of it.
+- **Another screen's transitions.** A page may send a call's requests to another screen's transitions than the Comms app's (`moqui.call.join`'s `through`), whose
+  access then applies. The page takes only a path of its own server, as the requests carry the session token, and checks the
+  one it kept for the tab (`sessionStorage`) again as it reads it.
+- **Hosts and guests.** Only a call's host or the link's owner removes a participant. Someone with an answered leg in the call, or the owner of the link the guest came by, admits or denies a waiting guest.
+- **Call links.** A call link belongs to its maker (`create#CallLink`; with a room, only one the user may post in). It lasts 1 hour to 90 days, a week by default. `find#CallLinks`, `revoke#CallLink` and `open#CallLink` act on the caller's own links. A link of a room leads into the call that goes on there (not a direct or phone call) while its owner may post in the room (`Calls.js` `linkCall`). That gives its owner no more than a member has: they are no host of it, and its guests wait in the lobby whatever the link's policy unless the owner is in the call. The owner's leaving the room takes those guests out.
 
 ## Call links
 
@@ -87,8 +94,8 @@ has no per-client limit.
   credential.
 - The route's context gives any holder of the token the link's name, its owner's name, the policy, whether it has
   video, whether it is encrypted, and whether a meeting going on is being recorded.
-- `joinGuest` starts the link's meeting when none is going, on the first live media node, as a call started by the
-  link's owner. Each join makes a `CallGuest`, a `CallParticipant` and a `CallLeg`, and pushes the guest's name to the
+- `joinGuest` starts the link's meeting when none is going and the link's room has no call, on the first live media node, as a
+  call started by the link's owner. Each join makes a `CallGuest`, a `CallParticipant` and a `CallLeg`, and pushes the guest's name to the
   people in the call and to the link's owner.
 - A meeting takes at most 50 guests with an open guest leg, waiting or in the call (`callFull`). A guest who leaves,
   whose credential runs out or whose offered leg times out no longer counts (SEC-COM-05). A link takes at most
@@ -116,6 +123,8 @@ Stage requests (`ask`, `take`, `approve`, `lower`, `stop`, `inkMode`, `inkSurfac
 A signed-in local web leg gets the `member_screen` flag at bind. The socket tracks the presenter from stage revisions (`note_stage`). Before spending the rate allowance or resolving a screen, it checks both flags for `follow/navigate` and `follow/locate`. A location update changes the section, dialog or pointer on the last resolved screen. `catchUp` asks for the latest position. For a call spanning media nodes, a leg node forwards the follow frame to the origin, which relays it to the other leg nodes. Each delivers it only to eligible member pages. The page quietly drops refusals marked `follow:true`, including `followRate`. A follower receives permitted identifiers declared by the screen or a read-only transition, including name values such as `userName`. A member can therefore receive the name even when their own session lacks permission to open the destination.
 
 A collaboration join for a meeting board binds the page to the meeting, leg and actor. Reads, edits and outgoing frames use that room’s in-memory grant. Call and membership changes publish `collab-recheck` after commit, prompting a check on the next tick. The periodic check asks again every ten seconds. A socket has an allowance of updates and of awareness messages. After some excess updates in a row, one removes that socket’s clients from the document.
+
+A board's picture on another page (`moqui.board`) is no way in of its own: it reads the board screen's `board` and `image` transitions or joins the board's room as any editor does, with the same checks, and is taken down on the room's 403. The page sends no update and no pointer from it.
 
 A board element that runs a page (`iframe`, `embeddable`, a magic frame) or carries generated HTML (`customData.generationData`) is refused by the codec and dropped by the page, and an update may set only the background and grid. Guests get no other editor's user id; a presence's name and followed leg are the server's. A board's SVG previews are attachments served as `image/svg+xml` with an attachment disposition and the sandboxing CSP, shown only through `<img>`.
 
@@ -251,7 +260,9 @@ A bound leg's `mute`, `hand`, `reaction` and `unpublish` call frames are sent to
 frame of only that frame's own fields (booleans, an emoji of at most 64 bytes, a short `mid` or `source`), with `from`
 and `callLegId` the sender's, made by the media node (`crates/moqui-host/src/rtc/driver.rs` `relayed_frame`). An
 admitted guest's leg sends them too. A call frame is at most 128 KiB; a larger one is refused (`tooLarge`). A leg's
-relays of these are rate limited (`RelayBucket`); the rest are answered `rateLimited`. Any other `rtc` value is answered as an error.
+relays of these are rate limited (`RelayBucket`); the rest are answered `rateLimited`. The room's media node keeps the last
+`mute` of each leg and the raised hands with their order (a number of its own, never the page's) in memory until the leg
+leaves, and tells them to a leg that joins later: what everyone in the call was sent before. Any other `rtc` value is answered as an error.
 
 End-to-end encrypted calls (W8, [WebRTC, Encrypted calls](../interfaces/WebRTC.md#encrypted-calls)) open nothing new.
 Each browser SFrame-encrypts its frames (RFC 9605, AES-128-GCM on WebCrypto, in an `RTCRtpScriptTransform` worker) with
@@ -269,7 +280,11 @@ with keys it made, so a server-made roster cannot make two senders share a key a
 device as unverified (emoji and QR verification are in My devices, C7, but the call does not read their trust yet). The mode is set at the start (`requireE2ee`, a room's or a link's policy) and never lowered, and a
 leg of such a call binds only with a crypto device of its user (`noCryptoDevice`); recording, captions, phone legs, desk
 phones, forwarded numbers, guests and merges are refused. The browser's crypto store is encrypted at rest with a store
-key the server gives only to its signed-in user (see Chat keys).
+key the server gives only to its signed-in user (see Chat keys). Two tabs of one browser in the call give each other their
+keys over the tabs' `BroadcastChannel`, whose name has a tag of that store key, so another account in the same browser
+profile does not know it; the server hears nothing of it, and a tab takes such a key only for a leg the roster has under the
+same user and device, with that leg's key index. Left as before: a page still open in the call keeps its keys in memory when
+another account signs in in the profile, and script in a page of the user reaches them.
 
 ## Call recording
 

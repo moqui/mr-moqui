@@ -303,6 +303,7 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         p[0].frame("connected").is_some()
     });
     assert!(connected, "john connects at the origin: {:?}", john.frames);
+    john.send(json!({"rtc": "hand", "id": 4, "raised": true}));
     callee.join();
     // the layer the leg node sends depends on its estimate of the callee's link (mid or high on a busy loopback)
     let layered = |len: Option<usize>| len.is_some_and(|n| n == VIDEO_LAYER_BYTES[1] || n == VIDEO_LAYER_BYTES[2]);
@@ -342,8 +343,7 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         .any(|f| f["rtc"] == json!("track") && f["callLegId"] == json!(caller_leg) && f["kind"] == json!("video")));
     // the room's frames cross the link both ways. The callee's connection is told by the leg node to the origin: the
     // leg node links as the callee joins, before it connects. john's connection came before the link, so the leg node
-    // asks the origin for the legs connected there as the callee joins; his raised hand, sent once media flows, is
-    // told by the origin to the leg node.
+    // asks the origin for the legs connected there as the callee joins, and is told of his hand, raised before.
     let participant = |frames: &[serde_json::Value], leg: &str| {
         frames
             .iter()
@@ -357,13 +357,27 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         "each connection told to the other node: {:?} {:?}",
         john.frames, callee.frames
     );
-    john.send(json!({"rtc": "hand", "id": 4, "raised": true}));
+    // the callee's hand is the second, on the page at the origin and on the callee's own at the leg node: the origin alone
+    // numbers the hands
+    let hand = |frames: &[serde_json::Value], from: serde_json::Value, order: u64| {
+        frames.iter().any(|f| {
+            f["rtc"] == json!("hand")
+                && f["from"] == from
+                && f["raised"] == json!(true)
+                && f["handOrder"] == json!(order)
+        })
+    };
+    callee.send(json!({"rtc": "hand", "id": 6, "raised": true}));
     let raised = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
-        p[1].frames
-            .iter()
-            .any(|f| f["rtc"] == json!("hand") && f["from"] == json!(caller_leg) && f["raised"] == json!(true))
+        hand(&p[1].frames, json!(caller_leg), 1)
+            && hand(&p[1].frames, json!(null), 2)
+            && hand(&p[0].frames, json!(callee_leg), 2)
     });
-    assert!(raised, "john's hand at the leg node: {:?}", callee.frames);
+    assert!(
+        raised,
+        "the hands in one order: john {:?}; callee {:?}",
+        john.frames, callee.frames
+    );
 
     // a layer change at the leg node: the callee asks for john's low layer
     callee.send(json!({"rtc": "subscribe", "id": 5, "publisher": caller_leg, "layer": "low"}));

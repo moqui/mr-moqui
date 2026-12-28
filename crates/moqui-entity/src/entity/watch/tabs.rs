@@ -101,6 +101,8 @@ pub(super) struct WatchSet {
     pub(super) made: u64,
     /// A record one of its forms is about was changed since, and not by the tab itself last.
     pub(super) old: bool,
+    /// The tab itself changed it since.
+    pub(super) passed: bool,
 }
 
 /// Values in numbered places, a freed one used again.
@@ -345,6 +347,7 @@ impl Tabs {
             forms: new.forms.into_boxed_slice(),
             made: new.made,
             old: false,
+            passed: false,
         });
         self.add_forms(set);
         for (key, entity) in &records {

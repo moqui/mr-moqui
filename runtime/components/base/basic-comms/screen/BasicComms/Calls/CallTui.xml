@@ -48,7 +48,12 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="callSessionId"/></error-response>
     </transition>
     <transition name="leave" method="post">
-        <actions><script>ec.service.sync().name('org.moqui.call.CallServices.leave#Call').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
+        <!-- the terminal is none of the user's tabs in the call: they leave with all of them -->
+        <actions><script><![CDATA[
+            const leaveOne = () => ec.service.sync().name('org.moqui.call.CallServices.leave#Call').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call() || {}
+            let out = leaveOne()
+            for (let i = 0; i < 4 && out.call && out.call.status !== 'ended' && out.call.myLegStatus === 'answered'; i++) out = leaveOne()
+        ]]></script></actions>
         <default-response url="."><parameter name="callSessionId"/></default-response>
         <error-response url="."><parameter name="callSessionId"/></error-response>
     </transition>
@@ -129,10 +134,13 @@ along with this software (see the LICENSE.md file). If not, see
         encrypted = !!call && !!call.e2ee
         encryptionText = encrypted ? L('End-to-end encrypted: only the people in the call hear and see it (no recording, captions, phones or guests)')
             : L('Encrypted to the server, which forwards it')
-        const deviceOf = (p) => { const leg = Array.from(p.legs || []).find((l) => l.status === 'answered' && l.type === 'web'); return leg ? leg.deviceId : null }
-        peopleList = call ? Array.from(call.participants || []).map((p) => ({name: p.displayName,
-            stateText: (p.inCall ? (p.onHold ? L('On hold') : L('In the call')) : p.ringing ? L('Ringing') : L('Not in the call')) +
-                (encrypted && p.inCall ? ' · ' + (deviceOf(p) ? L('device') + ' ' + deviceOf(p) : L('no encryption device')) : '')})) : []
+        // a row a person, or one for each browser tab of who is in the call with two ("John Doe · a3f2"), as in the browser
+        const pagesOf = (p) => Array.from(p.legs || []).filter((l) => l.status === 'answered' && l.type === 'web')
+        const rowOf = (p, leg, held) => ({name: p.displayName + (leg && leg.tab ? ' · ' + leg.tab : ''),
+            stateText: (p.inCall ? (held ? L('On hold') : L('In the call')) : p.ringing ? L('Ringing') : L('Not in the call')) +
+                (encrypted && p.inCall ? ' · ' + (leg && leg.deviceId ? L('device') + ' ' + leg.deviceId : L('no encryption device')) : '')})
+        peopleList = call ? Array.from(call.participants || []).flatMap((p) => { const pages = pagesOf(p)
+            return pages.length > 1 ? pages.map((leg) => rowOf(p, leg, leg.held)) : [rowOf(p, pages[0], p.onHold)] }) : []
         canAnswer = !!call && call.status !== 'ended' && call.myLegStatus === 'offered' && !encrypted
         mustUseBrowser = !!call && call.status !== 'ended' && call.myLegStatus === 'offered' && encrypted
         canLeave = !!call && call.status !== 'ended' && call.myLegStatus === 'answered'

@@ -292,12 +292,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <transition name="chatTyping" method="post">
-        <parameter name="chatRoomId" required="true"/><parameter name="typing"/>
+        <parameter name="chatRoomId" required="true"/><parameter name="typing"/><parameter name="tab"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
                 const params = ec.web.parameters
                 ec.service.sync().name('org.moqui.chat.ChatServices.signal#Typing').parameters({chatRoomId: String(params.chatRoomId),
-                    typing: String(params.typing) !== 'false'}).disableAuthz().call()
+                    typing: String(params.typing) !== 'false', tab: params.tab || null}).disableAuthz().call()
                 ec.web.sendJsonResponse({})
             }
             ]]></script></actions>

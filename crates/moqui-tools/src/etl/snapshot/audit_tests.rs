@@ -526,6 +526,42 @@ fn a_secrets_history_is_sealed_for_its_new_row_and_one_that_does_not_open_fails_
     assert_eq!(attempt(None).0, ["source-key-missing", "source-key-missing", "written"]);
 }
 
+/// Java logs a day as the instant it starts where its server is, on either side of UTC; a time stays one.
+#[test]
+fn a_calendar_days_history_is_its_day_where_the_source_was() {
+    let facade = target();
+    let folder = Folder::new();
+    let rule = "moqui.call.CommsScheduleRule";
+    for (zone, at) in [
+        ("Pacific/Auckland", "2026-12-30T11:00:00Z"),
+        ("America/Los_Angeles", "2026-12-31T08:00:00Z"),
+    ] {
+        let at: jiff::Timestamp = at.parse().unwrap();
+        let at = at.as_millisecond().to_string();
+        let changes: [Change<'_>; 2] = [
+            ("1", rule, "onDay", ["S", "01", ""], ["", &at]),
+            ("2", rule, "lastUpdatedStamp", ["S", "01", ""], ["", &at]),
+        ];
+        let (set, mut mapper) = frozen(
+            "java-audit",
+            "frozen",
+            audit::prepare(&facade, None, &folder.0).unwrap(),
+        );
+        let file = File::new();
+        let mut j = file.open(&set, "target", true);
+        let mut sink = Sink::default();
+        let mut from = source(&set, &changes).in_zone(zone);
+        run(&set, &mut from, &mut j, &mut mapper, &mut sink, 3, |_| Ok(())).unwrap();
+        let saved = |id: &str| {
+            let key = j.resolve("entity_audit_log", &[Value::string(id)]).unwrap().unwrap();
+            sink.rows[&encode(&key).unwrap()].clone()
+        };
+        assert_eq!(saved("1")["newValueText"], Value::string("2026-12-31"), "{zone}");
+        assert!(saved("1")["oldValueText"].is_null());
+        assert_eq!(saved("2")["newValueText"], Value::string(at.as_str()), "{zone}");
+    }
+}
+
 /// A new set says whether its rows keep their keys, or history would stay with a key nothing has.
 #[test]
 fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {

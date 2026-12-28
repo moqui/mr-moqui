@@ -3414,26 +3414,51 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The compare of two versions of a page for the History tab and the Review screen: the server's line diff
             (getVersionDiff) from fromVersionName to toVersionName (empty: the current text), with its moqui-diff HTML
             table, unified diff and stats. Without fromVersionName, the version before toVersionName. Version names are
-            version names or commit ids (a unique prefix of 7 or more digits works on git).</description>
+            version names or commit ids (a unique prefix of 7 or more digits works on git). With wikiPageReviewId the change that
+            a review asks about: its version against the one published now, or the one before it when none is or it is the
+            published one itself, or all of its lines when it is the first. Whoever approves the review reads this first, and gives
+            comparedVersionName to decide#WikiPageReview.</description>
         <in-parameters>
             <parameter name="wikiPageId"/>
             <parameter name="wikiSpaceId"/>
             <parameter name="pagePath"/>
             <parameter name="fromVersionName"/>
             <parameter name="toVersionName"/>
+            <parameter name="wikiPageReviewId"><description>Names the page and both versions</description></parameter>
         </in-parameters>
         <out-parameters>
-            <parameter name="fromVersionName"/>
+            <parameter name="fromVersionName"><description>Null for a review of the first version, with none published</description></parameter>
             <parameter name="toVersionName"/>
+            <parameter name="comparedVersionName"><description>Of a review: the version published now, or none (the word), for
+                decide#WikiPageReview</description></parameter>
             <parameter name="diff" type="Map"><description>{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}</description></parameter>
         </out-parameters>
         <actions>
+            <if condition="wikiPageReviewId">
+                <entity-find-one entity-name="moqui.resource.wiki.WikiPageReview" value-field="review"/>
+                <if condition="review == null || (wikiPageId &amp;&amp; wikiPageId !== review.wikiPageId)">
+                    <return error="true" message="Review not found"/></if>
+                <set field="wikiPageId" from="review.wikiPageId"/>
+            </if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="info"
                     in-map="{wikiPageId:wikiPageId, wikiSpaceId:wikiSpaceId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <script><![CDATA[
                 const ref = info.pageReference
                 if (!ref?.exists || !ref.supportsVersion()) { ec.message.addError(ec.l10n.localize('This page keeps no versions to compare')); return }
+                comparedVersionName = null
+                if (wikiPageReviewId) {
+                    const published = info.publishedVersionName || null
+                    toVersionName = review.versionName
+                    const asked = ref.getVersion(toVersionName)
+                    if (asked == null) { ec.message.addError(ec.resource.expand('This page has no version ${versionName}', '', {versionName: String(toVersionName)})); return }
+                    fromVersionName = published && published !== toVersionName ? published : asked.previousVersionName || null
+                    comparedVersionName = published || 'none'
+                    if (!fromVersionName) {
+                        diff = ec.resource.textDiff('', String(ref.getText(toVersionName) ?? ''), '', toVersionName)
+                        return
+                    }
+                }
                 if (!fromVersionName) {
                     const to = toVersionName ? ref.getVersion(toVersionName) : ref.getCurrentVersion()
                     fromVersionName = to?.previousVersionName || null
@@ -3481,8 +3506,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/ReviewPage -->
     <service verb="request" noun="WikiPageReview">
         <description>Ask for a review of a version of a page (the current one by default) before it is published: a
-            WikiPageReview row per reviewer, each told on topic WikiPageReview (an approval in the tray: approve publishes,
-            refuse asks for changes with a reason); with no reviewer any user who may update the page may decide it, and
+            WikiPageReview row per reviewer, each told on topic WikiPageReview (an approval, given on the page beside what the
+            version changes, which publishes it; refuse, in the tray too, asks for changes with a reason); with no reviewer any user who may update the page may decide it, and
             the space's administrators are told. A reviewer must be able to view the page. An open request of the same
             page for the same reviewer is replaced. The left side of the review's compare is the version published now
             (baseVersionName). A notification that cannot be sent is logged and the review stands.</description>
@@ -3595,8 +3620,10 @@ along with this software (see the LICENSE.md file). If not, see
             (or a space administrator's) to decide; one for anyone, any user but the requester who may update the page.
             The reviewers' notification is marked decided, and the requester is told on topic
             WikiPageReviewDecision, a notification that opens link, by default what the request's notification opened
-            (request#WikiPageReview's link), so the tray's approve and refuse lead the requester to the page too. The
-            approval publishes the version itself: a named reviewer need not be able to update the page.</description>
+            (request#WikiPageReview's link), so the tray's refuse leads the requester to the page too. The
+            approval publishes the version itself: a named reviewer need not be able to update the page. An approval that publishes
+            is given only by who has read the change: with comparedVersionName, which get#WikiPageVersionDiff answers for the
+            review (wikiPageReviewId) with what the version changes.</description>
         <in-parameters>
             <parameter name="wikiPageReviewId" required="true"/>
             <parameter name="decision" required="true"><description>approve or changes</description></parameter>
@@ -3604,7 +3631,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="publish" type="Boolean" default="true"/>
             <parameter name="comparedVersionName"><description>The version that was published when the reviewer was shown the change, or none
                 (the word) when none was: with another published by now an approval is refused, as it would take away what the
-                reviewer did not see. Empty: not asked</description></parameter>
+                reviewer did not see. An approval that publishes needs it</description></parameter>
             <parameter name="link"><description>What the requester's notification opens; default the request's link</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -3631,7 +3658,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (!me || !mayDecide) { ec.message.addError(ec.l10n.localize('This review is not yours to decide')); return }
             const noteText = decisionNote ? String(decisionNote).trim() : ''
             if (changes && !noteText) { ec.message.addError(ec.l10n.localize('Say what to change')); return }
-            if (approve && publish && comparedVersionName) {
+            if (approve && publish) {
+                if (!comparedVersionName) {
+                    ec.message.addError(ec.l10n.localize('Look at what the version changes before you approve it: an approval names the version it was compared with'))
+                    return
+                }
                 // held until the version is published below
                 const published = ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiPageId', review.wikiPageId).forUpdate(true).one()?.publishedVersionName || null
                 if ((published || 'none') !== comparedVersionName) {
@@ -3688,22 +3719,23 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: framework:process/ReviewPage -->
     <service verb="approve" noun="WikiPageReview">
-        <description>The approve service of topic WikiPageReview (R23): the tray's Approve on the reviewer's notification,
-            decide#WikiPageReview with approve (which publishes the version); the requester's notification opens the
-            request's link.</description>
+        <description>The approve service of topic WikiPageReview (R23): decide#WikiPageReview with approve, which publishes the
+            version and is refused without comparedVersionName. The topic is approved at its link (approveAtLink), so
+            approve#NotificationMessage never calls it.</description>
         <in-parameters>
             <parameter name="recordEntityName"/>
             <parameter name="recordId"/>
             <parameter name="message" type="Map"/>
             <parameter name="notificationMessageId"/>
             <parameter name="wikiPageReviewId"/>
+            <parameter name="comparedVersionName"><description>As decide#WikiPageReview's</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="statusId"/><parameter name="publishedVersionName"/></out-parameters>
         <actions>
             <set field="reviewId" from="wikiPageReviewId || (recordEntityName == 'moqui.resource.wiki.WikiPageReview' ? recordId : null) || message?.wikiPageReviewId"/>
             <if condition="!reviewId"><return error="true" message="No review to approve"/></if>
             <service-call name="org.moqui.resource.WikiServices.decide#WikiPageReview" out-map="context"
-                    in-map="{wikiPageReviewId:reviewId, decision:'approve'}"/>
+                    in-map="{wikiPageReviewId:reviewId, decision:'approve', comparedVersionName:comparedVersionName}"/>
         </actions>
     </service>
     <service verb="refuse" noun="WikiPageReview">
@@ -3753,7 +3785,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="close" noun="WikiPageReviewNotification" allow-remote="false">
         <description>A review's notification is decided once the review is: every recipient's row marked viewed, so it
-            leaves the approvals waiting (as approve#NotificationMessage does from the tray).</description>
+            leaves the approvals waiting (as refuse#NotificationMessage does from the tray).</description>
         <in-parameters><parameter name="notificationMessageId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const now = ec.user.nowTimestamp

@@ -153,7 +153,13 @@ case $1 in
     embedded) [ "$2" = checksum ] && echo "0000000000000000000000000000000000000000000000000000000000000000  runtime" ;;
     save-db) echo "dump of $2" >"$3" ;;
     conf) [ "$2" = env ] && printf '%s\n' moqui_conf__instance__purpose moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name ;;
-    load-save) [ -f "$3" ] || exit 3; mkdir -p "$2/data"; cp "$3" "$2/data/restored" ;;
+    load-save)
+        [ -f "$3" ] || exit 3
+        mkdir -p "$2/data"
+        # a restore that fails, or is interrupted with moq as Ctrl-C does
+        case ${MOQ_TEST_LOAD_SAVE:-} in fail) exit 4 ;; interrupt) kill -INT 0; exit 130 ;; esac
+        cp "$3" "$2/data/restored"
+        ;;
 esac
 EOF
 chmod +x "$R/target/release/moqui"
@@ -921,6 +927,25 @@ check "clean-db kept instance_id" 0 '' -- test -f "$R/runtime/db/instance_id"
 check "reload-save" 0 'Restored t1' -- "$M" reload-save t1
 check "reload-save restored db" 0 'dump of' -- cat "$R/runtime/db/embedded/data/restored"
 check "reload-save restored opensearch" 0 'index' -- cat "$R/runtime/opensearch/data/nodes/x"
+check "reload-save deleted the database from before" 1 '' -- test -e "$R/runtime/db/reload-save-old"
+echo before >"$R/runtime/db/embedded/data/before"
+mkdir -p "$R/runtime/txlog"
+echo before >"$R/runtime/txlog/before"
+check "reload-save that fails" 1 'load-save failed' -- env MOQ_TEST_LOAD_SAVE=fail "$M" reload-save t1
+check "reload-save that fails puts the database back" 0 '^before before$' -- \
+    sh -c "echo \$(cat '$R/runtime/db/embedded/data/before' '$R/runtime/txlog/before')"
+if have setsid && setsid -w true 2>/dev/null; then
+    check "reload-save stopped by a Ctrl-C" 130 'is back in runtime/db/embedded' -- \
+        setsid -w env MOQ_TEST_LOAD_SAVE=interrupt "$M" reload-save t1
+    check "a Ctrl-C puts the database back" 0 '^before$' -- cat "$R/runtime/db/embedded/data/before"
+else
+    skipped="$skipped reload-save-ctrl-c"
+fi
+check "reload-save that failed leaves nothing aside" 1 '' -- test -e "$R/runtime/db/reload-save-old"
+mkdir -p "$R/runtime/db/reload-save-old/embedded"
+check "reload-save keeps what an interrupted one left" 1 'move its embedded/ and txlog/ back' -- "$M" reload-save t1
+check "reload-save touched nothing then" 0 '^before$' -- cat "$R/runtime/db/embedded/data/before"
+rm -rf "$R/runtime/db/reload-save-old"
 check "reload-save missing" 1 'no save named nope' -- "$M" reload-save nope
 # ========== reuse-build, one-build ==========
 # Hold a lock file of cargo's as a running build does, in the background: LOCK_PID.

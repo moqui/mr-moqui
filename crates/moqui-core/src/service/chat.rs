@@ -73,6 +73,8 @@ pub(in crate::service) fn register(
 /// The topics a chat push may go out on: a room's events and signals, a user's room list, and presence.
 const ROOM_TOPIC: &str = "chatRoom:";
 const USER_TOPIC: &str = "chatUser:";
+/// In place of a topic: each user of the push on their own, `chatUser:<userId>`.
+const EACH_USER: &str = "chatUser";
 const STATUS_TOPIC: &str = "userStatus";
 /// The bridge the people of other XMPP servers are on (`XmppFederation.js`).
 const XMPP_FEDERATION: &str = "XMPP_FEDERATION";
@@ -102,15 +104,15 @@ pub(crate) fn chat_topic(topic: &str) -> bool {
     topic == STATUS_TOPIC || named(ROOM_TOPIC) || named(USER_TOPIC)
 }
 
-/// `push#Signal`: send `message` to the users of `userIdList` on `topic`, not persisted and with no alert. In a
-/// transaction the send waits for the commit, so a rolled back event is never pushed; it returns at once. It is refused
-/// where nothing may be sent (the read fence, a tool of one document), here and not at the commit; a sim, whose commit
-/// is none, pushes nothing, as it queues no async call.
+/// `push#Signal`: send `message` to the users of `userIdList` on `topic` (`chatUser`: each on their own topic), not
+/// persisted and with no alert. In a transaction the send waits for the commit, so a rolled back event is never pushed;
+/// it returns at once. It is refused where nothing may be sent (the read fence, a tool of one document), here and not at
+/// the commit; a sim, whose commit is none, pushes nothing, as it queues no async call.
 pub(super) fn push_signal(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let Some(topic) = text(parameters, "topic").filter(|topic| chat_topic(topic)) else {
+    let Some(topic) = text(parameters, "topic").filter(|topic| topic == EACH_USER || chat_topic(topic)) else {
         add_error("A chat push goes on a chatRoom:, chatUser: or userStatus topic");
         return Ok(BTreeMap::new());
     };
@@ -128,7 +130,15 @@ pub(super) fn push_signal(
         return Ok(BTreeMap::new());
     }
     let factory = ExecutionContext::with_current(|ec| Arc::downgrade(ec.factory()));
-    let send = move || send_push(factory.as_ref(), &topic, &users, message);
+    let send = move || {
+        if topic != EACH_USER {
+            return send_push(factory.as_ref(), &topic, &users, message);
+        }
+        for user in &users {
+            let own = format!("{USER_TOPIC}{user}");
+            send_push(factory.as_ref(), &own, std::slice::from_ref(user), message.clone());
+        }
+    };
     match facade.default_transactions() {
         Ok(tx) if tx.in_transaction() => {
             // the closure is kept until the commit; a failure to register sends now

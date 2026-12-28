@@ -608,7 +608,9 @@ inbox, which leaves the approvals waiting: an approval is decided, not read), an
 see it waiting; an approval that each of several users decides is a message per user), which call the services the topic names
 (`approveServiceName`, `refuseServiceName`) with `recordEntityName`, `recordId`, `message` (the messageJson map) and, for a refuse,
 `reason` (required when the topic has `refuseReasonRequired`). A topic whose approve service asks for a recent sign-in says it
-with `approveRecentAuth`, so a page asks before it sends ([Recent-Auth](../security/Recent-Auth.md#money)).
+with `approveRecentAuth`, so a page asks before it sends ([Recent-Auth](../security/Recent-Auth.md#money)). A topic with
+`approveAtLink` (a page review) is approved only on the page its link opens, where its change is shown: a list has that link in place of
+Approve, and `approve#NotificationMessage` refuses it ([Entity-Watch](../logic/Entity-Watch.md#a-review-of-a-page)).
 
 **Screen context.** The `context` element (`<context record-entity record-id title selection-form state/>`) writes an `m-screen-context`; in a
 server-static screen its attributes are bound over the screen's actions data. The root keeps the registrations of the mounted ones in
@@ -915,7 +917,9 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
     the panel draws (`mRecordPanelFloat`, Record panels below), that floats the panel's screen with the record's name; the window provides `mRecordPanel` (kept in its `data`), so a `.qvue` panel such
     as mr-boss's `Shared/Chatter.qvue` works unchanged. The panel in the page stays.
   - `call`: the live call off its screen and its side panel (`m-call-dock`), the compact `m-call` (`float`) in the window,
-    where windows float; below 600 px the small card stays. Close minimizes and the call goes on; Leave is on the title bar;
+    where windows float; its stage is as tall as the rest leaves it, and the call's buttons stay at its foot. Below 600 px the small card
+    stays, folded to a line of buttons until it is unfolded (`state.smallFolded`), above whatever the page marks as its own foot
+    (`data-page-foot`, as the chat's composer does). Close minimizes and the call goes on; Leave is on the title bar;
     Dock opens the side panel where the page is wide, else the Call screen. Never in Assist's reach. Its media are made in
     the window, and a video in it is played again after a move.
 
@@ -1710,7 +1714,8 @@ through the room's `update` push. `chat.typingText(roomId, userId)` is an agent'
 
 ```
 chatRoom:<chatRoomId>  {kind: 'event', chatRoomId, eventSeq, event, roomChangeSeq}   // to the room's members: a new event, as get#Timeline lists one
-                       {kind: 'typing', chatRoomId, userId, typing, statusText}   // to the other members (signal#Typing; nothing stored; statusText: an agent's "Searching…")
+                       {kind: 'typing', chatRoomId, userId, typing, statusText, tabs}   // to the other members (signal#Typing; nothing stored; statusText: an agent's "Searching…"; tabs, four digits each: only of who types in more than one browser tab)
+                       {kind: 'typing', chatRoomId, userId, typing, own: true, tab}   // to the user's own tabs
                        {kind: 'read', chatRoomId, userId, lastReadEventSeq}    // a member's read marker (read receipts; none when CHAT_READ_RECEIPTS is N)
                        {kind: 'update', chatRoomId, eventSeq, threadRootEventSeq, fields, roomChangeSeq}   // a message's linkPreviews, poll or assist card changed; the same for everyone
 chatUser:<userId>      {kind: 'room', action: 'joined'|'left'|'changed'|'role'|'settings', chatRoomId, changeSeq}
@@ -1774,7 +1779,7 @@ header's Chat badge (`counts.chat`, the app's counts service adding `get#UnreadC
 | `state` | `me` (the user's status: `status` as chosen, `presence`, `statusText`, `emoji`, `clearAtDate`, `autoAwayMinutes`), `presence` (userId to `{presence, statusText, emoji, clearAtDate, inCall}`), `unread` (chatRoomId to `{unread, mentions}`), `typing` (chatRoomId to userId to the time it ends), `reads` (chatRoomId to userId to lastReadEventSeq), `openRooms`, `outbox` (the messages not yet answered, below), `sending` (clientRef to true while asked), `online` (the browser's), `connected` (the socket's: null until it opens) |
 | `on(kind, fn)` | a listener of `event`, `update`, `typing`, `read`, `room` or `presence`, and of the store's own `outbox` (it changed), `sent` (`{clientRef, chatRoomId, threadRootEventSeq, json}`: a message of the outbox was answered) and `connection` (`{state: 'open'|'closed', reconnected}`: a screen reads what it missed); returns the function that removes it. While a screen listens to `event` or `room`, a chat push no longer reloads the tray's Chat tab (`trayReloads`); a typing, read or update signal never does |
 | `openRoom(id)`, `closeRoom(id)` | a room shown now: its events do not count as unread, and the socket is told of its topic |
-| `typing(id, false?)` | tell the room the user is typing, at most every 3 seconds, and once when it stops; `typingIn(id)` the users typing there |
+| `typing(id, false?)` | tell the room the user is typing, at most every 3 seconds, and once when it stops; `typingIn(id)` the users typing there, `typingNames(state, id, userIds, nameOf)` how they are said ("John · a3f2" for each tab of who types in two), `typingOwnTabs(state, id, now)` the user's own other tabs that type there |
 | `presenceOf(userId)`, `statusOf(userId)` | the dot (`""` while not known) and the status; `watchUsers(ids)` asks for them, the asks of the moment in one request, each user once in five minutes |
 | `myPresence()`, `quiet()` | the user's own dot (invisible is grey) and do not disturb: while it is on the page's toasts are off (`notificationClient.disableDisplay()`) and a screen plays no chat sound; the notifications are still recorded and counted |
 | `setStatus({status, statusText, emoji, clearAt, clearStatus})` | `clearAt` is minutes, `today` or `week` (the end of today or of Sunday, in the browser's zone) |
@@ -1813,7 +1818,7 @@ time). Input after an idle beat past the auto-away minutes beats at once, so the
 
 **The webroot transitions** of the store, each as the current user (401 without one): `GET /userStatus` `{myStatus}`, `POST /setUserStatus`
 (`status`, `statusText`, `emoji`, `clearAtDate` in epoch millis, `clearAfterMinutes`, `clearStatus`), `POST /userStatusHeartbeat`
-(`idleSeconds`), `GET /userStatuses?userIds=a,b` `{statusMap}`, `POST /chatTyping` (`chatRoomId`, `typing`) and `GET /chatUnread`
+(`idleSeconds`), `GET /userStatuses?userIds=a,b` `{statusMap}`, `POST /chatTyping` (`chatRoomId`, `typing`, `tab`) and `GET /chatUnread`
 `{total, unread, mentions, roomCounts, levelMap, roomNameMap}` (`levelMap`: each room's notification level, all,
 mentions or none; `roomNameMap`: each group room's name; the desktop app's notifications follow them).
 
@@ -1892,7 +1897,7 @@ place and speaks on `moqui.webrootVue.notificationClient`, as `moqui.together` d
 ```js
 const client = moqui.webrootVue.notificationClient;   // null: no socket, so nobody else is seen
 let no = 0, inPlace = false;
-const join = () => client.send({ room: "join", place: "acme/hall", at: me.at, turn: me.turn, no: ++no });
+const join = () => client.send({ room: "join", place: "acme/hall", at: me.at, turn: me.turn, no: ++no, tab });   // tab: random, of this tab
 const stops = [
     client.registerListener("ALL", (message) => {
         if (message.place !== "acme/hall") return;
@@ -1915,6 +1920,8 @@ const leave = () => { stops.forEach((stop) => stop()); if (client.isOpen()) clie
 - **Ask `isOpen()` before each position.** `send` keeps what it cannot send, up to 200 messages, and a walk of 20 seconds would
   go out at the next open, before the join.
 - `room` is the first member of what is sent: the server knows the frame by it.
+- `tab` gives each tab of the user a figure of its own; without it all their pages are one. Keep it in `sessionStorage` only from `pagehide` to the
+  next load, with the time and for ten seconds at most, as a tab that is made as a copy of this one takes the storage with it.
 - A socket that opened again is in no place until the page joins again. After `left` with `refused`, `elsewhere` or `off` do
   not join again by yourself, and after `full` wait. A `left` that names another place than the page's is of a join that was not
   taken: the page is still in its place.
@@ -2006,6 +2013,11 @@ carries the same lists as `extActions` and `extPanels`:
   one with a `permission` (a user permission) for a user without it, so an action most users of the screen would be refused
   is not offered to them. The target checks access again when it is called; a `condition` or `permission` only hides an
   item, it is never the authorization rule.
+- Where the item's fields do not tell whether an action leads somewhere, the script of the app that adds it says so:
+  `moqui.ext.offer(name, test)`, with `test(item)` true or false. It is read in a computed value, so a reactive object that is filled
+  later shows the item then. An action no script speaks for goes by its `condition` alone.
+- The slot `call-actions` of the Call screen is drawn wherever the call shows: in its lobby, its page, and the menu of the side
+  panel, the phone's view and the window. Its item is `{callSessionId, chatRoomId, kind, status}`.
 - Only the mapped fields of the item (`parameters`, `from` a field of the item) reach the target, never the whole item; a
   parameter may instead have a fixed `value` (the kind of record to make).
 - A `screen` action opens in the shell's dialog (`target="page"`: as the page), with the parameters in its query; a
@@ -2245,11 +2257,81 @@ Inbox (Mail), Compose, Calls/Call and Calls/Dialer are bundled, from their own `
 (`window.__moquiCryptoInShell`) `moqui.crypto.elsewhere()` is true: `ensureDevice` and each call that needs the device
 refuse with `reasonCode` `elsewhere`, and an encrypted room offers Open in Chat. `moqui.callKeys.elsewhere()` follows it
 and `prepare` refuses with `elsewhere`. `moqui.call` there rings silently, and its Answer, Join and Return open the call
-in the shell (`openInShell`).
+in the shell (`openInShell`), but for a call through a screen's own transitions, which its page keeps
+([Calls on a page of your own](#calls-on-a-page-of-your-own)).
 
 **`WebrootCall.render.js`** is the render functions of `WebrootCall.js`'s components, precompiled so the shell's CSP needs
 no `unsafe-eval`. It loads after `WebrootCall.js` on `/qapps`, the guest page (`PublicShell.xml`) and the shell, and a
 golden test keeps it current (`UPDATE_GOLDEN=1 cargo test -p moqui-core --lib call_components_are_precompiled`).
+
+## The browser tab
+
+`moqui.tab` (`MoquiLib.js`) is the browser tab a page is in: `{id, label}`, 12 random hexadecimal digits and the first four of
+them. It is there before a screen's script runs. The server tells the tabs of a user apart by the id: a call's legs
+([Several tabs](../interfaces/WebRTC.md#several-tabs-of-one-person)), who is typing, and who is in a place
+([Rooms](../tools/Comms.md#rooms)). A reload and a link keep it: the id is
+in `sessionStorage` from `pagehide` on, is used by a page that loads within ten seconds, and is taken out as it does. A
+copy of an open tab gets an id of its own, and without storage the id lasts as long as the page. A page with another
+layout may have no `moqui.tab`; everything works without it.
+
+Send the id only to the server and in the body of a request, never in an address: addresses are logged. Other people are
+shown the label at most, and only where a user has more than one tab in the same thing. `moqui.watch.tab` is another id.
+
+## Calls on a page of your own
+
+`moqui.call` (`WebrootCall.js`) is the page's one call: its `state` (Vue reactive) and the functions the Comms app's call
+page, the side panel, the ring bar and the call's window are drawn from. The shell's `m-call-dock` plays everyone's
+audio on every `/qapps` screen. A screen that shows a call in its own way, or lets people into one without the Comms
+app, uses these:
+
+| Member | What it does |
+|---|---|
+| `join(callSessionId, callLegId, {through, without, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `without` names the transitions that path has not, kept with it: no window of the call offers what needs one of them ([below](#what-a-screen-of-a-call-has-not)). `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
+| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg of this tab, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume. They take `signal`, an `AbortSignal`: given up before the server answered, the leg leaves as soon as it is there, and the page neither enters the call nor leaves the one it is in or has on hold; given up while its media connects, it leaves. The answer is then `{reasonCode: "aborted"}`. `moveHere` takes `fromLegId`, which of the user's legs to move |
+| `showLobby(callSessionId)` | For a page that asks in its own way whether the user comes into that call: the bar *You are in a call* is not over it meanwhile, so the page has to offer coming in and moving the call here itself. Answers the function that ends it |
+| `titleOf(view)` | What a call is called: its chat room's name, else the other people, else who called, else "Call"; never the user's own name |
+| `setWindowAway(away, by)` | For a page that covers the call's small window or has it put away, in a name of its own (`by`): what the window shows is not received meanwhile |
+| `state.mergedTo[callSessionId]` | The call that one this page was in was merged into; the page is in that one |
+| `has(transition, callSessionId)` | Whether the screen a call goes through has that transition; of this page's call when none is named. A control on a call of your own that needs one asks this |
+| `joinHereToo(id, options)` | `joinCall` for a tab beside another of the user's that is in the call: to listen, with no device asked for |
+| `nameOf(legId)`, `isOwnLeg(legId)` | Who a leg is, with the tab where a person is there with two ("John Doe · a3f2", "Your tab a3f2"); whether it is the user's own in another tab. `state.remotes[legId].name` is the first, kept current |
+| `legsElsewhere(view)` | The user's legs in a call on other tabs and devices, to move from |
+| `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera. Pressed again while the browser asks, it asks once |
+| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, until the call ended, also after a hold or a leave: their voice and what they share. Set for one leg, it holds for the person's others once that leg is gone (they moved, or joined again); two that are there have a volume each. The user's own other tab is at 0 until it is set, and so is each that comes after it. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
+| `wish(name)` | What a part of the page shows of the people: `set({[legId]: {camera: "none", "low", "medium" or "high", screen: true or false}})` with all it shows, each time that changes, and `end()` |
+| `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. A room watched through several screens is asked for through each. Answers the function that ends it |
+
+`state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. While it is,
+only a press of Unmute or the talk button opens the microphone: not a talk key (Space, the desktop app's, a headset's),
+Telecom's own mute state, nor Resume. Resume brings back a microphone that was on as it was, muted or not.
+`state.hand` and `state.remotes[legId].hand` are the raised hands, and the `handOrder` beside each its number in the order
+they went up, the lowest first and the same on every page (0 when it is down or not numbered yet).
+
+What is received of each person is the greatest that any wish asks for, the call's own window among them while it is
+open; with no wish, it is what that window shows. While a share is shown (by that window, or by a wish with `screen` for
+its leg) on a poor network, it is received alone, whatever is wished for. Less is asked for once it has stayed less for
+a second and a half. The media server takes one layer a person, so a camera and a screen of one leg come together:
+`screen: true` is `high` for both.
+
+In an app window of the desktop client, and a server page in the mobile app, a call with `through` is that page's own.
+Without it `startCall`, `joinCall` and `moveHere` open the call's screen in the main window (`reasonCode` `elsewhere`; a
+`stream` given goes off), as they do for an encrypted call, whose keys are there: that needs the Comms app. With
+`listenOnly` the address has `listenOnly=true`, and its lobby opens no device: Join joins to listen, and Join with video
+turned on opens the camera alone.
+
+#### What a screen of a call has not
+
+A screen includes of the call's transitions (`component://basic-comms/template/CallTransitions.xml`) those that are for its
+people. The call's own window, its side panel and its menus make their requests through it too, so it says in `without` what
+it left out, and they do not offer it: `addParticipant`, `transferCall`, `mergeCalls`, `toMeeting`, `holdCall` and
+`startPresenter` (the menu of call actions, which is not there when nothing is in it), `sendDtmf` (the keypad),
+`startCallAssist`, `setAssistLook` and `setAssistDirector`, `presenterPanel` and `requestPresenter`, `startCallTranscript` and
+`saveTranscript`, `startCaptions`, `startRecording`, `endCall`, `removeParticipant` and `admitGuest`. It says what is shown and
+guards nothing: a transition that is not there answers 404.
+
+The rooms are asked for with GET `<through>/roomCalls?chatRoomIdList=a,b` (at most 100 in one, answered with
+`roomCallList` of `{chatRoomId, callSessionId, inCount}`), again when the socket opens or the user's place in a room
+changes, and kept by the push `{type: "roomCall", chatRoomId, callSessionId, inCount}` on the user's own topic.
 
 ## Collaborative editing
 
@@ -2260,7 +2342,9 @@ selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `_
 seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
 answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
-their first change, which `wrote` tells of: a room with only such users has its version saved and stays open.
+their first change, which `wrote` tells of: a room with only such users has its version saved and stays open. With `readOnly`
+the provider writes nothing and tells no caret, whatever the user may do, and a 403 at any time is a fallback: a picture
+of the document, not an editor of it.
 
 `moqui.coedit.Provider` speaks the protocol on the shell's notification socket, `{client, docKey, doc, awareness, lib}` (`lib` is
 the `Yjs` global of `libs/yjs`, or `Tiptap`, which re-exports it; the others' awareness states are cleaned as they arrive,
@@ -2303,6 +2387,18 @@ and the Y doc.
 `m-whiteboard` mounts Excalidraw. A `wiki-page-id` joins that wiki page’s collaborative room. For a meeting, supply `meeting-id`, `leg-id`, `socket-client` and `user-name`; `guest-files` supplies the guest image read and upload callbacks. `stage` selects the stage layout, and `follow` identifies the presenter leg whose viewport to follow. The component emits `unfollow` when the viewer pans away.
 
 In file mode supply `scene` (an object or JSON text) and a `save-url` that accepts a POST with the scene, note and SVG preview. `files-url` and `upload-url` locate image attachments. `preview-url` supplies the fallback image. `read-only` disables editing. `skeleton` supplies initial shapes, `libraries` supplies shape library URLs, and `link-schemes` declares application links returned to the host via `open-link`. Other events include `editors`, `saved` and `error`.
+
+**A board's picture on another page.** `moqui.board.paint(address, canvas, {width})` draws a board once onto a canvas, as
+wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`
+(`title` is `""` for a board read by its call: the call's `meetingBoards` transition lists it in `shown`).
+`address` is the board's screen, `/qapps/<comms>/Boards/Board?wikiPageId=...`; for one that a call shows, with
+`&callSessionId=...&callLegId=...`, which reads it by the call. The board is drawn as it was saved, or, while the page
+watches it, as it is now. `moqui.board.watch(address, listener)` follows it and answers the function that ends it:
+`listener({live: true})` comes once it is there and as it changes, at most four times a second, for the page to `paint`
+again; `{live: false, error}` when it cannot be read, or no longer may be, which ends the watch, and the page takes its
+picture down. A watch writes nothing and shows nobody's pointer, its own user's included; those who have the board open
+see who looks on. The drawing bundle (`libs/excalidraw/editor.js`, 4.9 MB, 1.6 MB compressed) is loaded for the first
+of these calls and not before.
 
 `m-ink-layer` displays normalized strokes over the shared image and captures strokes while active. `m-image-markup` takes `src`, `name` and `busy`, and emits `save` with a flattened PNG or `close`. Chat sends the PNG as a separate attachment.
 

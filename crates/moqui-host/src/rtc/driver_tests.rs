@@ -67,6 +67,7 @@ fn driver(factory: &Arc<ExecutionContextFactory>) -> Driver<'_> {
         media: Media::default(),
         notices: RoomNotices::default(),
         connected: HashMap::new(),
+        said: HashMap::new(),
         stages: HashMap::new(),
         follows: HashMap::new(),
         presenter_guests: std::collections::HashSet::new(),
@@ -263,6 +264,255 @@ fn a_leg_that_joins_later_is_told_who_is_connected() {
     // and a later joiner here is told of C too, with no answer needed
     d.frame(route(3), ROOM, "D", 1, "", &join);
     assert_eq!(to(&take_sent(), 3, "participant").len(), 3, "A, B and C");
+}
+
+/// Connects the media of `leg`, on this node.
+fn connect(d: &mut Driver<'_>, leg: &str) {
+    d.event(moqui_rtc::SfuEvent::Connected {
+        key: LegKey::new(ROOM, leg),
+        generation: 1,
+    });
+}
+
+/// The hands a socket was told of: whose (its own as `me`), and the number, or `None` for one that went down.
+fn hands(sent: &[(u64, Json)], socket: u64) -> Vec<(String, Option<u64>)> {
+    to(sent, socket, "hand")
+        .iter()
+        .map(|f| {
+            assert_eq!(f["raised"] == true, f["handOrder"].is_u64(), "{f}");
+            (f["from"].as_str().unwrap_or("me").to_string(), f["handOrder"].as_u64())
+        })
+        .collect()
+}
+
+fn hand(d: &mut Driver<'_>, leg: &str, socket: u64, raised: bool) -> Vec<(u64, Json)> {
+    take_sent();
+    d.frame(route(socket), ROOM, leg, 1, "", &json!({"rtc":"hand","raised":raised}));
+    take_sent()
+}
+
+/// A leg that joins later is told who is muted and whose hand is up, with the number everyone has; of one that left the
+/// call nothing, and of one whose connection is gone only once it is back.
+#[test]
+fn a_leg_that_joins_later_is_told_who_is_muted_and_whose_hand_is_up() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    for (leg, socket) in [("A", 1), ("B", 2), ("L", 9)] {
+        add_leg(&mut d, leg, socket, true, false);
+        d.routes.get_mut(&LegKey::new(ROOM, leg)).expect("the leg").direct = false;
+        connect(&mut d, leg);
+        d.routes.get_mut(&LegKey::new(ROOM, leg)).expect("the leg").direct = true;
+    }
+    d.frame(
+        route(1),
+        ROOM,
+        "A",
+        1,
+        "",
+        &json!({"rtc":"mute","audioMuted":true,"cameraOff":true}),
+    );
+    hand(&mut d, "L", 9, true);
+    hand(&mut d, "B", 2, true);
+    let join = json!({"rtc":"join","direct":true,"boundMemberScreen":true,"boundGuest":false});
+    let mut joiner = 10;
+    let mut told = |d: &mut Driver<'_>| {
+        joiner += 1;
+        take_sent();
+        d.frame(route(joiner), ROOM, &format!("J{joiner}"), 1, "", &join);
+        let sent = take_sent();
+        let muted: Vec<Json> = to(&sent, joiner, "mute").iter().map(|f| f["from"].clone()).collect();
+        let mut hands = hands(&sent, joiner);
+        hands.sort();
+        hands.dedup();
+        (muted.first().cloned(), hands)
+    };
+    let up = |leg: &str, order: u64| (leg.to_string(), Some(order));
+    assert_eq!(told(&mut d), (Some(json!("A")), vec![up("B", 2), up("L", 1)]));
+
+    d.command(Command::CloseLeg {
+        room: ROOM.to_string(),
+        leg: "L".to_string(),
+    });
+    assert_eq!(told(&mut d).1, [up("B", 2)], "who left has no hand up");
+
+    // B's connection is lost, and comes back: everyone hears its hand again, as their pages forgot it
+    d.routes.get_mut(&LegKey::new(ROOM, "B")).expect("the leg").direct = false;
+    d.event(moqui_rtc::SfuEvent::Disconnected {
+        key: LegKey::new(ROOM, "B"),
+        generation: 1,
+    });
+    assert!(told(&mut d).1.is_empty(), "nothing of a leg no page shows");
+    take_sent();
+    connect(&mut d, "B");
+    assert_eq!(hands(&take_sent(), 1), [up("B", 2)]);
+
+    d.command(Command::CloseRoom { room: ROOM.to_string() });
+    assert!(d.said.is_empty());
+}
+
+/// The hands are numbered in the order they went up: the same on every page and on the raiser's own, the same while a
+/// hand stays up, and never given again.
+#[test]
+fn hands_are_numbered_in_the_order_they_went_up() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    for (leg, socket) in [("A", 1), ("B", 2), ("C", 3)] {
+        add_leg(&mut d, leg, socket, true, false);
+    }
+    let up = |leg: &str, order: u64| vec![(leg.to_string(), Some(order))];
+    for (leg, socket, order) in [("B", 2, 1), ("A", 1, 2), ("B", 2, 1)] {
+        let sent = hand(&mut d, leg, socket, true);
+        for page in 1..=3 {
+            let from = if page == socket { "me" } else { leg };
+            assert_eq!(hands(&sent, page), up(from, order), "{leg} on page {page}");
+        }
+    }
+    let sent = hand(&mut d, "B", 2, false);
+    assert_eq!(hands(&sent, 3), [("B".to_string(), None)]);
+    assert_eq!(hands(&sent, 2), [("me".to_string(), None)]);
+    assert_eq!(
+        hands(&hand(&mut d, "B", 2, true), 3),
+        up("B", 3),
+        "last in the order now"
+    );
+}
+
+/// A leg node numbers no hand: it asks the call's media node, tells its legs what that node answers, and learns the
+/// hands up there with the legs connected. The call's node numbers it and answers the leg node too.
+#[test]
+fn a_leg_node_has_the_calls_media_node_number_its_hands() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    d.origins.insert(ROOM.to_string(), "node-0".to_string());
+    add_leg(&mut d, "A", 1, true, false);
+    add_leg(&mut d, "B", 2, true, false);
+    take_sent_nodes();
+    let sent = hand(&mut d, "A", 1, true);
+    assert!(hands(&sent, 1).is_empty() && hands(&sent, 2).is_empty(), "{sent:?}");
+    let asked = take_sent_nodes();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let (node, body) = &asked[0];
+    assert_eq!((node.as_str(), &body["frame"]["from"]), ("node-0", &json!("A")));
+
+    let from_origin = |frame: Json| Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: "node-0".to_string(),
+        except: None,
+        frame,
+        notice: None,
+    };
+    // the call's node takes the ask and numbers it, after one of its own
+    let mut origin = driver(ctx.factory());
+    add_leg(&mut origin, "O", 7, true, false);
+    hand(&mut origin, "O", 7, true);
+    origin.command(Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: OWN.to_string(),
+        except: None,
+        frame: body["frame"].clone(),
+        notice: None,
+    });
+    let numbered = to(&take_sent(), 7, "hand").pop().expect("told at the call's node");
+    assert_eq!(numbered["handOrder"], 2);
+
+    d.command(from_origin(
+        json!({"rtc":"hand","from":"A","callLegId":"A","raised":true,"handOrder":2}),
+    ));
+    let sent = take_sent();
+    assert_eq!(hands(&sent, 1), [("me".to_string(), Some(2))]);
+    assert_eq!(hands(&sent, 2), [("A".to_string(), Some(2))]);
+
+    d.command(from_origin(
+        json!({"rtc":"participantState","leg":"B","connected":["O"],"said":[
+            {"rtc":"hand","from":"O","callLegId":"O","raised":true,"handOrder":1},
+            {"rtc":"mute","from":"O","callLegId":"O","audioMuted":true,"cameraOff":false}]}),
+    ));
+    let sent = take_sent();
+    assert!(hands(&sent, 2).contains(&("O".to_string(), Some(1))), "{sent:?}");
+    assert_eq!(to(&sent, 2, "mute")[0]["from"], "O");
+}
+
+/// A leg node keeps what another node's leg said only while it hears of that leg: a hand that goes down while its link is
+/// down, or while that leg's connection is gone, is not told to one who joins later. What it knows of its own leg stands
+/// against an older word of the call's node.
+#[test]
+fn a_leg_node_forgets_what_was_said_as_it_hears_no_more_of_the_leg() {
+    let ctx = ExecutionContextFactory::test_context();
+    let from_origin = |frame: Json| Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: "node-0".to_string(),
+        except: None,
+        frame,
+        notice: None,
+    };
+    let connected = |on: bool| from_origin(json!({"rtc":"participant","callLegId":"O","connected":on}));
+    let state = |said: Json| from_origin(json!({"rtc":"participantState","leg":"C","connected":["A","O"],"said":said}));
+    let hand_of_o = json!({"rtc":"hand","from":"O","callLegId":"O","raised":true,"handOrder":1});
+    let down = |reason: &str| moqui_rtc::SfuEvent::RelayDown {
+        room: ROOM.into(),
+        node: "node-0".into(),
+        reason: reason.to_string(),
+    };
+    for gone in ["empty", "lost", "a lost connection"] {
+        let mut d = driver(ctx.factory());
+        d.origins.insert(ROOM.to_string(), "node-0".to_string());
+        d.command(connected(true));
+        d.command(from_origin(hand_of_o.clone()));
+        d.command(from_origin(
+            json!({"rtc":"mute","from":"O","callLegId":"O","audioMuted":true}),
+        ));
+        match gone {
+            "a lost connection" => d.command(connected(false)),
+            reason => d.event(down(reason)),
+        }
+        // O lowers it meanwhile, and C joins here
+        add_leg(&mut d, "C", 3, true, false);
+        take_sent();
+        d.command(state(json!([])));
+        let sent = take_sent();
+        assert_eq!(to(&sent, 3, "participant").len(), 2, "{gone}: {sent:?}");
+        assert!(
+            hands(&sent, 3).is_empty() && to(&sent, 3, "mute").is_empty(),
+            "{gone}: {sent:?}"
+        );
+    }
+
+    let mut d = driver(ctx.factory());
+    d.origins.insert(ROOM.to_string(), "node-0".to_string());
+    add_leg(&mut d, "A", 1, true, false);
+    connect(&mut d, "A");
+    add_leg(&mut d, "C", 3, true, false);
+    d.frame(route(1), ROOM, "A", 1, "", &json!({"rtc":"mute","audioMuted":false}));
+    take_sent();
+    d.command(state(
+        json!([{"rtc":"mute","from":"A","callLegId":"A","audioMuted":true}, hand_of_o]),
+    ));
+    let sent = take_sent();
+    assert_eq!(to(&sent, 3, "mute")[0]["audioMuted"], false, "{sent:?}");
+    assert_eq!(hands(&sent, 3), [("O".to_string(), Some(1))]);
+}
+
+/// What another node says of a call that ended here is late, and nothing of the call is kept again.
+#[test]
+fn a_frame_on_its_way_as_the_call_ends_keeps_nothing() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    add_leg(&mut d, "A", 1, true, false);
+    d.command(Command::CloseRoom { room: ROOM.to_string() });
+    for frame in [
+        json!({"rtc":"mute","from":"B","callLegId":"B","audioMuted":true}),
+        json!({"rtc":"hand","from":"B","callLegId":"B","raised":true}),
+        json!({"rtc":"participant","callLegId":"B","connected":true}),
+    ] {
+        d.command(Command::RoomFrame {
+            room: ROOM.to_string(),
+            from: "node-2".to_string(),
+            except: None,
+            frame,
+            notice: None,
+        });
+    }
+    assert!(d.said.is_empty() && d.connected.is_empty());
 }
 
 /// The legs heard of over a node's link are no longer connected as that link goes: those in the call are told, and a leg

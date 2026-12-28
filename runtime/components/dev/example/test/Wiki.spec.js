@@ -1,7 +1,7 @@
 // Knowledge and notes (org.moqui.resource.WikiServices, IronStone M9) on the real database: a note in the user's notes space
 // (R22) moved into a space in a git repository with its history replayed, a page's links and backlinks across a rename,
-// a new top-level page that is its own file beside a nested page of the same name, a review approved and refused from the
-// notification tray, and search that leaves out another user's notes. The rules in full are the Rust tests in
+// a new top-level page that is its own file beside a nested page of the same name, a review approved beside its change and refused
+// from the notification tray, and search that leaves out another user's notes. The rules in full are the Rust tests in
 // crates/moqui-core/src/service/wiki_tests.rs.
 
 const WIKI = "org.moqui.resource.WikiServices"
@@ -107,7 +107,8 @@ feature("a new top-level page is its own file, not written over a page of the sa
     },
 })
 
-feature("a review is approved and refused from the tray", {
+feature("a review is approved with what its change was compared with, never unseen, and refused from the tray", {
+    allowMessageErrors: true,
     when() {
         ec.user.internalLoginUser("wikiAuthor")
         const page = save(LNK, "Policy", "one\n")
@@ -116,7 +117,23 @@ feature("a review is approved and refused from the tray", {
         ec.user.internalLoginUser("wikiReviewer")
         const toDo = wiki("find#WikiPageReviews", { wikiSpaceId: LNK }).reviewList
         const notification = approvalFor(first.wikiPageReviewId)
-        call(`${NOTIFY}.approve#NotificationMessage`, { notificationMessageId: notification.notificationMessageId })
+        const wikiPageReviewId = first.wikiPageReviewId
+        const refused = (service, parameters) => {
+            try {
+                call(service, parameters)
+                return ""
+            } catch (error) {
+                return String(error.message)
+            } finally {
+                ec.message.clearErrors()
+            }
+        }
+        const publishedNow = () => ec.entity.find("moqui.resource.wiki.WikiPage").condition("wikiPageId", page).one().publishedVersionName
+        const unseen = [refused(`${NOTIFY}.approve#NotificationMessage`, { notificationMessageId: notification.notificationMessageId }),
+            refused(`${WIKI}.approve#WikiPageReview`, { wikiPageReviewId }), refused(`${WIKI}.decide#WikiPageReview`, { wikiPageReviewId, decision: "approve" })]
+        const kept = publishedNow()
+        const change = wiki("get#WikiPageVersionDiff", { wikiPageReviewId })
+        wiki("decide#WikiPageReview", { wikiPageReviewId, decision: "approve", comparedVersionName: change.comparedVersionName })
         ec.user.internalLoginUser("wikiAuthor")
         save(LNK, "Policy", "three\n")
         const second = wiki("request#WikiPageReview", { wikiPageId: page, reviewerUserId: "wikiReviewer" })
@@ -128,12 +145,18 @@ feature("a review is approved and refused from the tray", {
         const decisions = call(`${NOTIFY}.get#UserNotifications`, { topic: "WikiPageReviewDecision" }).notificationList
         const reviews = wiki("find#WikiPageReviews", { filter: "requested", wikiSpaceId: LNK, statusId: "any" }).reviewList
         const published = ec.entity.find("moqui.resource.wiki.WikiPage").condition("wikiPageId", page).one().publishedVersionName
-        return { toDo, notification, left, decisions, reviews, published }
+        return { toDo, notification, unseen, kept, change, left, decisions, reviews, published }
     },
-    then({ toDo, notification, left, decisions, reviews, published }) {
+    then({ toDo, notification, unseen, kept, change, left, decisions, reviews, published }) {
         toDo.map((row) => row.pageName) == ["Policy"]
         toDo[0].canDecide == true
         notification.canApprove == true
+        notification.approveAtLink == true
+        unseen[0].includes("Open the page to approve it")
+        unseen.slice(1).every((errors) => errors.includes("Look at what the version changes before you approve it"))
+        kept == null
+        [change.fromVersionName, change.toVersionName, change.comparedVersionName] == ["01", "02", "none"]
+        change.diff.unifiedDiff.includes("+two")
         notification.refuseReasonRequired == true
         left.length == 0
         published == "02"

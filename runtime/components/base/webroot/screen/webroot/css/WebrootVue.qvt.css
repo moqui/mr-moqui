@@ -1770,5 +1770,18 @@ html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view
 .m-call-full .q-banner.m-tonal { background:rgba(255,255,255,.12); color:#fff; }
 /* in its column that does not wrap the banners keep their height, and the compact view (the stage and the call's buttons)
    takes what is left, its own min-height (the screen's) given up so the buttons stay on the screen */
-.m-call-full > .q-banner { flex-shrink:0; }
+.m-call > .q-banner, .m-call-compact > .q-banner { flex-shrink:0; }
 .m-call-full > .m-call-compact { flex:1 1 auto; min-height:0 !important; }
+/* in its window (m-call-dock): the stage is as tall as what is left, the rest scrolls, and the call's buttons stay at the foot */
+.m-call-float { flex:1 1 0; min-height:0; overflow:auto; padding:8px; }
+.m-call-float > .m-call-compact { flex:1 0 auto; }
+.m-call-float .m-call-controls { position:sticky; bottom:-8px; z-index:1; margin-bottom:-8px; background:var(--m-panel-bg); }
+/* the small window of the call on a phone, folded to its buttons, clear of the page's own foot */
+.m-live-call.is-folded { border-radius:24px; }
+.m-live-call.is-folded .q-card__actions { padding:4px 8px; }
+.m-live-call-fold .q-icon { margin-right:4px; }
+/* a call elsewhere: a bar no wider than what it says, and what is left of it at the foot */
+.m-call-elsewhere { max-width:min(640px, calc(100vw - 16px)); border:1px solid var(--m-border); box-shadow:0 2px 10px rgba(0,0,0,.25); }
+.m-call-elsewhere-folded { border:1px solid var(--m-border); max-width:min(280px, calc(100vw - 32px)); box-shadow:0 2px 8px rgba(0,0,0,.3); }
+.m-call-elsewhere-folded .q-btn__content { flex-wrap:nowrap; }
+.m-call-elsewhere-folded .block { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

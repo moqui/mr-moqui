@@ -83,6 +83,7 @@ pub(super) enum Word {
         slot: Arc<Slot>,
         join: u64,
         place: Arc<str>,
+        tab: Arc<str>,
         no: Json,
     },
     Say {
@@ -121,6 +122,11 @@ impl Inbox {
         self.coming.store(false, Ordering::Release);
         std::mem::take(&mut *lock(&self.words))
     }
+}
+
+/// The id a page gives its tab: small hexadecimal digits, as others are told the first of them and it is to be no word.
+pub(super) fn valid_tab(tab: &str) -> bool {
+    (8..=32).contains(&tab.len()) && tab.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `[x, z]` in metres; none for anything else.
@@ -188,6 +194,13 @@ pub(super) fn receive(
             slot: Arc::clone(slot),
             join,
             place: Arc::from(place),
+            tab: Arc::from(
+                message
+                    .get("tab")
+                    .and_then(Json::as_str)
+                    .filter(|tab| valid_tab(tab))
+                    .unwrap_or_default(),
+            ),
             no: message.get("no").filter(|no| no.is_u64()).cloned().unwrap_or_default(),
         });
     }

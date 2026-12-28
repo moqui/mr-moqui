@@ -1249,7 +1249,7 @@ fn a_page_is_cloned_with_its_history_its_published_text_and_its_file_only_childr
 }
 
 #[test]
-fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
+fn a_review_is_requested_approved_beside_its_change_refused_from_the_tray_and_cancelled() {
     let (ctx, facade) = setup();
     let _entered = ctx.enter();
     install();
@@ -1312,13 +1312,54 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         "not yours",
     );
 
-    // bob approves from the tray: the version is published, alice is told
+    // bob approves nothing unseen: not from the tray, nor without what the change was compared with
     login("bob");
-    let approved = call_named(
+    let _ = call_named(
         "org.moqui.ui.NotificationServices.approve#NotificationMessage",
         &[("notificationMessageId", text(&message_id))],
     );
-    assert_eq!(errors(), "", "{approved:?}");
+    assert!(errors().contains("Open the page to approve it"));
+    for (service, more) in [
+        ("approve#WikiPageReview", vec![]),
+        ("decide#WikiPageReview", vec![("decision", text("approve"))]),
+        (
+            "decide#WikiPageReview",
+            vec![("decision", text("approve")), ("comparedVersionName", text(""))],
+        ),
+    ] {
+        let mut parameters = vec![("wikiPageReviewId", text(&review))];
+        parameters.extend(more);
+        refused(
+            service,
+            &parameters,
+            "Look at what the version changes before you approve it",
+        );
+    }
+    let kept = one(&facade, "moqui.resource.wiki.WikiPage", &[("wikiPageId", &page)]);
+    assert_eq!(value_of(&kept, "publishedVersionName"), "");
+    // the change of the review, by its id: with none published, against the version before
+    let change = ok("get#WikiPageVersionDiff", &[("wikiPageReviewId", text(&review))]);
+    assert_eq!(out_text(&change, "fromVersionName"), "01");
+    assert_eq!(out_text(&change, "toVersionName"), "02");
+    assert_eq!(out_text(&change, "comparedVersionName"), "none");
+    refused(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&review)),
+            ("decision", text("approve")),
+            ("comparedVersionName", text("01")),
+        ],
+        "Another version was published",
+    );
+    // beside its change he does: the version is published, alice is told
+    ok(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&review)),
+            ("decision", text("approve")),
+            ("comparedVersionName", text(&out_text(&change, "comparedVersionName"))),
+        ],
+    );
     let row_of = one(
         &facade,
         "moqui.resource.wiki.WikiPageReview",
@@ -1404,6 +1445,32 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         "02"
     );
 
+    // the change of a review asked for while another version is published is against that one; approving without
+    // publishing takes nothing's place, so it names nothing
+    login("alice");
+    let unpublished = out_text(
+        &ok(
+            "request#WikiPageReview",
+            &[("wikiPageId", text(&page)), ("reviewerUserId", text("bob"))],
+        ),
+        "wikiPageReviewId",
+    );
+    login("bob");
+    let change = ok("get#WikiPageVersionDiff", &[("wikiPageReviewId", text(&unpublished))]);
+    assert_eq!(out_text(&change, "fromVersionName"), "02");
+    assert_eq!(out_text(&change, "toVersionName"), "03");
+    assert_eq!(out_text(&change, "comparedVersionName"), "02");
+    ok(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&unpublished)),
+            ("decision", text("approve")),
+            ("publish", Value::Bool(false)),
+        ],
+    );
+    let kept = one(&facade, "moqui.resource.wiki.WikiPage", &[("wikiPageId", &page)]);
+    assert_eq!(value_of(&kept, "publishedVersionName"), "02");
+
     // the requester cancels, and the reviewer's approval leaves the tray; a newer request replaces an open one
     // (the in-memory test database keeps a notification another transaction wrote only while the service's own
     // transaction leaves that table alone, so the cancel is checked before the replacing request)
@@ -1483,7 +1550,7 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         ),
         "reviewList",
     );
-    assert_eq!(all.len(), 5);
+    assert_eq!(all.len(), 6);
 
     // a reviewer who may not view the page is refused
     login("alice");
@@ -2143,11 +2210,14 @@ fn a_page_is_deleted_with_its_rows_and_a_decision_opens_the_requests_link() {
         "notificationMessageId",
     );
     login("bob");
-    let approved = call_named(
-        "org.moqui.ui.NotificationServices.approve#NotificationMessage",
-        &[("notificationMessageId", text(&message_id))],
+    let _ = call_named(
+        "org.moqui.ui.NotificationServices.refuse#NotificationMessage",
+        &[
+            ("notificationMessageId", text(&message_id)),
+            ("reason", text("Too short")),
+        ],
     );
-    assert_eq!(errors(), "", "{approved:?}");
+    assert_eq!(errors(), "");
     let told = {
         let _authz = ctx.disable_authz();
         facade

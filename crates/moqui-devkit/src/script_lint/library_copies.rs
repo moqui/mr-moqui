@@ -86,6 +86,7 @@ const HELPERS: &[Helper] = &[
     helper(&["dayKey"], (1, 1), &["yyyy-MM-dd", "toISOString"]),
     helper(&["dayText"], (1, 1), &["yyyy", "toISOString"]),
     helper(&["calendarDateText"], (1, 1), &[]),
+    helper(&["calendarDayText"], (1, 1), &[]),
     helper(&["dayNumber", "dayNum"], (1, 1), &["86400000", "Date.UTC"]),
     helper(
         &["yes", "flag", "truthy"],

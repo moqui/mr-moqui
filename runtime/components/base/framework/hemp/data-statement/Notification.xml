@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <data-concept title="Notification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dxp65">
-        <text>Notification Topic has its wording, whom it reaches by default, what can be decided in it and the pages its
-            link can open, one or more in an order.</text>
+        <text>Notification Topic has its wording, whom it reaches by default, what can be decided in it, or only on the page it
+            opens, and the pages its link can open, one or more in an order.</text>
         <link type="designs" ref="story/Notify#ae6m3" pin="00b40b90"/>
         <link type="designs" ref="story/Notify#a3t7f" pin="7406dcf2"/>
         <link type="implements" artifact="entity:moqui.security.user.NotificationTopic"/>

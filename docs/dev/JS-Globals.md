@@ -298,6 +298,7 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `dayKey(v)` | A time's day, `yyyy-MM-dd` in the session's zone, to compare and key; `""` for none |
 | `dayText(v)` | A time's day to read, `d MMM yyyy` in the session's zone; `""` for none. Timestamps only |
 | `calendarDateText(v)` | A `date` field's own day (midnight UTC), `yyyy-MM-dd`, in any session zone; `""` for null; not a time throws |
+| `calendarDayText(v)` | A `date` field's own day to read, `d MMM yyyy`, in any session zone; `""` for null; not a time throws |
 | `dayNumber(day)` | The day count since 1970-01-01 of a `yyyy-MM-dd`; null for anything else |
 | `active(row, date)` | Whether a dated row is in effect at a time (now for none): `[fromDate, thruDate)`. A date given that is not a time throws, so it never counts as in effect |
 | `rowInEffect(rows, date, rank)` | The row in effect with the highest rank, then the latest start; null for none |

@@ -45,6 +45,8 @@
     const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
     const nameOf = (form) => String((form.$attrs && (form.$attrs.name || form.$attrs.id)) || form.action || "");
     const same = (a, b) => !moqui.fieldChanged({ v: a }, { v: b }, "v");
+    // a text area ends its lines with \n, and the record may have \r\n
+    const even = (value) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n") : value);
     const copy = (value) => (Array.isArray(value) ? value.slice() : value);
     const isFile = (value) => !!root.File && value instanceof root.File;
     // no answer came (no network, a busy server), unlike a refusal and a request that was given up
@@ -1227,7 +1229,7 @@
                 if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
                 form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
                 const theirs = copy(values[at]);
-                if (same(theirs, item.base) || same(theirs, item.mine) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
+                if (same(even(theirs), even(item.base)) || same(even(theirs), even(item.mine)) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
                 else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
                 return false;
             });
@@ -1322,6 +1324,7 @@
                 if (item.choice === "theirs" && moqui.together) moqui.together.chose(form, item.name);
                 if (item.choice === "edit") fields[item.name] = item.edited;
                 else if (item.choice !== "theirs") fields[item.name] = item.mine.value;
+                if (item.choice !== "theirs" && moqui.together) moqui.together.keeps(form, item.name);
                 watch.touch(form);
             });
             watch.state.conflicts = [];

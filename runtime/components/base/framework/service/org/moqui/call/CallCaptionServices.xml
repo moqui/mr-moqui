@@ -252,7 +252,8 @@ along with this software (see the LICENSE.md file). If not, see
             (legLeft). While a transcript is kept a leg that binds gets its notice, and the keeping waits for its
             acknowledgement under the ack policy, or goes on when a leg that held it leaves. In a call of a room that
             keeps transcripts (ChatRoom keepCallTranscript) where none was turned on yet, a host's leg that binds starts
-            one kept by that host.</description>
+            one kept by that host; not in a call that started quietly (CallSession quiet), where a host asks for
+            one.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="change" required="true"/>

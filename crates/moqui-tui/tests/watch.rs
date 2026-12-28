@@ -502,6 +502,17 @@ fn forms(session: &mut Session, tab: &str, millis: u64) -> Vec<Value> {
         .collect()
 }
 
+/// What the form has in its longer text is told to the room, which answers that it is so. The other frames of `sent`.
+fn but_the_memo(session: &mut Session, tab: &str, sent: Vec<Value>) -> Vec<Value> {
+    let (memos, others): (Vec<Value>, Vec<Value>) = sent.into_iter().partition(|frame| frame.get("line").is_some());
+    for memo in memos {
+        assert_eq!(memo["line"].as_array().unwrap().len(), 1, "{memo}");
+        let answer = json!({ "form": "ack", "field": "memo", "no": memo["no"], "version": "1-1", "shown": memo.get("shows").is_some() });
+        said(session, tab, answer);
+    }
+    others
+}
+
 /// The user joins those who edit the form, with their draft `values`.
 fn together(session: &mut Session, server: &Server, values: Value) -> String {
     let (tab, _, _) = part(server);
@@ -511,8 +522,11 @@ fn together(session: &mut Session, server: &Server, values: Value) -> String {
     let kinds = json!(["text", "plain", "number", "long", "choice", "choices", "instant", "date", "masked"]);
     assert_eq!(forms(session, &tab, 0), [json!({ "form": "join", "kinds": kinds })]);
     let joined = json!({ "form": "joined", "fields": { "name": "text", "note": "text", "memo": "long" }, "values": values,
-        "peers": [["m2", "name"]], "saving": null, "had": null, "old": false });
+        "peers": [["m2", "name"]], "saving": null, "draft": "1", "old": false });
     said(session, &tab, joined);
+    let sent = forms(session, &tab, 300);
+    let others = but_the_memo(session, &tab, sent);
+    assert!(others.iter().all(|frame| frame["form"] == "focus"), "{others:?}");
     tab
 }
 
@@ -660,6 +674,7 @@ fn a_save_is_of_the_one_draft() {
     session.focus_key("F.save");
     session.on_key(&KeyPress::plain(Key::Enter));
     let sent = forms(&mut session, &tab, 0);
+    let sent = but_the_memo(&mut session, &tab, sent);
     let [.., note, saving] = &sent[..] else {
         panic!("{sent:?}");
     };

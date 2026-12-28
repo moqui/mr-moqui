@@ -1352,6 +1352,30 @@ fn unread_and_mention_counts_follow_the_read_marker_and_the_notification_level()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `chatUser` alone is each user's own topic: one push, nobody's topic with another in it.
+#[test]
+fn a_push_goes_to_each_user_on_their_own_topic() {
+    let (ctx, facade, _dir) = setup("own-topics", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    let tape = Tape::start(&["ota", "otb"]);
+    let push = |topic: &str| {
+        let parameters = BTreeMap::from([
+            ("topic".to_string(), text(topic)),
+            ("userIdList".to_string(), list(&["ota", "otb"])),
+        ]);
+        super::chat::push_signal(&parameters, &facade).unwrap();
+    };
+    push("chatUser");
+    let mut sent: Vec<(String, Vec<String>)> = tape
+        .take("chatUser:")
+        .into_iter()
+        .map(|(topic, users, _)| (topic, users))
+        .collect();
+    sent.sort();
+    let own = |user: &str| (format!("chatUser:{user}"), vec![user.to_string()]);
+    assert_eq!(sent, [own("ota"), own("otb")]);
+}
+
 /// A push asked for where nothing may be sent is refused then, not at a commit the fence may not reach; a sim, whose
 /// commit is none, pushes nothing and goes on.
 #[test]

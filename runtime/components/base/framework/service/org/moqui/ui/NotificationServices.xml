@@ -80,6 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="refuseReasonRequired" type="Boolean"/>
                 <parameter name="approveRecentAuth" type="Boolean"><description>Whether approving it asks for a recent
                     sign-in</description></parameter>
+                <parameter name="approveAtLink" type="Boolean"><description>Whether it is approved only on the page its
+                    linkText opens: a list has that link in place of Approve</description></parameter>
             </parameter></parameter>
             <parameter name="notificationListCount" type="Integer"/>
             <parameter name="notificationListPageIndex" type="Integer"/>
@@ -188,7 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
                     message: message && typeof message === 'object' && !Array.isArray(message) ? message : null,
                     canApprove: !!topicRow?.approveServiceName, canRefuse: !!topicRow?.refuseServiceName,
                     refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y',
-                    approveRecentAuth: topicRow?.approveRecentAuth === 'Y'})
+                    approveRecentAuth: topicRow?.approveRecentAuth === 'Y', approveAtLink: topicRow?.approveAtLink === 'Y'})
             }
             ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentNotices', {noticeList: notificationList})
         ]]></script></actions>
@@ -254,7 +256,8 @@ along with this software (see the LICENSE.md file). If not, see
             and notificationMessageId; its results are returned. The user must be a recipient (NotificationMessageUser). On
             success the decision is final for the message: every recipient's row is marked viewed, so it leaves the
             approvals waiting of all of them (an approval each of several users decides is a message per user); the
-            service's errors are the caller's messages and nothing is marked.</description>
+            service's errors are the caller's messages and nothing is marked. An approval that is given only beside what it is
+            for (NotificationTopic.approveAtLink) is refused here: its page gives it.</description>
         <in-parameters><parameter name="notificationMessageId" required="true"/></in-parameters>
         <out-parameters><parameter name="results" type="Map"/></out-parameters>
         <actions>
@@ -304,6 +307,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (refuse && topic.refuseReasonRequired === 'Y' && !(reason && String(reason).trim())) {
                 ec.message.addError(ec.l10n.localize('A reason is required to refuse this'))
+                return
+            }
+            if (!refuse && topic.approveAtLink === 'Y') {
+                ec.message.addError(ec.l10n.localize('Open the page to approve it: its change is shown there'))
                 return
             }
             let parsed = {}
