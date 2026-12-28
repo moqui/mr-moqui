@@ -149,9 +149,14 @@ Mantle has the one use of it: an organizer of a household, for a child whose acc
 user group that `mantle@household-account-groups` does not name, an organization that is no household, a public site. It is refused
 too for one whose person is an adult member of another household, where the code would open that household's records and their part
 in it; a child or a guest elsewhere is still helped. The organizer is not told which; the server's log says it. An open code ends when
-the child leaves, becomes a member here or in another household, and when who made it organizes the household no more. What the
+the child leaves, becomes a member here or in another household, or their other household takes this help over, and when who made it
+organizes the household no more. What the
 account is given in the code's fifteen minutes otherwise, such as a user group, does not end it. That is accepted: the time is short,
 and the account is told of a code that was used. Where it matters, end the code first (`end#SignInCode`).
+
+One household at a time gives this help. It goes to another household of the child when an organizer of each agrees, both with a recent
+sign-in, within seven days (`hand#SignInHelp`, `accept#SignInHelp`). When the child leaves the household that had it, it passes to one
+they are still a child in, and none has it once they are a member.
 
 Whoever hands a child the code could type it themselves. They would be setting a password the child does not know, and the child
 finds the notice, and that their password changed.

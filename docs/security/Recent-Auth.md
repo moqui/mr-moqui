@@ -180,7 +180,11 @@ mr-mantle asks where these are done, after who may not is told that (`party/Hous
 | --- | --- | --- |
 | A [sign-in code](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for a child (`HouseholdServices.issue#SignInCode`) | each | ending one |
 | Making somebody an organizer, or the one who looks after the money (`change#MemberKind`, `store#MemberPermissions`, and a new person or household with such a start) | each | every other capability, an app turned on or off, and taking one away |
+| Handing the help for a child to sign in to their other household, and taking it over (`hand#SignInHelp`, `accept#SignInHelp`) | each, on both sides | taking the offer back |
 | An invitation to the household, a new link for it, and showing its link (`HouseholdInvitationServices` `invite#Person`, `resend#Invitation`, `reveal#Link`) | each | ending one; accepting one (who invited was asked); agreeing that a child is in another household too (`confirm#Invitation`) |
+| Making a household (mr-home's `SetUpServices.create#Household`) | each | going on with one; its name, address and settings |
+
+Ending somebody's place, and leaving, are not asked again: a place is given back by an invitation.
 
 ### A service of a component
 
