@@ -18,6 +18,9 @@
 //! Callers supply either a direct 32-byte hex `"key"` (scrubbed after the call) or an open vault
 //! item reference (`vault_id`, `key_version`, `item_id`, `wrapped_item_key`, optional `label`) so
 //! the item key stays inside the module's memory.
+//!
+//! `aad` says what the stream is (which file of which record, and its version): the server that keeps the
+//! streams of one key could give one for another, and only what `aad` names tells them apart.
 
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -122,7 +125,9 @@ impl Session {
         }))
     }
 
-    /// `stream_encrypt_chunk`: encrypts one chunk at `chunk_index` for an existing header.
+    /// `stream_encrypt_chunk`: encrypts one chunk at `chunk_index` for a header of `stream_header_new`. A header is
+    /// for one pass over one plaintext, each index sealed once: what is sealed again takes a new header
+    /// ([`stream::encrypt_chunk_at`]).
     pub(super) fn stream_encrypt_chunk(&self, args: &Value) -> Result<Value, Error> {
         let key = self.resolve_stream_key(args)?;
         let header = StreamHeader::from_bytes(&bytes_of(args, "header")?)?;

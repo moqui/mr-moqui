@@ -28,8 +28,11 @@
 //!   is set, otherwise `0`
 //!
 //! From `(key, base_nonce)`, HKDF-SHA256 derives an independent 256-bit stream AES-GCM key and a
-//! 96-bit base IV. Chunk `i` uses nonce `base_iv XOR (0u32 || i.to_be_bytes())` so no two chunks
-//! ever reuse a nonce, and authenticates the length-prefixed associated data
+//! 96-bit base IV. Chunk `i` uses nonce `base_iv XOR (0u32 || i.to_be_bytes())`, so no two chunks
+//! of a stream have the same nonce. That holds while a header is for one pass over one plaintext:
+//! whatever is sealed again, changed or not, gets a new header. The functions of this crate that
+//! seal a whole stream make its header themselves; a caller of [`encrypt_chunk_at`] has to keep to
+//! it. A chunk authenticates the length-prefixed associated data
 //! `("moqui-vault/stream/v1/chunk", header_bytes, external_aad, chunk_index, is_final)`.
 //!
 //! Every non-final chunk has exact plaintext length `chunk_size` (ciphertext `chunk_size + 16`).
@@ -133,7 +136,7 @@ impl StreamHeader {
     }
 
     /// Creates a stream header with an explicit `base_nonce` (useful for deterministic vectors).
-    pub fn with_base_nonce(
+    pub(crate) fn with_base_nonce(
         chunk_size: u32,
         base_nonce: [u8; BASE_NONCE_LEN],
         total_plaintext_len: Option<u64>,
@@ -464,7 +467,9 @@ fn open_chunk_raw(
         .map_err(|_| Error::Open)
 }
 
-/// Encrypts a single chunk at `chunk_index` for `header`.
+/// Encrypts a single chunk at `chunk_index` for `header`, which [`StreamHeader::new`] made for this one
+/// pass over this one plaintext: each index is sealed once under a header. To resume an upload, send the
+/// chunks already sealed; for a change of the content, begin again with a new header.
 pub fn encrypt_chunk_at(
     header: &StreamHeader,
     key: &Key32,
@@ -648,8 +653,8 @@ impl ChunkedEncryptor {
         Self::with_header(header, key, external_aad)
     }
 
-    /// Creates a new encryptor from an explicit `StreamHeader`.
-    pub fn with_header(header: StreamHeader, key: &Key32, external_aad: &[u8]) -> Result<Self, Error> {
+    /// Creates a new encryptor from an explicit `StreamHeader`, one that has sealed nothing yet.
+    pub(crate) fn with_header(header: StreamHeader, key: &Key32, external_aad: &[u8]) -> Result<Self, Error> {
         if u32::try_from(external_aad.len()).is_err() {
             return Err(Error::Format("external aad exceeds 4 GiB"));
         }
@@ -883,8 +888,8 @@ pub fn encrypt_bytes(
     encrypt_bytes_with_header(header, key, external_aad, plaintext)
 }
 
-/// Encrypts an in-memory plaintext slice using an explicit `StreamHeader`.
-pub fn encrypt_bytes_with_header(
+/// Encrypts an in-memory plaintext slice using an explicit `StreamHeader`, one that has sealed nothing yet.
+pub(crate) fn encrypt_bytes_with_header(
     header: StreamHeader,
     key: &Key32,
     external_aad: &[u8],
@@ -907,12 +912,8 @@ pub fn decrypt_bytes(key: &Key32, external_aad: &[u8], ciphertext: &[u8]) -> Res
     }
     let (header_bytes, body) = ciphertext.split_at(HEADER_LEN);
     let mut dec = ChunkedDecryptor::new(header_bytes, key, external_aad)?;
-    let capacity = dec
-        .header()
-        .total_plaintext_len
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or_else(|| body.len().saturating_sub(TAG_LEN));
-    let mut out = Zeroizing::new(Vec::with_capacity(capacity));
+    // the bytes that are there bound the plaintext; the header's length is not authenticated yet
+    let mut out = Zeroizing::new(Vec::with_capacity(body.len()));
     dec.update(body, &mut out)?;
     dec.finish(&mut out)?;
     Ok(out)
@@ -934,8 +935,9 @@ pub fn encrypt_stream<R: Read, W: Write>(
     Ok(header)
 }
 
-/// Encrypts from `reader` to `writer` in bounded memory using an explicit `StreamHeader`.
-pub fn encrypt_stream_with_header<R: Read, W: Write>(
+/// Encrypts from `reader` to `writer` in bounded memory using an explicit `StreamHeader`, one that has
+/// sealed nothing yet.
+pub(crate) fn encrypt_stream_with_header<R: Read, W: Write>(
     header: StreamHeader,
     key: &Key32,
     external_aad: &[u8],

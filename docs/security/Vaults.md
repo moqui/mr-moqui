@@ -460,9 +460,9 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 | What | How |
 |---|---|
 | Symmetric | AES-256-GCM with a random 96-bit nonce: `nonce ‖ ciphertext ‖ tag`. The associated data is a list of parts, each with a 4-byte length, so no two lists give the same bytes |
-| Names | Every associated data and HPKE `info` starts with `moqui-vault/1`, then the purpose (`vault-key`, `item-key`, `body`, `deposit-key`, `lease`, `machine` and the others in `names.rs`), the vault id, the item id, the key version, and a byte that says whether an operational item's type, binding and clear name follow (so names with no label never encode as labelled ones). A value copied to another row, vault, version or purpose, or an operational item whose clear columns changed, does not open |
+| Names | Every associated data and HPKE `info` but a stream's (its row below) starts with `moqui-vault/1`, then the purpose (`vault-key`, `item-key`, `body`, `deposit-key`, `lease`, `machine` and the others in `names.rs`), the vault id, the item id, the key version, and a byte that says whether an operational item's type, binding and clear name follow (so names with no label never encode as labelled ones). A value copied to another row, vault, version or purpose, or an operational item whose clear columns changed, does not open |
 | Bodies | The item's revision and its JSON, padded to 256-byte steps (`0x80` then zeros); at most 64 KiB before padding. A body's names carry no key version (it is 0): a rotation rewraps item keys, not bodies, and the item key's wrap names the version |
-| Streams | Chunked AES-256-GCM (`stream.rs`) for large binary objects: a 40-byte header (`MQVSTRM\0`, version 1, flags, chunk size 4 KiB..=4 MiB default 64 KiB, 16-byte random base nonce, optional 64-bit plaintext length), per-stream HKDF-SHA256 subkey and 96-bit base IV, per-chunk nonce `base_iv XOR chunk_index`, and length-prefixed AAD over `(domain, header, external_aad, chunk_index, is_final)` |
+| Streams | Chunked AES-256-GCM (`stream.rs`) for large binary objects: a 40-byte header (`MQVSTRM\0`, version 1, flags, chunk size 4 KiB..=4 MiB default 64 KiB, 16-byte random base nonce, optional 64-bit plaintext length), per-stream HKDF-SHA256 subkey and 96-bit base IV, per-chunk nonce `base_iv XOR chunk_index`, and length-prefixed AAD over `(domain, header, external_aad, chunk_index, is_final)`. It names no vault and no item: the caller's `external_aad` says what the stream is |
 | Text | Base32 and hex of keys, shares and codes are encoded and decoded in constant time: arithmetic on masks, no table indexed by a secret, and a bad character refused only after the whole text |
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
@@ -529,12 +529,19 @@ with random-access byte-range decryption for seekable reads (such as HTTP `Range
   streaming mode).
 - **Per-stream key and per-chunk nonce**: HKDF-SHA256 with salt `base_nonce` derives a dedicated 256-bit stream key
   (`moqui-vault/stream/v1/key`) and a 96-bit base IV (`moqui-vault/stream/v1/nonce`). Chunk `i` encrypts under
-  `base_iv XOR (0u32 || i.to_be_bytes())`, so no two chunks ever reuse a nonce.
+  `base_iv XOR (0u32 || i.to_be_bytes())`, so no two chunks of a stream have the same nonce. **A header is for one pass
+  over one plaintext**: each index is sealed once under it. A caller that seals chunk by chunk (`encrypt_chunk_at`,
+  `stream_encrypt_chunk`) resumes an upload by sending the chunks it has already sealed, and seals a changed content
+  whole again under a new header. The functions that seal a whole stream make the header themselves.
 - **Per-chunk authentication**: every chunk binds the length-prefixed associated data
   `("moqui-vault/stream/v1/chunk", header_bytes, external_aad, chunk_index, is_final)`. Reordering chunks, truncating
   before the final chunk, appending extra chunks after the final chunk, modifying the header or external AAD, flipping
   any ciphertext byte, or using the wrong key all fail authentication. An empty 0-byte stream emits one authenticated
   0-byte final chunk (16-byte tag), so a truncated empty stream fails authentication.
+- **What the stream is**: `external_aad` (`aad` of the calls, empty when it is not given) has to name it, such as the
+  record, the file and its version. Two streams under one item key with the same `aad` each open in the other's place, so a
+  server that keeps them could give the old version for the new one. Between items it holds without: the item key's wrap
+  names the vault and the item.
 - **Random-access ranges**: every non-final chunk has exact ciphertext stride `chunk_size + 16`.
   `ciphertext_range_for_plaintext_range(header, offset, len)` translates any plaintext range to
   `(first_chunk, last_chunk, byte_offset_start, byte_offset_end)`, and `decrypt_chunk_at` / `decrypt_plaintext_range`
