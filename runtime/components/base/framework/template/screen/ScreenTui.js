@@ -1140,7 +1140,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             ? `const $made = sri.makeUrlByType(${jsString(transition)}, "transition", ${S.nodeLit(node, false)}, "true");\n$transitionUrl = $made ? ($made.url || "") : "";\n$formWrites = !!$made && (!$made.isScreenUrl() || $made.isTransition()) && !$made.isReadOnly();\nif ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";\n`
             : "";
         const focusCode = focus
-            ? `const $focusName = ec.resource.expand(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null") sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
+            ? `const $focusName = ec.resource.expandNoL10n(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null") sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
             : "";
         // A form with a file field posts as multipart.
         const multipart = childrenNamed(node, "field").some((field) => field.children.some((sub) => !!child(sub, "file")));
@@ -1193,7 +1193,7 @@ try {
     ` : ""}${focusCode}// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
     const $shared = ${transition ? "$formMethod" : '""'} === "post" && $made && !$made.getDisableLink() ? sri.coEditForm(${jsString(attr(node, "name") || "")}, ${jsString(attr(node, "co-edit") || "")}) : null;
     const $coEdit = $shared ? [] : null;
-    $openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""},...($shared ? {coEdit:$shared} : {})});
+    $openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},${attr(node, "background-submit") === "true" ? "backgroundSubmit:true," : ""}backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""},...($shared ? {coEdit:$shared} : {})});
     ${body}$closeChildren();
     // a form that names no record of its own shares the fields of the record its map is
     if ($shared) sri.coEditFields($shared, ${!attr(node, "co-edit") || attr(node, "co-edit") === "true"}, $coEdit);

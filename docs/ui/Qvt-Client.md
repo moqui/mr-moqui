@@ -155,8 +155,8 @@ action of a title row); a secondary action (a `link` outside a form-list cell, a
 Options / Columns / Saved Finds tools of a list) is tonal, `unelevated class="m-btn-tonal"` with `text-<color>` for a `btn-type` other than
 primary (`../css/WebrootVue.qvt.css`); a minor one (`reset`, `hidden-form-link`, page size, the export menu, icon buttons) is `flat`, and a
 `hidden-form-link` keeps its text at the left as a text link's (`m-link-left`: Quasar centers a button's content). A link that posts
-through a hidden form takes a form-single's `background-reload-id`, `background-hide-id` and `background-message` (the `m-form`'s
-`submit-reload-id`, `submit-hide-id` and `submit-message`; the html mode posts it in the background with any of them or `background-submit`). A screen
+through a hidden form takes a form-single's `background-submit`, `background-reload-id`, `background-hide-id` and `background-message` (the
+`m-form`'s `submit-stay`, `submit-reload-id`, `submit-hide-id` and `submit-message`; the html mode posts it in the background with any of them). A screen
 link with the default link-type inside a form-list cell, and `link-type="anchor"` anywhere, is text (`m-link-text`); `anchor-button` keeps the
 button in a cell. A `container-dialog` or `dynamic-dialog` button inside a form-list cell is flat and dense like the other in-cell links: the
 container-dialog's button comes through the component's `button` slot (`q-btn dense flat class="m-link"`), the dynamic-dialog gets
@@ -185,7 +185,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 
 | Component | For |
 |---|---|
-| `m-form` | form-single and rows of a form-list: `fields-initial`, `v-slot:default="formProps"` (`fields`, `hasFieldsChanged`, `fieldChanged`, checkbox set), submit by `fetch` (JSON answer, or a download), `submit-message`, `submit-reload-id` (`_screen`: the screen the page shows, as behind a dialog), `submit-hide-id`, `focus-field`, `recent-auth` (the user confirms who they are before the form is sent, [Recent sign-in](../security/Recent-Auth.md#in-the-browser)), the `submitted` event (with the answer, the JSON or the text) after a submit whose answer has no errors, for a `.qvue` host (`<m-form @submitted="...">`), `exclude-empty-fields`, `parent-checkbox-set`, `validation-errors-initial`; the validation errors of its own fields go in `fieldErrors`, which the field wrappers show on the Quasar field. A `link` with `recent-auth` to a transition that posts is such a form, and one to a download is a plain anchor with `data-recent-auth`, which the browser follows once the user confirmed (`qvt.onRecentAuthClick`) |
+| `m-form` | form-single and rows of a form-list: `fields-initial`, `v-slot:default="formProps"` (`fields`, `hasFieldsChanged`, `fieldChanged`, checkbox set), submit by `fetch` (JSON answer, or a download), `submit-stay` (Background submits, below), `submit-message`, `submit-reload-id` (`_screen`: the screen the page shows, as behind a dialog), `submit-hide-id`, `focus-field`, `recent-auth` (the user confirms who they are before the form is sent, [Recent sign-in](../security/Recent-Auth.md#in-the-browser)), the `submitted` event (with the answer, the JSON or the text) after a submit whose answer has no errors, for a `.qvue` host (`<m-form @submitted="...">`), `exclude-empty-fields`, `parent-checkbox-set`, `validation-errors-initial`; the validation errors of its own fields go in `fieldErrors`, which the field wrappers show on the Quasar field. A `link` with `recent-auth` to a transition that posts is such a form, and one to a download is a plain anchor with `data-recent-auth`, which the browser follows once the user confirmed (`qvt.onRecentAuthClick`) |
 | `m-form-link` | a form that goes to a screen: the fields become the query. Slot `fields`, `clearForm`. With a `target` other than `_self` (a link's `target-window`) the URL opens in that target, as an `m-link`'s does; a form with body parameters stays in the shell |
 | `m-checkbox-set` | selected rows: `checkbox-count`, `checkbox-parameter`, `checkbox-list-mode`, `checkbox-values` |
 | `m-form-list` | a list drawn by the client from rows it fetches, with sort, pages, selection (the `m-sel` column) and sub rows (see below); the page buttons are written again under a list of more than one page, after the table |
@@ -233,6 +233,37 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-chart`, `m-mermaid` | Chart.js 4 and Mermaid 12, loaded on first use. Mermaid 12 lays diagrams out with ELK by default and needs a browser with ES2024 (Safari 17.4 or later, current Chromium and Firefox). `m-chart` takes `config`; `m-mermaid` takes the diagram in its `text` attribute (the compiler condenses the line breaks of slot content), `height` and `config`. Both it and `m-markdown` draw through `moqui.mermaid.run(nodes, config)` (loads Mermaid, `securityLevel: "strict"` unless the config says otherwise, one call at a time). A diagram asks nothing of another host: before it is drawn a node's `img:` or a participant's `icon` of one is left out, and an `<img>` in a label is a link with its words as in `m-markdown`; pictures of this site are shown. CSS in a diagram (styles, classes, its `init` directive or front matter) names only a part of the drawing, `url(#id)`: with any other `url(...)`, `src(...)`, `image(...)`, `image-set(...)`, `cross-fade(...)` or `@import` in its text, this site's too, it is not drawn and its text stays. A drawn diagram of either opens in `m-diagram-zoom` from the button in its corner (fit) or a click on it (100% where clicked): the cloned SVG in a dialog nearly the window's size on `m-pan-zoom` (`js/WebrootCode.js`, loaded then), where the wheel zooms at the pointer, a drag pans, and buttons zoom out, to 100%, in and to fit. `m-pan-zoom` takes `wheel-zoom` (a plain wheel zooms, Shift+wheel pans) and `controls` (those buttons), as the Artifact Browser uses it |
 | `m-script`, `m-stylesheet` | `<script>` and `<link>` of a screen's text |
 
+**Background submits** (`background-submit`, the `m-form`'s `submit-stay`). Every `m-form` posts by `fetch`; what loads the page again
+is an answer that names it (a transition's `url="."`, which adds `screenAgain` to the answer). With `submit-stay` such an answer, when
+it has no errors, loads nothing (`staysAfter`): the values sent become the form's first values (`settle`; what was typed while the save
+was on its way stays an edit), the button is on again at once, the message shows, and a dialog around the form closes. Errors, and an
+answer that is another screen, are as for any form. A form with a `submit-reload-id` has that container loaded and not the page
+(`_screen` loads the page). Entity Watch takes the user's own save as seen and draws nothing for it, so such a form is only for a save
+that changes nothing else on the page ([Practices-App-Dev](../dev/Practices-App-Dev.md#5-screens)).
+
+**Pages updated in place** (`update-in-place="true"` on a screen; `moqui.inPlace`). A save whose answer is the page shown makes that
+page anew: its elements, its panels' data, and what was typed elsewhere on it are gone. A screen with the attribute answers its merged
+`.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
+(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it.
+
+- **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
+  parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
+  answer loads as before, and so does one while the page's list shows a board, a calendar or lanes, or while moves in a list or tree
+  wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
+- **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
+  (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
+  key is the new one; what was typed in other forms stays, in a list by the row's record. When a further save is answered meanwhile
+  the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **Panels that load their own data**: a component in the page with a `shellRefresh()` method is asked to read again
+  (`inPlace.panels`; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container` loads its screen again, in
+  place when that screen has the attribute too.
+- **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
+  the Peek pane stays, and shows its record again in place.
+- **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
+  `mInPlace.count`, as `m-editable` does, or watches the property.
+- **Not for** a server-static screen, whose template does not have the values.
+
 **Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
 entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
 which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to
@@ -240,7 +271,7 @@ the answer's `screenUrl` or `redirectUrl`, and a `submit-hide-id` naming the dia
 starts the form again (its first values, but the fields named in `keep-values` as the user left them), focuses its first field
 (the `focus-field` first), shows the answer's message, and loads the screen behind again as a reload of the same URL
 (`reloadTarget`, so a cached server-static screen is made again too, and `reloadSubscreens`), so its list shows the new record;
-a form with a `submit-reload-id` loads only that container, and the dialog stays as it is. A link's hidden form
+a form with a `submit-reload-id` loads only that container, one with `submit-stay` loads nothing, and the dialog stays as it is. A link's hidden form
 (`m-link-form`) and a row form of a list in the dialog take no part. The screen loading again makes the dialog anew, so the
 dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
 `leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
@@ -2400,7 +2431,7 @@ level at the path itself (no walk down the default subscreens), which is how the
 - **Actions.** `link`: `text`, `url` with its parameters, `kind` (the `link-type`), `method`, `confirm`, `btnType`, `icon` (a Material Symbols
   name), `badge`, `tooltip`, `disabled`, and `label`, the title of the form-single field it is the widget of. A hidden-form link posts.
 - **Forms.** `form`: `name`, `kind`, `transitionUrl` (empty for a find form, which asks for the screen again with its fields), `method` (`post` to a transition; `get` when the form goes to a screen, which the client opens with the fields as parameters), `hidden`
-  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundReloadId`, `backgroundHideId`, `coEdit` (its key, entity and record id, when others may
+  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundSubmit` (left out when false), `backgroundReloadId`, `backgroundHideId`, `coEdit` (its key, entity and record id, when others may
   [fill it in too](../logic/Entity-Watch.md#editing-a-form-together)), its fields and layout rows in `c`.
   A form with a file field has `multipart`.
   `formList`: `columns` `[{title, orderBy, printWidth, printWidthType, align}]`, `rows` `[{id, selectId, cells, hidden}]` (a cell is text, one

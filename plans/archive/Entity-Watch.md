@@ -1,7 +1,9 @@
 # Entity Watch: change notices and co-editing for any record
 
-Approved 2026-12-24 and under way, for 0.1.0. The phases and where each stands are in [Phases](#phases); numbers measured are in
-[Measured](#measured).
+Archived 2026-12-27, built; approved 2026-12-24. How it works is in the guide, [Entity-Watch](../../docs/logic/Entity-Watch.md), which wins
+over this text; what is left is in [Remaining-Work](../Remaining-Work.md#entity-watch), what is for after 0.1.0 in
+[Future-Plans](../Future-Plans.md#entity-watch), the checks nobody has made in [Testing-Needed](../Testing-Needed.md#entity-watch). The phases
+are in [Phases](#phases), what differs from the design in [As built](#as-built), numbers in [Measured](#measured).
 
 ## Context
 
@@ -261,13 +263,44 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P5 People | who is at a record, on every member of the cluster; names by organization and the hook in mr-mantle; `viewers` on `<context>`; chat; who made a change | Done 2026-12-24 |
 | P6 Forms together | form keys (`ScreenQvt.js`), the room (`notws/form.rs`, `moqui-collab` `form.rs`), the client (`WebrootTogether.js`), the declared forms of mr-boss and mr-marble | Done 2026-12-24 |
 | P7 Documents and text areas | Knowledge live, names in documents for each who reads them (`watch/names.rs`), sheets and boards in the window of section 6, merged text areas (`form/long.rs`) | Done 2026-12-24 |
-| P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen; the acceptance walk `EntityWatchWalk` (mr-boss) with two browsers; what is left is in [Remaining-Work](Remaining-Work.md#entity-watch) | Done 2026-12-24 |
+| P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen; the acceptance walk `EntityWatchWalk` (mr-boss) with two browsers; what is left is in [Remaining-Work](../Remaining-Work.md#entity-watch) | Done 2026-12-24 |
 | P9 Agents watch | the agent in a change's origin, standing watches, `AgentWatch`, the `watch` tool, `PauseKind::Watch`, the note, `wake` and its limits, a list where a person ends one | Done 2026-12-24 |
-| P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
-| P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
-| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
-| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24, with the fixes of a review |
+| P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
+| P10b A cloud agent woken | the endpoint of a person's cloud agent (`AgentWakeEndpoint`, `agent_watch/endpoint.rs`): a POST with the watch's id and position ([MCP](../../docs/ai/MCP.md)) | Done 2026-12-27 |
+| The last batch | the audit of all this against the code, and what it led to: [As built](#as-built) | Done 2026-12-27 |
+| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
+| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24, with the fixes of a review |
 | P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Done 2026-12-25: forms, with the fixes of a review and of a random test; Knowledge pages and notes read live and edited as Markdown |
+
+## As built
+
+An audit of about 275 claims of this plan against the code (2026-12-27) found that the design holds, and a number of faults. They were fixed in one batch with
+the leftovers the user chose. What to know when reading the design above:
+
+- **P10b.** The position sent is the one before the news, as a new cloud session remembers nothing, and it moves on only when the wake was delivered, or when a routine may have
+  started. One waiting wake for each watch, 6 an hour and 24 a day for each endpoint. Three failures in a row, or a refusal, pause it. `wake` together with `own` is refused, as an agent would wake itself.
+- **Who may fill in a form together.** The server took the record of a declared form from the page's `<context>` and did not ask whether the page had read it. No screen was found that let
+  someone in by it. A form is shared now only when the page read its record as its own user, named it with `watchRecord`, or the application's record rule says yes; 16 BOSS pages name theirs.
+- **Record types with no rule** show the people whose own page read the record.
+- **Texts typed together.** The words saved over by a join, short values that came back after a save, and pages read before the user's own save were faults of both clients, and one of the server (a version
+  number of a text that began anew). All 23 seeds known at the start still failed; 9 pass now. In the ranges run at the start, 50 of 40,000 runs with terminals, 18 of 6,000 with browsers and 8 of 6,000 with both failed;
+  [Remaining-Work](../Remaining-Work.md#entity-watch) has the present numbers. Sending the agreed text first was not built: no seed took that way.
+- **In a cluster** a server's first word asks who has tabs, as server ids are kept over a restart. One that joins looks at everything once.
+- **Files.** The save check compares a digest of the file's bytes and not of its text, as reading a text can lose bytes on a drive that is a folder of the disk. A conflict is a result and not an error, and
+  there is no lock: two saves in the same instant can both pass, and the first stays as a version.
+- **`.qvue` screens** say with `moqui.watch.follow` which of their requests are watched, and `moqui.watch.unshown` ends one. Files, a record's files, Calendar, Team planner, Timeline and Backlog do.
+- **Knowledge and notes in the terminal** have history, compare, restore, tags, pin and files. A page's review is compared with the version published now, also in the browser, and a whiteboard's versions by drawings made
+  from what each holds.
+- **Declared forms:** 31 in mr-boss and 5 in mr-marble; `CoEditForms.spec.js` in each checks them without a render.
+
+**Checked on 2026-12-27**, with the parts together:
+
+- **Two people in real browsers**, and one in a real terminal at 80x24: an order's and a work order's form filled in at once, a file saved by both on a database and on a git drive, new items offered
+  in the lists, a page made, compared, restored and approved. A security review of the whole found nothing above Low.
+- **Two servers on one Postgres:** a save made before a server knew of the other's tabs is told, a logout ends the watches on both, one change wakes an agent once, and a restart loses no change.
+- **A wake endpoint** posting to a receiver on the same machine. No real routine was fired.
+- **What they found is fixed.** The gravest was older than the last batch: after a save from outside the room, the next words typed in a longer text were put into the text from before that save, and
+  saved in the wrong place. A terminal client also went on without its terminal until it was killed.
 
 ## Measured
 

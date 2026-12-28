@@ -1544,7 +1544,7 @@ another repository's file. Uploads need the push rights of the repository, downl
 repository anyone may view: [No credentials](#no-credentials)); a lock needs push rights (and listing locks a
 login),
 and force unlocking another user's lock `delete`. The batch's actions carry a token signed with `git-server@lfs-token-key`
-(generated into `runtime/.env`; `git-server@lfs-token-key-previous` still reads while it is changed) that says who the user
+(generated and kept with the other secrets; `git-server@lfs-token-key-previous` still reads while it is changed) that says who the user
 is, for 15 minutes, and each request is authorized again. Objects are at most `git-server` `lfs-max-object-size` (5 GiB).
 A repository has at most `lfs-max-locks` locks (1000; one more is 409), and a locks or locks/verify page is at most
 `lfs-locks-max-page` (100) whatever `limit` asks. An archived repository, or one being deleted, takes no object and no

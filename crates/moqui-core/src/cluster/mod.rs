@@ -492,6 +492,12 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
             .unwrap_or(err)
     })?;
     let base_url = cluster_base_url(factory)?;
+    if notify_is_not_used(factory) {
+        tracing::warn!(
+            "cluster-member@transport is notify, and cluster-member@base-url {base_url} makes the other members use that \
+             address and not Postgres NOTIFY: leave base-url empty for NOTIFY"
+        );
+    }
     reject_peer_mismatch(&facade, factory, &instance_id, &fingerprints)?;
     warn_ssh_key_mismatch(&facade, factory, &instance_id);
     crate::watch::share_hash_key(&facade);
@@ -1319,6 +1325,17 @@ fn cluster_base_url(factory: &ExecutionContextFactory) -> Result<String, Error> 
         format!("https://127.0.0.1:{}", cluster_port(factory)?)
     };
     Ok(trim_base(&url))
+}
+
+/// Whether the other members reach this one over Postgres NOTIFY: by the address its row has, which a
+/// `cluster-member@base-url` set beside the transport `notify` makes another.
+pub(crate) fn reached_by_notify(factory: &ExecutionContextFactory) -> bool {
+    cluster_base_url(factory).is_ok_and(|url| url.starts_with(NOTIFY_BASE_URL))
+}
+
+/// Whether a `cluster-member@base-url` keeps the members from the transport `notify`, which is set.
+fn notify_is_not_used(factory: &ExecutionContextFactory) -> bool {
+    crate::context::conf_env::setting("cluster-member@transport") == "notify" && !reached_by_notify(factory)
 }
 
 fn cluster_port(factory: &ExecutionContextFactory) -> Result<u16, Error> {

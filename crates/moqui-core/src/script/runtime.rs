@@ -54,8 +54,8 @@ pub(crate) use encode::{code128_options, encode_html_js_safe, flatten_nested_map
 pub use facades::{forget_scripts, run_script_location};
 pub(crate) use facades::{module_cache_on, read_module};
 pub(crate) use helpers::{java_type_of, now_timestamp, timestamp_of, HELPERS_JS};
-pub use localize::expand_localized;
-pub(crate) use localize::localized;
+pub use localize::{expand_localized, expand_localized_url};
+pub(crate) use localize::{localized, shown_template_source, LOCALIZE_LIMIT};
 pub use values::script_list_values;
 pub(crate) use values::{
     context_combined, host_parts, pop_context_frame, put_context_all, value_entity_name, value_field, HostParts,
@@ -466,6 +466,11 @@ pub fn eval_condition(expression: &str) -> Result<bool, Error> {
 
 /// Expand a template. `${expression}` runs in this runtime. No `$`, or a trailing `$`, is unchanged.
 pub fn expand(template: &str) -> Result<String, Error> {
+    expand_source(template, template_source)
+}
+
+/// [`expand`] with the source that `source` makes of the template.
+fn expand_source(template: &str, source: impl FnOnce(&str) -> (std::rc::Rc<str>, u64)) -> Result<String, Error> {
     if !template.contains('$') || template.ends_with('$') {
         return Ok(template.to_string());
     }
@@ -476,7 +481,7 @@ pub fn expand(template: &str) -> Result<String, Error> {
         return Ok(crate::script::preview::placeholder(template));
     }
     // the template literal itself, run as an expression
-    let (literal, hash) = template_source(template);
+    let (literal, hash) = source(template);
     note_widget_expression(template);
     crate::script::engine::run_hashed(EntryKind::Expand, &literal, hash, crate::script::oxide::eval_text)
 }
@@ -682,25 +687,33 @@ pub(crate) fn template_source(template: &str) -> (std::rc::Rc<str>, u64) {
     thread_local! {
         static SOURCES: std::cell::RefCell<TemplateSources> = std::cell::RefCell::default();
     }
+    SOURCES.with(|sources| kept_source(sources, template, || template_literal(template)))
+}
+
+/// The source `make` makes of `template` and its hash, from `sources` when it was made before.
+fn kept_source(
+    sources: &std::cell::RefCell<TemplateSources>,
+    template: &str,
+    make: impl FnOnce() -> String,
+) -> (std::rc::Rc<str>, u64) {
     let made = || {
-        let literal: std::rc::Rc<str> = template_literal(template).into();
+        let literal: std::rc::Rc<str> = make().into();
         let hash = crate::script::text::hash_text(&literal);
         (literal, hash)
     };
     if template.len() > TEMPLATE_SOURCE_MAX {
         return made();
     }
-    SOURCES.with_borrow_mut(|sources| {
-        if let Some((literal, hash)) = sources.get(template) {
-            return (std::rc::Rc::clone(literal), *hash);
-        }
-        let (literal, hash) = made();
-        if sources.len() >= TEMPLATE_SOURCES {
-            sources.clear();
-        }
-        sources.insert(template.into(), (std::rc::Rc::clone(&literal), hash));
-        (literal, hash)
-    })
+    let mut sources = sources.borrow_mut();
+    if let Some((literal, hash)) = sources.get(template) {
+        return (std::rc::Rc::clone(literal), *hash);
+    }
+    let (literal, hash) = made();
+    if sources.len() >= TEMPLATE_SOURCES {
+        sources.clear();
+    }
+    sources.insert(template.into(), (std::rc::Rc::clone(&literal), hash));
+    (literal, hash)
 }
 
 /// A template's text to its template literal and that literal's hash.

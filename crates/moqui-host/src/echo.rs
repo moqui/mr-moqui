@@ -89,7 +89,7 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
+    use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
     use windows_sys::Win32::System::Console::{GetConsoleMode, SetConsoleMode, ENABLE_ECHO_INPUT};
 

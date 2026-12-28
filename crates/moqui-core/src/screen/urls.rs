@@ -880,7 +880,7 @@ fn link_parameters<'a>(
 /// Returns an error when an expression does not expand.
 pub fn url_attribute(text: &str) -> Result<String, Error> {
     if text.contains("${") {
-        script::expand_localized(text)
+        script::expand_localized_url(text)
     } else {
         Ok(text.to_string())
     }
@@ -909,7 +909,7 @@ pub fn make_url_by_type(
         }
         "content" => return Err(Error::new("The url-type of content is not yet supported")),
         _ => {
-            let plain = script::expand_localized(orig_url)?;
+            let plain = script::expand_localized_url(orig_url)?;
             if runs_script(&plain) {
                 tracing::warn!("A link with url-type {kind} runs script or carries a document, so it goes nowhere");
                 missing_url()
@@ -962,12 +962,12 @@ pub fn make_url_by_type(
 /// render, so it is localized once.
 fn url_type_of(state: &RenderState, url_type: &str) -> Result<String, Error> {
     if url_type.contains("${") {
-        return script::expand_localized(url_type);
+        return script::expand_localized_url(url_type);
     }
     if let Some(kind) = state.url_types.borrow().get(url_type) {
         return Ok(kind.clone());
     }
-    let kind = script::expand_localized(url_type)?;
+    let kind = script::expand_localized_url(url_type)?;
     state.url_types.borrow_mut().insert(url_type.to_string(), kind.clone());
     Ok(kind)
 }

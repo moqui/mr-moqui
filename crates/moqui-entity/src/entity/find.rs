@@ -1315,7 +1315,7 @@ impl EntityFind {
                         order.push(entry.clone());
                     }
                 }
-                // The keys of the records the rows show, for the tab that shows them (plans/Entity-Watch.md), dropped as the
+                // The keys of the records the rows show, for the tab that shows them (docs/logic/Entity-Watch.md), dropped as the
                 // key of an encrypted field is. After the order, which goes by the fields the find itself selects.
                 let (mut select_fields, mut hidden) = (select_fields, hidden);
                 if let Some(watch) = row_watch.as_mut().filter(|_| !select_fields.is_empty()) {

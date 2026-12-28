@@ -499,8 +499,16 @@ with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entrie
 first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
 the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
-record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
+record; a form with a `background-reload-id` loads only that container, and one with `background-submit` nothing. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form with `background-submit` whose answer is this screen again, or none, leaves the screen as it is: what was sent is the
+form's value now, other edits and the cursor stay, and the levels above are not asked for either. A dialog it is in closes. One
+filled in together with others is as any form.
+
+On a screen with `update-in-place` a save answered with the same record is read again as F5 reads it: the other edits, the rows picked
+and the cursor stay, and no step is added to F3. The rule for the same record is the browser's
+([Qvt-Client](Qvt-Client.md), Pages updated in place).
 
 A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).

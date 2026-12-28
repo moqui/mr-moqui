@@ -171,10 +171,11 @@
         // An expression of a text whose element has text-map: Java expands the text with the map's entries over the context, so a name or a path
         // that starts at a key of the map reads the map. Any other expression reads the scope. The map expression is evaluated on each read.
         const PATH = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)$/;
-        const textMapped = (key, n, attrName) => {
+        const textMapped = (key, n, attrName, shown) => {
             const map = attrName === "text" && n && n.attrs ? n.attrs["text-map"] : "";
             const found = map ? PATH.exec(key) : null;
-            if (!found) return X(key, n, attrName);
+            // the words a localized text shows in an expression are localized each on their own, as the server does
+            if (!found) return X(shown ? sri.staticShownWords(key, shown) : key, n, attrName);
             const mapExpr = X(map, n, "text-map");
             const rest = found[2] ? found[2].split(".").slice(1).map((part) => "?." + part).join("") : "";
             return "($mq.inMap(" + mapExpr + "," + sq(found[1]) + ")?$mq.inMap(" + mapExpr + "," + sq(found[1]) + ",true)" + rest + ":" + X(key, n, attrName) + ")";
@@ -202,7 +203,7 @@
                 const key = part.expr.trim();
                 if (seen[key]) return;
                 seen[key] = true;
-                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName));
+                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName, localize ? pattern : null));
             });
             return "ec.resource." + (localize ? "expand" : "expandNoL10n") + "(" + sq(text) + ",{" + entries.join(",") + "})";
         };
@@ -1134,6 +1135,7 @@
                 if (isForm && found && found.method === "get") attrs.method = "GET";
                 // the background-* attributes of a form-single, as the m-form's submit-* properties (ScreenQvt.js linkBackground)
                 if (isForm) {
+                    if (at(n, "background-submit") === "true") attrs["submit-stay"] = true;
                     if (at(n, "background-message")) textAttr(attrs, "submit-message", at(n, "background-message"), n, true);
                     plainAttr(attrs, "submit-reload-id", at(n, "background-reload-id"), n);
                     plainAttr(attrs, "submit-hide-id", at(n, "background-hide-id"), n);
@@ -1344,6 +1346,7 @@
                 name: at(n, "name"), id: at(n, "name"), action: found.path, ":disable": disableOf(n, found), method: isForm && found.method === "get" ? "GET" : null, "read-only": isForm && found.readOnly ? true : null,
                 [isDynamic(at(n, "focus-field")) ? ":focus-field" : "focus-field"]: at(n, "focus-field") ? isDynamic(at(n, "focus-field")) ? exp(at(n, "focus-field"), n, "focus-field", false) : at(n, "focus-field") : null,
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                "submit-stay": isForm && at(n, "background-submit") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
                 "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,

@@ -756,7 +756,7 @@ function effectiveConfig(p) {
         }
         passed.push(Object.assign({profile, refused: resolved}, candidate))
     }
-    const chosenName = chosen ? profileName(chosen.profile, chosen.profileId) : L("Outline")
+    const chosenName = chosen ? profileName(chosen.profile, chosen.profileId) : L("Outline##Map")
     for (const row of passed) {
         // one the caller may not see is named by the ID asked for, as one that is not there
         const name = row.refused.reasonCode === "PROFILE_MISSING" ? row.profileId : profileName(row.profile, row.profileId)

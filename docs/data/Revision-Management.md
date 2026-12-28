@@ -517,8 +517,9 @@ last saved as, that text itself, and the users whose changes are in no version y
   its own save only: anything else, as an old version restored, is refused with `conflict` true. One who opens a board while it is
   being written, or saves one that they have not open, gets the drawing that was written. Changes that a server left when it ended, or whose editors may not save them any
   more, become a version when somebody opens the board and saves it. In a cluster a board that is open
-  on another server, with all of its changes in a version, is written, and that server's next version is of its own drawing. The
-  one written stays in the history.
+  on another server, with all of its changes in a version, is written, and that server's next version is of its own drawing. So is
+  one that somebody began to draw on there less than five seconds ago, as the other servers know of changes once they are stored,
+  1.5 to 5 seconds after they were made. The one written stays in the history.
 - **Who writes a page twice.** When `update#WikiPage` wrote more than it was given it answers that text as `mergedText`. A caller that
   writes the page again from its own copy, as a text area that saves while its user types, goes on from that text, or gives as `baseText`
   the text its own was made from: what the page has beyond that stays. A text without either takes the others' words out, as

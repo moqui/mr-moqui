@@ -1177,11 +1177,178 @@
 
     // A text of a merged qvt response as a component: the template of the screen in a div with the id of its container.
     // A script element is run by m-script and a link element is loaded by m-stylesheet, because Vue ignores both.
-    moqui.mergedFragmentComponent = (text, divId) => {
+    const mergedTemplate = (text, divId) => {
         const templateText = text.replace(/<script/g, "<m-script").replace(/<\/script>/g, "</m-script>")
             .replace(/<link\b([^>]*?)\/?>/g, "<m-stylesheet$1></m-stylesheet>");
-        return markRaw({ template: "<div" + (divId && divId.length > 0 ? ' id="' + divId + '"' : "") + ">" + templateText + "</div>" });
+        return "<div" + (divId && divId.length > 0 ? ' id="' + divId + '"' : "") + ">" + templateText + "</div>";
     };
+    moqui.mergedFragmentComponent = (text, divId) => markRaw({ template: mergedTemplate(text, divId) });
+
+    // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen with update-in-place
+    // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
+    // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
+    // page again (answer) the page is asked for once more, and not made anew.
+    const inPlace = {
+        // the saves answered so far: a page asked for before one may show what there was before it
+        saves: 0,
+        // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
+        // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now.
+        loose(node) {
+            if (Array.isArray(node)) {
+                const ids = new Set();
+                node.forEach((child) => {
+                    inPlace.loose(child);
+                    const id = child && child.__v_isVNode && child.props && child.props.id;
+                    if (!id || (child.key !== null && child.key !== undefined) || ids.has(id)) return;
+                    ids.add(id);
+                    child.key = "id:" + id;
+                });
+                return node;
+            }
+            if (!node || node.__v_isVNode !== true || node.mLoose) return node;
+            Object.defineProperty(node, "mLoose", { value: true });
+            // BAIL
+            node.patchFlag = -2;
+            node.dynamicChildren = null;
+            const { children } = node;
+            if (Array.isArray(children)) inPlace.loose(children);
+            else if (children && typeof children === "object") {
+                Object.keys(children).forEach((name) => {
+                    const slot = children[name];
+                    if (typeof slot !== "function" || slot.mLoose) return;
+                    // as Vue's withCtx made it
+                    children[name] = Object.assign((...args) => inPlace.loose(slot(...args)), { _n: slot._n, _c: slot._c, _d: slot._d, _ctx: slot._ctx, mLoose: true });
+                });
+                // STABLE to DYNAMIC
+                if (children._ === 1) children._ = 2;
+            }
+            return node;
+        },
+        component(text, divId) {
+            const drawn = root.Vue.reactive({ count: 0 });
+            let shown = text;
+            let compiled = null;
+            const render = function (ctx, cache) {
+                compiled = compiled || { count: drawn.count, render: root.Vue.compile(mergedTemplate(shown, divId)) };
+                // what the render kept is of the text before
+                if (this.$.mInPlaceOf !== compiled) { cache.length = 0; this.$.mInPlaceOf = compiled; }
+                return drawn.count >= 0 ? inPlace.loose(compiled.render(ctx, cache)) : null;
+            };
+            // it is called as a compiled template with its names looked up as they are used
+            render._rc = true;
+            return markRaw({ name: "mInPlace", render,
+                // count: a component that copies a property as it is made takes it again when this changes (m-editable)
+                provide() { return { mInPlace: drawn }; },
+                mqInPlace: { text: () => shown, take(now) { shown = now; compiled = null; drawn.count++; } } });
+        },
+        // what shows a screen in place in vm (a level of the page, a container), or null
+        of(vm) { const comp = vm && (vm.activeComponent || vm.curComponent); return (comp && comp.mqInPlace) || null; },
+        // The level of the page that shows its screen, when that takes an answer in place and those above it are kept (they show
+        // nothing of their own that a save may have changed), else null.
+        page(rootVm_) {
+            const levels = (rootVm_ && rootVm_.activeSubscreens) || [];
+            const at = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
+            const body = rootVm_ && rootVm_.bodyParameters;
+            if (!inPlace.of(levels[at]) || !moqui.isEmptyObject(body || {})) return null;
+            // a board, lanes and a calendar have their moves on their way and load the page for them, and a tree while it has some
+            const el = levels[at].$el && levels[at].$el.parentElement;
+            if (el && el.querySelector('.m-list-views[data-view]:not([data-view="list"]):not([data-view="tree"])')) return null;
+            if (Array.from(laneQueues.values()).some((queue) => queue.changes.length)) return null;
+            const kept = (level, index) => moqui.componentCache.containsKey(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, index + 1).join("/"));
+            return levels.slice(0, at).every(kept) ? levels[at] : null;
+        },
+        // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
+        // shows the same record. null when it is another page: another path, or a parameter with another value.
+        same(rootVm_, at, url) {
+            const parse = (text) => moqui.parseHref(rootVm_.getLinkPath ? rootVm_.getLinkPath(text) : text);
+            const [here, to] = [parse(at), parse(url)];
+            if (here.path !== to.path) return null;
+            const { _openDialog, ...now } = moqui.searchToObj(here.search);
+            const asked = moqui.searchToObj(to.search);
+            const empty = (value) => value === undefined || value === null || String(value) === "";
+            if (Object.keys(asked).some((name) => name !== "_openDialog" && !empty(asked[name]) && !empty(now[name]) && String(asked[name]) !== String(now[name]))) return null;
+            return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
+        },
+        // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js).
+        put(vm, text) {
+            const { take } = inPlace.of(vm);
+            // a form that comes with it does not take the cursor
+            formFocus.reload();
+            if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+        },
+        // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be.
+        refresh(vm, params, done) {
+            const rootVm_ = vm.$root;
+            const comp = vm.activeComponent || vm.curComponent;
+            const mine = vm.inPlaceAsked_ = {};
+            const { saves } = inPlace;
+            const isPage = !!vm.activeComponent;
+            const at = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : moqui.parseHref(vm.curUrl).path;
+            const over = (drawn, goesOn) => { rootVm_.loading = Math.max(0, rootVm_.loading - 1); if (done && !goesOn) done(drawn); };
+            const there = () => vm.inPlaceAsked_ === mine && (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
+            rootVm_.loading++;
+            moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage ? (rootVm_.extraPathList || []).join("/") : "", renderModes: null, failed: () => over(false) }, (now) => {
+                if (!there()) { over(false); return; }
+                if (inPlace.saves !== saves) { over(false, true); inPlace.refresh(vm, params, done); return; }
+                if (now && now.mqInPlace) {
+                    inPlace.put(vm, now.mqInPlace.text());
+                    vm.$nextTick(() => {
+                        const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
+                        if (dialog && "isShown" in dialog) dialog.isShown = true;
+                        over(true);
+                    });
+                    return;
+                }
+                // the user may not see it any more, or it is another page now
+                if (isPage) { rootVm_.activeSubscreens.splice(vm.pathIndex + 1); vm.activeComponent = now || moqui.NotFound; vm.useKey++; } else vm.curComponent = now || moqui.NotFound;
+                over(false);
+            }, isPage ? undefined : vm.id, moqui.actLoad, vm);
+        },
+        // the nearest that shows a screen in place around a component
+        around(vm) {
+            for (let at = vm.$parent; at; at = at.$parent) if (inPlace.of(at)) return at;
+            return null;
+        },
+        // The dialogs and menus around what was saved, which would go with the page.
+        closeAround(from, vm) {
+            for (let at = from; at && at !== vm; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if (name === "mContainerDialog" || name === "mDynamicDialog" || name === "QMenu") at.hide();
+            }
+        },
+        // After a save that was answered with url: true when that is the page shown, which is then drawn again in place, with the
+        // dialog the answer asks for (_openDialog). done as for refresh. The panels of the page that load their own data load it again.
+        answer(from, url, done, alone) {
+            const rootVm_ = from.$root;
+            const vm = inPlace.page(rootVm_);
+            const params = vm && url ? inPlace.same(rootVm_, rootVm_.currentLinkUrl, url) : null;
+            if (!params) return false;
+            inPlace.closeAround(from, vm);
+            const shown = Object.assign({}, params);
+            delete shown._openDialog;
+            if (root.history && root.history.replaceState && moqui.objToSearch(shown) !== rootVm_.currentSearch) {
+                rootVm_.currentParameters = shown;
+                vm.searchUsed = rootVm_.currentSearch;
+                root.history.replaceState(root.history.state, "", rootVm_.currentLinkUrl);
+                if (rootVm_.rememberHistory) rootVm_.rememberHistory();
+            }
+            inPlace.refresh(vm, params, (drawn) => {
+                if (drawn && !alone) inPlace.panels(vm);
+                if (done) done(drawn);
+            });
+            return true;
+        },
+        // the page again, after a change that is answered without it; alone: its panels are read again already, or show nothing of it
+        again(rootVm_, done, alone) { return inPlace.answer({ $root: rootVm_ }, rootVm_.currentLinkUrl, done, alone); },
+        // what is in vm and loads its own data: chatter, files, a container
+        panels(vm) {
+            Object.values(vm.$root.activeContainers || {}).forEach((one) => {
+                if (one === vm || !one.shellRefresh || !one.curUrl) return;
+                for (let at = one.$parent; at; at = at.$parent) if (at === vm) { one.shellRefresh(); return; }
+            });
+        }
+    };
+    moqui.inPlace = inPlace;
 
     // How a qvt response is turned into a component, by the X-Moqui-Qvt response header. A merged fragment is a server-merged template
     // (the compiler build of Vue compiles it). A static template is a script that registers a render function, and its handler is
@@ -1191,6 +1358,7 @@
             if (qvt.config && qvt.config.qvt && qvt.config.qvt.build === "runtime") {
                 throw new Error("This page loads the runtime build of Vue and cannot compile a server-merged qvt response");
             }
+            if (info.headers && info.headers.get("X-Moqui-In-Place") === "true") return inPlace.component(text, info.divId);
             return moqui.mergedFragmentComponent(text, info.divId);
         }
     };
@@ -1401,6 +1569,7 @@
         moqui.request(url, options).then(async (result) => {
             if (result.status === 205) {
                 rootVm().setUrl(result.headers.get("X-Redirect-To"));
+                if (urlInfo.failed) urlInfo.failed();
                 return;
             }
             const text = result.text;
@@ -1433,7 +1602,8 @@
                 const redirect = moqui.followableLink(result.json.redirectUrl);
                 if (result.json.screenUrl) rootVm().setUrl(result.json.screenUrl);
                 else if (redirect) root.location.replace(redirect);
-                else callback(moqui.NotFound);
+                else { callback(moqui.NotFound); return; }
+                if (urlInfo.failed) urlInfo.failed();
                 return;
             }
             if (kind === vueExt) {
@@ -1464,11 +1634,13 @@
                 console.error(err);
                 moqui.notifyMessages(null, err.message);
                 if (rootVm()) rootVm().loading = 0;
+                if (urlInfo.failed) urlInfo.failed();
                 return;
             }
             const words = moqui.refusalWords(err);
             if (words) callback(moqui.refusedPage(words));
             else moqui.handleLoadError(err);
+            if (!words && urlInfo.failed) urlInfo.failed();
         }).finally(() => { controller.over = true; });
         return controller;
     };
@@ -2619,6 +2791,13 @@
             if (!reloadPage) return;
             keepOpen.put(vm.id, values, rootVm_.currentLinkUrl);
             vm.keptForm = form;
+            // a page drawn in place keeps the dialog as it is, unless the save gave it another place on the page
+            if (inPlace.page(rootVm_) && inPlace.again(rootVm_, () => {
+                if (vm.$.isUnmounted) return;
+                vm.keptForm = null;
+                keepOpen.close(vm);
+                if (form.pressed && form.pressed.disabled) enableButton(form.pressed);
+            })) return;
             rootVm_.reloadTarget = true;
             formFocus.reload();
             if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
@@ -2753,6 +2932,7 @@
             reload() {
                 const url = this.curUrl;
                 if (!url) return;
+                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }); return; }
                 const load = moqui.actLoad;
                 this.again_ = moqui.loadComponent(url, (comp) => {
                     if (this.curUrl !== url) return;
@@ -2764,12 +2944,16 @@
                 }, this.id, load, this);
             },
             // changes made elsewhere (WebrootWatch.js)
-            watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
+            watchTake(answer) {
+                if (inPlace.of(this)) inPlace.put(this, answer.text); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
+            },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again. method "again": the same
             // screen with other values in its address, as the present version, so what is typed in its forms stays
             load(url, method) {
+                const again = method !== "post" && inPlace.of(this) ? inPlace.same(this.$root, this.curUrl, url) : null;
+                if (again) { inPlace.refresh(this, again, (drawn) => { if (drawn) inPlace.panels(this); }); return; }
                 if (method !== "post") {
                     // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
                     const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
@@ -2991,9 +3175,16 @@
     // the answer's screenUrl is shown, for a save that changes more of the page than the text. The editor
     // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
+    // the value an m-editable has as it is given: value, else that of the option with its text, else its text
+    const editableValue = ({ labelValue, value, options }) => {
+        if (value !== undefined && value !== null) return value;
+        const text = moqui.htmlDecode(String(labelValue || "").replace(/<br\s*\/?>/gi, "\n"));
+        const match = (options || []).find((option) => String(option.label) === text);
+        return match ? String(match.value) : text;
+    };
     component("m-editable", {
         name: "mEditable",
-        inject: { mAnswer: { default: null }, mListViews: { default: null } },
+        inject: { mAnswer: { default: null }, mListViews: { default: null }, mInPlace: { default: null } },
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
             url: { type: String, required: true }, urlParameters: { type: Object, default: () => ({}) },
             parameterName: { type: String, default: "value" }, widgetType: { type: String, default: "textarea" },
@@ -3001,13 +3192,7 @@
             cancel: { type: String, default: "Cancel" }, submit: { type: String, default: "Save" }, placeholder: String,
             options: Array, value: String },
         data() {
-            const text = moqui.htmlDecode(String(this.labelValue || "").replace(/<br\s*\/?>/gi, "\n"));
-            let current = this.value;
-            if (current === undefined || current === null) {
-                const match = (this.options || []).find((option) => String(option.label) === text);
-                current = match ? String(match.value) : text;
-            }
-            return { shown: this.labelValue || "", current, editValue: "", startValue: "", mayClear: false, saving: false, open: false, refused: false, loadedOptions: null, loading: false };
+            return { shown: this.labelValue || "", current: editableValue(this), editValue: "", startValue: "", mayClear: false, saving: false, open: false, refused: false, loadedOptions: null, loading: false };
         },
         computed: {
             isEmpty() { return !String(this.shown || "").replace(/<[^>]*>/g, "").trim(); },
@@ -3037,6 +3222,8 @@
                     '</div>' +
                 '</q-menu>' +
             '</span></component>',
+        // the page was drawn in place: what it says now, which a save here may have been shown before
+        watch: { "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); } },
         mounted() {
             const field = this.$refs.button.closest(".m-field-text");
             const label = field && field.querySelector(".m-field-text-label");
@@ -3084,6 +3271,7 @@
                 this.saving = true;
                 const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
                     this.saving = false;
+                    inPlace.saves++;
                     this.current = text;
                     if (editor) editor.hide();
                     const answer = result.json || {};
@@ -3095,7 +3283,7 @@
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
                     const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
-                    if (answer.screenUrl && !shown) this.$root.setUrl(answer.screenUrl);
+                    if (answer.screenUrl && !shown && !inPlace.answer(this, answer.screenUrl)) this.$root.setUrl(answer.screenUrl);
                     return true;
                 }, (err) => {
                     this.saving = false;
@@ -3227,7 +3415,7 @@
 
     // Selected rows of a list: a state for each row, the shift click range, and the parameters for the selected values.
     const checkboxSetMixin = {
-        inject: { mListViews: { default: null } },
+        inject: { mListViews: { default: null }, mInPlace: { default: null } },
         props: { checkboxCount: { type: Number, default: 100 }, checkboxParameter: String, checkboxListMode: Boolean, checkboxValues: Array },
         data() {
             return { checkboxAllState: false, checkboxLastIndex: null, checkboxLastChange: null, checkboxStates: new Array(this.checkboxCount).fill(false) };
@@ -3270,7 +3458,14 @@
             checkboxStates: { deep: true, handler(states) {
                 this.checkboxAllState = states.length > 0 && states.every((state) => state);
                 if (this.mListViews) this.mListViews.rowsSelected(this);
-            } }
+            } },
+            // the list was drawn in place with other rows: those that were ticked are found by what they are
+            checkboxValues(now, before) {
+                if (!this.mInPlace || !now || !before || JSON.stringify(now) === JSON.stringify(before)) return;
+                const ticked = new Set(before.filter((value, i) => this.checkboxStates[i]));
+                this.checkboxStates = Array.from({ length: Math.max(this.checkboxCount, now.length) }, (_, i) => ticked.has(now[i]) && now[i] !== undefined);
+                this.checkboxLastIndex = null;
+            }
         },
         beforeUnmount() { if (this.mListViews) this.mListViews.selectionGone(this); }
     };
@@ -3613,9 +3808,10 @@
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
         // and the dialog around it, whose opener has the focus after a save (focusBack)
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
-            mAnswer: { default: null }, mDialog: { default: null } },
+            mAnswer: { default: null }, mDialog: { default: null }, mInPlace: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
+            // submitStay (background-submit): the screen stays as it is when the answer is this screen again (staysAfter)
+            submitStay: Boolean, submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3642,9 +3838,12 @@
                 }
             },
             // a server-static screen took changes made elsewhere (WebrootWatch.js); else its first values stay what they were
-            fieldsInitial(now) { if (moqui.watch) moqui.watch.merge(this, now); }
+            fieldsInitial(now) { if (moqui.watch) moqui.watch.merge(this, now); },
+            // the page it was saved in was drawn in place
+            "mInPlace.count": { flush: "post", handler() { if (this.placedSave) this.savedInPlace(); } }
         },
         created() {
+            this.placedSave = false;
             if (this.validationErrorsInitial && this.validationErrorsInitial.length) moqui.placeFieldErrors(this, { validationErrors: this.validationErrorsInitial });
             // a keep-open dialog opened again after a submit: the values the user kept, for the fields this form has
             const kept = this.mKeepOpen && this.mKeepOpen.keptValues;
@@ -3787,7 +3986,7 @@
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
                         if (shared) shared(!moqui.responseHasErrors(answer));
-                        if (button && moqui.responseHasErrors(answer)) enableButton(button);
+                        if (button && (moqui.responseHasErrors(answer) || this.staysAfter(answer))) enableButton(button);
                         this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
@@ -3826,6 +4025,36 @@
                 field.focus();
                 if (field.select) field.select();
             },
+            // Whether the screen stays as it is after this answer: a good one that is the form's screen again (screenAgain: a
+            // transition's url="."), of a form with submit-stay, or with a submit-reload-id, which loads that container alone.
+            staysAfter(resp) {
+                return !!resp && resp.screenAgain === true && !moqui.responseHasErrors(resp) && !(this.mWizard && this.mWizard.isStepForm(this)) &&
+                    (this.submitStay || !!(this.submitReloadId && this.submitReloadId !== "_screen"));
+            },
+            // The form stays with the values it sent, which are what it goes on from. What was typed meanwhile stays an edit.
+            settle(sent) {
+                if (moqui.watch) moqui.watch.settling(this, sent);
+                this.fieldsOriginal = Object.assign({}, this.fieldsOriginal, sent);
+            },
+            // The page (or the pane it is in) is drawn again in place after its save: the form goes on from what it sent until then.
+            placeSave(sent) {
+                this.placedSave = true;
+                if (sent) this.settle(sent);
+                // the rows it was for are done with
+                if (this.parentCheckboxSet && this.parentCheckboxSet.setCheckboxAllState) this.parentCheckboxSet.setCheckboxAllState(false);
+            },
+            // The form is still there, with the values it has now: it can be sent again, and an entry row has the cursor.
+            savedInPlace() {
+                this.placedSave = false;
+                const button = this.pressed;
+                if (button && button.disabled && button.mRest !== undefined) enableButton(button);
+                const el = this.$refs.qForm && this.$refs.qForm.$el;
+                if (!el || !el.isConnected || this.mDialog) return;
+                if (this.$refs.qForm.resetValidation) this.$refs.qForm.resetValidation();
+                const target = formFocus.target(el, this.refocusField || this.focusField);
+                const at = root.document.activeElement;
+                if (target && target.focus && (!at || at === root.document.body || el.contains(at))) target.focus({ preventScroll: true });
+            },
             // sent: the values the form was submitted with
             handleResponse(resp, sent) {
                 let rest = null;
@@ -3833,18 +4062,31 @@
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
                 // in a keep-open dialog a good answer leaves the dialog open, its form started again (moqui.keepOpen)
                 const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) && keepOpen.applies(this) ? this.mKeepOpen : null;
+                const stays = !keep && this.staysAfter(resp);
+                const good = !moqui.responseHasErrors(resp);
+                if (good) inPlace.saves++;
+                // the page shown takes it in place (update-in-place)
+                const placed = good && !wizard && !keep && !stays && !this.mAnswer && !!resp && !!resp.screenUrl && !!inPlace.page(this.$root) &&
+                    !!inPlace.same(this.$root, this.$root.currentLinkUrl, resp.screenUrl);
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
                     const again = resp.screenAgain === true || formFocus.shown(this.$root, resp.screenUrl);
-                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && (again || this.submitReloadId))
+                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && ((again && !stays) || placed || this.submitReloadId))
                         focusBack.keep(this.mDialog ? this.mDialog.openerNow() : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
-                    if (!wizard && !keep && resp.screenAgain === true && sent && this.coEdit && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.goesOn(this, sent);
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
+                    if (!wizard && !keep && !stays && !placed && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
+                    if (!wizard && !keep && !stays && !placed && resp.screenAgain === true && sent && this.coEdit && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.goesOn(this, sent);
+                    if (stays) {
+                        // the page would have closed the dialog as it loaded
+                        if (this.mDialog) this.mDialog.$emit("update:modelValue", false);
+                    } else if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
                         if (!moqui.responseHasErrors(resp)) laneQueues.forEach((queue) => queue.savedHere(this));
-                        if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl);
+                        // the pane beside a list
+                        const pane = good && this.mAnswer ? inPlace.around(this) : null;
+                        if (placed) { this.placeSave(sent); inPlace.answer(this, resp.screenUrl, (drawn) => { if (!drawn && this.placedSave) this.savedInPlace(); }); }
+                        else if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl);
+                        else if (pane) { this.placeSave(sent); inPlace.closeAround(this, pane); }
                     }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
@@ -3853,7 +4095,8 @@
                 if (this.submitHideId && this.submitHideId.length > 0) { if (!keep || this.submitHideId !== keep.id) this.$root.hideContainer(this.submitHideId); }
                 else if (this.mSubmitHide && !keep && !moqui.responseHasErrors(resp)) hidden = this.mSubmitHide.hide();
                 if (this.submitReloadId && this.submitReloadId.length > 0) this.$root.reloadContainer(this.submitReloadId);
-                if (keep) keepOpen.submitted(keep, this, !(this.submitReloadId && this.submitReloadId.length > 0));
+                if (sent && !keep && (stays || (this.submitStay && !wizard && !moqui.responseHasErrors(resp) && !(resp && (resp.screenUrl || resp.redirectUrl))))) this.settle(sent);
+                if (keep) keepOpen.submitted(keep, this, !(this.submitStay || (this.submitReloadId && this.submitReloadId.length > 0)));
                 else if (sent && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.saved(this, sent);
                 const showMessages = () => {
                     const notified = rest && moqui.notifyMessages(rest.messageInfos, rest.errors, rest.validationErrors);
@@ -7350,6 +7593,7 @@
             },
             // changes made elsewhere (WebrootWatch.js): the levels below register and load again
             watchTake(answer) {
+                if (inPlace.of(this)) { inPlace.put(this, answer.text); return; }
                 this.$root.activeSubscreens.splice(this.pathIndex + 1);
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;
@@ -9238,12 +9482,14 @@
             },
             reloadRows() { if (this.laneQueue && !this.reload) this.laneQueue.loadNow(); else this.askPage(); },
             // whole: the page and not the container alone
-            askPage(whole) {
+            // anew: not in place, for one that has to be able to give the load up
+            askPage(whole, anew) {
                 this.dirty = false;
                 if (this.reload && !whole) { this.reload(); return; }
                 // the screen in place again: its forms do not take the cursor
                 formFocus.reload();
                 const screen = this.mScreen;
+                if (!anew && !(screen && screen.containerId) && inPlace.again(this.$root, null, true)) return;
                 if (whole) this.$root.reloadTarget = true;
                 if (!whole && screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
@@ -9342,7 +9588,7 @@
                 const vm = this.$root;
                 const { containerId } = this.shownAt();
                 const box = containerId && !whole ? vm.activeContainers[containerId] : null;
-                this.askPage(whole);
+                this.askPage(whole, true);
                 const request = box ? box.again_ : vm.currentLoadRequest;
                 const going = () => !!request && !request.over && (!!box || vm.currentLoadRequest === request);
                 return { going, stay: () => {
@@ -9520,8 +9766,10 @@
                 const active = root.document && root.document.activeElement;
                 const held = active && active.closest && active.closest(".m-peek-pane") ? active.closest("[id]") : null;
                 const focusId = id || (held && held.closest(".m-peek-pane") ? held.id : "");
+                // the pane stays with a page that is drawn in place
+                const stays = !!this.reload || !!inPlace.page(this.$root);
                 if (!url) {
-                    if (!this.reload) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
+                    if (!stays) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
                     this.reloadRows();
                     return true;
                 }
@@ -9531,7 +9779,7 @@
                 const next = this.paneUrl(params);
                 focusDrawnAgain(focusId);
                 if (params._openDialog) { pane.load(next); return true; }
-                if (this.reload) pane.load(next); else this.keepPane(next);
+                if (stays) pane.load(next); else this.keepPane(next);
                 this.reloadRows();
                 return true;
             },
@@ -10053,7 +10301,7 @@
     let movedRow = null;
     component("m-list-tree", {
         name: "mListTree",
-        inject: { mScreen: { default: null } },
+        inject: { mScreen: { default: null }, mInPlace: { default: null } },
         props: { tree: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, find: Function,
             queue: Object, change: Function, peekable: Boolean, selected: String, peekField: String },
         emits: ["select", "ready", "focusrow", "keys", "level"],
@@ -10173,6 +10421,11 @@
         },
         watch: {
             itemsKey() { this.rebuild(); },
+            // the page was drawn in place: the open levels are read again too, also when the rows of the page are as they were
+            "mInPlace.count"() {
+                this.again = true;
+                this.$nextTick(() => { if (this.again && !this.busy) this.rebuild(); });
+            },
             level: { handler(level) { this.$emit("level", level); }, immediate: true },
             rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); this.focusMoved(); }, immediate: true },
             // a row that is put elsewhere in the page loses the focus

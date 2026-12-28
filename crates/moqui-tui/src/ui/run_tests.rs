@@ -13,6 +13,69 @@
  */
 
 use super::*;
+use crate::link::{FakeLink, LinkError, Pushes};
+
+/// The client ends when its terminal is gone, though its loop reads it on and on; what ends by itself is what it came to.
+#[test]
+fn the_client_ends_with_its_terminal() {
+    let (_open, never) = mpsc::channel::<()>();
+    let began = Instant::now();
+    let gone = until_gone(move || never.recv().is_ok(), || began.elapsed() > TERMINAL_CHECK * 2);
+    assert_eq!(gone, None);
+    assert_eq!(until_gone(|| 7, || false), Some(7));
+    // the loop may see to it itself
+    let ends = || std::thread::sleep(TERMINAL_CHECK + LAST_WORDS / 2);
+    assert_eq!(until_gone(ends, || true), Some(()));
+}
+
+/// The first screen is asked for as a part of a tab that is watched, though the server has not answered on the channel yet.
+#[test]
+fn the_first_screen_is_watched() {
+    struct Channel;
+    impl Pushes for Channel {
+        fn takes_frames(&self) -> bool {
+            true
+        }
+    }
+    struct Link(FakeLink);
+    impl ScreenLink for Link {
+        fn level(
+            &self,
+            path: &str,
+            parameters: &std::collections::BTreeMap<String, String>,
+        ) -> Result<crate::model::ScreenModel, LinkError> {
+            self.0.level(path, parameters)
+        }
+        fn transition(
+            &self,
+            url: &str,
+            method: &str,
+            fields: &std::collections::BTreeMap<String, String>,
+        ) -> Result<crate::link::TransitionOutcome, LinkError> {
+            self.0.transition(url, method, fields)
+        }
+        fn options(
+            &self,
+            url: &str,
+            parameters: &std::collections::BTreeMap<String, String>,
+        ) -> Result<Vec<crate::model::Choice>, LinkError> {
+            self.0.options(url, parameters)
+        }
+        fn subscribe(&self, _sink: PushSink) -> Option<Subscription> {
+            Some(Box::new(Channel))
+        }
+    }
+    let link = Arc::new(Link(FakeLink::from_json(&[]).unwrap()));
+    let mut view = AppView::with_session(Session::start("/apps/Task"), Arc::clone(&link));
+    let channel = open_channel(&mut view, &*link, Arc::new(|_| {}));
+    assert!(channel.is_some());
+    let requests = view.session_mut().take_requests();
+    let level = requests
+        .iter()
+        .find(|request| request.purpose == crate::state::Purpose::Level);
+    let header = &level.unwrap().tab.as_ref().unwrap().header;
+    assert_eq!(header.split(';').nth(2), Some("t1"), "{header}");
+}
 
 /// SEC-CLI-84: a download with no name of its own takes its extension from the `Content-Type` only when that is a few
 /// ASCII letters and digits, so a server's `\..\` (a separator on Windows) or any other character never reaches the

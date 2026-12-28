@@ -1047,3 +1047,124 @@ fn a_start_load_that_drops_a_value_leaves_the_screen_unchanged() {
     assert_eq!(session.buffer("O.account"), "400000");
     assert!(!session.any_dirty());
 }
+
+const STAY_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/settings", "title": "Settings" },
+  "c": [
+    { "t": "form", "id": "S", "name": "S", "transitionUrl": "/settings/save", "backgroundSubmit": true,
+      "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
+    { "t": "form", "id": "O", "name": "O", "transitionUrl": "/settings/other",
+      "c": [ { "t": "field", "id": "O.note", "name": "note", "title": "Note", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dynamicContainer", "id": "Part", "url": "/part" }
+  ]
+}"#;
+
+fn levels(link: &FakeLink) -> usize {
+    let level = |call: &&LinkCall| matches!(call, LinkCall::Level { .. });
+    calls(link).iter().filter(level).count()
+}
+
+/// `background-submit`: an answer that is this screen again leaves the screen, its other edits and the cursor as they are,
+/// and the form goes on from what was saved, also when another part of the screen loads again.
+#[test]
+fn a_background_submit_leaves_the_screen_as_it_is() {
+    let (mut session, link) = started("/settings", &[STAY_JSON, PART_JSON]);
+    let mut saved = TransitionOutcome::saved("Settings saved");
+    saved.screen_url = "/settings".to_string();
+    link.answer_transition("/settings/save", saved);
+    let before = levels(&link);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    let sent = |link: &FakeLink| transitions(link).last().and_then(|sent| sent.1.get("size").cloned());
+    assert_eq!(sent(&link).as_deref(), Some("105"));
+    assert_eq!(levels(&link), before, "the screen is not asked for again");
+    assert_eq!(session.focus_id(), "S.size");
+    assert_eq!(session.message(), "Settings saved");
+    assert_eq!(session.buffer("S.size"), "105");
+    assert!(!session.is_dirty("S.size"));
+    assert_eq!(session.buffer("O.note"), "draft");
+
+    // a container's own save loads that container, over a model that has the first value of the form
+    focus(&mut session, &link, "Part/PF.qty");
+    typed(&mut session, &link, "2");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("S.size"), "105");
+    assert!(!session.is_dirty("S.size"));
+
+    // the next save goes on from there; a refused one keeps what was typed as an edit
+    let mut refused = TransitionOutcome::saved("");
+    refused.messages.errors = vec!["Too large".to_string()];
+    link.answer_transition("/settings/save", refused);
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "7");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(sent(&link).as_deref(), Some("1057"));
+    assert!(session.is_dirty("S.size"));
+}
+
+/// An answer that is another screen is gone to, with `background-submit` too.
+#[test]
+fn a_background_submit_answered_with_another_screen_goes_there() {
+    let (mut session, link) = started("/settings", &[STAY_JSON, PART_JSON]);
+    let mut elsewhere = TransitionOutcome::saved("Made");
+    elsewhere.screen_url = "/part".to_string();
+    link.answer_transition("/settings/save", elsewhere);
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.path(), "/part");
+}
+
+const IN_PLACE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/task", "title": "Task", "updateInPlace": true },
+  "c": [
+    { "t": "form", "id": "S", "name": "S", "transitionUrl": "/task/save",
+      "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
+    { "t": "form", "id": "O", "name": "O", "transitionUrl": "/task/other",
+      "c": [ { "t": "field", "id": "O.note", "name": "note", "title": "Note", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dialog", "id": "D", "title": "More",
+      "c": [ { "t": "form", "id": "D.F", "name": "F", "transitionUrl": "/task/more",
+        "c": [ { "t": "field", "id": "D.F.x", "name": "x", "title": "X", "w": { "kind": "textLine", "value": "" } } ] } ] }
+  ]
+}"#;
+
+/// `update-in-place`: a save answered with this record again reads the screen once and keeps what is typed elsewhere in it; one
+/// answered with another record goes there, as any does.
+#[test]
+fn a_screen_updated_in_place_keeps_the_other_edits() {
+    let (mut session, link) = started("/task?id=1", &[IN_PLACE_JSON]);
+    let answer = |url: &str| {
+        let mut saved = TransitionOutcome::saved("Task saved");
+        saved.screen_url = url.to_string();
+        link.answer_transition("/task/save", saved);
+    };
+    answer("/task?id=1&list=");
+    let before = levels(&link);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(levels(&link), before + 1, "the screen is read again, once");
+    assert_eq!(session.message(), "Task saved");
+    assert_eq!(session.focus_id(), "S.size");
+    assert_eq!(session.buffer("S.size"), "10", "what the screen says now");
+    assert_eq!(session.buffer("O.note"), "draft");
+    assert!(session.is_dirty("O.note"));
+
+    // the dialog the answer asks for opens, over the same edits
+    answer("/task?id=1&_openDialog=D");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "D.F.x");
+    assert_eq!(session.buffer("O.note"), "draft");
+    press(&mut session, &link, Key::Escape);
+
+    answer("/task?id=2");
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("O.note"), "", "another record");
+}

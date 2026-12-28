@@ -502,7 +502,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <q-banner v-if="item.message.sendError" dense rounded class="m-tonal text-negative q-mb-sm">{{t('Not sent')}}: {{item.message.sendError}}
                                         <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Edit and retry')" @click="compose({emailMessageId: item.message.emailMessageId})"></q-btn></template></q-banner>
                                     <q-banner v-if="item.message.statusId === 'ES_SCHEDULED' && item.message.scheduledSendDate" dense rounded class="m-tonal text-info q-mb-sm">
-                                        {{t('Sends')}} {{longDate(item.message.scheduledSendDate)}}
+                                        {{t('Sends##Verb')}} {{longDate(item.message.scheduledSendDate)}}
                                         <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Cancel send')" @click="cancelScheduled(item.message)"></q-btn></template></q-banner>
                                     <m-html-view :html="item.message.html || undefined" :text="item.message.html ? undefined : (item.message.text || '')" :allow-remote="remoteImages && isTrusted(item.message)"
                                             :images-bar="remoteImages" :cid-map="cidMap(item.message)" :title="item.message.subject || t('Message')" @show-images="onShowImages(item.message)" @compose="composeMailto"></m-html-view>

@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section name="CodeFieldSection" condition="example"><widgets>
-            <form-single name="CodeFieldForm" map="example" transition="updateExample">
+            <form-single name="CodeFieldForm" map="example" transition="updateExample" background-submit="true">
                 <field name="exampleId"><default-field><hidden/></default-field></field>
                 <field name="description"><default-field title="Description (JSON)">
                     <text-area editor-type="code" language="json" rows="8"/></default-field></field>

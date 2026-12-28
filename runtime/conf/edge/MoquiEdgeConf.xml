@@ -23,8 +23,8 @@
         link needs ALPN and client certificates end to end. A local node dials 443 unless its edge node address has a
         port, and the listener binds webapp-list/webapp[webroot]@https-listen-port (8443 by default): bind 443 (docs/Run-Deploy.md, Listen
         ports and URL ports) or give the port in the address. The links use this node's own key, edge@link-key,
-        generated into .env at the first start: a renewed web certificate does not touch them, a changed key means every
-        local node must pair again. edge@public-addresses: this node's public IPv4 and IPv6 addresses, comma-separated,
+        generated at the first start and kept with the other secrets, so the recovery bundle belongs with the backup of
+        the database: a renewed web certificate does not touch them, a changed key means every local node must pair again. edge@public-addresses: this node's public IPv4 and IPv6 addresses, comma-separated,
         which the wizard checks the local node's A and AAAA records against.
         A host name's mode is set on the local node (the wizard, or Edge Clients by hand). Passthrough, the default: this
         node reads the name before any TLS and sends the connection down the link with a PROXY header; the local node
@@ -58,7 +58,7 @@
         and ARC checked, Rspamd's verdict when smtp-server@rspamd-url is set. RCPT TO is answered from the local node's
         replicated accounts, so an unknown address is refused while it is away too, and each message is queued for it.
         Mail the local node sends through an EmailServer with smtpHost edge: is DKIM-signed here (mail-delivery/dkim@key, made
-        into .env on first use) and delivered to each domain's MX, from bounce+(item)@ the domain
+        on first use and kept with the other secrets) and delivered to each domain's MX, from bounce+(item)@ the domain
         mail-delivery@bounce-domain names (set it in .env, with its MX here).
         Postfix and Rspamd beside it instead (E5a): in .env moqui_conf__mail_delivery__mta=postfix, moqui_conf__smtp_server__internet=false,
         moqui_conf__smtp_server__enabled=true, moqui_conf__smtp_server__listen_port=10024 and

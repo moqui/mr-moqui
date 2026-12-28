@@ -23,6 +23,7 @@ pub mod parse;
 pub(crate) mod preview;
 pub(crate) mod run;
 mod runtime;
+pub(crate) mod shown_words;
 pub mod standalone;
 pub mod template;
 pub(crate) mod text;
@@ -60,8 +61,8 @@ pub(crate) use runtime::{
     with_real_ec, with_screen_runner, WidgetWrap,
 };
 pub use runtime::{
-    engine_stats, eval_condition, expand_localized, ContextFrame, DeadlineGuard, EngineMemory, EngineStats,
-    IsolatedContext,
+    engine_stats, eval_condition, expand_localized, expand_localized_url, ContextFrame, DeadlineGuard, EngineMemory,
+    EngineStats, IsolatedContext,
 };
 pub use runtime::{forget_scripts, oxide_heap_line};
 pub use trace::traced;

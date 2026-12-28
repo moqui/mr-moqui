@@ -579,8 +579,8 @@ item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](.
 the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.
 - **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
   `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
-- **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
-  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
+- **MCP server** (OAuth 2.1 with Moqui as the authorization server is built, [MCP](../docs/ai/MCP.md)): JWTs of an external
+  identity provider; `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
   (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
   [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
   for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
@@ -600,8 +600,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   To decide: what counts as a poor answer (an invalid schema, a failed tool call, the model's own say), what may leave
   the site when it escalates (`LlmFeatureBinding.localOnly` and the agent's `localOnly` already forbid it), and how the
   user sees which model answered.
-- **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
-  server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
+- **Decisions that wait on work**: OAuth for A2A (the first plan's question 10; for MCP it is built), and JWTs from an
+  external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
 ## Assist after the upgrades
@@ -748,6 +748,36 @@ archived plan:
   keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
   (230 KB) by the same lines.
 
+- **Saves that draw only what they changed.** A form's save posts in the background, then most load the whole page again (a transition's
+  `url="."`). `background-submit` leaves the page as it is, for a form whose save changes nothing else on it; the 18 forms that met the
+  rule ([Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens)) have it since 2026-12-27. The rest need the parts that show what was
+  saved drawn again.
+  - **How many** (2026-12-27, by a script over the screen files, so the kinds are approximate): 2,323 form-singles (1,646 in dialogs, 677
+    in the page), 207 lists with their own save and 1,184 links that post are answered with their page. Another 843 forms, 655 of
+    them mr-boss's, have a transition in another file and were not looked into.
+  - **By component** (forms, lists, links): mr-boss 1,306, 27, 435; mr-marble 541, 117, 220; tools 280, 41, 303; dev-aide 96, 17, 86;
+    basic-comms 77, 4, 114; the others 23, 1, 26.
+  - **By what has to be drawn** (forms, lists and links together): the list the button or row is in 1,471; another form or list of the page
+    806; a list that gets a new row 668; the status, header and actions 353; a title or header text 313; other parts 103. The script did not
+    count parent screens apart: a record's header is often in the screen over its tabs.
+  - **802 of them post a version or an operation key**, mostly `lastUpdatedStamp`, `expectedRevision` and `operationKey`. If they stayed, the next save would
+    be refused as stale or taken for a repeat, so the answer has to bring the new one.
+  - **The way to look at first:** after such a save let Entity Watch's quiet check (`WebrootWatch.js`, `session/watch.rs`) read the page and
+    merge what changed in place, as Apply does for another's change. It now takes the user's own save as seen. That would do for most
+    forms with no change to their screens, renew the hidden versions, and keep focus, scroll and other edits. It needs an answer for users who
+    turned Entity Watch off, for entities it does not watch (`cache="true"`, configuration) and for new rows, which it does not tell of. Where
+    one part of a page holds all that changes, a `dynamic-container` with `background-reload-id` is enough.
+  - **Started 2026-12-27: `update-in-place` on a screen** ([Qvt-Client](../docs/ui/Qvt-Client.md), Pages updated in place) reads the page
+    once after a save and draws what differs, with Entity Watch on or off, new rows and versions included. It is set per screen, for review:
+    mr-boss's task page (`WorkItemDetail`) and order page (`OrderDetail`) in every app that shows them, `OrderChangeDetail`, the task
+    lists of Projects and Commons, and the order lists of Sales, Customer Service, Commerce and Purchasing.
+  - **Left:** a list shown as a board, a calendar or lanes, whose page still loads anew; the Backlog and Timeline, which are `.qvue`
+    screens with loads of their own; saves that go to another record (Copy, Order again, Convert to request, Delete), which leave the page as
+    they should; the other record pages (requests, returns, shipments, invoices, projects) and mr-marble's, one at a time by the
+    checks in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens).
+  - **Dialogs to look at by hand:** one whose form should stay open after a save (mr-marble's Change Password: Send code closes it and drops the
+    passwords typed).
+
 - **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
   with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
   element, not across page loads; the `+n` cell stands in the header row only, so the body rows' separators stop short of
@@ -875,10 +905,25 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
   unposted books refuse a save of a record changed since it was read (`EntityLib.asRead`, December 18, 2026). The other
   forms that save many fields do not: people and parties, tasks, projects and requests, assets and places, and service
   settings ([the list](archive/Data-Model-Review2.md#edits-with-no-check), groups 3 to 6). The check is an optional parameter,
-  so it can be added at any time. The user has an architecture for entity watching and push notifications, not written up
-  here yet, to add after 0.1.0; look at these forms together with it.
+  so it can be added at any time. Since December 24, 2026 [Entity Watch](../docs/logic/Entity-Watch.md) tells people of
+  each other's changes and lets them fill in most of these forms together; a save from outside a page is still not checked.
 - **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
   source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
+
+## Entity Watch
+
+From [Entity-Watch](archive/Entity-Watch.md) (archived 2026-12-27); guide [Entity-Watch](../docs/logic/Entity-Watch.md).
+
+- **New rows in lists.** A new row that a list's find would match now is told to nobody; only one whose owner the page shows is. A way is
+  one more hashed key for "a list of this entity", kept for each list a tab shows and noted by each create. Open: which finds
+  count, and the load of an entity that many list and many add to.
+- **A webhook and streams for MCP Events.** `events/list` and `events/poll` are built, and an agent's own endpoint is woken by a POST.
+- **The terminal:** where the others are in a text (their carets), formatted editing, adding files to a page, moving a page and
+  asking for a review.
+- **Formatted fields and drive files edited together.** In a formatted text area of a form (`rich`, `rich-light`, `html`) the last text set
+  stands; it takes a shared document, as Knowledge has. Files of a drive are checked at the save.
+- **The forms of server-static screens** filled in together, and the plain html client told of changes.
+- **Forms of cached entities** (a product store, a promotion) and the time of an event filled in together.
 
 ## From the big reviews
 

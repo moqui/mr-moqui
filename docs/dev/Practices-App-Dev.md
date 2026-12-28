@@ -588,6 +588,19 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET. A component's own
   spec reads its screens with the same reader (`component://framework/test/TransitionReader.js`; mr-marble's
   `test/TransitionMethods.spec.js` is one).
+- **A save that need not load the page again**: `background-submit="true"` on the form-single, with the transition's answer left at
+  `url="."`. The page stays, with other forms' edits and the place on it. Only when all of these hold, since nothing draws what else
+  changed: no title, header, status, list, total, history or other form of the page (its parent screens included) shows what is saved;
+  the save does not change which fields, choices or buttons there are; the service stores the values as typed (no default for an empty
+  one, no rounding); and the form posts no version of its record or key of the operation (`lastUpdatedStamp`, `expectedRevision`,
+  `operationKey`), which the next save would send again. Settings and preferences are the usual case. When what changes is in one
+  `dynamic-container`, name it in `background-reload-id`: it loads, and not the page.
+- **A page people stay on while they save** (a record's page with comments, dialogs and fields edited in place; a list with a Peek pane):
+  `update-in-place="true"` on the `screen`. A save answered with the page draws what changed and keeps the rest, with what is typed
+  ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place). It is per screen so that each is looked at. Before setting it: do each
+  kind of save the page has and compare the page with a fresh load of it in another tab; give a `.qvue` panel that shows something
+  the saves change a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version
+  or an operation key. The transitions need no change: their answer stays `url="."`.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
@@ -798,6 +811,19 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **No implementation words in the UI:** "phase", "later", "scheduled", "placeholder". An area that is not built is
   left out of the menu, and its page says what it is not yet, in the user's terms.
 - Group related fields with `field-layout`, `field-row` and `field-row-big`; a wide dialog uses two columns.
+
+### Words inside an expression
+
+The words that an expression of a text shows are localized too, each by a `LocalizedMessage` row of its own:
+`text="${ready ? 'Ready' : 'Not ready'}"` needs the rows `Ready` and `Not ready`, and
+`Order ${orderId}${late ? ' (late)' : ''}` the rows of the whole text and of ` (late)`, its outer space included. This
+covers a branch of `?:`, a side of `||` or `??`, the right side of `&&`, a part joined with `+`, and a value of a literal
+map or list read by a key (`({d: 'Day', w: 'Week'})[unit]`). It applies wherever a text is localized and then expanded: a
+screen's texts, a `<message>`, a service's `<return message>` and `ec.resource.expand`. What is compared, passed to a call
+or in a template literal with a `${}` of its own is not localized, nor is a URL, a parameter's `value`, a `visible-when`'s
+`value` or a style. A sentence of 256 characters or more has no row, so it stays English with the words in it: write a shorter one.
+Whole sentences translate better than pieces: prefer `${late ? 'Order is late' : 'Order is on time'}`
+to words joined to a shared rest.
 
 ### Screens an agent can tell apart
 

@@ -283,6 +283,9 @@ struct Submitted {
     form: String,
     keys: Vec<String>,
     submit_message: String,
+    /// For a form with `background-submit`, what its fields were submitted with, by edit key: the screen stays when the
+    /// answer is this screen again, or none.
+    stays_with: Option<Vec<(String, String)>>,
     background_hide_id: String,
     background_reload_id: String,
     then: Option<Then>,
@@ -344,6 +347,9 @@ pub struct Session {
     /// The screen path and the field a form's submit answered with this screen asks the cursor back to (its
     /// `focus-field`), taken when that screen arrives; another reload keeps the focus where it is.
     focus_after: Option<(String, String)>,
+    /// The screen path and the dialog (`_openDialog`) the answer of a save drawn in place asks for, opened when that screen
+    /// arrives.
+    dialog_after: Option<(String, String)>,
     /// The text field a form-single's `focus-field` put the cursor in as the screen came (not after its own submit,
     /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
     /// `formFocus.placed`. Any key takes it.
@@ -513,6 +519,7 @@ impl Session {
             numbering: false,
             go_wait: None,
             focus_after: None,
+            dialog_after: None,
             placed: None,
             start_loads: BTreeMap::new(),
             walk: None,
@@ -2178,6 +2185,7 @@ impl Session {
                 form: String::new(),
                 keys: Vec::new(),
                 submit_message: String::new(),
+                stays_with: None,
                 background_hide_id: String::new(),
                 background_reload_id: String::new(),
                 then: None,
@@ -2382,6 +2390,7 @@ impl Session {
             Vec::new()
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
+        self.edits.forget_saved();
         self.check_walk();
         self.note_recent_record();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
@@ -2438,6 +2447,11 @@ impl Session {
                 .filter(|id| self.index.dialogs.contains_key(*id))
                 .cloned()
             {
+                self.open_dialog(&id);
+            }
+        }
+        if let Some((_, id)) = self.dialog_after.take().filter(|(path, _)| path == self.path()) {
+            if self.index.dialogs.contains_key(&id) {
                 self.open_dialog(&id);
             }
         }

@@ -669,6 +669,7 @@ fn a_persons_waiting_leases_are_limited() {
 /// whose keys the server held, to rotate at their source.
 #[test]
 fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
+    let _pass = FIELD_PASS.read().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "deleted");

@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <label text="General" type="h6" style="q-mt-md"/>
         <container-box><box-header title="Organization and defaults"/><box-body>
-            <form-single name="GeneralSettings" transition="saveGeneral" map="general">
+            <form-single name="GeneralSettings" transition="saveGeneral" background-submit="true" map="general">
                 <field name="organizationName"><default-field title="Organization"><display/></default-field></field>
                 <field name="baseCurrencyUomId"><default-field title="Base currency">
                     <display-entity entity-name="moqui.basic.Uom" text="${description} (${abbreviation})"/></default-field></field>

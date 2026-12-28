@@ -232,7 +232,7 @@ pub fn check_url(url: &str, allow_private: bool) -> Result<(), String> {
 }
 
 /// Whether the host of `url` is internal as written: an internal address, `localhost` or a `*.localhost` name.
-fn named_internal(url: &str, host: &str) -> bool {
+pub(crate) fn named_internal(url: &str, host: &str) -> bool {
     let host = host.trim_end_matches('.');
     host == "localhost"
         || host.ends_with(".localhost")

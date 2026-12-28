@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Entity Watch over the notification socket (plans/Entity-Watch.md). A tab says what it shows, and is answered with what
+//! Entity Watch over the notification socket (docs/logic/Entity-Watch.md). A tab says what it shows, and is answered with what
 //! it is to read again:
 //!
 //! ```text

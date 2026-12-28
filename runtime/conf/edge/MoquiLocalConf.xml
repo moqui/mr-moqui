@@ -2,8 +2,8 @@
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
 <!-- A local node behind an edge node or an all-in-one node (conf/edge/README.md): a production server in the office or at
     home that holds the data and dials its edge node. It needs no role, no open port, port forward or fixed address,
-    and no setting here for the link: pairing (System › Edge Node) writes edge/node@url, edge/node@key, edge/node@pin
-    and edge/node@id to runtime/.env and brings the link up, and unpairing removes them. The wizard then writes the
+    and no setting here for the link: pairing (System › Edge Node) writes edge/node@url, edge/node@pin and
+    edge/node@id to runtime/.env, keeps edge/node@key as a secret in the database and brings the link up, and unpairing removes them. The wizard then writes the
     rest of this node's part, listed below, so an operator sets these by hand only for a part the wizard does not run.
     It is the production conf with the backup job running; any production conf works. Per-host settings go in .env. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">

@@ -289,7 +289,7 @@ are in a context frame of their own while the text runs; an entity value may be 
 
 | Member | |
 |---|---|
-| `expand(text, location, map, localize)` | Localizes text shorter than 256 characters, then expands `${}` against the context and `map`. A fourth argument `false` skips the localization. Null text expands to nothing |
+| `expand(text, location, map, localize)` | Localizes text shorter than 256 characters, then expands `${}` against the context and `map`. The words an expression itself shows are localized too, each by a row of its own ([Practices-App-Dev](Practices-App-Dev.md#words-inside-an-expression)); one that is compared or passed to a call is not. A fourth argument `false` skips the localization. Null text expands to nothing |
 | `expandNoL10n(text, location, map)` | `expand` without the localization |
 | `expression(expression, location, map)` | The value of the expression; null for an empty one |
 | `condition(expression, location, map)` | Whether the expression holds, by JavaScript's truth; false for an empty one |

@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
             <!-- hemp: tools:outline/DataDocuments#e7e0q -->
-            <form-single name="EditDataDocument" transition="updateDataDocument" map="dataDocument">
+            <form-single name="EditDataDocument" transition="updateDataDocument" background-submit="true" map="dataDocument">
                 <field name="dataDocumentId"><default-field title="ID"><display/></default-field></field>
                 <field name="documentName"><default-field title="Name"><text-line size="40"/></default-field></field>
                 <field name="primaryEntityName"><default-field title="Primary Entity"><drop-down>

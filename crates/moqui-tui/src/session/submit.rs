@@ -144,16 +144,19 @@ impl Session {
         if self.together_waits(form_id, save) {
             return;
         }
-        let keys = form
+        let keys: Vec<String> = form
             .fields
             .iter()
             .filter_map(|id| self.index.fields.get(id))
             .flat_map(forms::field_keys)
             .collect();
+        let sent = |key: &String| (key.clone(), self.edits.get(key).to_string());
+        let stays_with = form.background_submit.then(|| keys.iter().map(sent).collect());
         self.submitted = Some(Submitted {
             form: form.id.clone(),
             keys,
             submit_message: form.submit_message.clone(),
+            stays_with,
             background_hide_id: form.background_hide_id.clone(),
             background_reload_id: form.background_reload_id.clone(),
             then,
@@ -287,7 +290,16 @@ impl Session {
             self.set_message(outcome.messages.errors.join("; "), true);
             return;
         }
-        self.reload_parents();
+        // A form with `background-submit` whose answer is this screen again, or none: the screen stays as it is, with what was
+        // sent as the form's values. One filled in with others goes on as any form of theirs.
+        let stays_with = submitted
+            .as_ref()
+            .filter(|done| done.then.is_none() && !self.together_goes_with(&done.form))
+            .filter(|done| outcome.screen_url.is_empty() || self.is_here(&outcome, &done.form))
+            .and_then(|done| done.stays_with.clone());
+        if stays_with.is_none() {
+            self.reload_parents();
+        }
         // every message the transition sent, as errors are: a summary's details follow it (each 1099 vendor that
         // failed, after the count; ACC-UI-024), and the line and its history keep them all
         let text = Some(super::distinct_join(&outcome.messages.info))
@@ -321,7 +333,13 @@ impl Session {
                 .map(|(_, names)| self.kept_keys(&done.form, names))
                 .unwrap_or_default();
             let stays = |key: &&String| kept.contains(key) || shared.contains(*key);
-            let dropped: Vec<String> = done.keys.iter().filter(|key| !stays(key)).cloned().collect();
+            let mut dropped: Vec<String> = done.keys.iter().filter(|key| !stays(key)).cloned().collect();
+            if let Some(sent) = stays_with.clone().filter(|_| keep.is_none()) {
+                for (key, value) in sent {
+                    self.edits.saved_here(&key, value);
+                }
+                dropped.clear();
+            }
             self.edits.drop_keys(&dropped);
             for key in &dropped {
                 self.cursors.remove(key);
@@ -361,17 +379,9 @@ impl Session {
             .map(|done| done.background_reload_id.clone())
             .unwrap_or_default();
         // a form filled in with others goes on where the save comes back to its screen, with what was typed meanwhile
-        let goes_on = submitted.as_ref().is_some_and(|done| {
-            let mut to = Location::of_url(&outcome.screen_url);
-            to.parameters.extend(outcome.parameters.clone());
-            let here = self.nav.location();
-            let same = to
-                .parameters
-                .iter()
-                .all(|(name, value)| here.parameters.get(name) == Some(value));
-            let path = to.path == here.path || super::shell::terminal_url(&to.path) == here.path;
-            self.together_goes_with(&done.form) && path && same
-        });
+        let goes_on = submitted
+            .as_ref()
+            .is_some_and(|done| self.together_goes_with(&done.form) && self.is_here(&outcome, &done.form));
         match then {
             Some(Then::Navigate(url)) => self.navigate(&url, true),
             Some(Then::Quit) => self.quit = true,
@@ -379,6 +389,10 @@ impl Session {
             // A form whose background-reload-id names a dynamic container on screen: that container loads again,
             // and the rest of the screen, with its edits, stays.
             _ if !reload_id.is_empty() && self.reload_container(&reload_id) => {}
+            // `background-submit`: nothing else on the screen changed.
+            _ if stays_with.is_some() => {}
+            // `update-in-place`: this record again, with what is typed elsewhere on it.
+            _ if keep.is_none() && !goes_on && self.update_in_place(submitted.as_ref(), &outcome) => {}
             // A keep-open dialog stays on this screen: the screen again, so its list shows what was saved.
             _ if keep.is_none() && !outcome.screen_url.is_empty() && !goes_on => {
                 let mut location = Location::of_url(&outcome.screen_url);
@@ -407,8 +421,55 @@ impl Session {
         }
         if !text.is_empty() {
             self.set_message(text.clone(), false);
-            self.after_level = Some(text);
+            // no screen is on its way that would take the message off the line
+            if stays_with.is_none() {
+                self.after_level = Some(text);
+            }
         }
+    }
+
+    /// The answer of a save on a screen with `update-in-place` that is the same record again: the screen is read again as F5
+    /// reads it, keeping the other edits, the rows picked and the focus. False when it is another screen or record, by the
+    /// browser's rule (`moqui.inPlace.same`): another path, or a parameter with another value.
+    fn update_in_place(&mut self, submitted: Option<&Submitted>, outcome: &TransitionOutcome) -> bool {
+        if !self.model().screen.update_in_place || outcome.screen_url.is_empty() {
+            return false;
+        }
+        let mut to = Location::of_url(&outcome.screen_url);
+        to.parameters.extend(outcome.parameters.clone());
+        let here = self.nav.location();
+        if to.path != here.path && super::shell::terminal_url(&to.path) != here.path {
+            return false;
+        }
+        let dialog = to.parameters.remove("_openDialog");
+        to.parameters.retain(|_, value| !value.is_empty());
+        let mut parameters = here.parameters;
+        parameters.remove("_openDialog");
+        let other =
+            |(name, value): (&String, &String)| parameters.get(name).is_some_and(|now| !now.is_empty() && now != value);
+        if to.parameters.iter().any(other) {
+            return false;
+        }
+        parameters.extend(to.parameters);
+        self.focus_after_submit(submitted, &here.path);
+        self.dialog_after = dialog.map(|dialog| (here.path.clone(), dialog));
+        // read from the root again, as what was saved may be in them
+        self.trees.clear();
+        self.request_level(&here.path, parameters, Intent::Reload);
+        true
+    }
+
+    /// Whether the screen an answer names is the one shown, or the one of the container or dialog the form is in.
+    fn is_here(&self, outcome: &TransitionOutcome, form: &str) -> bool {
+        let mut to = Location::of_url(&outcome.screen_url);
+        to.parameters.extend(outcome.parameters.clone());
+        let is = |here: &Location| {
+            let same = |(name, value): (&String, &String)| here.parameters.get(name) == Some(value);
+            let path = to.path == here.path || super::shell::terminal_url(&to.path) == here.path;
+            path && to.parameters.iter().all(same)
+        };
+        let body = self.form_body(form).and_then(|id| self.index.dynamic.get(&id));
+        is(&self.nav.location()) || body.is_some_and(|body| is(&Location::of_url(&body.url)))
     }
 
     /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor

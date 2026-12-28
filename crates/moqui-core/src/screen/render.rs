@@ -1246,10 +1246,17 @@ fn add_client_component_headers(state: &RenderState) {
     web::add_header("Cache-Control", "private, no-store");
     if state.render_mode == "qvt" {
         web::add_header("X-Moqui-Qvt", "merged-fragment");
+        if state.url_info.target_screen.update_in_place {
+            web::add_header(IN_PLACE_HEADER, "true");
+        }
     } else if is_static_component(state) {
         web::add_header(STATIC_COMPONENT_HEADER, "true");
     }
 }
+
+/// The header of a merged `.qvt` answer whose screen says `update-in-place`: the client may put another answer of the screen in the
+/// place of this one without making its components anew (`moqui.inPlace`).
+pub(crate) const IN_PLACE_HEADER: &str = "X-Moqui-In-Place";
 
 /// The header that tells the `/qapps` client a `.qvue` or `.qjs` answer is the same for everyone, so it may keep the
 /// component in the page (`moqui.componentCache`) while the HTTP answer stays `private, no-store` for a signed-in user.
@@ -1564,18 +1571,19 @@ pub(super) fn json_envelope(
     // the document; they are moved in.
     let mut envelope = serde_json::Map::new();
     envelope.insert("v".to_string(), 1.into());
-    envelope.insert(
-        "screen".to_string(),
-        serde_json::json!({
-            "path": strip(&screen_path(info)),
-            "pathList": path_list,
-            "pathTitles": path_titles,
-            "extraPathCount": extra_path_count,
-            "title": strip(&title),
-            "renderModes": render_modes,
-            "standalone": info.render_path_difference,
-        }),
-    );
+    let mut screen = serde_json::json!({
+        "path": strip(&screen_path(info)),
+        "pathList": path_list,
+        "pathTitles": path_titles,
+        "extraPathCount": extra_path_count,
+        "title": strip(&title),
+        "renderModes": render_modes,
+        "standalone": info.render_path_difference,
+    });
+    if target.update_in_place {
+        screen["updateInPlace"] = true.into();
+    }
+    envelope.insert("screen".to_string(), screen);
     envelope.insert("parameters".to_string(), parameters);
     envelope.insert("messages".to_string(), messages);
     envelope.insert("focus".to_string(), strip(focus).into());
@@ -3098,8 +3106,8 @@ fn send_json_redirect(
     let mut current = serde_json::Value::Object(
         web::parameters()
             .into_iter()
-            // nor the body as it came, which has every field again
-            .filter(|(name, value)| !matches!(value, V::Object(_)) && !name.starts_with("_requestBody"))
+            // nor a secret, nor the body as it came, which has every field again
+            .filter(|(name, value)| !matches!(value, V::Object(_)) && crate::user::kept::keeps(name))
             .map(|(name, value)| {
                 (
                     name,

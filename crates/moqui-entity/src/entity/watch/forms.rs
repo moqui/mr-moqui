@@ -24,6 +24,7 @@ use siphasher::sip::SipHasher13;
 
 use super::index::ByKey;
 use super::key::HashKey;
+use super::news::Focus;
 use super::tabs::Tabs;
 use super::{now, TabKey, Watches};
 
@@ -57,6 +58,9 @@ impl Form {
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub form: Arc<Form>,
+    /// The record whose people the tab is told of, where its user is known by a mark: the form's own, else, for a form of
+    /// something that belongs to what the screen is about, that.
+    pub about: u64,
     /// How long ago it was drawn, in milliseconds.
     pub age: u64,
     /// The loads of the parts it is in whose record nobody else changed since: what such a part shows is what that has.
@@ -129,8 +133,36 @@ impl Tabs {
         let hidden = sets().any(|set| set.focus.iter().any(|focus| focus.key == form.record && !focus.viewers));
         (!hidden).then(|| Shown {
             form: Arc::clone(form),
+            about: self
+                .people_at(place, form.record)
+                .map_or(form.record, |focus| focus.key),
             age: now().saturating_sub(made),
             current: current.collect(),
+        })
+    }
+
+    /// The record whose people the tab at `place` is told of, for its forms of `record`: that one itself, else what the
+    /// screen is about.
+    fn people_at(&self, place: u32, record: u64) -> Option<&Focus> {
+        let sets = self.tabs.get(place).into_iter().flat_map(|tab| tab.sets.iter());
+        let focuses = sets
+            .filter_map(|set| self.sets.get(*set))
+            .flat_map(|set| set.focus.iter());
+        let people = focuses.filter(|focus| focus.viewers);
+        people.min_by_key(|focus| (focus.key != record, focus.key))
+    }
+
+    /// The record the screen of the tab at `place` is about that a change of `record` is one of: that one itself, in
+    /// whichever part of the page names it, else for the record of a form filled in together the one its people are at.
+    pub(super) fn focus_of(&self, place: u32, record: u64) -> Option<&Focus> {
+        let sets = || self.tabs.get(place).into_iter().flat_map(|tab| tab.sets.iter());
+        let sets = || sets().filter_map(|set| self.sets.get(*set));
+        let own = sets()
+            .flat_map(|set| set.focus.iter())
+            .find(|focus| focus.key == record);
+        own.or_else(|| {
+            let in_form = sets().any(|set| set.forms.iter().any(|form| form.record == record));
+            in_form.then(|| self.people_at(place, record)).flatten()
         })
     }
 }

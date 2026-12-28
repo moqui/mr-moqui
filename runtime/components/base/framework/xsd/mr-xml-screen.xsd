@@ -129,6 +129,16 @@ along with this software (see the LICENSE.md file). If not, see
                 modes include: text, html, html-print (alias xsl-fo), xml, csv, qvt, qjs, qvue and tui. Values can be comma separated to apply to multiple render modes.
             </xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="update-in-place" type="boolean" default="false">
+            <xs:annotation><xs:documentation>
+                After a save whose answer is this screen again (a transition's url=".", or a dialog's url=".."), the client asks for the
+                screen once more and draws only what changed: what was typed elsewhere, open boxes, the place on the page and the panels
+                that load their own data (chatter, record-files) stay. Without it the page is made anew. For qvt screens that are
+                not server-static, and in the terminal, where the other edits of the screen stay. A component that copies a
+                property once as it is made does not see the new one: look at each screen that gets this
+                (docs/ui/Qvt-Client.md, Pages updated in place).
+            </xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="density">
             <xs:annotation><xs:documentation>
                 The density of the screen and the screens below it in the qvt shell. handheld is for a warehouse or plant

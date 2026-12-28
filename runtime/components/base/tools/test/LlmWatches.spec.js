@@ -1,6 +1,7 @@
 // System › LLM › Triggers › Watches (what agents watch for changes; docs/ai/Assist.md "Watching for changes"): the list shows a
 // watch that is on, and End ends it, for a holder of AgentAdmin alone. Wake Endpoints (docs/ai/MCP.md "Being woken"): what the
 // page sends of an endpoint, and never its token or the hash of the key it is of.
+// No generic tool reads either, as both hold that hash.
 // Run: ./moq test tools --spec LlmWatches
 const WATCH = "SPEC_WATCH"
 const STOP = "org.moqui.agent.AgentAdminServices.stop#AgentWatch"
@@ -47,7 +48,9 @@ feature("the wake endpoints are shown with their state, without the token or the
         const hashes = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).list().map(row => row.loginKey)
         const other = hashes.find(one => one !== hash)
         const make = fields => ec.entity.makeValue(WAKE).setAll({userId: ec.user.userId, kindEnumId: "ArekRoutine", token: "spec-shown-never", ...fields}).create()
-        make({wakeEndpointId: "SPEC_WAKE_OFF", callerId: "key:" + hash, url: "https://agents.example.com/spec-live", disabled: "Y"})
+        make({wakeEndpointId: "SPEC_WAKE_OFF", callerId: "key:" + hash, url: "https://agents.example.com/spec-live", disabled: "Y",
+            lastWakeDate: ec.user.nowTimestamp})
+        const woken = ec.entity.find(WAKE).condition("wakeEndpointId", "SPEC_WAKE_OFF").one().lastWakeDate
         make({wakeEndpointId: "SPEC_WAKE_ENDED", callerId: "key:spec-ended-hash", url: "https://agents.example.com/spec-ended",
             failureCount: 3, lastError: "the receiver answered 401"})
         make({wakeEndpointId: "SPEC_WAKE_ON", callerId: "key:" + other, url: "https://agents.example.com/spec-on"})
@@ -57,15 +60,18 @@ feature("the wake endpoints are shown with their state, without the token or the
         const errors = ec.message.getErrorsString()
         ec.artifactExecution.enableAuthz()
         const page = screenTest("apps/system").render("Llm/Triggers/WakeEndpoints", {}, null)
-        return {errors, key, hash, connection: connection.connection, connectedBy: connection.connectedBy, failed: page.errorMessages, text: page.output}
+        return {errors, key, hash, millis: String(ec.user.timestampMillis(woken)), shownDate: ec.l10n.format(woken, null),
+            fenced: [WAKE, "moqui.agent.AgentWatch"].map(name => WebUtilities.isRestrictedGenericEntity(name)), connection: connection.connection, connectedBy: connection.connectedBy, failed: page.errorMessages, text: page.output}
     },
-    then({errors, key, hash, connection, connectedBy, failed, text}) {
+    then({errors, key, hash, millis, shownDate, fenced, connection, connectedBy, failed, text}) {
         errors == ""
         connectedBy == "key"
         failed.length == 0
         text.includes("spec-live") && text.includes("spec-ended")
         text.includes("Connection ended") && text.includes("the receiver answered 401")
         text.includes("Waking is turned off")
+        text.includes(shownDate) && !text.includes(millis)
+        fenced.every(one => one === true)
         !text.includes("spec-shown-never")
         !text.includes(hash) && !text.includes("spec-ended-hash") && !text.includes(key)
         !hash.includes(connection)

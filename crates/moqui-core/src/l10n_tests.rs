@@ -502,8 +502,10 @@ fn spanish_catalog_files_match_the_message_keys() {
                 // A missing row returns the original, so a copy of it is not stored.
                 assert_ne!(localized, original, "identity row {original}");
                 assert!(!locked.contains(&original.as_str()), "{original}");
+                // a phone is a teléfono, and a moving average is a promedio móvil
+                let words = localized.replace("promedio móvil", "");
                 for word in ["ordenador", "fichero", "ficheros", "vosotros", "móvil"] {
-                    assert!(!has_word(&localized, word), "{original} -> {localized}");
+                    assert!(!has_word(&words, word), "{original} -> {localized}");
                 }
             }
         }
@@ -611,17 +613,35 @@ fn frozen_literal(literal: &str) -> bool {
         || text.contains("MMM")
 }
 
-/// A translation has the placeholders of its original in their order. Only the words quoted in one may be translated, and
-/// not a format.
+/// Whether an expression only puts the ending of an English plural (`count === 1 ? '' : 's'`), which a language without
+/// one leaves out.
+fn is_plural_ending(expression: &str) -> bool {
+    let tight: String = expression.chars().filter(|ch| !ch.is_whitespace()).collect();
+    ["?'':'s'", "?'':'es'", "?'s':''", "?'es':''"]
+        .iter()
+        .any(|ending| tight.contains(ending))
+}
+
+/// A translation has the placeholders of its original, each as often, in the order its language puts them, but for the
+/// ending of an English plural. Only the words quoted in one may be translated, and not a format.
 fn assert_same_placeholders(original: &str, localized: &str) {
-    let (from, to) = (dollar_placeholders(original), dollar_placeholders(localized));
-    assert_eq!(from.len(), to.len(), "{original}");
-    for (src, dst) in from.iter().zip(&to) {
-        assert_eq!(mask_quotes(src), mask_quotes(dst), "{original}");
-        for literal in quoted_literals(src) {
-            if frozen_literal(literal) {
-                assert!(dst.contains(literal), "{original} lost {literal}");
-            }
+    let masked = |text: &str| {
+        let mut found: Vec<String> = dollar_placeholders(text)
+            .into_iter()
+            .filter(|part| !is_plural_ending(part))
+            .map(mask_quotes)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(masked(original), masked(localized), "{original}");
+    let kept = dollar_placeholders(localized);
+    for literal in dollar_placeholders(original).into_iter().flat_map(quoted_literals) {
+        if frozen_literal(literal) {
+            assert!(
+                kept.iter().any(|part| part.contains(literal)),
+                "{original} lost {literal}"
+            );
         }
     }
 }
@@ -766,7 +786,9 @@ fn chinese_catalog_files_match_the_message_keys() {
         }
     }
     for original in seen.keys() {
-        assert!(es_originals.contains(original), "extra {original}");
+        // a part of a sentence with a space outside it, the same in Spanish: the list of those holds it without the space
+        let listed = es_originals.contains(original) || es_originals.contains(original.trim());
+        assert!(listed, "extra {original}");
     }
     for original in &unchanged {
         assert!(
@@ -826,6 +848,44 @@ fn a_set_value_is_not_localized_and_a_message_is() {
     }
     let messages: Vec<String> = context.message().messages().to_vec();
     assert!(messages.iter().any(|text| text == "Opened (localized)"), "{messages:?}");
+    crate::script::clear_context_stack();
+}
+
+/// The words an expression of a localized text shows have rows of their own; what is compared stays, and a
+/// translation that looks like a template is only text. A text that is not localized keeps its words.
+#[test]
+fn the_words_an_expression_shows_are_localized_on_their_own() {
+    let context = entity_context();
+    let _entered = context.enter();
+    message(
+        &context,
+        "Order ${orderId}: ${open ? 'Open' : 'Closed'}",
+        "default",
+        "Pedido ${orderId}: ${open ? 'Open' : 'Closed'}",
+    );
+    message(&context, "Open", "default", "Abierto");
+    message(&context, "Closed", "default", "Cerrado ${orderId}");
+    crate::script::run_actions(
+        r#"<actions><set field="orderId" value="1001"/><set field="open" from="true"/><set field="state" value="Open"/></actions>"#,
+    )
+    .unwrap();
+    let text = "Order ${orderId}: ${open ? 'Open' : 'Closed'}";
+    assert_eq!(crate::script::expand_localized(text).unwrap(), "Pedido 1001: Abierto");
+    assert_eq!(crate::script::expand(text).unwrap(), "Order 1001: Open");
+    let path = "List?state=${open ? 'Open' : 'Closed'}";
+    assert_eq!(crate::script::expand_localized_url(path).unwrap(), "List?state=Open");
+    for check in [
+        "ec.resource.expand(\"${state === 'Open' ? 'Open' : 'Closed'}\", '') === 'Abierto'",
+        "ec.resource.expand(\"${state === 'Open' ? 'Closed' : ''}\", '') === 'Cerrado ${orderId}'",
+        "ec.resource.expandNoL10n(\"${open ? 'Open' : 'Closed'}\", '') === 'Open'",
+    ] {
+        assert!(crate::script::eval_condition(check).unwrap(), "{check}");
+    }
+    assert_eq!(
+        crate::screen::sri::context_value("", "Open").unwrap(),
+        Value::string("Open"),
+        "a link's parameter is data"
+    );
     crate::script::clear_context_stack();
 }
 

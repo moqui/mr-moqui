@@ -1274,6 +1274,7 @@
 
         // The background-* attributes of a link that posts through a form, as a form-single's: the m-form's submit-* properties.
         const linkBackground = (n, isForm) => (isForm ? {
+            "submit-stay": at(n, "background-submit") === "true" ? true : null,
             "submit-message": at(n, "background-message") ? x(at(n, "background-message")) : null,
             "submit-reload-id": xn(at(n, "background-reload-id")) || null, "submit-hide-id": xn(at(n, "background-hide-id")) || null
         } : {});
@@ -1496,7 +1497,7 @@
             if (operator === "not-empty") return "!" + empty;
             let value = "";
             if (at(when, "from")) value = ec.resource.expression(at(when, "from"), "");
-            else value = ec.resource.expand(at(when, "value"), "");
+            else value = ec.resource.expandNoL10n(at(when, "value"), "");
             if (blank(value)) return null;
             // the values trimmed, and a multiple field's value (a list) meets equals when any one of it is in them
             const list = (typeof value === "string" ? value.split(",") : Array.isArray(value) || (value && typeof value === "object" && value.length !== undefined)
@@ -1535,6 +1536,7 @@
                 name: formId, id: formId, action: url.path,
                 method: isForm && url.getTransitionMethod() === "get" ? "GET" : null, "read-only": isForm && url.isReadOnly() ? true : null,
                 "focus-field": xn(at(n, "focus-field")) || null, ":body-parameter-names": bodyParameters ? arr(bodyParameters) : null,
+                "submit-stay": isForm && at(n, "background-submit") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? xn(at(n, "background-reload-id")) || null : null,
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,

@@ -1607,6 +1607,8 @@ rm -rf "$R/crates/moqui-mobile" "$R/Cargo.lock"
 check "deny.toml has the released targets" 0 "^$(sed -n 's/^SBOM_TARGETS=//p' "$SRC/scripts/moq/release.sh")\$" -- \
     sh -c 'sed -n "s/^targets = //p" "$1" | tr -d "[]\" "' sh "$SRC/deny.toml"
 check "test-client port selects HTTPS" 0 'moqui test-client --server https://localhost:9443$' -- dry "$M" test-client -p 9443
+check "gate runs the gate script with the binary" 0 'node .*/scripts/gate/gate.mjs --binary .*/target/release/moqui mr-x --only data$' -- \
+    env PATH="$JSBIN:$PATH" MOQ_DRY_RUN=1 "$M" gate mr-x --only data
 check "test-load port selects HTTPS" 0 'moqui test-load --server https://localhost:9443$' -- dry "$M" test-load -p 9443
 check "test-client rejects an off destination" 1 'numeric HTTPS port' -- dry "$M" test-client -p off
 check "test-client is still test-client" 0 'moqui test-client$' -- dry "$M" test-client

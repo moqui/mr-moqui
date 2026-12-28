@@ -500,7 +500,8 @@ pub(crate) fn say_paused(factory: &ExecutionContextFactory, paused: &Paused) {
         crate::trigger::inbox(
             factory,
             std::slice::from_ref(&paused.user_id),
-            "Your agent is not woken for changes any more",
+            // a user without the agent screens reads this alone
+            "Your agent is not woken for changes any more, as the address it is woken at failed. An administrator can turn that on again.",
             &message,
         );
     });

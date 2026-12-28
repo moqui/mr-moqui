@@ -193,3 +193,12 @@ feature("live scoring runs another service's scorer as its attacher, and such an
   // the pass moved the attach's state, not the attach (a configuration row): its stamp is the same
   String(johnAttach.lastUpdatedStamp)==stamp},
 })
+feature("background advance skips running experiments with no startedByUserId without failing",{
+ when(){asAdmin()
+  const expId=call('create#moqui.agent.AgentExperiment',{experimentName:'No starter',agentDatasetId:'EVAL_T_DS',datasetVersion:1,statusId:'EvRunning',startedDate:new Date().toISOString()}).experimentId
+  ec.user.logoutLocal();let out;try{out=call(S+'advance#Experiments',{experimentId:expId})}finally{asAdmin()}
+  const after=one('moqui.agent.AgentExperiment',{experimentId:expId})
+  call('update#moqui.agent.AgentExperiment',{experimentId:expId,statusId:'EvCanceled'})
+  return{out,after}},
+ then({out,after}){out.experimentCount==1;after.statusId=='EvRunning'},
+})

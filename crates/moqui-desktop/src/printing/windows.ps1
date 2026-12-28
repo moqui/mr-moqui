@@ -66,9 +66,12 @@ if ($job.format -eq 'pdf') {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $type = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime]
     $null = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType=WindowsRuntime]
-    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-    } | Select-Object -First 1
+    # PowerShell does not see which interface a WinRT object has, so each AsTask is found by its parameter.
+    $asTasks = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1
+    }
+    $asTask = $asTasks | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+    $actionAsTask = $asTasks | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
     $stream = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($source)
     $pdf = $asTask.MakeGenericMethod($type).Invoke($null, @($type::LoadFromStreamAsync($stream))).GetAwaiter().GetResult()
     if ($pdf.PageCount -lt 1 -or $pdf.PageCount -gt 500) { throw 'Invalid page count' }
@@ -103,7 +106,7 @@ $doc.add_PrintPage({
         $options.DestinationHeight = [uint32]($h * $scale)
         $bitmapStream = [IO.MemoryStream]::new()
         $target = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($bitmapStream)
-        [System.WindowsRuntimeSystemExtensions]::AsTask($page.RenderToStreamAsync($target, $options)).GetAwaiter().GetResult()
+        $actionAsTask.Invoke($null, @($page.RenderToStreamAsync($target, $options))).GetAwaiter().GetResult()
         $page.Dispose()
         $bitmapStream.Position = 0
     } else {

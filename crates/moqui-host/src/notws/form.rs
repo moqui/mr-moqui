@@ -88,7 +88,7 @@ struct Room {
     began: u64,
     /// What each field was saved with, by the version that was: a tab that was away then has its user's words put in that.
     saved: BTreeMap<String, (Json, Version)>,
-    /// The record the form is about, which a user's mark is made for.
+    /// The record the form is about.
     record: u64,
     members: Vec<Member>,
     elsewhere: HashMap<String, Elsewhere>,
@@ -550,7 +550,7 @@ fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, member: Member) {
         at.push(socket, &tab, json!({ "form": "left", "why": "unknown" }));
         return;
     };
-    let Some(mark) = at.watches().mark_of(&tab.user, shown.form.record) else {
+    let Some(mark) = at.watches().mark_of(&tab.user, shown.about) else {
         return;
     };
     let room = held

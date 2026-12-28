@@ -707,6 +707,24 @@ test("a draft that lacks what was saved is not shown before the room has both", 
     room.old = undefined;
 });
 
+test("a longer text saved again by one who was not in the room is what the next change is made in", async () => {
+    await readAnew({ note: "Replace the bearing." });
+    // the room has the text that was saved before
+    room.texts["960-0"] = "The pump hums. Bring a ladder.";
+    [room.saved, room.old] = [{ note: [room.texts["960-0"], "960-0"] }, false];
+    await press("together");
+    await settle();
+    assert.equal(form().fields.note, "Replace the bearing.");
+    assert.ok(!watch.typedNames(form()).includes("note"));
+    const before = sets().length;
+    await type("note", "Replace the bearing. Call first.");
+    await allSent();
+    const [sent] = setsOf("note", before);
+    assert.deepEqual([sent.from, sent.base], ["Replace the bearing.", undefined]);
+    assert.deepEqual([form().fields.note, room.draft.note[0]], ["Replace the bearing. Call first.", "Replace the bearing. Call first."]);
+    room.old = undefined;
+});
+
 test("a save answered after the join says which saved value the user had seen", async () => {
     for (const [kept, version] of [["Fence", "970-0"], ["Gate", "971-0"]]) {
         await readAnew({ name: "Fence" });
