@@ -322,10 +322,20 @@ struct Step {
     letter_after: bool,
 }
 
+/// The marks that are open.
+#[derive(Clone, Default)]
+struct Open {
+    marks: Vec<Mark>,
+    /// The place among them of the first whose stars were written in a row of three: those of a bold and an italic that began
+    /// together, or of one that began where the other ended. A reader takes a later star within a word as the end of such a
+    /// one.
+    of_three: Option<usize>,
+}
+
 fn write_units(out: &mut String, units: Vec<Unit>, place: Place) {
     let mut units = with_signs_outside(units);
     let lasts = lasting(&units);
-    let mut open: Vec<Mark> = Vec::new();
+    let mut open = Open::default();
     let mut steps: Vec<Step> = Vec::with_capacity(units.len());
     let mut start = 0;
     while start < units.len() {
@@ -388,7 +398,7 @@ fn write_units(out: &mut String, units: Vec<Unit>, place: Place) {
             }
         }
     }
-    for mark in open.iter().rev() {
+    for mark in open.marks.iter().rev() {
         out.push_str(mark.written());
     }
 }
@@ -415,7 +425,7 @@ fn steps_of_word(
     units: &[Unit],
     lasts: &[[usize; 3]],
     word: std::ops::Range<usize>,
-    open: &mut Vec<Mark>,
+    open: &mut Open,
     steps: &mut Vec<Step>,
 ) -> bool {
     let first = word.start;
@@ -427,18 +437,34 @@ fn steps_of_word(
     let has_italic = units[word.clone()].iter().any(|unit| unit.marks.italic);
     for at in word {
         let Unit { marks, over, .. } = units[at];
-        let kept = open.iter().take_while(|mark| marks.both(over).has(**mark)).count();
-        let ends: Vec<Mark> = open.drain(kept..).rev().collect();
+        let stays = |mark: &&Mark| marks.both(over).has(**mark);
+        let mut kept = open.marks.iter().take_while(stays).count();
+        let both_stay = |from: usize| kept > from + 1 && open.marks[from + 1] != Mark::Strike;
+        if let Some(from) = open.of_three.filter(|from| at == first && !both_stay(*from)) {
+            // the one that goes on ends at this space, and begins again, when there is such a star before its end
+            open.of_three = None;
+            let goes_on = open.marks[..kept].get(from);
+            if goes_on.is_some_and(|mark| has_stars_within(units, at - 1..lasts[at][*mark as usize])) {
+                kept = from;
+            }
+        }
+        let ends: Vec<Mark> = open.marks.drain(kept..).rev().collect();
+        open.of_three = open.of_three.filter(|from| kept > *from);
         let mut begins: Vec<Mark> = Mark::ALL
             .into_iter()
-            .filter(|mark| marks.has(*mark) && !open.contains(mark))
+            .filter(|mark| marks.has(*mark) && !open.marks.contains(mark))
             .collect();
         // what lasts longer is around what ends before it; the sort keeps the order of those that last as long
         begins.sort_by_key(|mark| std::cmp::Reverse(lasts[at][*mark as usize]));
-        open.extend(&begins);
         let (ending, beginning) = (stars(ends.iter().rev()), stars(begins.iter()));
+        if at > first && ending > 0 && ending + beginning == 3 && beginning > 0 {
+            open.of_three = Some(open.marks.len());
+        } else if let Some(from) = begins.windows(2).position(|two| !two.contains(&Mark::Strike)) {
+            open.of_three = Some(open.marks.len() + from);
+        }
+        open.marks.extend(&begins);
         if at == first {
-            together = both(open);
+            together = both(&open.marks);
         } else {
             let meet = ending > 0 && beginning > 0;
             together |= meet || both(&ends) || both(&begins);
@@ -461,6 +487,17 @@ fn steps_of_word(
         }
     }
     true
+}
+
+/// Whether stars are written within a word of these units, or beside a strike: where bold or italic begins or ends, or where
+/// a strike does around one of the two within the other.
+fn has_stars_within(units: &[Unit], range: std::ops::Range<usize>) -> bool {
+    units[range].windows(2).any(|two| {
+        let (one, other) = (two[0].marks, two[1].marks);
+        let strike = one.strike != other.strike;
+        let stars = one.bold != other.bold || one.italic != other.italic || (strike && one.bold && one.italic);
+        stars && (strike || two[1].gap == Gap::None)
+    })
 }
 
 /// How many stars the marks are written with, up to one that is written with others.
@@ -583,10 +620,14 @@ fn with_signs_outside(units: Vec<Unit>) -> Vec<Unit> {
         };
         let marks = before.marks.both(unit.marks);
         let mut moved = None;
+        // a space that was beside the sign is then at the mark's edge, so it is taken out too
+        let mut space_before = false;
         if before.marks.without(unit.marks).any() && unit.body.edge(Side::Start) != Edge::Sign {
             if let Body::Text(text) = &mut before.body {
                 if text.ends_with(is_movable) {
                     moved = text.pop();
+                    space_before = text.ends_with(' ');
+                    text.truncate(text.trim_end().len());
                 }
             }
         }
@@ -594,11 +635,19 @@ fn with_signs_outside(units: Vec<Unit>) -> Vec<Unit> {
             if let Body::Text(text) = &mut unit.body {
                 if text.starts_with(is_movable) {
                     moved = Some(text.remove(0));
+                    if text.starts_with(' ') {
+                        *text = text.trim_start().to_string();
+                        (unit.gap, unit.over) = (Gap::Space, unit.marks);
+                    }
                 }
             }
         }
         if let Some(sign) = moved {
-            let (mut gap, mut over) = (Gap::None, Marks::ALL);
+            let (mut gap, mut over) = if space_before {
+                (Gap::Space, before.marks)
+            } else {
+                (Gap::None, Marks::ALL)
+            };
             if before.is_empty() {
                 (gap, over) = (before.gap, before.over);
                 out.pop();

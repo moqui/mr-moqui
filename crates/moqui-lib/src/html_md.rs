@@ -240,6 +240,9 @@ enum Within {
         /// Whether its items have the other mark, as the list right before it has the usual one.
         other: bool,
         started: bool,
+        /// The width of its item before, and what was written last in that, while nothing follows it: a list that stands
+        /// right in this one, between its items, is in that item.
+        ended: Option<(usize, Last)>,
         /// Whether it is for an item that is in no list.
         assumed: bool,
     },
@@ -544,8 +547,12 @@ impl<'a> State<'a> {
 
     /// A block begins, with a blank line between it and what is before it.
     fn begin_block(&mut self, kind: Last) {
-        if matches!(self.within.last(), Some(Within::List { assumed: true, .. })) {
-            self.within.pop();
+        match self.within.last_mut() {
+            Some(Within::List { assumed: true, .. }) => {
+                self.within.pop();
+            }
+            Some(Within::List { ended, .. }) => *ended = None,
+            _ => {}
         }
         if *self.last() != Last::Nothing {
             self.put_blank();
@@ -797,14 +804,20 @@ impl<'a> State<'a> {
             ("img", true) => self.image(tag),
             ("br", _) => self.line_break(),
             ("pre", true) => {
-                self.end_block();
+                if self.pre == 0 {
+                    self.end_block();
+                    self.pre_text.clear();
+                } else {
+                    self.pre_line();
+                }
                 self.pre += 1;
-                self.pre_text.clear();
             }
             ("pre", false) if self.pre > 0 => {
                 self.pre -= 1;
                 if self.pre == 0 {
                     self.preformatted();
+                } else {
+                    self.pre_line();
                 }
             }
             ("table" | "tr" | "td" | "th", _) => self.table_tag(tag, name, start),
@@ -819,12 +832,14 @@ impl<'a> State<'a> {
             }
             ("hr", true) => {
                 self.end_block();
-                // right after an item's own mark a rule of its marks would be read with it
-                let after_mark = |within: &Within| matches!(within, Within::Item { mark: Some(_), .. });
-                let rule = if self.within.iter().any(after_mark) {
-                    "***"
-                } else {
-                    "---"
+                // right after an item's own mark a rule of the same sign would be read with it
+                let mark = self.within.iter().rev().find_map(|within| match within {
+                    Within::Item { mark, .. } => mark.as_deref(),
+                    _ => None,
+                });
+                let rule = match mark {
+                    Some(mark) if !mark.starts_with('*') => "***",
+                    _ => "---",
                 };
                 self.begin_block(Last::Block);
                 self.put_line(rule);
@@ -846,11 +861,25 @@ impl<'a> State<'a> {
             ("blockquote", false) => self.end_quote(),
             ("ul" | "ol" | "menu", true) => {
                 self.end_block();
+                if let Some(Within::List {
+                    ended, assumed: false, ..
+                }) = self.within.last_mut()
+                {
+                    if let Some((width, last)) = ended.take() {
+                        self.within.push(Within::Item {
+                            mark: None,
+                            width,
+                            after_words: false,
+                            last,
+                        });
+                    }
+                }
                 self.within.push(Within::List {
                     ordered: name == "ol",
                     next: list_number(tag, "start").unwrap_or(1),
                     other: false,
                     started: false,
+                    ended: None,
                     assumed: false,
                 });
             }
@@ -963,7 +992,12 @@ impl<'a> State<'a> {
                 }
                 self.put_line("");
             }
-            self.within.truncate(at + 1);
+            let item = self.within.pop();
+            if let (Some(Within::Item { width, last, .. }), Some(Within::List { ended, .. })) =
+                (item, self.within.last_mut())
+            {
+                *ended = Some((width, last));
+            }
         }
     }
 
@@ -978,6 +1012,7 @@ impl<'a> State<'a> {
                 next: 1,
                 other: false,
                 started: false,
+                ended: None,
                 assumed: true,
             });
         }
@@ -988,6 +1023,12 @@ impl<'a> State<'a> {
             .rev()
             .find(|within| !matches!(within, Within::List { .. }))
             .is_some_and(|within| matches!(within, Within::Item { .. }));
+        // the marks this item's own is right after
+        let marks = self.within.iter().rev().filter_map(|within| match within {
+            Within::Item { mark, .. } => Some(mark.as_deref()),
+            _ => None,
+        });
+        let dashes = marks.take(2).filter(|mark| *mark == Some("- ")).count();
         let Some(Within::List {
             ordered,
             next,
@@ -1004,12 +1045,14 @@ impl<'a> State<'a> {
         let first = !*started;
         if first {
             *started = true;
-            // two lists of one kind with nothing between them have other marks, or they would be one
+            // two lists of one kind with nothing between them have other marks, or they would be one; and three of the same
+            // mark on a line are a rule
             *other = before
                 == Last::List {
                     ordered: *ordered,
                     other: false,
-                };
+                }
+                || (!*ordered && dashes > 1);
         }
         let mark = match (*ordered, *other) {
             (true, other) => format!("{next}{} ", if other { ')' } else { '.' }),
@@ -1038,6 +1081,13 @@ impl<'a> State<'a> {
             after_words: before == Last::Paragraph && !parted,
             last: Last::Nothing,
         });
+    }
+
+    /// What follows in a preformatted text is on a line of its own.
+    fn pre_line(&mut self) {
+        if !self.pre_text.is_empty() && !self.pre_text.ends_with('\n') {
+            self.pre_text.push('\n');
+        }
     }
 
     /// A preformatted text goes out in its fence, or in a cell as lines of code.

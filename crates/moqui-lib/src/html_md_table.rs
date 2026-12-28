@@ -26,7 +26,10 @@ pub(super) struct Table {
     /// Whether a row has begun, and whether it has a cell yet.
     in_row: bool,
     has_cell: bool,
-    /// For each column, the rows to come that a cell above reaches into.
+    /// The number of the row that is open or comes next, those that are not written counted too.
+    row: usize,
+    /// For each column, the number of the first row that no cell above reaches into. Kept so that a row takes no work for the
+    /// columns it has no cell in.
     covered: Vec<usize>,
     /// The bytes its cells take when they are written.
     bytes: usize,
@@ -44,8 +47,7 @@ impl Table {
         }
         let Some(row) = self.rows.last_mut() else { return };
         // the columns that a cell above reaches into come first
-        while let Some(left) = self.covered.get_mut(row.len()).filter(|left| **left > 0) {
-            *left -= 1;
+        while self.covered.get(row.len()).is_some_and(|to| *to > self.row) {
             row.push(String::new());
             self.bytes += AROUND;
         }
@@ -56,12 +58,12 @@ impl Table {
             row.push(String::new());
             self.bytes += AROUND;
         }
-        let below = rows.clamp(1, MOST_SPAN) - 1;
-        if below > 0 {
+        let rows = rows.clamp(1, MOST_SPAN);
+        if rows > 1 {
             self.covered.resize(self.covered.len().max(row.len()), 0);
-        }
-        for left in self.covered.iter_mut().take(row.len()).skip(from) {
-            *left = below.max(left.saturating_sub(1));
+            for to in &mut self.covered[from..row.len()] {
+                *to = (*to).max(self.row + rows);
+            }
         }
     }
 
@@ -74,13 +76,7 @@ impl Table {
     pub(super) fn end_row(&mut self) {
         let begun = std::mem::take(&mut self.in_row);
         let has_cell = std::mem::take(&mut self.has_cell);
-        if !begun && !has_cell {
-            return;
-        }
-        let width = self.rows.last().filter(|_| has_cell).map_or(0, Vec::len);
-        for left in self.covered.iter_mut().skip(width) {
-            *left = left.saturating_sub(1);
-        }
+        self.row += usize::from(begun || has_cell);
     }
 
     /// Its lines, none when it has no cell.

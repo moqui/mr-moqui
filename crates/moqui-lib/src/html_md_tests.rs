@@ -200,6 +200,10 @@ fn marks_are_written_so_that_they_are_read() {
         ("a<b> b </b>c", "a **b** c\n"),
         ("<b>Note:</b>text", "**Note**:text\n"),
         ("<b>Note:</b> text", "**Note:** text\n"),
+        ("Price<b>: 10 dollars</b>", "Price: **10 dollars**\n"),
+        ("<b>Attention :</b>texte", "**Attention** :texte\n"),
+        ("Item<i>- note</i>", "Item- *note*\n"),
+        ("A<s>. Old text</s>", "A. ~~Old text~~\n"),
         ("a<i>(b)</i>c", "a(*b*)c\n"),
         ("<b> </b>x<b></b>", "x\n"),
         (
@@ -208,6 +212,9 @@ fn marks_are_written_so_that_they_are_read() {
         ),
         ("<b>a <i>b</i></b> <i>c</i>", "**a *b*** *c*\n"),
         ("<i>un<b>believ</b>able</i>", "*un**believ**able*\n"),
+        ("<b><i>a</i> b</b>", "***a* b**\n"),
+        // a star within a word would be read as the end of the bold, whose stars are three with those of the italic
+        ("<b><i>a</i> b<i>c</i></b>", "***a*** **b*c***\n"),
         ("a<b><code>x</code></b>b", "&#97;**`x`**&#98;\n"),
         ("<b>a<br><br>b</b>", "**a**\n\n**b**\n"),
         (
@@ -264,7 +271,14 @@ fn any_marks_read_the_same_again() {
         for at in 0..pieces {
             let marks = next(8);
             let on = [marks & 1 > 0, marks & 2 > 0, marks & 4 > 0];
-            let (before, shown, after) = [("", "a", ""), ("", "(b)", ""), ("<code>", "c", "</code>")][next(3) as usize];
+            let (before, shown, after) = [
+                ("", "a", ""),
+                ("", "(b)", ""),
+                ("<code>", "c", "</code>"),
+                ("", ": d", ""),
+                ("", "e :", ""),
+                ("", "- f.", ""),
+            ][next(6) as usize];
             let tags = |end: &str| -> String {
                 let names = ["s", "b", "i"].into_iter().zip(on).filter(|(_, on)| *on);
                 names.map(|(name, _)| format!("<{end}{name}>")).collect()
@@ -272,11 +286,15 @@ fn any_marks_read_the_same_again() {
             html.push_str(&format!("{}{before}{shown}{after}{}", tags(""), tags("/")));
             want.extend(shown.chars().map(|c| (c, on)));
             if at + 1 < pieces {
-                if next(2) > 0 {
-                    html.push(' ');
+                let gap = next(3);
+                match gap {
+                    0 => within_words = true,
+                    1 => html.push(' '),
+                    // a space with the marks of what is before it
+                    _ => html.insert(html.len() - tags("/").len(), ' '),
+                }
+                if gap > 0 {
                     want.push((' ', [false; 3]));
-                } else {
-                    within_words = true;
                 }
             }
         }
@@ -295,7 +313,7 @@ fn any_marks_read_the_same_again() {
         }
     };
     // some of all the ways that three pieces can be, and of longer rows
-    for case in (0..8 * 8 * 8 * 3 * 3 * 3 * 4).step_by(29) {
+    for case in (0..8 * 8 * 8 * 6 * 6 * 6 * 9).step_by(499) {
         check(case, 3);
     }
     for case in 1..=3_000_u64 {
@@ -322,6 +340,7 @@ fn text_stays_text_and_code_stays_code() {
         ),
         ("<pre>a\n\n\n  b  \n</pre>", "```\na\n\n\n  b  \n```\n"),
         ("<pre>a<br>b</pre>", "```\na\nb\n```\n"),
+        ("<pre>a<pre>b</pre>c</pre>d", "```\na\nb\nc\n```\n\nd\n"),
     ] {
         assert_eq!(md(html), want, "{html}");
     }
@@ -357,6 +376,30 @@ fn an_item_keeps_its_blocks() {
         ),
         ("<ul><li>a<ul><li></li><li>b</li></ul></li></ul>", "- a\n\n  -\n  - b\n"),
         ("<ul><li><hr></li></ul>", "- ***\n"),
+        (
+            "<ul><li>a</li></ul><ul><li><hr></li><li><ul><li><hr></li></ul></li></ul>",
+            "- a\n\n* ---\n* - ***\n",
+        ),
+        // a list right in a list is in the item before it, and what is between them parts them
+        (
+            "<ul><li>a</li><ul><li>b</li><li>c</li><ul><li>d</li></ul></ul><li>e</li></ul>",
+            "- a\n  - b\n  - c\n    - d\n- e\n",
+        ),
+        (
+            "<ol><li>a</li><ol><li>x</li></ol><li>b</li></ol>",
+            "1. a\n   1. x\n2. b\n",
+        ),
+        (
+            "<ul><li>a</li><ul><li>b</li></ul><ul><li>c</li></ul><li></li><ol><li>d</li></ol></ul>",
+            "- a\n  - b\n\n  * c\n-\n  1. d\n",
+        ),
+        ("<ul><li>a</li>x<ul><li>b</li></ul></ul>", "- a\n\nx\n\n- b\n"),
+        ("<li>a</li><ul><li>b</li></ul><p>c</p>", "- a\n\n* b\n\nc\n"),
+        // three of the same mark on a line are a rule
+        (
+            "<ul><li><ul><li><ul><li></li><li>a</li></ul></li></ul></li></ul>",
+            "- - *\n    * a\n",
+        ),
         // a list whose number is not 1 does not end a paragraph, and two lists of a kind would be one
         ("<ul><li>a<ol start=\"3\"><li>b</li></ol></li></ul>", "- a\n\n  3. b\n"),
         (
@@ -462,6 +505,12 @@ fn a_page_made_to_be_large_is_given_up() {
         format!("{}{}", "<ul>".repeat(50_000), "<p>y".repeat(5_000)),
         format!("<a href=\"{}\">{}", "x".repeat(most - 100), "<p>".repeat(50_000)),
         "<a href=x>".repeat(100_000),
+        // rows without a cell, below cells that reach into the next row alone
+        format!(
+            "<table><tr>{}{}",
+            "<td rowspan=2>".repeat(30_000),
+            "<tr>".repeat(200_000)
+        ),
     ] {
         let converted = super::convert(&page, &base, Pick::All, most);
         assert!(converted.is_none_or(|page| page.markdown.len() <= most));
