@@ -17,10 +17,12 @@
 //! same transitions of the screen the browser calls.
 //!
 //! Props: `room`, what `open#CalcDocument` answered when the screen was drawn (the screen's `tui` text opens it, as the
-//! viewer); `editable`; `profileId`, the access profile each call is made under. The cells come from `calcCells` (the
+//! viewer); `editable`; `profileId`, the access profile each call is made under; `saveToFiles`, that the screen has
+//! `calcSaveFile`, with `fileSource` and `fileName` of a file the sheet was opened from; `documents` false where the
+//! screen keeps no documents. The cells come from `calcCells` (the
 //! rows and columns on screen), a cell's content as typed from `calcContent`, the room's state from `calcState`, and an
 //! edit is posted to `calcEdit` ([`Act::Call`]); `calcRefresh`, `calcSave`, `calcRevert` and `calcExport` (as JSON)
-//! are the menu's. A saved document's room is followed on its topic `calc:<roomId>` when the session's link pushes
+//! are the menu's, and `calcSaveFile` last in it. A saved document's room is followed on its topic `calc:<roomId>` when the session's link pushes
 //! frames ([`ComponentState::pushed`]): the sheet joins the room as the browser's does, sends its place as it moves,
 //! shows who comes and goes, and on another's edit reads the room's state again, and the cells only when the edit
 //! changed one it holds (docs/ui/Qvt-Client.md, CalcGrid rooms). It is read again every 15 seconds then, in case a
@@ -215,15 +217,26 @@ const MENU: &[&str] = &[
     "Chart: remove it",
     "Merge the cells selected",
     "Unmerge the cells selected",
+    "Save to Files",
 ];
 /// The menu's Merge item, and Unmerge after it: an author's, not on a data sheet.
 const MERGE_MENU: usize = 26;
+const UNMERGE_MENU: usize = MERGE_MENU + 1;
+/// The menu's Save the document: not where the screen keeps no documents (`documents` false).
+const SAVE_MENU: usize = 13;
+/// The menu's Save to Files, after every other item, so that those keep their places: where the screen has it.
+const FILES_MENU: usize = 28;
 
 /// The menu's items offered, by their place in [`MENU`]: Merge and Unmerge to an author on a sheet of their own.
 fn menu_items(view: &View, props: &Value) -> Vec<usize> {
     let merges = props["editable"] == true && !view.is_data();
     (0..MENU.len())
-        .filter(|item| merges || !(MERGE_MENU..=MERGE_MENU + 1).contains(item))
+        .filter(|item| match *item {
+            MERGE_MENU | UNMERGE_MENU => merges,
+            SAVE_MENU => props["documents"] != false,
+            FILES_MENU => props["saveToFiles"] == true,
+            _ => true,
+        })
         .collect()
 }
 
@@ -853,7 +866,7 @@ fn menu_choice(view: &mut View, props: &Value, choice: usize) -> Vec<Act> {
         10 => edit(view, props, vec![format("yyyy-mm-dd")]),
         11 => edit(view, props, vec![format("general")]),
         12 => call(view, props, "calcRefresh", &[]),
-        13 => {
+        SAVE_MENU => {
             let title = view.room["title"].as_str().unwrap_or("").to_string();
             call(view, props, "calcSave", &[("title", title)])
         }
@@ -866,13 +879,21 @@ fn menu_choice(view: &mut View, props: &Value, choice: usize) -> Vec<Act> {
             }
             vec![Act::DownloadReport(url)]
         }
+        // a copy, beside the file the sheet was opened from or in the user's own files, as the screen decides
+        FILES_MENU => {
+            let source = props["fileSource"].as_str().unwrap_or_default().to_string();
+            let name = props["fileName"].as_str().or(view.room["title"].as_str());
+            let name = name.unwrap_or_default().to_string();
+            let extra = [("mode", "copy".to_string()), ("fileSource", source), ("name", name)];
+            call(view, props, "calcSaveFile", &extra)
+        }
         // the charts: an author's only, as every edit is
         _ if props["editable"] != true => {
             view.message = "This document is read only for you".to_string();
             Vec::new()
         }
         MERGE_MENU => merges::menu_choice(view, props, true),
-        choice if choice == MERGE_MENU + 1 => merges::menu_choice(view, props, false),
+        UNMERGE_MENU => merges::menu_choice(view, props, false),
         choice => charts::menu_choice(view, props, choice),
     }
 }
@@ -997,6 +1018,10 @@ impl Component for CalcGrid {
             if value["seq"].as_i64().is_some_and(|seq| seq > view.seq) {
                 view.need_state = true;
             }
+        } else if let (true, Some(name), true) = (errors.is_empty(), value["name"].as_str(), value["path"].is_string())
+        {
+            // Save to Files: the name it has there
+            view.message = format!("Saved to Files as {name}");
         } else if errors.is_empty() {
             state.data = Some(value);
         }

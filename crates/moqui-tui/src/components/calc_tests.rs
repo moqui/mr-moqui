@@ -535,6 +535,48 @@ fn menu(props: &Value, state: &mut ComponentState, at: usize) -> Vec<Act> {
     CalcGrid.key(props, state, &KeyPress::plain(Key::Enter), false).unwrap()
 }
 
+/// The items before Save to Files keep their places, which people and agents press by count; it is last, where the screen
+/// has it, and copies the file the sheet was opened from. A screen that keeps no documents does not offer to save one.
+#[test]
+fn save_to_files_is_last_in_the_menu_and_says_the_name_the_copy_has() {
+    assert_eq!(
+        (MENU[SAVE_MENU], MENU[15], MENU[MERGE_MENU + 1], MENU[FILES_MENU]),
+        (
+            "Save the document",
+            "Export as XLSX",
+            "Unmerge the cells selected",
+            "Save to Files"
+        )
+    );
+    assert_eq!(MENU.len(), FILES_MENU + 1);
+    let (mut props, mut state) = loaded(true);
+    assert!(!menu_items(&View::of(&props, &state), &props).contains(&FILES_MENU));
+    props["saveToFiles"] = json!(true);
+    props["fileSource"] = json!("{\"kind\":\"drive\"}");
+    props["fileName"] = json!("budget.csv");
+    let items = menu_items(&View::of(&props, &state), &props);
+    assert_eq!((items[SAVE_MENU], items.last()), (SAVE_MENU, Some(&FILES_MENU)));
+    let acts = menu(&props, &mut state, items.len() - 1);
+    let [Act::Call { url, parameters }] = acts.as_slice() else {
+        panic!("{acts:?}")
+    };
+    assert_eq!(url, "calcSaveFile");
+    let sent = |name: &str| parameters[name].as_str();
+    assert_eq!(
+        (sent("roomId"), sent("profileId"), sent("mode")),
+        ("d1", "sales", "copy")
+    );
+    assert_eq!(
+        (sent("fileSource"), sent("name")),
+        ("{\"kind\":\"drive\"}", "budget.csv")
+    );
+    let answer = json!({"name": "budget.xlsx", "path": "Reports/budget.xlsx", "driveId": "D", "errors": null});
+    CalcGrid.receive(&props, &mut state, answer);
+    assert_eq!(View::of(&props, &state).message, "Saved to Files as budget.xlsx");
+    props["documents"] = json!(false);
+    assert!(!menu_items(&View::of(&props, &state), &props).contains(&SAVE_MENU));
+}
+
 /// The `charts` edit an answer posts: the document's whole list of charts.
 fn charts_sent(acts: &[Act]) -> Value {
     let [Act::Call { url, parameters }] = acts else {
