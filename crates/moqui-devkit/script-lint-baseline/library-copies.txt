@@ -179,7 +179,6 @@ addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AccountLedger.xml dayTex
 addon/mr-marble/screen/SimpleScreens/Project.xml one
 addon/mr-marble/service/marble/RecordCodes.js statusText
 addon/mr-marble/template/account/Settlement.xml text
-base/basic-comms/screen/BasicComms/Calls.xml flag
 base/basic-comms/screen/BasicComms/Chat.xml flag
 base/basic-comms/screen/System/Voice/CallerIds.xml call
 base/basic-comms/screen/System/Voice/Emergency.xml call

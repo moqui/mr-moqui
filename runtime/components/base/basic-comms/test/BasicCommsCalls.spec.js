@@ -209,6 +209,41 @@ feature("a room's meeting starts quietly and is told of through the transitions,
     }
 })
 
+feature("a screen of another component takes part in a call with the included transitions, for one without the Comms app, and answers nobody with nothing", {
+    when() {
+        const door = "component://basic-comms/test/screen/MeetingDoor.xml"
+        const visitor = "BASIC_COMMS_DOOR"
+        sys(() => {
+            const account = ec.entity.makeValue("moqui.security.UserAccount")
+            account.setFields({userId: visitor, username: "basic.comms.door", userFullName: "Calls door", disabled: "N"}, true, null, null).createOrUpdate()
+        })
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        const {chatRoomId} = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec door", memberUserIdList: [visitor]}).call())
+        assert.ok(ec.user.internalLoginUser("basic.comms.door"))
+        const comms = request(root, "Calls/startCall", {chatRoomId, quiet: "true"}, "post")
+        const started = request(door, "startCall", {chatRoomId, quiet: "true"}, "post").json
+        const rooms = request(door, "roomCalls", {chatRoomIdList: chatRoomId}, null).json.roomCallList
+        // a refusal is an answer, of a transition with no transaction too
+        const refused = request(door, "saveTranscript", {callSessionId: "NO_SUCH_CALL"}, "post")
+        const left = request(door, "leaveCall", {callSessionId: started.callSessionId}, "post").json
+        ec.user.logoutUser()
+        const nobody = [["startCall", {chatRoomId, quiet: "true"}, "post"], ["roomCalls", {chatRoomIdList: chatRoomId}, null], ["callPreferences", {}, null],
+            ["saveCallPreferences", {alwaysRelay: "true"}, "post"], ["saveTranscript", {callSessionId: started.callSessionId}, "post"]]
+            .map(([name, parameters, method]) => request(door, name, parameters, method))
+        return {comms, started, rooms, refused, left, nobody}
+    },
+    then({comms, started, rooms, refused, left, nobody}) {
+        comms.json.callSessionId == null
+        started.callLegId != null
+        rooms.map(r => [r.callSessionId, r.inCount]) == [[started.callSessionId, 1]]
+        refused.json.reasonCode == "notFound" && refused.json.errors != null
+        left.call.status == "ended"
+        nobody.map(r => r.json.reasonCode || null) == ["notSignedIn", null, null, null, "notSignedIn"]
+        nobody[1].json.roomCallList == [] && nobody[2].json.alwaysRelay == false && nobody[3].json.errors != null
+    }
+})
+
 /** A speech provider for the captions' policy check only: a loopback endpoint nothing here calls. */
 const SPEECH = "basic-comms-calls-spec-speech"
 function speechProvider(present) {
