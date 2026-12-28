@@ -97,6 +97,15 @@ fn slide_order_hidden_and_notes() {
     let doc = read("odp", &odp, json!({})).unwrap();
     assert_eq!(doc.parts.len(), 1);
     assert_eq!(doc.parts[0]["text"], "First");
+    // LibreOffice hides a slide by its style
+    let odp = package(&[(
+        "content.xml",
+        r#"<office:document-content><office:automatic-styles><style:style style:name="dp1"><style:drawing-page-properties/></style:style><style:style style:name="dp2"><style:drawing-page-properties presentation:visibility="hidden"/></style:style></office:automatic-styles><office:body><draw:page draw:style-name="dp2"><text:p>secret</text:p></draw:page><draw:page draw:style-name="dp1"><text:p>Second</text:p></draw:page></office:body></office:document-content>"#,
+    )]);
+    let doc = read("odp", &odp, json!({})).unwrap();
+    assert_eq!(doc.parts.len(), 1);
+    assert_eq!(doc.parts[0]["text"], "Second");
+    assert_eq!(doc.parts[0]["at"]["slides"], json!([2, 2]));
 }
 
 #[test]

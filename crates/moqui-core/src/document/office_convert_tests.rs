@@ -526,3 +526,62 @@ fn a_presentation_is_its_slides_under_their_titles() {
     ]);
     assert_eq!(super::made("a.pptx", &none).err(), Some("malformed"));
 }
+
+#[cfg(feature = "image")]
+#[test]
+fn an_open_document_presentation_is_its_slides_too() {
+    let styles = r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties/></style:style>
+        <style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="hidden"/></style:style>"#;
+    let frame = |properties: &str, inside: &str| format!("<draw:frame {properties}>{inside}</draw:frame>");
+    let text = |properties: &str, words: &str| {
+        frame(
+            properties,
+            &format!("<draw:text-box><text:p>{words}</text:p></draw:text-box>"),
+        )
+    };
+    let slide = |properties: &str, inside: &str| format!("<draw:page {properties}>{inside}</draw:page>");
+    let first = [
+        frame(
+            r#"presentation:class="outline""#,
+            "<draw:text-box><text:list><text:list-item><text:p>One</text:p><text:list><text:list-item><text:p>under it</text:p></text:list-item>\
+             </text:list></text:list-item></text:list></draw:text-box>",
+        ),
+        text(r#"presentation:class="title""#, "Our<text:line-break/>plan"),
+        text(r#"presentation:class="footer""#, "Firm"),
+        frame("", "<draw:text-box><text:list><text:list-item><text:p>another</text:p></text:list-item></text:list></draw:text-box>"),
+        "<draw:custom-shape><text:p>in a shape</text:p></draw:custom-shape>".to_string(),
+        format!("<presentation:notes>{}</presentation:notes>", text("", "Say so")),
+    ]
+    .concat();
+    let second = [
+        frame(
+            "",
+            "<table:table><table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row></table:table>\
+             <draw:image xlink:href=\"Pictures/preview.svm\"/>",
+        ),
+        frame("", "<draw:image xlink:href=\"Pictures/map.png\"/><svg:desc>A map</svg:desc>"),
+        format!("<presentation:notes>{}</presentation:notes>", frame("", "<draw:text-box/>")),
+    ]
+    .concat();
+    let slides = [
+        slide(r#"draw:style-name="dp1""#, &first),
+        slide(r#"draw:style-name="dp2""#, &text("", "secret")),
+        slide(r#"presentation:visibility="hidden""#, &text("", "secret")),
+        slide("", &second),
+    ]
+    .concat();
+    let file = open_document(
+        styles,
+        &format!("<office:presentation>{slides}</office:presentation>"),
+        &[("Pictures/map.png", &png(1))],
+    );
+    let made = made("a.odp", &file).unwrap();
+    assert_eq!((made.format.as_str(), made.title.as_str()), ("odp", "Our plan"));
+    assert_eq!(
+        made.sections[0].markdown,
+        "## Our plan\n\n- One\n  - under it\n\n* another\n\nin a shape\n\n## Slide 4\n\n| a |\n| --- |\n\n![A map](_attachments/map.png)\n"
+    );
+    assert_eq!(notes(&made), [("hiddenSlides", 2), ("speakerNotes", 1)]);
+    let apart = crate::apart::tests::apart(|| super::made("a.odp", &file));
+    assert_eq!(apart, Ok(made));
+}

@@ -15,7 +15,7 @@
 //! What an OpenDocument file says of its paragraphs, words and lists by the names of their styles, those it has for all its
 //! text (`styles.xml`) and those a program wrote for a single paragraph.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::office::{Attrs, Item};
 use super::blocks::{Kind, Look, Mark, MOST_BASES};
@@ -114,6 +114,9 @@ pub(super) struct Styles {
     paragraphs: HashMap<String, Style>,
     words: HashMap<String, Style>,
     lists: HashMap<String, Levels>,
+    /// The styles of slides that are hidden, and that of a slide which is read.
+    hidden_slides: HashSet<String>,
+    slide: Option<String>,
     /// What each paragraph or word style is based on, by its family and name.
     bases: HashMap<(bool, String), String>,
     /// Whether the headings of each level have numbers.
@@ -132,6 +135,11 @@ impl Styles {
                 if let Some((_, _, style)) = self.style.as_mut() {
                     style.read(a);
                 }
+            }
+            Item::Start("drawing-page-properties", a)
+                if a.get("presentation:visibility").is_some_and(|is| is == "hidden") =>
+            {
+                self.hidden_slides.extend(self.slide.take());
             }
             Item::End("style") => {
                 if let Some((is_paragraph, name, style)) = self.style.take() {
@@ -165,6 +173,10 @@ impl Styles {
         let is_paragraph = match a.get("style:family").map(String::as_str) {
             Some("paragraph") => true,
             Some("text") => false,
+            Some("drawing-page") => {
+                self.slide = a.get("style:name").cloned();
+                return;
+            }
             _ => return,
         };
         let name = a.get("style:name").cloned().unwrap_or_default();
@@ -210,6 +222,11 @@ impl Styles {
             at.1.clone_from(base);
         }
         whole
+    }
+
+    /// Whether slides of this style are hidden.
+    pub fn hides(&self, name: &str) -> bool {
+        self.hidden_slides.contains(name)
     }
 
     pub fn paragraph(&self, name: &str) -> Style {

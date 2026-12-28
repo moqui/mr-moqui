@@ -278,6 +278,7 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         "epub" => "epub",
         "docx" => "docx",
         "odt" => "odt",
+        "odp" => "odp",
         "pptx" => "pptx",
         _ => return Err("unsupportedFormat"),
     })
@@ -313,7 +314,8 @@ fn convert_here(
         "txt" => markup::text(bytes, mime),
         "epub" => markup::epub::read(bytes, split, doc),
         "docx" => markup::docx::read(bytes, doc),
-        "odt" => markup::odf::read(bytes, doc),
+        "odt" => markup::odf::read(bytes, None, doc),
+        "odp" => markup::odf::read(bytes, Some(slide), doc),
         "pptx" => markup::pptx::read(bytes, slide, doc),
         _ => Err("unsupportedFormat"),
     }

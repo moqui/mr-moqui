@@ -13,7 +13,7 @@
  */
 
 //! An OpenDocument text: its headings, lists, links, tables, pictures, notes and text boxes, as [`super::docx`] keeps those of
-//! a Word document.
+//! a Word document; and a presentation, whose slides have the same in them, as [`super::pptx`] keeps those of PowerPoint.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -22,17 +22,19 @@ use std::rc::Rc;
 use super::super::archive::{self, part, Package};
 use super::super::office::{check_manifest, hidden_element, walk, Attrs, Dialect, Item, MOST_SPACES};
 use super::super::Result;
-use super::blocks::{Block, Html, Kind, Mark, Marks, Words};
+use super::blocks::{Block, Html, Kind, Mark, Marks, Slides, Words};
 use super::epub::located;
 use super::odf_styles::{Counts, Style, Styles, LONGEST_NAME};
 use super::{address, first_words, leading_heading, one_line, page, whole, without, words_of};
 use super::{Converted, Kept, PartPictures, Pick};
-use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, NUMBERING, OBJECTS, PICTURES_MISSING};
+use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, HIDDEN_SLIDES, NUMBERING, OBJECTS};
+use super::{PICTURES_MISSING, SPEAKER_NOTES};
 use crate::document::Document;
 
 const CONTENT: &str = "content.xml";
 
-pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Converted> {
+/// Read a text, or a presentation whose slides are `called` so where they have no title.
+pub(in crate::document) fn read(bytes: &[u8], called: Option<&str>, doc: &mut Document) -> Result<Converted> {
     let mut zip = archive::open(bytes, doc)?;
     let doc = &*doc;
     check_manifest(&mut zip, doc)?;
@@ -57,6 +59,10 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
         doc,
         styles,
         in_body: false,
+        slides: called.map(Slides::new),
+        slide: 0,
+        slide_title: Words::default(),
+        spoken: None,
         title: String::new(),
         stories: vec![Story::default()],
         notes: Vec::new(),
@@ -75,10 +81,16 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
         mut stories,
         notes,
         simpler,
-        title: found,
+        title: mut found,
+        slides,
         ..
     } = reader;
     let mut html = stories.drain(..).next().unwrap_or_default().html;
+    let is_text = slides.is_none();
+    if let Some(mut slides) = slides {
+        found = slides.title();
+        html = slides.html;
+    }
     html.notes(notes)?;
     for _ in simpler {
         kept.borrow_mut().note(NUMBERING);
@@ -96,9 +108,20 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
     })?;
     // a picture that no time was left for is not one the document lacks
     doc.check()?;
-    let titles = [found, leading_heading(&section.markdown), own_title];
+    // what a slide without a title is called is no title of all
+    let heading = if is_text {
+        leading_heading(&section.markdown)
+    } else {
+        String::new()
+    };
+    let titles = [found, heading, own_title];
     let title = titles.into_iter().find(|title| !title.is_empty()).unwrap_or_default();
-    Ok(whole("odt", title, section, kept.into_inner()))
+    Ok(whole(
+        if is_text { "odt" } else { "odp" },
+        title,
+        section,
+        kept.into_inner(),
+    ))
 }
 
 /// Read the styles for all the text. Whether a header or a footer says anything.
@@ -165,6 +188,8 @@ struct Story {
     tables: Vec<Table>,
     /// The number of the note whose text it is.
     note: Option<usize>,
+    /// Whether its words are the title of a slide.
+    is_title: bool,
 }
 
 /// A frame that is open. Of what it has the pictures are the last resort: one may stand for the table beside it.
@@ -172,6 +197,8 @@ struct Story {
 struct Frame {
     title: String,
     description: String,
+    /// Whether it is the place of a slide's title.
+    is_title: bool,
     picture: Option<(String, bool)>,
     shown_before: usize,
     /// What the text that is read is: of the title, or of the description.
@@ -179,6 +206,13 @@ struct Frame {
 }
 
 struct Reader<'a, 'z> {
+    /// The slides of a presentation; a text has none.
+    slides: Option<Slides<'a>>,
+    /// The number of the slide that is read, and its title.
+    slide: usize,
+    slide_title: Words,
+    /// In the speaker notes of a slide how deep they are, and whether they say anything.
+    spoken: Option<(usize, bool)>,
     kept: &'a RefCell<Kept>,
     zip: &'a RefCell<Package<'z>>,
     doc: &'a Document,
@@ -250,6 +284,23 @@ impl Reader<'_, '_> {
             }
             return Ok(());
         }
+        if let Some((from, says)) = self.spoken.as_mut() {
+            match item {
+                Item::Start(..) => self.depth += 1,
+                Item::Text(text) => *says |= !text.trim().is_empty(),
+                Item::End(_) => {
+                    let (is_end, says) = (*from == self.depth, *says);
+                    self.depth = self.depth.saturating_sub(1);
+                    if is_end {
+                        self.spoken = None;
+                        if says {
+                            self.note(SPEAKER_NOTES);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         match item {
             Item::Start(name, a) => {
                 self.depth += 1;
@@ -291,6 +342,17 @@ impl Reader<'_, '_> {
                     }
                     self.kept.borrow_mut().note_once(HIDDEN);
                     self.skip_this();
+                }
+                return Ok(());
+            }
+            "page" if self.slides.is_some() => {
+                self.slide += 1;
+                let is_hidden = value("presentation:visibility") == Some("hidden");
+                if is_hidden || value("draw:style-name").is_some_and(|name| self.styles.hides(name)) {
+                    self.note(HIDDEN_SLIDES);
+                    self.skip_this();
+                } else {
+                    self.stories.push(Story::default());
                 }
                 return Ok(());
             }
@@ -336,8 +398,18 @@ impl Reader<'_, '_> {
                     ..Story::default()
                 });
             }
+            // what every slide has
+            _ if matches!(
+                value("presentation:class"),
+                Some("header" | "footer" | "date-time" | "page-number")
+            ) =>
+            {
+                self.skip_this();
+            }
+            "notes" => self.spoken = Some((self.depth, false)),
             "frame" => self.frames.push(Frame {
                 shown_before: self.shown,
+                is_title: value("presentation:class") == Some("title"),
                 ..Frame::default()
             }),
             "title" | "desc" => match self.frames.last_mut() {
@@ -356,7 +428,13 @@ impl Reader<'_, '_> {
                 self.note(OBJECTS);
                 self.skip_this();
             }
-            _ if is_shape(name) => self.stories.push(Story::default()),
+            _ if is_shape(name) => {
+                let is_title = name == "text-box" && self.frames.last().is_some_and(|frame| frame.is_title);
+                self.stories.push(Story {
+                    is_title,
+                    ..Story::default()
+                });
+            }
             "table" | "table-row" | "table-cell" | "covered-table-cell" => self.table_start(name, a)?,
             "annotation" => {
                 self.note(COMMENTS);
@@ -410,6 +488,14 @@ impl Reader<'_, '_> {
                 }
             }
             "frame" => self.end_frame()?,
+            "page" if self.slides.is_some() && is_within => {
+                self.end_paragraph()?;
+                let ended = self.stories.pop().unwrap_or_default();
+                let title = std::mem::take(&mut self.slide_title);
+                if let Some(slides) = self.slides.as_mut() {
+                    slides.add(self.slide, title, ended.html)?;
+                }
+            }
             "table-cell" => {
                 self.end_paragraph()?;
                 let story = self.story();
@@ -570,6 +656,12 @@ impl Reader<'_, '_> {
         let mut words = paragraph.words;
         if paragraph.is_hidden {
             words = Words::default();
+        }
+        if self.story().is_title {
+            if !words.is_empty() {
+                self.slide_title.join(words);
+            }
+            return Ok(());
         }
         let kind = paragraph.style.kind();
         let item = self.item_of(&paragraph.style);

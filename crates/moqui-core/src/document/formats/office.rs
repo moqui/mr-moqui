@@ -459,6 +459,9 @@ struct Text<'a> {
     table: usize,
     row: usize,
     cell: usize,
+    /// The styles of hidden slides, and that which is read.
+    hidden_styles: HashSet<String>,
+    page_style: Option<String>,
 }
 
 impl<'a> Text<'a> {
@@ -476,6 +479,8 @@ impl<'a> Text<'a> {
             table: 0,
             row: 0,
             cell: 0,
+            hidden_styles: HashSet::new(),
+            page_style: None,
         }
     }
 
@@ -543,11 +548,20 @@ impl<'a> Text<'a> {
                     if depth > 128 {
                         return Err("limit");
                     }
+                    let local = tag.local_name();
+                    let tag_name = local.as_ref();
+                    // LibreOffice says in the style of a slide that it is hidden
+                    if self.kind == "odp" && matches!(tag_name, "style" | "drawing-page-properties") {
+                        let a = attrs(&tag, dialect)?;
+                        if tag_name == "style" {
+                            self.page_style = a.get("style:name").cloned();
+                        } else if a.get("presentation:visibility").is_some_and(|v| v == "hidden") {
+                            self.hidden_styles.extend(self.page_style.take());
+                        }
+                    }
                     if skip > 0 {
                         continue;
                     }
-                    let local = tag.local_name();
-                    let tag_name = local.as_ref();
                     let a = attrs(&tag, dialect)?;
                     if depth == 1 {
                         if root {
@@ -636,7 +650,9 @@ impl<'a> Text<'a> {
                         self.hidden = a
                             .get("show")
                             .is_some_and(|s| matches!(s.as_str(), "0" | "false" | "off"))
-                            || a.get("presentation:visibility").is_some_and(|v| v == "hidden");
+                            || a.get("presentation:visibility").is_some_and(|v| v == "hidden")
+                            || a.get("draw:style-name")
+                                .is_some_and(|name| self.hidden_styles.contains(name));
                         if self.hidden && !self.include_hidden {
                             skip = depth;
                             doc.warn(&format!("Hidden slide {} omitted", self.slide));

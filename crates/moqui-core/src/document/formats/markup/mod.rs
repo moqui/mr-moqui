@@ -102,7 +102,7 @@ pub(in crate::document) struct Picture {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::document) struct Converted {
-    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`, `pptx`.
+    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`, `pptx`, `odp`.
     pub format: String,
     /// Empty when the file gives it none.
     pub title: String,
