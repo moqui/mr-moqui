@@ -120,7 +120,7 @@ feature("a field changed in its place shows what the page says after a later sav
     when() {
         const page = open()
         page.evaluate(() => { type("Edit", "Second"); window.hold = new Promise((done) => { window.release = done }); named("Save").click(); return true })
-        page.waitFor(() => asked.length === 2)
+        page.waitFor(() => asked.length === 3)
         // answered while the page is on its way, which shows the day before
         page.evaluate(() => { const due = moqui.webrootVue.activeSubscreens[0].$el.querySelector("#Due"); due.click(); return true })
         page.waitFor(() => !!document.querySelector(".q-popup-edit input"))
@@ -133,7 +133,7 @@ feature("a field changed in its place shows what the page says after a later sav
     },
     then({ due, asked }) {
         due == "Tuesday, week 2"
-        asked == "POST /save,Order.qvt?orderId=O1&tab=lines,POST /due,Order.qvt?orderId=O1&tab=lines,Panel.qvt"
+        asked == "POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt,POST /due,Order.qvt?orderId=O1&tab=lines,Panel.qvt"
     }
 })
 
@@ -157,5 +157,134 @@ feature("another record, and a screen that does not say so, go the way of any sa
         same == "orderId=O1&tab=lines,orderId=O1&tab=lines,orderId=O1&tab=lines&lines=20,orderId=O1&tab=lines,no,no,no"
         down == { title: "First", note: "half a note", went: "" }
         went == "/apps/Order?orderId=O1"
+    }
+})
+
+// the screen below a parent that shows the record's name over its tabs
+const NESTED = PAGE.replaceAll("/apps/Order", "/apps/Rec/Order").replace("currentPathList:['Order']", "currentPathList:['Rec','Order']")
+    .replace("const pages={", "const pages={'/apps/Rec.qvt':()=>plainParent?'<!-- Rec --> <div id=\"tabs\"><m-subscreens-tabs></m-subscreens-tabs><m-subscreens-active></m-subscreens-active></div>':'<h2 id=\"Head\">'+order.name+'</h2><m-subscreens-active></m-subscreens-active>',")
+    .replace("window.inPlace=true;", "window.inPlace=true;window.parentToo=true;window.plainParent=false;")
+    .replace("inPlace&&at.pathname==='/apps/Rec/Order.qvt'", "(at.pathname==='/apps/Rec.qvt'?parentToo:inPlace)")
+    .replace("window.vm=moqui", "app.component('m-subscreens-tabs',{template:'<i></i>'});window.vm=moqui")
+const nested = (setup) => {
+    const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+    page.setContent(setup ? NESTED.replace("window.plainParent=false;", "window.plainParent=false;" + setup) : NESTED)
+    page.waitFor(() => text("PanelText") === "Open" && idle())
+    page.evaluate(() => { asked.length = 0; went.length = 0; type("Note", "half a note"); type("Edit", "Second"); document.querySelector("#Note").mine = true; return true })
+    return page
+}
+feature("a parent that shows the record is drawn in place with its page, asked for at the same time; one of only tabs is not asked for; one that does not say so loads as before", {
+    when() {
+        const both = nested()
+        both.evaluate(() => { window.hold = new Promise((resolve) => { window.go = resolve }); return true })
+        both.evaluate(() => { named("Save").click(); return true })
+        both.waitFor(() => asked.length >= 4)
+        const together = both.evaluate(() => asked.slice().sort().join())
+        both.waitFor(() => text("Head") === "Second")
+        const first = both.evaluate(() => text("Title"))
+        both.evaluate(() => { hold = null; go(); return true })
+        both.waitFor(() => text("Title") === "Second" && idle())
+        const drawn = both.evaluate(() => [input("Note").value, !!document.querySelector("#Note").mine, vm.activeSubscreens.length, went.length].join())
+        const tabs = nested("plainParent=true;")
+        pressed(tabs, "Save", 3)
+        tabs.waitFor(() => text("Title") === "Second")
+        const alone = tabs.evaluate(() => [asked.slice().sort().join(), !!document.querySelector("#Note").mine].join())
+        const silent = nested("parentToo=false;")
+        silent.evaluate(() => { named("Save").click(); return true })
+        silent.waitFor(() => went.length > 0)
+        return { together, first, drawn, alone, silent: silent.evaluate(() => went.length) }
+    },
+    then({ together, first, drawn, alone, silent }) {
+        together == "Order.qvt?orderId=O1&tab=lines,POST /save,Panel.qvt,Rec.qvt?orderId=O1&tab=lines"
+        first == "First"
+        drawn == "half a note,true,2,0"
+        alone == "Order.qvt?orderId=O1&tab=lines,POST /save,Panel.qvt,true"
+        silent == 1
+    }
+})
+
+// with a read-only form that has no transition, a drop-down whose options depend on another field, and a container at an address of the record
+const DEPENDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form-link id="Info" action="/apps/Order" :fields-initial="{status:\\''+order.status+'\\',find:\\'\\'}" v-slot="f">'+line('status','Status')+line('find','Find')+'</m-form-link>'+
+            '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null}" v-slot="f">'+line('area','Area')+
+                '<m-drop-down name="way" id="Way" label="Way" v-model="f.fields.way" :fields="f.fields" :options="[{value:\\'air\\',label:\\'By air\\'},{value:\\'sea\\',label:\\'By sea\\'}]"></m-drop-down>'+
+                '<m-drop-down name="spot" id="Spot" allow-empty label="Spot" v-model="f.fields.spot" :fields="f.fields" :options="[{value:\\''+spot+'\\',label:\\'Spot '+spot+'\\'}]" options-url="/spots" :depends-on="{area:\\'area\\'}"></m-drop-down></m-form>'+
+            '<m-dynamic-container id="Area" url="/apps/Area?area='+area+'"></m-dynamic-container>'+'<m-dynamic-container id="Panel"`)
+    .replace("window.asked=[];", "window.asked=[];window.area='A';window.spot='a1';")
+    .replace("'/apps/Panel.qvt':", "'/apps/Area.qvt':()=>'<i id=\"AreaText\">Area '+new URL(asked[asked.length-1],'http://x/').searchParams.get('area')+'</i>','/apps/Panel.qvt':")
+    .replace("'/save':()=>{", "'/save':()=>{area='B';spot='b2';order.status='Moved';")
+    .replace("window.body=init.body instanceof", "if(at.pathname==='/spots'){asked.push('spots');return new Response(JSON.stringify(area==='B'?[{value:'b1',label:'Spot b1'},{value:'b2',label:'Spot b2'}]:[{value:'a1',label:'Spot a1'}]),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
+    .replace("['m-form',", "['m-form','m-form-link','m-drop-down',")
+feature("what is stored comes to a form without a transition too, with what is typed in it kept; a field another depends on does not clear it; a container goes to the record's new address", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(DEPENDS)
+        page.waitFor(() => text("AreaText") === "Area A" && idle())
+        page.evaluate(() => { const el = document.querySelector('#Info input[name="find"]'); el.value = "what I look for"; el.dispatchEvent(new Event("input", { bubbles: true })); named("Save").click(); return true })
+        page.waitFor(() => text("AreaText") === "Area B" && idle() && asked.includes("spots"))
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 60)))
+        return page.evaluate(() => {
+            const place = moqui.watch.forms().find((form) => form.$attrs.id === "Place")
+            return { status: document.querySelector('#Info input[name="status"]').value, find: document.querySelector('#Info input[name="find"]').value,
+                place: place.fields.area + place.fields.spot + place.fields.way, shown: document.querySelector("#Place").innerText.includes("Spot b2") }
+        })
+    },
+    then({ status, find, place, shown }) {
+        status == "Moved" && find == "what I look for"
+        // the first option, which it had before too
+        place == "Bb2air" && shown == true
+    }
+})
+
+// a list that is one form (transition on the form-list), its rows by number, and a form whose record has a version only while it is open
+const MULTI = PAGE.replace("'<div class=\"tbody\">'+order.lines", `'<m-form id="Stamp" name="Stamp" action="/stamp" :fields-initial="{orderId:\\'O1\\''+(order.held?'':',lastUpdatedStamp:\\'5\\'')+'}" v-slot="f">'+line('orderId','Order')+'</m-form>'+
+            '<m-form id="All" name="All" action="/all" :fields-initial="{_isMulti:\\'true\\''+order.lines.map(([id,count],at)=>',lineId_'+at+':\\''+id+'\\',count_'+at+':\\''+count+'\\'').join('')+'}" v-slot="f"><div class="tbody">'+
+                order.lines.map(([id,count],at)=>'<div class="tr">'+line('count_'+at,'Count '+at)+'</div>').join('')+'</div><q-btn type="submit" label="Save all"></q-btn></m-form>'+
+            '<div class="tbody">'+order.lines`)
+    .replace("const answers={", "const answers={'/all':()=>{window.sent=Object.fromEntries(window.body.entries());return '/apps/Order?orderId=O1';},")
+feature("a row that left a list is not posted by a later save, nor a field its form no longer has; what was typed goes with its row, and what was typed in the row that left can be copied", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(MULTI)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const form = (id) => page.evaluate((id) => { const { fields } = moqui.watch.forms().find((form) => form.$attrs.id === id); return Object.keys(fields).sort().map((name) => name + "=" + fields[name]).join() }, id)
+        const typeCount = (at, value) => page.evaluate(([at, value]) => { const el = document.querySelector('#All input[name="count_' + at + '"]'); el.focus(); el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); return true }, [at, value])
+        // the first line goes (its hold answers so), what was typed is of the first and the third
+        typeCount(0, "50")
+        typeCount(2, "90")
+        page.evaluate(() => { named("Put on hold").click(); return true })
+        page.waitFor(() => !!named("Hold it"))
+        pressed(page, "Hold it", 3)
+        page.waitFor(() => text("HeldBox") === "On hold" && document.querySelectorAll('#All input[name^="count_"]').length === 2)
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 60)))
+        const [all, stamp] = [form("All"), form("Stamp")]
+        const waits = page.evaluate(() => moqui.watch.kept.map((item) => item.mineText).join())
+        pressed(page, "Save all", 5)
+        return { all, stamp, waits, sent: page.evaluate(() => Object.keys(sent).filter((name) => /_\d$/.test(name)).sort().map((name) => name + "=" + sent[name]).join()) }
+    },
+    then({ all, stamp, waits, sent }) {
+        all == "_isMulti=true,count_0=7,count_1=90,lineId_0=L2,lineId_1=L3"
+        stamp == "orderId=O1"
+        waits == "50"
+        sent == "count_0=7,count_1=90,lineId_0=L2,lineId_1=L3"
+    }
+})
+
+// the record layout: an alert that comes before its body as a hint after it goes, none with an id
+const RECORD = PAGE.replace(`'<m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>'`, `(order.held?'<div class="alert">Held</div>':'')+'<div class="row m-record-body"><div class="m-record-main"><p contenteditable="true"></p><m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container></div></div>'+(order.held?'':'<i>Not held</i>')`)
+feature("the body of a record stays, with what is typed in it, when a save puts an alert before it", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(RECORD)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        page.evaluate(() => { window.body0 = document.querySelector(".m-record-body"); document.querySelector("[contenteditable]").textContent = "half a comment"; named("Put on hold").click(); return true })
+        page.waitFor(() => !!named("Hold it"))
+        pressed(page, "Hold it", 3)
+        page.waitFor(() => !!document.querySelector(".alert"))
+        return page.evaluate(() => ({ same: document.querySelector(".m-record-body") === body0, typed: document.querySelector("[contenteditable]").textContent, after: document.querySelector(".alert").nextElementSibling === body0 }))
+    },
+    then({ same, typed, after }) {
+        typed == "half a comment"
+        same == true
+        after == true
     }
 })

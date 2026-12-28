@@ -1,7 +1,8 @@
 // The conversion in effect between two units (org.moqui.impl.BasicServices.get#UomConversionFactor, which convert#Uom and
 // the conversions of Mantle read; Big-Reviews1 3.9): the direct row, else the inverse one (reverse), the row's own factor
 // and offset; of two rows that start at the same moment the one of the greater uomConversionId; a direct row before an
-// inverse one; an ended row not at all; and nothing (all null) for units no row relates. The spec's own units.
+// inverse one; an ended row not at all; and nothing (all null) for units no row relates. The spec's own units, and the
+// imperial volumes, the troy ounce and Mach of UnitData.xml.
 // Run: ./moq test framework --spec UomConversionFactor
 const S = "org.moqui.impl.BasicServices."
 const units = ["UCF_M", "UCF_CM", "UCF_KM", "UCF_MM", "UCF_IN", "UCF_FT", "UCF_C", "UCF_F", "UCF_YD"]
@@ -140,5 +141,40 @@ feature("none: all empty for units no row relates, the same unit a factor of 1, 
         same.factor == "1"
         same.uomConversionId == null
         amount.startsWith("error: ")
+    }
+})
+
+feature("the imperial volumes shipped: a gallon is 4.54609 litres, also in cubic metres and as its 160 fluid ounces", {
+    when() {
+        return {
+            cubicMetres: converted("VLIQ_galUK", "VDRY_m3", 1000),
+            ounces: converted("VLIQ_ozUK", "VLIQ_L", 160)
+        }
+    },
+    then({cubicMetres, ounces}) {
+        cubicMetres == 4.54609
+        ounces == 4.54609
+    }
+})
+
+feature("the troy ounce shipped: 175 are 12 pounds (avoirdupois), and as many grams by either row", {
+    when() {
+        return {
+            pounds: converted("WT_oz_tr", "WT_lb", 175),
+            grams: converted("WT_oz_tr", "WT_g", 175)
+        }
+    },
+    then({pounds, grams}) {
+        Math.abs(pounds - 12) < 0.000001
+        Math.abs(grams - 12 * 453.59237) < 0.0001
+    }
+})
+
+feature("Mach 1 shipped: the speed of sound at sea level, 340.29 metres a second", {
+    when() {
+        return {mach: converted("VEL_M", "VEL_m_s", 1)}
+    },
+    then({mach}) {
+        mach == 340.29
     }
 })

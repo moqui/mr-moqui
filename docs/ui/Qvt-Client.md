@@ -244,7 +244,10 @@ that changes nothing else on the page ([Practices-App-Dev](../dev/Practices-App-
 **Pages updated in place** (`update-in-place="true"` on a screen; `moqui.inPlace`). A save whose answer is the page shown makes that
 page anew: its elements, its panels' data, and what was typed elsewhere on it are gone. A screen with the attribute answers its merged
 `.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
-(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it.
+(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it, the parts of the
+record layout (`m-record-header`, `-body`, `-columns`, `-main`, `-side`, `-last`) by their class, others by their place among those
+beside them: give an `id` to the container, `container-row` or `row-col` around something that must stay (chatter, an open box) when a
+save adds or removes something before it.
 
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
   parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
@@ -252,11 +255,16 @@ page anew: its elements, its panels' data, and what was typed elsewhere on it ar
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
-  key is the new one; what was typed in other forms stays, in a list by the row's record. When a further save is answered meanwhile
+  key is the new one; what was typed in other forms stays, in a list by the row's record. Every form, one without a transition too,
+  holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
+  list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
+  for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
+  (`componentCache`), is not asked for; with any other the page loads as before.
 - **Panels that load their own data**: a component in the page with a `shellRefresh()` method is asked to read again
-  (`inPlace.panels`; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container` loads its screen again, in
-  place when that screen has the attribute too.
+  (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
+  loads its screen again, in place when that screen has the attribute too, or the new one when the page gives it another address.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
@@ -307,7 +315,8 @@ path is another screen. A field a form focused itself and the cursor leaves unto
 validation is reset as the blur comes, before Quasar's first-blur check runs); a submit, or an error already shown, ends that,
 so the submit's Required stays. A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
 dialog, not a list's row or add row, where the first letter is the entry's) lets
-the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
+the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys), also when it has the cursor back from a dialog or
+menu (`formFocus.lend`).
 
 **A form-list's `focus-field`** (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
 a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
@@ -688,7 +697,8 @@ key event of `B` with no Shift (an automation's) is `B`; with Caps Lock on (`get
 the Shift key decide, so Caps Lock changes no key: `g` chords, the row keys and `b` act as `g` and `b`, and Shift+b is `B`
 (what Shift does with Caps Lock to the character is the system's, so the key is not read then). With Ctrl, Alt or Cmd the
 Shift key counts. The terminal reads the character its terminal sends, where Caps Lock with b is `B` (TUI, Keys). A `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`) put a key on the button of each status
-it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation.
+it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation, or, where a click does not ask (`confirm="false"`), with
+one for the key alone (`data-shortcut-confirm`, `keymap.press`).
 Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
 screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
 the shell's create; the `?` overlay leaves out a screen key that a binding takes, and a chord whose first key a binding
@@ -698,7 +708,9 @@ element, so a confirmation, a disabled state and the dialog's opening are the el
 the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record
 screen whose form has a `focus-field` starts with the focus in that field: while it is empty and untouched (no character
 typed, no click in it, not left and come back to) the screen's keys act there too (`formFocus.placed`), so its first
-character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
+character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A dialog or menu that had the
+cursor and gives it straight back does not count as leaving it, also when the page was drawn again under the dialog, so an order is held
+and released by keys alone; a click or the focus anywhere else on the page does. A field the cursor
 came back to after its own submit (an entry row) and a dialog's field type as always.
 
 **Next and previous record** (`moqui.recordWalk`; plans/archive/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
