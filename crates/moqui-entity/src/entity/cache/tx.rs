@@ -636,8 +636,8 @@ fn pinned_row(
     Ok(values_of(meta, rows))
 }
 
-/// Whether `condition` pins every key field of a type-one relationship of `meta` to a row the frame created, so no row
-/// on the database refers to it and the frame's held creates are all the rows there are (Java's `listGet` shortcut,
+/// Whether `condition` pins every key field of a foreign key of `meta` to a row the frame created, so no row on the
+/// database refers to it and the frame's held creates are all the rows there are (Java's `listGet` shortcut,
 /// plans/archive/TX-Cache.md D3).
 fn pins_created_parent(facade: &EntityFacade, meta: &ReadMeta, token: u64, condition: Option<&Condition>) -> bool {
     if meta.one_keys.is_empty() {
