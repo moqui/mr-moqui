@@ -131,8 +131,9 @@ struct ReadMeta {
     pk_fields: Vec<String>,
     /// For the values made of rows held in memory.
     json: JsonFields,
-    /// Each type-one relationship: the related entity and the key pairs (this field, related field), for a list find
-    /// whose condition pins one to a row the frame created (plans/archive/TX-Cache.md D3).
+    /// Each relationship with a foreign key: the related entity and the key pairs (this field, related field), for a list
+    /// find whose condition pins one to a row the frame created (plans/archive/TX-Cache.md D3). A `one-nofk` is none, as a
+    /// stored row may name a record that is made after it: a project its profile, by the reverse of the profile's own.
     one_keys: Vec<(String, Vec<(String, String)>)>,
     /// What is watched of the entity's records, worked out when it is first asked for ([`watch_plan`]).
     watch: std::sync::OnceLock<Option<Arc<Plan>>>,
@@ -2649,9 +2650,7 @@ fn read_meta(facade: &EntityFacade, entity_name: &str) -> Result<Arc<ReadMeta>, 
             one_keys: entity
                 .relationships
                 .iter()
-                .filter(|relationship| {
-                    relationship.relationship_type.starts_with("one") && !relationship.key_pairs.is_empty()
-                })
+                .filter(|relationship| relationship.relationship_type == "one" && !relationship.key_pairs.is_empty())
                 .map(|relationship| (relationship.related.clone(), relationship.key_pairs.clone()))
                 .collect(),
             watch: std::sync::OnceLock::new(),
