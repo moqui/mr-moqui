@@ -2066,6 +2066,9 @@ carries the same lists as `extActions` and `extPanels`:
   one with a `permission` (a user permission) for a user without it, so an action most users of the screen would be refused
   is not offered to them. The target checks access again when it is called; a `condition` or `permission` only hides an
   item, it is never the authorization rule.
+- `app-root="Comms,BasicComms"` names the app roots an item is for, by their names under the apps root, where several apps
+  mount the same screen: under another app's mount it is left out. Without it the item shows under every mount, so an
+  action that belongs to one app (its own records, a page only its users open) names its roots. It too only hides.
 - Where the item's fields do not tell whether an action leads somewhere, the script of the app that adds it says so:
   `moqui.ext.offer(name, test)`, with `test(item)` true or false. It is read in a computed value, so a reactive object that is filled
   later shows the item then. An action no script speaks for goes by its `condition` alone.

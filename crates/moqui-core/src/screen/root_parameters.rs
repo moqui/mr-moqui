@@ -60,6 +60,12 @@ impl ScreenUrlInfo {
         self.path_defs.get(2)
     }
 
+    /// The name of [`Self::app_root`] in the path (`Comms`), as the apps root mounts it.
+    pub fn app_root_name(&self) -> Option<&str> {
+        self.app_root()?;
+        self.full_path.get(1).map(String::as_str)
+    }
+
     /// The page parameters of the path's app root, none for a path under no app root.
     pub fn page_parameters(&self) -> impl Iterator<Item = &ParameterDef> {
         self.app_root().into_iter().flat_map(|root| declared_by(root))
