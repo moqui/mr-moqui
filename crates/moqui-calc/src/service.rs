@@ -309,19 +309,28 @@ impl Access {
         }
     }
 
-    /// Whether an author ([`Access::authors`]) may change the document open in `room`. One who authors only under this
-    /// profile changes a document whose data the profile offers, or one over no data: the edits of a document go to all
-    /// its rooms, so a reader of the sales figures who authors under a profile of their own files would otherwise edit a
-    /// shared sales document by opening it under that profile.
-    fn may_change(&self, facade: &EntityFacade, room: &SharedRoom) -> bool {
-        match self {
-            Self::Tools => true,
-            Self::Profile(profile) => {
-                profile::may_author(None) || {
-                    let sheets = moqui_lib::sync::lock(room).data_sheets.clone();
-                    sheets.iter().all(|sheet| offers_sheet(facade, profile, sheet))
-                }
-            }
+    /// Whether an author ([`Access::authors`]) may change the document open in `room`, else the refusal. One who authors
+    /// only under this profile changes a saved document whose data the profile offers, or one over no data that is their
+    /// own: the edits of a document go to all its rooms, so a reader who authors under a profile of their own files
+    /// would otherwise edit any document shared with them by opening it under that profile. A sheet that is no document
+    /// yet is its one person's.
+    fn may_change(&self, facade: &EntityFacade, room: &SharedRoom) -> Result<(), &'static str> {
+        let Self::Profile(profile) = self else {
+            return Ok(());
+        };
+        if profile::may_author(None) {
+            return Ok(());
+        }
+        let (sheets, definition_id) = {
+            let room = moqui_lib::sync::lock(room);
+            (room.data_sheets.clone(), room.definition_id.clone())
+        };
+        if !sheets.iter().all(|sheet| offers_sheet(facade, profile, sheet)) {
+            return Err(OTHER_ACCESS);
+        }
+        match definition_id {
+            Some(id) if sheets.is_empty() && !owns_definition(facade, &id) => Err(OTHERS_DOCUMENT),
+            _ => Ok(()),
         }
     }
 
@@ -651,6 +660,25 @@ fn read_definition(definition_id: &str) -> Result<Json, Error> {
     Ok(definition)
 }
 
+/// Whether the saved document `definition_id` is the caller's own. One that cannot be read is not.
+fn owns_definition(facade: &EntityFacade, definition_id: &str) -> bool {
+    let row = facade.find("moqui.report.ReportDefinition").and_then(|find| {
+        find.eq("definitionId", Value::string(definition_id))
+            .disable_authz()
+            .one()
+    });
+    match row {
+        Ok(row) => {
+            let owner = row.as_ref().and_then(|row| row.get("ownerUserId")).map(to_plain_string);
+            owner.is_some_and(|owner| !owner.is_empty() && owner == user_id())
+        }
+        Err(err) => {
+            tracing::error!(document = %definition_id, error = %err, "The owner of a CalcGrid document could not be read");
+            false
+        }
+    }
+}
+
 fn data_sheets(body: &Json) -> Vec<DataSheet> {
     body["dataSheets"]
         .as_array()
@@ -667,8 +695,9 @@ fn data_sheets(body: &Json) -> Vec<DataSheet> {
         .collect()
 }
 
-/// The refusal of a change by one who may not make it under the access the document is open under ([`Access::may_change`]).
+/// The refusals of a change by one who may not make it under the access the document is open under ([`Access::may_change`]).
 const OTHER_ACCESS: &str = "This document is over data that this access does not offer: only its authors change it";
+const OTHERS_DOCUMENT: &str = "This document belongs to someone else: under this access you change only your own";
 
 const ROOM_GONE: &str = "ROOM_GONE: this document is no longer open on the server; open it again";
 
@@ -1315,8 +1344,8 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(shared_room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
-    if !access.may_change(facade, &shared_room) {
-        return refused(OTHER_ACCESS);
+    if let Err(refusal) = access.may_change(facade, &shared_room) {
+        return refused(refusal);
     }
     let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) else {
         return refused("no execution context is entered");
@@ -1443,8 +1472,8 @@ fn revert_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
-    if !access.may_change(facade, &room) {
-        return refused(OTHER_ACCESS);
+    if let Err(refusal) = access.may_change(facade, &room) {
+        return refused(refusal);
     }
     let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) else {
         return refused("no execution context is entered");
@@ -1623,8 +1652,8 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
-    if !access.may_change(facade, &room) {
-        return refused(OTHER_ACCESS);
+    if let Err(refusal) = access.may_change(facade, &room) {
+        return refused(refusal);
     }
     let mut ops: Vec<Json> = match parameters.get("ops").map(to_json) {
         Some(Json::Array(ops)) => ops,
@@ -1830,8 +1859,8 @@ fn take_back_calc_edit(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
-    if !access.may_change(facade, &room) {
-        return refused(OTHER_ACCESS);
+    if let Err(refusal) = access.may_change(facade, &room) {
+        return refused(refusal);
     }
     let kept = parameters.get("undo").map_or(Json::Null, to_json);
     let mut held = moqui_lib::sync::lock(&room);

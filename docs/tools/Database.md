@@ -371,8 +371,8 @@ What a person reads there is set in the authorization data, not in a document. A
   `get#CalcProfiles` says `canAuthor` for each. A holder of a profile who is no author under it opens the
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
   document they read, with the others who have it open; it is its owner's to save and delete. An author under one
-  profile alone changes only a document whose data that profile offers, or one over no data, so opening a shared sales
-  document under another profile gives its reader no edit of it.
+  profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
+  a shared document under another profile gives its reader no edit of it.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
   sheet over no data, under a profile an author's, saved and shared as any document.
 - **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,

@@ -68,6 +68,7 @@ spec({
         // each on its own: one already gone adds an error, which would stop the next delete
         const left = ["spec-calcgrid-revoke", "spec-calcgrid-revoke-board", "spec-calcgrid-params-board", "spec-calcgrid-ds", "spec-calcgrid-params",
             "spec-calcgrid-charts-board", "spec-calcgrid-charts", "spec-calcgrid-upload", "spec-calcgrid-alone", "spec-calcgrid-planted"]
+        left.push("spec-calcgrid-shared")
         for (let at = 0; at < 9; at++) left.push("spec-calcgrid-ds-" + at)
         for (const definitionId of left) {
             ec.service.sync().name("org.moqui.report.ReportServices.delete#Definition").parameters({definitionId}).disableAuthz().call()
@@ -861,6 +862,11 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         const again = ask("open#CalcDocument", {definitionId: "spec-calcgrid-upload", profileId: PROFILE})
         const readAgain = summary(again.out)
         ask("close#CalcDocument", {roomId: again.out.roomId})
+        // and one over no data, shared the same way
+        const typed = ask("open#CalcDocument", {blank: true}).out.roomId
+        const input = value => [{op: "input", sheet: 0, row: 1, column: 1, value}]
+        ask("edit#CalcDocument", {roomId: typed, ops: input("1000")})
+        const shared = ask("save#CalcDocument", {roomId: typed, definitionId: "spec-calcgrid-shared", title: "Typed", userGroupId: READERS}).out
         // refused: a sheet of the data sheet's name, no source under a profile, a file that is not a workbook
         const named = ask("open#CalcDocument", {profileId: PROFILE, source, workbookBytes: workbook("moqui.basic.Enumeration", ["=1"]), workbookName: "named.xlsx"})
         const alone = ask("open#CalcDocument", {profileId: PROFILE, workbookBytes: own, workbookName: "alone.xlsx"})
@@ -889,6 +895,7 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         theirs("close#CalcDocument", {roomId: reader.kept.out.roomId})
         const back = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-alone", profileId: FILES})
         reader.back = Array.from(back.out.sheets || []).map(sheet => sheet.name).join(",")
+        reader.ownChange = theirs("edit#CalcDocument", {roomId: back.out.roomId, profileId: FILES, ops: input("mine")}).errors
         theirs("close#CalcDocument", {roomId: back.out.roomId})
         ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-alone"}).disableAuthz().call()
         ec.message.clearErrors()
@@ -899,17 +906,20 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.csv = JSON.parse(theirs("get#CalcCells", {roomId: csv.roomId, profileId: FILES, sheet: 0, row: 2, column: 1, width: 2, height: 1}).out.blockJson).texts
             .map(cell => cell.text).concat(csv.sheets[0].name).join()
         theirs("close#CalcDocument", {roomId: csv.roomId})
-        // the document shared with them opens under either profile, and they change it under neither
-        reader.changes = [PROFILE, FILES].map(profileId => {
-            const roomId = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-upload", profileId}).out.roomId
-            const input = {roomId, profileId, ops: [{op: "input", sheet: 0, row: 9, column: 1, value: "theirs"}]}
-            const answers = [!!roomId, theirs("edit#CalcDocument", input).errors, theirs("revert#CalcDocument", {roomId, profileId}).errors]
+        // the documents shared with them open under either profile, and they change them under neither: not the one over data
+        // that their own profile does not offer, nor the one over no data, which is another's
+        reader.changes = [["upload", PROFILE], ["upload", FILES], ["shared", FILES]].map(([name, profileId]) => {
+            const roomId = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out.roomId
+            const answers = [!!roomId].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
+                .map(([verb, more]) => theirs(verb + "#CalcDocument", {roomId, profileId, ...more}).errors))
             theirs("close#CalcDocument", {roomId})
             return answers.join("; ")
         })
         assert.ok(ec.user.internalLoginUser("john.doe"))
         signedInAgo()
-        ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-upload"}).call()
+        reader.left = JSON.parse(ask("get#CalcCells", {roomId: shared.roomId, sheet: 0, row: 1, column: 1, width: 1, height: 1}).out.blockJson).texts[0].text
+        ask("close#CalcDocument", {roomId: shared.roomId})
+        for (const name of ["upload", "shared"]) ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-" + name}).call()
         ec.message.clearErrors()
         return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty, reader}
     },
@@ -935,8 +945,11 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.csv == "007,1.50,ids"
         reader.opened.asValues === false
         reader.opened.lost.length + reader.opened.leftOut.length == 0
-        reader.changes[0] == "true; Not available; Not available"
-        reader.changes[1].split("only its authors change it").length == 3
+        reader.ownChange == ""
+        reader.changes[0] == "true; Not available; Not available; Not available"
+        reader.changes[1].split("only its authors change it").length == 4
+        reader.changes[2].split("belongs to someone else").length == 4
+        reader.left == "1,000" || reader.left == "1000"
         !!garbage.errors
         !garbage.out.roomId
         !!empty.errors

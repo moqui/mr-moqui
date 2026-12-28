@@ -172,7 +172,8 @@
             filter), the access profiles they hold (profileId, description, and canAuthor: they make, edit and save
             documents under that one), and canAuthor (under the Tools app's access, or under every profile they hold). An
             author holds update on org.moqui.calc.document, for every profile, or on the profile's own artifact, for that
-            one alone: such an author changes a document only when the profile offers the data it is over.
+            one alone: such an author changes a document only when the profile offers the data it is over, or when it is over
+            no data and their own.
             A profile is an artifact group with the artifact org.moqui.calc.profile.[profileId] (inheritAuthz Y) and an
             artifact org.moqui.calc.entity.[entityName] (or a pattern) for each entity and view it offers, granted
             AUTHZT_ALWAYS for view, with the entity filter sets of the grant as its row scope.</description>
@@ -213,8 +214,8 @@
             bar, column, line, area or pie, categories and series of name and values, ranges), undo and redo. A data
             sheet's cells, rows, columns and name are not edited; its widths, heights and frozen panes are. The first edit
             refused is the call's error, the edits before it stay, and the room's state is answered either way. Under a
-            profile only an author edits. In a saved document's room the edits are the next row of its edit log, which
-            the document's other rooms follow; undo and redo, each alone, take back the caller's own last edit since the
+            profile only an author edits (which documents: get#CalcProfiles). In a saved document's room the edits are the
+            next row of its edit log, which the document's other rooms follow; undo and redo, each alone, take back the caller's own last edit since the
             document was saved, or their last undo. restore (sheet, row, column, cells: rows of contents as typed,
             styles: rows of the engine's styles), clearFormatting (a rectangle) and moveSheet (sheet, to) are edits too.
             An edit may name its cells by ref (Summary!B2:D20) in place of sheet, row, column, width and height, and
