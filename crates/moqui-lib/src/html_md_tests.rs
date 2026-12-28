@@ -485,6 +485,15 @@ fn a_document_keeps_its_parts_and_drops_what_it_hides() {
             "![A \\[pic\\]](_attachments/x.png)\n\nChart\n",
         ),
         ("<a href=\"c2.xhtml\">next</a>", "next\n"),
+        // of a drawing the pictures alone
+        (
+            "<div><svg viewBox=\"0 0 9 9\"><title>T</title><image width=\"9\" xlink:href=\"i/c.png\"/><text>x</text></svg></div>a",
+            "![](_attachments/c.png)\n\na\n",
+        ),
+        ("<svg><image href=\"c.png\"></image></svg>", "![](_attachments/c.png)\n"),
+        ("<svg><image href=\"c.svg\"/></svg><image href=\"d.png\"/>a", "a\n"),
+        ("<svg><g style=\"display:none\"><image href=\"c.png\"/></g></svg>a", "a\n"),
+        ("<div hidden><svg><image href=\"c.png\"/></svg></div><svg hidden><image href=\"d.png\"/></svg>a", "a\n"),
     ] {
         assert_eq!(doc(html), want, "{html}");
     }
