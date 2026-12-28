@@ -139,6 +139,45 @@ screen) with the extra path and query, and gives `callback` a component. It retu
   `.qvue` screen reads its query and builds its transitions' URLs from it wherever it is (`mScreen.path + '/saveTask'`); the members are getters,
   so a template or a watch on them follows a new load. `$root.currentParameters` stays the page's. The gallery's `QuickTask.qvue` uses it.
 
+## Page parameters
+
+A page of an app can be of one of several things the user has, such as one organization or household of two, and two tabs on two
+of them must each stay on theirs. So the page says which, and nothing of it is kept in the session. **A page parameter** is a
+`<parameter>` an app root (a screen right under `/apps`) declares with no `from` or `value`:
+
+```xml
+<parameter name="placeId" required-on-write="placeIds.length > 0"/>
+<always-actions><!-- the places of the user, and the one of this page: that asked for when it is theirs, else their first --></always-actions>
+```
+
+The root's always-actions settle the value and check that the user may have it; the framework only carries it
+(`crates/moqui-core/src/screen/root_parameters.rs`). An app root that declares an optional one is in the shell and the app list as any
+other, and one with a `required` parameter is in neither.
+
+- **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares.
+  In qvt, html and tui a single form, a list's header form, its Clear, its columns form, its row forms and its saved finds have it too,
+  but for a form with a field of that name, whose value goes. A template gets it with `getPageParameterMap()` of a URL.
+- **Requests of the page.** Every request of `moqui.request` to this site, and of a fetch or an upload of a screen's own that takes
+  `moqui.tabHeaders()`, has the header `X-Moqui-Page-Parameters` (`placeId=PLACE_B`, a query string). The server reads it only for a path under
+  a root that declares the name, and only where the request does not say it itself; then it is a parameter of the request as any
+  other. What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.
+- **What the page is of.** The menu data's answer says the values the root settled on, in the same header, with a name that has
+  none left blank. The first is the page's (`moqui.pageParameters`) until it loads anew, and it is put in the address when that said
+  none, so a bookmark, a reload and Back open the same page. `$root.setUrl`, `m-link` and the other links of the shell add it to a URL of
+  an app that declares the name. A page of an app that declares none keeps it for the way back.
+- **Another value is another page.** `setUrl` with a URL that names another value, or an answer that says another (the user no longer
+  has that one), opens it as a new document, so nothing drawn or half typed for one is shown or sent in the other. A notification's link is such a URL;
+  one that names none opens for the value of the page it is clicked in.
+- **Writes.** With `required-on-write` (`true`, or a condition read after the always-actions of the path), a transition with actions that is
+  not `read-only` is refused when it is sent no value, or two that differ (a form of one page sent from another), with a message to
+  open the page again. Nothing of it runs; for two values not even the always-actions. The address of a write never needs the parameter
+  (one with a query is refused): its form or the header has it.
+- **Later sends.** Chat's outbox keeps the page's values with each message, so one sent later, from another tab or by the desktop app,
+  goes where it was written.
+- **The terminal client** learns them from the header of a screen's answer and names them in what it asks from there.
+
+`moqui.request`'s option `pageParameters` sends other values than the page's (`{}` for none).
+
 ## The components the macros write
 
 `ScreenQvt.js` writes only these names for widgets. A widget binds with `v-model` (`modelValue`) inside a form, and with `model-value`
@@ -454,6 +493,7 @@ once per page load:
               notificationTopics: [ topic ],
               keymaps:          [ { scope, keys: [ { keys, label, url, action } ] } ],
               accountMenuItems: [ { label, icon, url, sequence } ] },
+            pageParameters: [ name ],                                 // the root's page parameters, when it declares any (below)
             recordScreens: { chatter: { url, renderModes } | null,     // the theme's record panels this app root mounts (R5)
                              recordFiles: { url, renderModes } | null } } ],
   shell: { trayToday, trayChat, trayNotifications, quickCreate, mailScreen, messagesScreen,   // links, or null
@@ -461,8 +501,8 @@ once per page load:
   counts: { ... } | null }
 ```
 
-- `apps` are the subscreens of the apps root (`/apps`, `webroot/apps.xml`) in menu order that are in the menu, take no parameters and that
-  the user may view, each authorized as the menu data authorizes a subscreen (a grant on a screen reaches the screens below it). An app
+- `apps` are the subscreens of the apps root (`/apps`, `webroot/apps.xml`) in menu order that are in the menu, need no parameter (none is
+  `required`; an optional one leaves the app in the shell) and that the user may view, each authorized as the menu data authorizes a subscreen (a grant on a screen reaches the screens below it). An app
   root that does not load, or whose providers fail, is logged by name and location and left out; the others are answered. `menu` lists
   what the drawer would to depth two, with the menu data's checks (`menu-include`, which may be an expression run per request, authorization, a required
   parameter left out); a disabled entry is left out. The menu entries are the palette's Screens group.
@@ -1926,7 +1966,7 @@ the chat tab (`moqui.chat.canShowRoom()`).
   server does now. "As of 7:04" and "5 min ago", the range of a report that ends now, and the values of fields no control
   shows need no mark.
 - A page with an `m-page-refresh` reads itself again, so it is not told.
-- `moqui.tabHeaders()` gives the header that names the tab, for a `fetch` that does not go through `moqui.request`. Without
+- `moqui.tabHeaders()` gives the header that names the tab (and that of the [page parameters](#page-parameters)), for a `fetch` that does not go through `moqui.request`. Without
   it a save made there is told to its own tab as one made elsewhere. Send it to the page's own server alone.
 - `m-watch-layer` in the shell's root draws the chips, the question about fields both changed and, where nothing floats (a
   phone), the notice as a bar; `m-watch-notice` is the notice in its floating window.

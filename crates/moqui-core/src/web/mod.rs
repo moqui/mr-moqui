@@ -281,6 +281,8 @@ impl WebResponse {
 
 struct WebSlot {
     parameters: BTreeMap<String, Value>,
+    /// [`set_page_parameters`].
+    page_parameters: Vec<(String, String)>,
     /// Uploaded files by field name, and `_fileUploadList`.
     multipart: BTreeMap<String, Value>,
     /// What the last response saved for this page, taken from the session when first asked for.
@@ -366,6 +368,7 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
     let previous = WEB.with(|slot| {
         slot.borrow_mut().replace(WebSlot {
             parameters,
+            page_parameters: Vec::new(),
             multipart: BTreeMap::new(),
             saved: None,
             error_parameters: BTreeMap::new(),
@@ -405,6 +408,36 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
 /// One request parameter, without copying the others.
 pub(crate) fn parameter(name: &str) -> Option<Value> {
     WEB.with(|slot| slot.borrow().as_ref().and_then(|web| web.parameters.get(name).cloned()))
+}
+
+/// Set a request parameter the request named elsewhere than in its query or body: a page parameter of its header.
+pub(crate) fn set_parameter(name: &str, value: Value) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.parameters.insert(name.to_string(), value);
+        }
+    });
+}
+
+/// Keep the page parameters the request's header names (`screen/root_parameters.rs`), for [`page_parameter`].
+pub(crate) fn set_page_parameters(named: Vec<(String, String)>) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.page_parameters = named;
+        }
+    });
+}
+
+/// The value the request's header names for a page parameter.
+pub(crate) fn page_parameter(name: &str) -> Option<String> {
+    WEB.with(|slot| {
+        slot.borrow().as_ref().and_then(|web| {
+            web.page_parameters
+                .iter()
+                .find(|(given, _)| given == name)
+                .map(|(_, value)| value.clone())
+        })
+    })
 }
 
 pub fn parameters() -> BTreeMap<String, Value> {

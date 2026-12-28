@@ -33,6 +33,12 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="value" type="xs:string"/>
         <xs:attribute name="required" default="false" type="boolean"><xs:annotation><xs:documentation>The parameter
             element is used in many places, only some (such as screen.parameter) use this attribute.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="required-on-write" type="xs:string"><xs:annotation><xs:documentation>For a screen.parameter of an
+            app root (a screen right under the apps root) with no from or value, which is what a page of the app is opened for
+            (docs/ui/Qvt-Client.md, Page parameters): true, or a condition read after the always-actions of the path, under
+            which a transition with actions that is not read-only has to be sent the parameter. A write that names none, or two
+            values that differ, is refused with a message to open the page again. The default, false, asks for
+            nothing.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <!-- ================== Widget Templates ==================== -->

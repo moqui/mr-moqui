@@ -41,7 +41,7 @@ use crate::{l10n, user, web};
 type Item = moqui_lib::object::ValueMap;
 
 /// The apps root under the root screen, and the link base of the `/qapps` page.
-const APPS_PATH: &str = "apps";
+const APPS_PATH: &str = super::root_parameters::APPS_NAME;
 const LINK_BASE: &str = "/qapps";
 /// The menu depth below an app root that the shell data lists (the palette's Screens group).
 const MENU_DEPTH: usize = 2;
@@ -629,7 +629,8 @@ fn apps_under(
         }
         match facade.screen_def(factory, &item.location) {
             Ok(def) => {
-                if !def.parameters.is_empty() || !menu::permitted_under(&parents, &def) {
+                // an app that cannot open without a value is not one to open from the launcher; one that takes a value is
+                if def.parameters.iter().any(|parameter| parameter.required) || !menu::permitted_under(&parents, &def) {
                     continue;
                 }
                 let mut defs = parents.clone();
@@ -847,8 +848,8 @@ impl<'a> Shell<'a> {
         })
     }
 
-    /// The app roots the user may open, in menu order: the subscreens of the apps root that are in its menu, take no
-    /// parameters and that the user may view under it, as the app list shows them. One that does not load is logged and
+    /// The app roots the user may open, in menu order: the subscreens of the apps root that are in its menu, need no
+    /// parameter and that the user may view under it, as the app list shows them. One that does not load is logged and
     /// left out; without an apps root there are none.
     fn apps(&self) -> Vec<App> {
         if !self.has_apps_root {
@@ -1003,6 +1004,13 @@ impl<'a> Shell<'a> {
         out.insert("menu".to_string(), Value::List(menu));
         out.insert("providers".to_string(), self.providers(app, quick_create)?);
         out.insert("recordScreens".to_string(), self.record_screens(app, record_names));
+        // the names a page of the app is opened with, which the client adds to a link of its own to the app
+        let names: Vec<Value> = super::root_parameters::declared_by(&app.def)
+            .map(|parameter| Value::string(&parameter.name))
+            .collect();
+        if !names.is_empty() {
+            out.insert("pageParameters".to_string(), Value::List(names));
+        }
         Ok(Some(Value::Map(out)))
     }
 

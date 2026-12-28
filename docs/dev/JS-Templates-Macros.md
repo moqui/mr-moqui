@@ -322,7 +322,8 @@ URLs (`host/urls.rs`):
 A URL object has `path`, `url`, `pathWithParams` and `readOnly`, and the methods of Java's `UrlInstance`: `getPath()`,
 `getUrl()`, `getPathWithParams()`, `getUrlWithParams(extension)`, `getScreenOnlyPath()`, `getScreenPathUrl()`,
 `getMinimalPathUrl()`, `isReadOnly()`, `isScreenUrl()`, `isTransition()`, `getTransitionMethod()`,
-`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, and
+`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, `getPageParameterMap()` (those of its parameters that are page
+parameters of its app root, [Qvt-Client](../ui/Qvt-Client.md#page-parameters), which a form or a link to the URL has to have), and
 `addParameter(name, value)`, `addParameters(map)` and `removeParameter(name)`, which change the URL and return it.
 
 Theme, menus and the shell:

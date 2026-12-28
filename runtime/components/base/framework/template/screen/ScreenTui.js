@@ -1416,15 +1416,17 @@ try {
             const $saveUrl = sri.buildUrl("formSaveFind");
             if ($saveUrl && !$saveUrl.getDisableLink()) {
                 const $base = sri.getScreenUrlInstance().path;
+                const $pageParams = sri.getScreenUrlInstance().getPageParameterMap();
+                const $pageQuery = Object.keys($pageParams).map(($key) => "&" + encodeURIComponent($key) + "=" + encodeURIComponent($pageParams[$key])).join("");
                 const $active = String(ec.context.get("formListFindId") || "");
                 const $default = String(sri.getUserDefaultFormListFindId() || "");
                 const $finds = [];
                 for (const $find of Array.from(sri.getUserFormListFinds(${jsString(formName)}) || [])) {
                     const $id = String(($find.formListFind && $find.formListFind.formListFindId) || "");
                     if (!$id) continue;
-                    $finds.push({id:$id,name:String($find.description || $id),url:$base + "?formListFindId=" + encodeURIComponent($id),active:$id === $active,default:$id === $default,mine:String($find.isByUserId) === "true"});
+                    $finds.push({id:$id,name:String($find.description || $id),url:$base + "?formListFindId=" + encodeURIComponent($id) + $pageQuery,active:$id === $active,default:$id === $default,mine:String($find.isByUserId) === "true"});
                 }
-                $list.savedFinds = {saveUrl:$saveUrl.path,formLocation:String(sri.getSavedFindFullLocation(${jsString(formName)}) || ""),parameters:$findParameters(),clearUrl:$base + "?formListFindId=_clear",finds:$finds};
+                $list.savedFinds = {saveUrl:$saveUrl.path,formLocation:String(sri.getSavedFindFullLocation(${jsString(formName)}) || ""),parameters:$findParameters(),clearUrl:$base + "?formListFindId=_clear" + $pageQuery,finds:$finds};
             }
         } catch ($err) {
             ${fail("saved finds")}

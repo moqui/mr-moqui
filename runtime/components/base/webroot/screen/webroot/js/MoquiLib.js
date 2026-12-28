@@ -915,7 +915,73 @@
         },
 
         // The header that says which tab of the browser a request to this server is of (WebrootWatch.js), for a fetch of one's own.
-        tabHeaders: () => (moqui.watch ? moqui.watch.headers() : {}),
+        // With it go the page parameters, as moqui.request sends them.
+        tabHeaders: () => Object.assign(moqui.watch ? moqui.watch.headers() : {}, moqui.pageHeaders()),
+
+        // ---- page parameters (docs/ui/Qvt-Client.md, "Page parameters") ----
+
+        // What this page was opened for, as the parameters an app's root declares ({householdPartyId: "100001"}): the first value the
+        // server answers is this page's until it is loaded anew, so two tabs on two values each stay on theirs.
+        PAGE_PARAMETERS: "X-Moqui-Page-Parameters",
+        pageParameters: {},
+        // the names each app root declares, as the shell data and the menu data's answers say them ({home: ["householdPartyId"]})
+        pageParameterNames: {},
+        isOtherSite: (url) => { try { return new URL(url, root.location.href).origin !== root.location.origin; } catch (_) { return true; } },
+        // for a request to this site: the server reads them only for a path under a root that declares them
+        pageHeaders(parameters) {
+            const text = moqui.objToSearch(parameters || moqui.pageParameters);
+            return text ? { [moqui.PAGE_PARAMETERS]: text } : {};
+        },
+        // the names the app of a url of this site declares, the page's own address (/qapps/...) or the screens' (/apps/...)
+        pageParametersNamedFor(url) {
+            let path = String(url || "").replace(/[?#].*$/, "");
+            const origin = root.location.origin;
+            if (origin && path.indexOf(origin + "/") === 0) path = path.slice(origin.length);
+            if (moqui.appRootPath && path.indexOf(moqui.appRootPath + "/") === 0) path = path.slice(moqui.appRootPath.length);
+            const at = /^\/q?apps\/([^/]+)/.exec(path);
+            const names = at && Object.prototype.hasOwnProperty.call(moqui.pageParameterNames, at[1]) ? moqui.pageParameterNames[at[1]] : null;
+            return names || [];
+        },
+        // the page's values of those names
+        pageParametersFor(url) {
+            const out = {};
+            moqui.pageParametersNamedFor(url).forEach((name) => { if (moqui.pageParameters[name]) out[name] = moqui.pageParameters[name]; });
+            return out;
+        },
+        // A url of this site with the page's values of the names its app declares and it does not say itself: for a link, and for
+        // what the browser fetches by itself (a download, an image), whose request has no header of ours.
+        withPageParameters(url) {
+            const values = moqui.pageParametersFor(url);
+            const names = Object.keys(values);
+            if (!names.length) return url;
+            const [, address, hash] = /^([^#]*)(#.*)?$/.exec(url);
+            const query = address.indexOf("?") < 0 ? "" : address.slice(address.indexOf("?") + 1);
+            const said = moqui.searchToObj(query);
+            const missing = names.filter((name) => said[name] === undefined || String(said[name]) === "");
+            if (!missing.length) return url;
+            missing.forEach((name) => { delete said[name]; values[name] = moqui.pageParameters[name]; });
+            const kept = query.split("&").filter((part) => part && !missing.some((name) => part === encodeURIComponent(name) || part.indexOf(encodeURIComponent(name) + "=") === 0));
+            missing.forEach((name) => kept.push(encodeURIComponent(name) + "=" + encodeURIComponent(values[name])));
+            return address.replace(/\?.*$/, "") + "?" + kept.join("&") + (hash || "");
+        },
+        // whether a url names another value of a page parameter than the page has: it is another page's, in a document of its own
+        ofOtherPage(url) {
+            const values = moqui.pageParametersFor(url);
+            const names = Object.keys(values);
+            if (!names.length) return false;
+            const said = moqui.parseHref(url).query;
+            return names.some((name) => said[name] !== undefined && [].concat(said[name]).some((value) => String(value) !== "" && String(value) !== values[name]));
+        },
+        // Read what an answer about the page at url (the menu data's) says of its page parameters: their names are kept, and their
+        // values come back, "" for one that has none; null when its app declares none.
+        toldPageParameters(url, headers) {
+            const text = headers && moqui.isFunction(headers.get) ? headers.get(moqui.PAGE_PARAMETERS) : null;
+            if (!text) return null;
+            const told = moqui.searchToObj(text);
+            const at = /\/q?apps\/([^/?#]+)/.exec(url);
+            if (at) moqui.pageParameterNames[at[1]] = Object.keys(told);
+            return told;
+        },
 
         // load (options): the act that this request is made for. watch: the part of the page it loads (WebrootWatch.js). fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
@@ -931,6 +997,9 @@
                     if (targetOrigin === root.location.origin) headers["X-Moqui-Page-Trace"] = moqui.pageTraceId;
                 } catch (_) { /* the ordinary fetch path reports malformed URLs */ }
             }
+            // what the page was opened for, or pageParameters (options) for a request that is not of the page as it is now
+            const pageHeaders = moqui.pageHeaders(opts.pageParameters);
+            if (pageHeaders[moqui.PAGE_PARAMETERS] && !moqui.isOtherSite(url)) Object.assign(headers, pageHeaders);
             if (method !== "GET" && moqui.sessionToken && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = moqui.sessionToken;
             // a page opened as a preview of proposed screen text (moquiPreview in its URL, a dev instance) asks for every
             // part of itself the same way (plans/archive/design-dev-aide.md F14)

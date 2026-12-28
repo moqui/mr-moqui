@@ -993,6 +993,12 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         return Ok(());
     }
 
+    // what the page the request is of was opened for, where the request does not say it itself (root_parameters.rs)
+    web::set_page_parameters(super::root_parameters::named_in(job.request));
+    let filled = super::root_parameters::filled(job, &info);
+    let with_page = filled.as_ref().map(|parameters| Job { parameters, ..*job });
+    let job = with_page.as_ref().unwrap_or(job);
+
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
@@ -1365,6 +1371,11 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
                 actions.run()?;
             }
         }
+    }
+
+    // the terminal client keeps what the page was opened for, and names it in what it asks from there
+    if state.render_mode == "tui" {
+        super::root_parameters::tell(info);
     }
 
     // A screen that sets saveFilename makes the response a download.
@@ -2438,6 +2449,12 @@ fn run_transition_steps(
     // and its own frame below is only recorded and counted (BOSS ADM-UI-001). A screen granted without inheritance
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
+    // a write that names two values of a page parameter runs nothing, not the always-actions, which would take one of them
+    let writes = !transition.read_only && runs_actions(transition);
+    if writes && super::root_parameters::write_differs(job, info) {
+        web::send_json_error(400, &super::root_parameters::open_again());
+        return Ok(Step::Sent);
+    }
     let mut frames = Frames::default();
     let mark = enter_path(info, state, &mut frames, screen_decides)?;
     let screen = Arc::clone(&info.target_screen);
@@ -2467,6 +2484,17 @@ fn run_transition_steps(
         Tarpit::Count,
     )?;
     frames.hit_detail(Some(&state.content_type), true);
+
+    // nor does one that names none of a page parameter its root wants named, now that the always-actions say whether it does
+    if writes && !path_error_since(mark) && super::root_parameters::write_names_none(job, info)? {
+        let refused = super::root_parameters::open_again();
+        ExecutionContext::with_current(|ec| ec.message().add_error(refused));
+        let response = transition
+            .error_response
+            .as_ref()
+            .unwrap_or(&transition.default_response);
+        return Ok(Step::Respond(response.clone()));
+    }
 
     set_all_parameters(info, transition)?;
     // After the path parameters and `from` values are in, it is too late to supply a required parameter.
@@ -2519,6 +2547,7 @@ fn run_transition_steps(
                     required: false,
                     from: None,
                     value: Some(super::saved_finds::template_literal(&id)),
+                    required_on_write: None,
                 });
             }
             return Ok(Step::Respond(response));

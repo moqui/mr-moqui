@@ -327,6 +327,50 @@ fn a_parent_level_names_its_page_and_leaves_the_base_at_the_leaf() {
     );
 }
 
+/// What a screen's answer says it was opened for goes with what is asked from there, but for what the request names
+/// itself (docs/ui/Qvt-Client.md, "Page parameters"), and with nothing asked by the next user.
+#[test]
+fn a_screens_page_parameters_go_with_what_is_asked_from_it() {
+    struct Opened(Arc<Mutex<Vec<(String, String)>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let body = serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] });
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            if ask.path.starts_with("/apps/house") {
+                let told = "houseId=H%202&roomId=".to_string();
+                headers.push((moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(), told));
+            }
+            lock(&self.0).push((ask.path, ask.page_parameters));
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let none = BTreeMap::new();
+    let own = BTreeMap::from([("houseId".to_string(), "H1".to_string())]);
+    link.navigation("/apps/house/Find", &none);
+    link.transition("save", "", &none).unwrap();
+    link.transition("save", "", &own).unwrap();
+    link.navigation("/apps/other", &none);
+    link.login("bob", "secret", "").unwrap();
+    link.navigation("/apps/other", &none);
+    let sent: Vec<String> = lock(&asked).iter().map(|(_, sent)| sent.clone()).collect();
+    assert_eq!(sent, ["", "houseId=H+2", "", "houseId=H+2", ""]);
+}
+
 /// One request a [`Transport`] got: its path, method, parameters and whether it asked for JSON.
 type Asked = (String, String, BTreeMap<String, String>, bool);
 

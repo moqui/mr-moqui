@@ -21,7 +21,7 @@ function renderList({ saved = true, header = true, denied = false, hideNav = fal
     const url = () => ({
         path: '/qapps/FindThing', getDisableLink: () => denied,
         cloneUrlInstance: url, removeParameter() { return this; },
-        getParameterMap: () => ({ statusId: 'PmntProposed' }),
+        getParameterMap: () => ({ statusId: 'PmntProposed' }), getPageParameterMap: () => ({}),
         addParameter(name, value) { this.pathWithParams = this.path + '?' + name + '=' + value; return this; }
     });
     const context = {
@@ -398,7 +398,7 @@ feature('a visible-when or require-when after a widget leaves the value the widg
             coEditForm: () => null,
             write: text => { html += text; }, getFieldValuePlainString: field => ({ groups: '[ONE, TWO]', due: '1798000000000' })[field.attrs.name],
             getFieldValueString: () => '2026-12-23', getNamedValuePlain: () => null, getFormSavedErrors: () => null,
-            makeUrlByType: () => ({ path: '/qapps/save', getDisableLink: () => false, isScreenUrl: () => false, isTransition: () => true,
+            makeUrlByType: () => ({ path: '/qapps/save', getPageParameterMap: () => ({}), getDisableLink: () => false, isScreenUrl: () => false, isTransition: () => true,
                 getTransitionMethod: () => 'post', isReadOnly: () => false })
         },
         ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }

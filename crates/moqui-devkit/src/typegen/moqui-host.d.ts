@@ -2098,6 +2098,8 @@ interface MoquiScreenUrl {
     removeParameter(name: string): MoquiScreenUrl;
     getParameterMap(): MoquiMap;
     getPassThroughParameterMap(): MoquiMap;
+    /** The parameters that are page parameters of the URL's app root, with a value (docs/ui/Qvt-Client.md, "Page parameters"). */
+    getPageParameterMap(): MoquiMap;
 }
 
 interface MoquiScreenDefInfo {

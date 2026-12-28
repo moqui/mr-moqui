@@ -51,6 +51,7 @@ pub use public_site::is_site_host as is_public_site_host;
 pub use public_site::screen_path_names;
 pub use public_site::site_ids as public_site_ids;
 mod render;
+mod root_parameters;
 pub(crate) mod saved_finds;
 pub(crate) mod scan;
 mod schema;
@@ -114,6 +115,7 @@ pub use render::{
     make_render, save_screen_last_info, send_redirect_and_stop_render, with_current_render, RenderOutput, RenderState,
     ScreenRender,
 };
+pub use root_parameters::PAGE_PARAMETERS_HEADER;
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
 pub use url::{encode_path_name, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};

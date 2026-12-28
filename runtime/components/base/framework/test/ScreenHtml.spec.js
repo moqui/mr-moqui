@@ -61,7 +61,7 @@ function renderList({ fields = [], columns = [], header = true, skipHeader = fal
         cloneUrlInstance: () => url(),
         removeParameter() { return this; },
         addParameter(name, value) { this.url = '/apps/FindOrder?' + name + '=' + encodeURIComponent(value); return this; },
-        getParameterMap: () => ({}), getUrlWithParams() { return this.url; }
+        getParameterMap: () => ({}), getPageParameterMap: () => ({}), getUrlWithParams() { return this.url; }
     });
     const context = {
         footer_scripts: new Set(), footer_stylesheets: new Set(),

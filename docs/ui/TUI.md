@@ -564,7 +564,9 @@ above a screen they may open (a self-service area under an app's area), answers 
 the subscreens they may open and nothing else of its own ([Attack-Surface](../security/Attack-Surface-Web.md#parent-frames)).
 A parent that renders as itself takes the menu items' `inPath` (`sri.getMenuItems()`, its tab bar's active tab) from
 that screen's path, when it is on the parent's screens below it, as a render of the whole path does: a screen that marks
-its current tab by `tab.inPath` (Product 360) marks it in the terminal too. Internal
+its current tab by `tab.inPath` (Product 360) marks it in the terminal too. What a screen's answer says it was opened for (its
+app root's [page parameters](Qvt-Client.md#page-parameters), in `X-Moqui-Page-Parameters`) is sent in the same header with what
+is asked from there, unless the request names it itself. Internal
 links under `/qapps` use the terminal's `/apps` mount, a download reached by following a link included; explicitly
 opening a link in the browser preserves its browser address, as do external links. A form's or transition's own
 JSON request keeps its authored route.

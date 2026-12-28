@@ -228,7 +228,7 @@ const SERVICES: &str = r#"<services>
 </services>"#;
 
 /// [`ROOT`] and an apps root with: `open`, which everyone may view, with a menu three deep and every kind of provider;
-/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which takes a parameter;
+/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which needs a parameter;
 /// and `hidden`, out of the menu. `open` mounts a `Chatter` panel (a `.qvue` one, as BOSS's apps mount `Shared/Chatter`)
 /// and no `RecordFiles`. The services are under `service/test`.
 fn tree(name: &str) -> PathBuf {
@@ -354,7 +354,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/Needs.xml",
-        r#"<screen require-authentication="false"><parameter name="needId"/><widgets/></screen>"#,
+        r#"<screen require-authentication="false"><parameter name="needId" required="true"/><widgets/></screen>"#,
     );
     write("Apps/Hidden.xml", &plain("Hidden"));
     write("service/test/Shell.xml", SERVICES);
@@ -567,7 +567,7 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         get(&world, &root, Some("plain"), "/shellData", &[])
     });
     assert_eq!(status, 200, "{data}");
-    // the app list's set and order: secret needs ADMIN, broken does not parse, needs takes a parameter, hidden is not in the menu
+    // the app list's set and order: secret needs ADMIN, broken does not parse, needs needs a parameter, hidden is not in the menu
     assert_eq!(names(&data["apps"], "name"), ["open"], "{data}");
     let open = &data["apps"][0];
     assert_eq!(open["title"], "Open App");

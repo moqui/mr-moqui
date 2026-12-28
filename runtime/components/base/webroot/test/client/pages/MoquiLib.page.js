@@ -245,6 +245,35 @@ test("request does not send an address longer than the server takes", async () =
     } finally { moqui.config = config; delete globalThis.fetch; }
 });
 
+// docs/ui/Qvt-Client.md, "Page parameters"
+test("what the page was opened for goes with its requests to this site and in the links of the apps that declare it", async () => {
+    const kept = [moqui.pageParameters, moqui.pageParameterNames];
+    const sent = [];
+    globalThis.fetch = (url, init) => {
+        sent.push(init.headers[moqui.PAGE_PARAMETERS]);
+        return Promise.resolve({ ok: true, status: 200, statusText: "", headers: new Map(), text: () => Promise.resolve("{}") });
+    };
+    try {
+        moqui.pageParameters = { placeId: "P 1" };
+        moqui.pageParameterNames = {};
+        const told = new Map([[moqui.PAGE_PARAMETERS, "placeId=P%201&roomId="]]);
+        assert.deepEqual(moqui.toldPageParameters("/qapps/home/Find", told), { placeId: "P 1", roomId: "" });
+        assert.equal(moqui.toldPageParameters("/qapps/plain", new Map()), null);
+        await moqui.request("/apps/plain/data");
+        await moqui.request(window.location.origin + "/apps/home/data");
+        await moqui.request("https://elsewhere.test/data");
+        // a request that is not of the page as it is now says its own, or none
+        await moqui.request("/apps/home/send", { pageParameters: {} });
+        assert.deepEqual(sent, ["placeId=P%201", "placeId=P%201", undefined, undefined]);
+        assert.deepEqual(moqui.tabHeaders(), { [moqui.PAGE_PARAMETERS]: "placeId=P%201" });
+        const linked = [["/apps/home/Find", "/apps/home/Find?placeId=P%201"], ["/qapps/home?a=1&placeId=#top", "/qapps/home?a=1&placeId=P%201#top"],
+            ["/apps/home/Find?placeId=P2", "/apps/home/Find?placeId=P2"], ["/apps/plain?a=1", "/apps/plain?a=1"], ["/apps/homestead", "/apps/homestead"]];
+        linked.forEach(([url, expected]) => assert.equal(moqui.withPageParameters(url), expected));
+        assert.deepEqual(["?placeId=P2", "?placeId=P%201", "?placeId=", ""].map((query) => moqui.ofOtherPage("/qapps/home/Find" + query)), [true, false, false, false]);
+        assert.equal(moqui.ofOtherPage("/qapps/plain?placeId=P2"), false);
+    } finally { [moqui.pageParameters, moqui.pageParameterNames] = kept; delete globalThis.fetch; }
+});
+
 test("a qjs response is an object expression, define, or statements", () => {
     assert.equal(moqui.evalComponentJs("{ data: function () { return { a: 1 }; } }").data().a, 1);
     assert.equal(moqui.evalComponentJs("define([], function () { return { name: 'D' }; });").name, "D");

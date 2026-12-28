@@ -3,7 +3,7 @@
 // the tarpits off, with the users test/ClientFixtures.spec.js makes (plans/archive/ClientTestHarness.md 6, 7, 8) and the
 // MCP server with its OAuth on (for the proofs of test/proofs/V10OAuth, whose suite has the same server). The
 // load run and the tarpit case are acceptance tests (test/acceptance/client).
-suite(["SecurityAccess", "SecurityHeaders", "SecurityAuthn", "SecurityScreens", "SecurityRest", "SecurityDevice"], {
+suite(["SecurityAccess", "SecurityHeaders", "SecurityAuthn", "SecurityScreens", "SecurityRest", "SecurityDevice", "PageParametersPage"], {
     server: { components: ["framework"], specs: ["ClientFixtures"], conf: "conf/MoquiLoadTestConf.xml",
         properties: { moqui_conf__llm_facade__mcp__server_enabled: "true", moqui_conf__llm_facade__mcp__oauth_enabled: "true" } },
 })

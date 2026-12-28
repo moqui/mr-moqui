@@ -492,6 +492,19 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         await chat.flush(true);
         assert.equal(requests.length, 3);
         assert.deepEqual(chat.state.outbox, []);
+        // what the page was opened for stays with a message that waits, though the page that sends it is of another place
+        const names = [moqui.pageParameters, moqui.pageParameterNames];
+        try {
+            moqui.pageParameterNames = { chat: ["placeId"] };
+            moqui.pageParameters = { placeId: "P1" };
+            answers.push({ status: 0 });
+            await chat.send(item("c2b"));
+            moqui.pageParameters = { placeId: "P2" };
+            await chat.flush(true);
+            assert.deepEqual([requests.at(-1).params.placeId, requests.at(-1).params.body], ["P1", "<p>hi</p>"]);
+            requests.length = 3;
+        } finally { [moqui.pageParameters, moqui.pageParameterNames] = names; }
+        sent.pop();
         // signed out: held until the next flush that sends all
         answers.push({ status: 403 });
         await chat.send(item("c3"));

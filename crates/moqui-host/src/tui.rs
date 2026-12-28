@@ -24,9 +24,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
-use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
+use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PARAMETERS_HEADER, PAGE_PATH_HEADER};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
+use moqui_lib::string::url_encode;
 use moqui_lib::sync::lock;
 use moqui_tui::{
     counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkCall, LinkError, Look, Mark, MenuItem,
@@ -55,6 +56,9 @@ pub struct Ask {
     /// For a level above the leaf, the leaf's path (no query): sent as `X-Moqui-Page-Path`, so a level the user may not
     /// open alone answers as that page's frame (docs/security/Attack-Surface-Web.md, "Parent frames"). Empty otherwise.
     pub page: String,
+    /// What the screen shown was opened for, sent as `X-Moqui-Page-Parameters` (docs/ui/Qvt-Client.md, "Page parameters"),
+    /// without what the request names itself. Empty for a screen with none; [`Link`] sets it.
+    pub page_parameters: String,
 }
 
 thread_local! {
@@ -172,6 +176,7 @@ pub(crate) fn create_initial_admin_over<T: Transport + ?Sized>(
         tui: false,
         remember: false,
         page: String::new(),
+        page_parameters: String::new(),
     })?;
     // the transition's redirect to the Login screen is its success
     if (300..400).contains(&output.status) {
@@ -242,6 +247,8 @@ pub struct Link<T> {
     transport: T,
     /// The path of the last level that rendered, used to resolve a relative transition or options url.
     last_path: Arc<Mutex<String>>,
+    /// The page parameters the last screen's answer told, by name.
+    page_parameters: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 enum NavigationReply {
@@ -306,6 +313,7 @@ impl<T: Transport> Link<T> {
         Self {
             transport,
             last_path: Arc::new(Mutex::new(String::new())),
+            page_parameters: Arc::default(),
         }
     }
 
@@ -319,8 +327,20 @@ impl<T: Transport> Link<T> {
     ///
     /// Returns [`LinkError::Remote`] when the menu request fails or the body is not a JSON array.
     pub fn menu(&self, path: &str) -> Result<Vec<MenuItem>, LinkError> {
-        let output = self.transport.send(Ask::get(menu_url(path)))?;
+        let output = self.send(Ask::get(menu_url(path)))?;
         menu_from(&output)
+    }
+
+    /// Send `ask` with what the screen shown was opened for, but for what the request names itself: a form's own hidden
+    /// value is that of the screen it was drawn in.
+    fn send(&self, mut ask: Ask) -> Result<RenderOutput, LinkError> {
+        ask.page_parameters = lock(&self.page_parameters)
+            .iter()
+            .filter(|(name, value)| !value.is_empty() && ask.parameters.get(*name).is_none_or(String::is_empty))
+            .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.transport.send(ask)
     }
 
     fn absolute(&self, url: &str) -> String {
@@ -342,7 +362,7 @@ impl<T: Transport> Link<T> {
         for _ in 0..FRAGMENT_REDIRECTS {
             let mut ask = self.tui_ask(path.clone(), &parameters, true);
             ask.page = page.to_string();
-            let output = self.transport.send(ask)?;
+            let output = self.send(ask)?;
             if !(300..400).contains(&output.status) && is_attachment(&output) {
                 check_status(&output)?;
                 return Ok(NavigationReply::Attachment(raw_body(output)));
@@ -357,6 +377,9 @@ impl<T: Transport> Link<T> {
             model.messages = carried;
             if page.is_empty() {
                 *lock(&self.last_path) = model.screen.path.clone();
+                if let Some(told) = output.header(PAGE_PARAMETERS_HEADER) {
+                    lock(&self.page_parameters).extend(moqui_core::web::form_pairs(told));
+                }
             }
             return Ok(NavigationReply::Screen(Box::new(model)));
         }
@@ -376,7 +399,7 @@ impl<T: Transport> Link<T> {
         parameters: &BTreeMap<String, String>,
         remember: bool,
     ) -> Result<RenderOutput, LinkError> {
-        self.transport.send(self.tui_ask(path, parameters, remember))
+        self.send(self.tui_ask(path, parameters, remember))
     }
 
     fn tui_ask(&self, path: String, parameters: &BTreeMap<String, String>, remember: bool) -> Ask {
@@ -388,6 +411,7 @@ impl<T: Transport> Link<T> {
             tui: true,
             remember,
             page: String::new(),
+            page_parameters: String::new(),
         }
     }
 
@@ -420,7 +444,7 @@ impl<T: Transport> Link<T> {
         for _ in 0..FRAGMENT_REDIRECTS {
             let mut ask = self.tui_ask(path.clone(), &asked, false);
             ask.page.clone_from(page);
-            let output = self.transport.send(ask)?;
+            let output = self.send(ask)?;
             if Mark::of(output.header(moqui_core::watch::WATCHED_HEADER)) == Mark::Refused {
                 return Ok(None);
             }
@@ -452,6 +476,7 @@ impl<T: Transport> Link<T> {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
         }
     }
 }
@@ -466,6 +491,7 @@ impl Ask {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
         }
     }
 }
@@ -558,6 +584,7 @@ impl HostLink {
                 ..self.transport.clone()
             },
             last_path: Arc::clone(&self.last_path),
+            page_parameters: Arc::clone(&self.page_parameters),
         }
     }
 
@@ -738,6 +765,9 @@ impl Transport for InProcess {
             }
             if !ask.page.is_empty() {
                 render = render.header(PAGE_PATH_HEADER, page_path_header(&ask.page));
+            }
+            if !ask.page_parameters.is_empty() {
+                render = render.header(PAGE_PARAMETERS_HEADER, ask.page_parameters);
             }
             if let Some(tab) = &tab {
                 render = render.header(moqui_core::watch::TAB_HEADER, tab.header.clone());
@@ -1023,7 +1053,7 @@ impl<T: Transport> ScreenLink for Link<T> {
         parameters: &BTreeMap<String, String>,
     ) -> Result<serde_json::Value, LinkError> {
         let ask = self.ask(url, method, "GET", parameters, true);
-        let result = self.transport.send(ask).and_then(|output| {
+        let result = self.send(ask).and_then(|output| {
             check_status(&output)?;
             let text = output.body_text();
             Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
@@ -1059,7 +1089,7 @@ impl<T: Transport> ScreenLink for Link<T> {
 
     /// A file: an export, as the server renders it, with its type and name.
     fn raw(&self, url: &str, parameters: &BTreeMap<String, String>) -> Result<RawBody, LinkError> {
-        let output = self.transport.send(self.ask(url, "", "GET", parameters, false))?;
+        let output = self.send(self.ask(url, "", "GET", parameters, false))?;
         check_status(&output)?;
         Ok(raw_body(output))
     }
@@ -1070,13 +1100,13 @@ impl<T: Transport> ScreenLink for Link<T> {
         method: &str,
         fields: &BTreeMap<String, String>,
     ) -> Result<TransitionOutcome, LinkError> {
-        let output = self.transport.send(self.ask(url, method, "POST", fields, true))?;
+        let output = self.send(self.ask(url, method, "POST", fields, true))?;
         transition_outcome(&self.absolute(url), fields, &output)
     }
 
     /// A transition that writes its own attachment (`DocumentExport.json`) answers with the file.
     fn transition_reply(&self, url: &str, method: &str, fields: &BTreeMap<String, String>) -> Reply {
-        let output = match self.transport.send(self.ask(url, method, "POST", fields, true)) {
+        let output = match self.send(self.ask(url, method, "POST", fields, true)) {
             Ok(output) => output,
             Err(err) => return Reply::Transition(Err(err)),
         };
@@ -1113,7 +1143,7 @@ impl<T: Transport> ScreenLink for Link<T> {
             Err(LinkError::Auth(text)) => return Err(LinkError::Auth(text)),
             Err(err) => tracing::warn!("TUI menu for {path} failed: {err}"),
         }
-        let output = self.transport.send(Ask::get("/shellData".to_string()))?;
+        let output = self.send(Ask::get("/shellData".to_string()))?;
         match serde_json::from_str::<serde_json::Value>(&output.body_text()) {
             Ok(data) => {
                 tui_values(&data, &mut shell);
@@ -1125,6 +1155,8 @@ impl<T: Transport> ScreenLink for Link<T> {
     }
 
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
+        // what a screen was opened for is of the user who had it open
+        lock(&self.page_parameters).clear();
         self.transport.login(username, password, code)
     }
 

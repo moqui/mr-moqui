@@ -103,6 +103,12 @@
     // "fa fa-home"), else a Quasar icon name (sym_o_hub, or a Material Icons name), which m-menu-icon shows with q-icon.
     moqui.isIconClass = (image) => /\s/.test(image || "") || String(image || "").startsWith("fa-");
 
+    // read by the links as they are drawn, so one drawn before the page's are known has them after (moqui.withPageParameters)
+    if (root.Vue && root.Vue.shallowReactive) {
+        moqui.pageParameters = root.Vue.shallowReactive({});
+        moqui.pageParameterNames = root.Vue.shallowReactive({});
+    }
+
     const rootVm = () => moqui.webrootVue;
     // The address bar's path and query in the shell's canonical form (no trailing slash, encoded as objToSearch writes it).
     // The menu data can show a screen at another path than the bar's (a default subscreen, an extra path), so history
@@ -227,9 +233,9 @@
         try { url = new URL(href, location.href); } catch (err) { url = null; }
         if (url && url.origin === location.origin && qvt.isDocumentUrl(url)) {
             const appRoot = (vm && vm.appRootPath) || "";
-            return appRoot && href.indexOf(appRoot) !== 0 ? appRoot + href : href;
+            return moqui.withPageParameters(appRoot && href.indexOf(appRoot) !== 0 ? appRoot + href : href);
         }
-        return vm && typeof vm.getLinkPath === "function" ? vm.getLinkPath(href) : href;
+        return vm && typeof vm.getLinkPath === "function" ? moqui.withPageParameters(vm.getLinkPath(href)) : href;
     };
     qvt.screenAnchorPath = (anchor, vm, location) => {
         if (!anchor || !vm || !vm.basePath || typeof vm.getLinkPath !== "function" || !location) return null;
@@ -242,7 +248,7 @@
         if (url.origin !== location.origin || qvt.isDocumentUrl(url)) return null;
         const base = (vm.appRootPath || "") + vm.basePath;
         if (url.pathname !== base && url.pathname.indexOf(base + "/") !== 0) return null;
-        return vm.getLinkPath(url.pathname + url.search + url.hash);
+        return moqui.withPageParameters(vm.getLinkPath(url.pathname + url.search + url.hash));
     };
     // A click on such an anchor goes through the shell, as an m-link's does (Ctrl or Cmd opens the shell address in a new
     // tab); one a component already handled is left alone.
@@ -2531,7 +2537,7 @@
         },
         computed: {
             external() { return moqui.isExternalLink(this.href); },
-            linkHref() { return this.external ? this.href : this.$root.getLinkPath(this.href); },
+            linkHref() { return this.external ? this.href : moqui.withPageParameters(this.$root.getLinkPath(this.href)); },
             // opened by the browser in its target, not loaded in the shell (a loadId still loads its container)
             inWindow() { return qvt.opensWindow(this.target) && !(this.loadId && this.loadId.length > 0); },
             anchorHref() { return this.inWindow && !this.external ? qvt.windowHref(this.href, this.$root, root.location) : this.linkHref; }
@@ -14937,7 +14943,7 @@
                 this.$root.paletteOpen = false;
                 // a new tab, or the root's own place for one (the desktop and mobile shell: an app window)
                 if (newTab && this.$root.openNewTab) this.$root.openNewTab(row.url);
-                else if (newTab) root.open(this.$root.getLinkPath(row.url), "_blank");
+                else if (newTab) root.open(moqui.withPageParameters(this.$root.getLinkPath(row.url)), "_blank");
                 else {
                     // a row of a provider group (a find the server answered: record codes, so acme) starts a walk over that
                     // group's rows to the same screen, so [ and ] step through what was found
@@ -15627,21 +15633,11 @@
                 }
                 // always set bodyParameters, null when there are none, to clear the last ones
                 this.bodyParameters = bodyParameters;
-                url = this.getLinkPath(url);
-                // a vault screen loads as a new page unless this page was served as one, so it runs under the vault screens' policy;
-                // the body parameters go with it (kept for the new page's first setUrl in this tab only) and onComplete is told now
-                if (moqui.isVaultPath(url) && !moqui.vaultDocument && moqui.parseHref(url).path !== moqui.documentPath) {
-                    if (bodyParameters && !moqui.isEmptyObject(bodyParameters)) {
-                        try { root.sessionStorage.setItem(PAGE_BODY_KEY, JSON.stringify({ url, body: bodyParameters })); } catch (e) { /* none kept */ }
-                    }
-                    if (onComplete) {
-                        const target = moqui.parseHref(url);
-                        const names = target.path.split("/").filter((name) => name.length > 0);
-                        onComplete({ name: names[names.length - 1], meta: {}, path: target.path, hash: "", query: moqui.searchToObj(target.search),
-                            params: bodyParameters || {}, fullPath: url, matched: [{ path: target.path }], redirectedFrom: this.currentPath });
-                    }
-                    if (pushState) root.location.assign(url);
-                    else root.location.replace(url);
+                url = moqui.withPageParameters(this.getLinkPath(url));
+                // a vault screen loads as a new page unless this page was served as one, so it runs under the vault screens' policy; so
+                // does a page opened for something else than this one (another household), which keeps nothing of this one's
+                if ((moqui.isVaultPath(url) && !moqui.vaultDocument && moqui.parseHref(url).path !== moqui.documentPath) || moqui.ofOtherPage(url)) {
+                    this.openDocument(url, bodyParameters, onComplete, pushState);
                     return;
                 }
                 // a navigation span of real-user monitoring (WebrootRum.js), whose requests are its children
@@ -15682,6 +15678,16 @@
                 moqui.request(menuDataUrl, { load }).then((result) => {
                     if (menuGeneration !== this.menuLoadGeneration) return;
                     if (Array.isArray(result.json)) {
+                        // what the page is opened for, as the server settled it: another value than this page's (a link of an app the
+                        // shell did not know, or one the user no longer has) is another page
+                        const told = moqui.toldPageParameters(urlInfo.path, result.headers);
+                        const turned = told ? Object.keys(told).filter((name) => moqui.pageParameters[name] && moqui.pageParameters[name] !== told[name]) : [];
+                        if (turned.length) {
+                            const search = moqui.objToSearch(Object.assign({}, moqui.searchToObj(srch), told));
+                            this.openDocument(urlInfo.path + "?" + search, bodyParameters, onComplete, false);
+                            return;
+                        }
+                        if (told) this.keepPageParameters(told);
                         const last = result.json[result.json.length - 1];
                         if (last && last.leavesScreen && moqui.isEmptyObject(bodyParameters || {})) {
                             this.leaveShell(screenUrl, shown, pushState);
@@ -15710,6 +15716,37 @@
                 this.urlListeners.forEach((callback) => callback(url, this));
                 root.document.documentElement.scrollTop = 0;
                 root.document.body.scrollTop = 0;
+            },
+            // Go to a url as a new page. The body parameters go with it (kept for the new page's first setUrl in this tab only) and
+            // onComplete is told now.
+            openDocument(url, bodyParameters, onComplete, pushState) {
+                if (bodyParameters && !moqui.isEmptyObject(bodyParameters)) {
+                    try { root.sessionStorage.setItem(PAGE_BODY_KEY, JSON.stringify({ url, body: bodyParameters })); } catch (e) { /* none kept */ }
+                }
+                if (onComplete) {
+                    const target = moqui.parseHref(url);
+                    const names = target.path.split("/").filter((name) => name.length > 0);
+                    onComplete({ name: names[names.length - 1], meta: {}, path: target.path, hash: "", query: moqui.searchToObj(target.search),
+                        params: bodyParameters || {}, fullPath: url, matched: [{ path: target.path }], redirectedFrom: this.currentPath });
+                }
+                if (pushState) root.location.assign(url);
+                else this.replacePage(url);
+            },
+            // Take what the server says the page is opened for (moqui.toldPageParameters) as this page's, and put what the address
+            // does not say in it, so a bookmark, a reload and Back open the same page.
+            keepPageParameters(told) {
+                const missing = {};
+                Object.keys(told).forEach((name) => {
+                    if (!told[name]) return;
+                    moqui.pageParameters[name] = told[name];
+                    if (!this.currentParameters[name]) missing[name] = told[name];
+                });
+                if (moqui.isEmptyObject(missing)) return;
+                this.currentParameters = Object.assign({}, this.currentParameters, missing);
+                const at = root.location;
+                const search = moqui.objToSearch(Object.assign(moqui.searchToObj(at.search.slice(1)), missing));
+                root.history.replaceState(root.history.state, "", at.pathname + "?" + search + at.hash);
+                this.rememberHistory();
             },
             // A path that ends in a transition that answers no screen (leavesScreen in the menu data: a download, a record
             // link's resolver, followed from a toast or a plain link) is the browser's own request, under the screens' path.
@@ -15741,7 +15778,10 @@
             setParameters(parmObj) {
                 this.navLoad = moqui.actLoad;
                 if (parmObj) {
-                    this.currentParameters = Object.assign({}, this.currentParameters, parmObj);
+                    const parameters = Object.assign({}, this.currentParameters, parmObj);
+                    const asked = moqui.withPageParameters(this.currentLinkPath + "?" + moqui.objToSearch(parameters));
+                    if (moqui.ofOtherPage(asked)) { this.setUrl(asked); return; }
+                    this.currentParameters = Object.assign(parameters, moqui.pageParametersFor(asked));
                     // no change of path, so the parameters of the latest history item change
                     const curUrl = this.currentLinkUrl;
                     const curHistoryItem = this.navHistoryList[0];
@@ -15813,6 +15853,7 @@
                     this.shellData = { apps: Array.isArray(data.apps) ? data.apps : [], shell: moqui.isPlainObject(data.shell) ? data.shell : {}, counts: data.counts,
                         tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
                     this.shellCounts = moqui.isPlainObject(data.counts) ? data.counts : {};
+                    this.shellData.apps.forEach((app) => { if (Array.isArray(app.pageParameters)) moqui.pageParameterNames[app.name] = app.pageParameters; });
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
@@ -16665,7 +16706,7 @@
                         if (eqIdx <= 0) return;
                         const key = parm.substring(0, eqIdx);
                         const value = parm.substring(eqIdx + 1);
-                        if (key.indexOf("_op") > 0 || key.indexOf("_not") > 0 || key.indexOf("_ic") > 0 || excludeKeys.indexOf(key) >= 0 || key === value) return;
+                        if (key.indexOf("_op") > 0 || key.indexOf("_not") > 0 || key.indexOf("_ic") > 0 || excludeKeys.indexOf(key) >= 0 || key in moqui.pageParameters || key === value) return;
                         if (titleParms.length > 0) titleParms += ", ";
                         try { titleParms += decodeURIComponent(value); } catch (err) { titleParms += value; }
                         dpCount++;

@@ -10938,7 +10938,7 @@ const chatRoom = {
                 form.append('chatAttachmentId', json.chatAttachmentId);
                 if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                 const type = kept && kept.contentType ? kept.contentType : json.contentType;
-                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, headers: moqui.tabHeaders(), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
                     if (!response.ok) throw new Error('status ' + response.status);
                     return response.arrayBuffer();
                 }).then((data) => (this.sealed && kept && kept.sealed ? moqui.crypto.decryptFile(data, kept.sealed) : data));
@@ -12123,7 +12123,7 @@ const chatRoom = {
             const content = moqui.chat.stickers.clean(sticker);
             if (!threadRoot) this.replyTo = null;
             if (this.sealed) {
-                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin' }).then((answer) => {
+                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin', headers: moqui.tabHeaders() }).then((answer) => {
                     if (!answer.ok) throw new Error(t('The sticker could not be read'));
                     return answer.blob();
                 }).then((blob) => moqui.chat.sealFile(new File([blob], 'sticker', { type: blob.type || sticker.contentType || 'image/png' })).then((sealed) => {
