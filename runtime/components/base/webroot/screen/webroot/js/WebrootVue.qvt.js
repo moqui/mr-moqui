@@ -15905,7 +15905,7 @@
                 if (!this.shellData) Object.entries(moqui.searchToObj(this.currentSearch || "")).forEach(([name, value]) => {
                     if (moqui.isString(value) && value && value.length <= 100 && asked[name] === undefined) asked[name] = value;
                 });
-                this.shellAsked = asked;
+                this.shellAsked = this.countsAsked = asked;
                 return moqui.request(this.appRootPath + "/shellData", { pageParameters: asked }).then((result) => {
                     const data = result.json && moqui.isPlainObject(result.json) ? result.json : null;
                     // of two asked, the later one's
@@ -15929,12 +15929,17 @@
                 }, moqui.handleAjaxError);
             },
             // The shell data asked again where an app's offers follow what the page was opened for (followsPage: a + menu kind with a
-            // condition), and the page has a value of it since that the data was not asked with.
+            // condition), and the page has a value of it since that the data was not asked with. The counts alone where it is of an app
+            // whose suite has counts of its own, which may be of what the page is opened for.
             followPage() {
-                const asked = this.shellAsked;
-                if (!this.shellData || !asked) return;
+                if (!this.shellData || !this.shellAsked) return;
                 const has = moqui.pageParameters;
-                if (this.shellData.apps.some((app) => app.followsPage && (app.pageParameters || []).some((name) => has[name] && has[name] !== asked[name]))) this.loadShellData();
+                const isNew = (app, asked) => (app.pageParameters || []).some((name) => has[name] && has[name] !== asked[name]);
+                if (this.shellData.apps.some((app) => app.followsPage && isNew(app, this.shellAsked))) { this.loadShellData(); return; }
+                const suites = this.shellData.suites || {};
+                if (!this.shellData.apps.some((app) => app.suite && suites[app.suite] && suites[app.suite].counts && isNew(app, this.countsAsked))) return;
+                this.countsAsked = markRaw(Object.assign({}, has));
+                this.loadShellCounts();
             },
             // The palette's Recent, asked anew for this session's user and this suite: once the page has settled, only when the palette
             // was opened before in this browser session (palette.recentUsed); else as it opens. An answer on its way is not taken.
@@ -16038,11 +16043,15 @@
                     if (moqui.isPlainObject(result.json)) this.takeCounts(result.json.counts, result.json.suites);
                 }, (err) => console.info("shell counts not loaded", err && err.status));
             },
-            // the counts of the theme's shell and those of each suite with its own, by its name; one with no answer keeps what it has
+            // the counts of the theme's shell and those of each suite with its own, by its name; one with no answer keeps what it has, and
+            // so does a count that is null
             takeCounts(counts, suites) {
                 const taken = Object.assign({}, this.countsBySuite);
-                Object.entries(Object.assign({}, moqui.isPlainObject(suites) ? suites : {}, { "": counts }))
-                    .forEach(([suite, one]) => { if (moqui.isPlainObject(one)) taken[suite] = one; });
+                Object.entries(Object.assign({}, moqui.isPlainObject(suites) ? suites : {}, { "": counts })).forEach(([suite, one]) => {
+                    if (!moqui.isPlainObject(one)) return;
+                    const had = taken[suite] || {};
+                    taken[suite] = Object.fromEntries(Object.entries(one).map(([key, count]) => [key, count ?? had[key] ?? null]));
+                });
                 this.countsBySuite = taken;
                 this.shellCounts = taken[this.shellSuite] || {};
             },
@@ -16069,7 +16078,13 @@
                 if (topic === "shellCounts") {
                     let counts = jsonObj.message;
                     if (moqui.isString(counts)) { try { counts = JSON.parse(counts); } catch (err) { counts = null; } }
-                    if (moqui.isPlainObject(counts)) { const { suites, ...own } = counts; this.takeCounts(own, suites); }
+                    if (moqui.isPlainObject(counts)) {
+                        const { suites, ...own } = counts;
+                        this.takeCounts(own, suites);
+                        // null is a count of what a page is opened for, which a push cannot know: the page asks for its own
+                        const shown = this.shellSuite ? suites && suites[this.shellSuite] : own;
+                        if (moqui.isPlainObject(shown) && Object.values(shown).includes(null)) this.loadShellCounts();
+                    }
                     this.reloadShownTrayTabs();
                 } else if (topic === "todayItems") this.reloadTrayTab("today");
                 else if (topic.indexOf("chatRoom:") === 0) { if (!moqui.chat || moqui.chat.trayReloads(jsonObj)) this.reloadTrayTab("chat"); }

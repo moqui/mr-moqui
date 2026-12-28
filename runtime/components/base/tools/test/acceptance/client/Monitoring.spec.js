@@ -3,7 +3,7 @@ spec({timeout:90})
 function monitoringPage() {
     const page=browser.newPage({user:"john.doe"})
     // Commons returns404 for an absent user photo; the avatar deliberately displays initials (GallerySmoke uses this contract too).
-    page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+    page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
     return page
 }
 feature("a shipped dashboard renders through the report engine in the qvt shell", {
