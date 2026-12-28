@@ -226,7 +226,7 @@ written.
   each before the first packet of it, and a slot that somebody else had within the last second is quiet for 200 ms between the two. The time stamps run on over the change.
 - **It fails closed.** The rooms of the notification socket tell the engine all of who hears whom at each change and once a second. A frame goes on only when its
   speaker speaks, the listener hears the speaker, and the speaker lets the listener hear. A line that is not told of is closed; without word for three seconds nobody
-  hears anybody, and after ten all lines are closed.
+  hears anybody, and after ten all lines are closed. Who listens is let in only once the speaker's page answered a ping sent after the card that says so.
 - **The driver of the calls** hands on what is a line's, and what no leg takes. A STUN check names the connection it is for, so it goes there wherever it came
   from. Everything else goes by its address, which is that of whose check came from there **first**, a line or a leg, until none came for 30 seconds: nobody takes what
   another sends by a check of their own with a forged source. It protects no address that was forged before its owner's first check. A line keeps the eight addresses

@@ -56,6 +56,9 @@ const SOON: Duration = Duration::from_secs(1);
 const STAYS: Duration = Duration::from_secs(10);
 /// How long a wish holds in no place.
 const NOWHERE: Duration = Duration::from_secs(60);
+/// Voices that are gone, as when the media server starts anew or another member of a cluster shows itself, are waited for so
+/// long: until then a wish holds, and pages are not told that there are none.
+const GONE: Duration = Duration::from_secs(60);
 /// The state is told the thread so often, whatever changed: it lets nobody hear anybody after three seconds without.
 const TOLD_EVERY: Duration = Duration::from_secs(1);
 
@@ -150,6 +153,8 @@ pub(super) enum Word {
 pub(super) enum Why {
     /// There are no voices for this page, whichever the reason.
     Nothing,
+    /// There were some until just now ([`GONE`]).
+    Gone,
     NotShown,
     Call,
     NoSound,
@@ -160,6 +165,7 @@ impl Why {
     fn code(self) -> &'static str {
         match self {
             Self::Nothing => "none",
+            Self::Gone => "later",
             Self::NotShown => "notShown",
             Self::Call => "call",
             Self::NoSound => "noSound",
@@ -222,8 +228,8 @@ impl Part {
 }
 
 /// A login key opens the socket of a program, which has no voice.
-pub(super) fn may_offer(limits: &Limits, slot: &Slot) -> bool {
-    limits.voices && slot.session_id != super::super::LOGIN_KEY
+fn is_program(slot: &Slot) -> bool {
+    slot.session_id == super::super::LOGIN_KEY
 }
 
 impl Member {
@@ -241,7 +247,7 @@ impl Member {
 
     /// Whether, and where, they may sound now.
     fn may_sound(&self, place: &Arc<str>, limits: &Limits, now: Instant) -> Result<Space, Why> {
-        if !may_offer(limits, &self.slot) {
+        if !limits.voices || is_program(&self.slot) {
             return Err(Why::Nothing);
         }
         if self.rights.sees_unshown || !self.person.is_there() {
@@ -468,6 +474,8 @@ pub(super) struct Voices {
     sent_at: Option<Instant>,
     /// How fast each user is given lines.
     lines: HashMap<Arc<str>, Rate>,
+    /// When there last were voices on this server.
+    open: Option<Instant>,
 }
 
 /// What is to be done of voices without the lock.
@@ -486,6 +494,18 @@ impl Voices {
     /// No page wants a voice, and the thread knows.
     pub(super) fn is_quiet(&self) -> bool {
         self.pages.is_empty() && self.sent.is_empty()
+    }
+
+    /// See whether there are voices now.
+    pub(super) fn look(&mut self, limits: &Limits, now: Instant) {
+        if limits.voices {
+            self.open = Some(now);
+        }
+    }
+
+    /// Whether the page may have a voice here, now or as those that are gone come back.
+    pub(super) fn may_offer(&self, slot: &Slot, now: Instant) -> bool {
+        !is_program(slot) && self.open.is_some_and(|open| now.saturating_duration_since(open) < GONE)
     }
 
     fn next(&mut self) -> u64 {
@@ -548,6 +568,8 @@ impl Voices {
 
     /// Decide of one page: where it may sound, whether it has a line, and what it is to be told.
     fn judge(&mut self, socket: u64, at: Where, limits: &Limits, now: Instant, due: &mut Due) {
+        let slot = self.pages.get(&socket).map(|page| Arc::clone(&page.slot));
+        let may_offer = slot.is_some_and(|slot| self.may_offer(&slot, now));
         let Some(page) = self.pages.get_mut(&socket) else {
             return;
         };
@@ -566,7 +588,8 @@ impl Voices {
         }
         let is_nowhere = matches!(at, Where::Nowhere);
         let verdict = match at {
-            _ if !may_offer(limits, &slot) => Err(Why::Nothing),
+            _ if !may_offer => Err(Why::Nothing),
+            _ if !limits.voices => Err(Why::Gone),
             Where::In(verdict) => verdict,
             Where::Joins | Where::Nowhere => Err(Why::NoSound),
         };
@@ -748,7 +771,11 @@ impl Held {
     fn take_microphone(&mut self, limits: &Limits, slot: &Arc<Slot>, on: bool, stay: u64, now: Instant, due: &mut Due) {
         let socket = slot.id;
         if !self.voices.pages.contains_key(&socket) {
-            let why = if may_offer(limits, slot) { "asked" } else { "none" };
+            let why = if self.voices.may_offer(slot, now) {
+                "asked"
+            } else {
+                "none"
+            };
             self.voices.put_out(slot, None, why, due);
             return;
         }
@@ -872,7 +899,11 @@ impl Held {
                     };
                     line.id = space.id;
                     line.speaks = page.microphone;
+                    // who listens is let in once the page has read that they do, and not while its connection stands still
+                    let read = member.slot.latest.listeners();
                     line.lets = of_space(&member.voice.lets);
+                    line.lets
+                        .retain(|line| on.get(line).is_some_and(|at| read.contains(&at.id)));
                     if page.listen {
                         line.hears = of_space(&member.voice.hears);
                     }
@@ -982,7 +1013,17 @@ fn receive_wish(inbox: &Inbox, slot: &Arc<Slot>, message: &Json, what: &str, now
         }),
     };
     let Some(word) = word else { return false };
+    // what was taken past the rate is of the wish before this one: that one's microphone stays off
+    let undone = match word {
+        Word::Want { .. } => Some((Hush::All, Hush::Microphone)),
+        Word::Microphone { on: true, .. } => Some((Hush::Microphone, Hush::Nothing)),
+        _ => None,
+    };
     if Rate::take(&mut lock(&slot.voice.rates).words, now, WORDS / 60.0, WORDS) {
+        if let Some((was, is)) = undone {
+            let hush = &slot.voice.hush;
+            let _ = hush.compare_exchange(was as u8, is as u8, Ordering::AcqRel, Ordering::Acquire);
+        }
         return inbox.put(super::Word::Voice(word));
     }
     // what makes silence is not refused: the next turn takes it

@@ -520,6 +520,7 @@ fn come(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>) {
 fn take_words(rooms: &Rooms, limits: &Limits, now: Instant) -> Todo {
     let mut todo = Todo::default();
     let mut held = lock(&rooms.held);
+    held.voices.look(limits, now);
     // with the lock, so that they are taken in the order they came
     for word in rooms.inbox.take() {
         held.take(limits, word, now, &mut todo);
@@ -879,7 +880,7 @@ impl Held {
             veils: HashMap::new(),
             voice: voice::Part::new(now),
         };
-        member.voice.offered = voice::may_offer(limits, &member.slot);
+        member.voice.offered = self.voices.may_offer(&member.slot, now);
         member.follow(now);
         // whom it was asked about already, with the answer
         for person in place.people() {
@@ -1120,6 +1121,12 @@ impl Member {
             user: Arc::clone(&self.person.user),
             people: self.near_cards(&near),
             tabs: self.near_tabs(&near),
+            listeners: self
+                .cards
+                .iter()
+                .filter(|(_, card)| card.voice.0)
+                .map(|(id, _)| *id)
+                .collect(),
             at: near.iter().map(|(_, person, spot)| (person.id, *spot)).collect(),
             veiled: veiled
                 .iter()
@@ -1192,6 +1199,7 @@ impl Member {
 fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) -> Todo {
     let mut todo = Todo::default();
     let mut held = lock(&rooms.held);
+    held.voices.look(limits, now);
     for word in rooms.inbox.take() {
         held.take(limits, word, now, &mut todo);
     }
@@ -1200,12 +1208,19 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
     held.lately
         .retain(|_, (_, left)| now.saturating_duration_since(*left) < SAME_AGAIN);
     let mut out: Vec<(u64, Option<&str>)> = Vec::new();
-    let Held { places, asking, .. } = &mut *held;
+    let Held {
+        places, asking, voices, ..
+    } = &mut *held;
     for (name, place) in places {
         let mut moved = false;
         for member in &mut place.members {
             moved |= member.follow(now);
-            member.voice.offered = voice::may_offer(limits, &member.slot);
+            let is_offered = voices.may_offer(&member.slot, now);
+            if member.voice.offered != is_offered {
+                member.voice.offered = is_offered;
+                member.tell_joined(name);
+                moved = true;
+            }
             let past = |since: Instant| now.saturating_duration_since(since);
             let why = if member.slot.tx.is_closed() {
                 Some(None)

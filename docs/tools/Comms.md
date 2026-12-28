@@ -1030,7 +1030,7 @@ as she leaves there is hers. Where that is too much, give the zone as `none`.
 
 | To the page | |
 |---|---|
-| `joined` `{place, no, me, tab, full, veiled, shown, voice, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those change |
+| `joined` `{place, no, me, tab, full, veiled, shown, voice, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those or `voice` change |
 | `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
@@ -1078,7 +1078,8 @@ captions and no agent, and nothing of it is kept, neither who talked nor when. H
 A voice is wanted by the page, on the user's press, and allowed by the server, which asks at every turn: the user is shown and is the
 one their tab is seen as, does not see `all`, has no `status` `call` and no call on this socket, and has been in the space for one second.
 Of those there a page is sent the voices, and hears the user, only of whom it is told as a person: not one with a block between them, not one
-in a zone seen veiled, none of the user's own other tabs, and nobody behind the nearest 50. What ends any of that ends the sound in the same turn, a
+in a zone seen veiled, none of the user's own other tabs, and nobody behind the nearest 50. Who begins to listen hears a speaker once the speaker's page
+has read that they do (it answers a ping that goes with the card), so never while that page's connection stands still. What ends any of that ends the sound in the same turn, a
 fifth of a second at most. When the component's service gives no good answer any more, the
 people of its places are out within a minute, and their sound ends then, not before.
 
@@ -1100,13 +1101,15 @@ One microphone of a user is on at a time, that of the page where it was turned o
 | `{"room":"voice","line","error"}` | `badSdp`, `notVoice`, `tooLarge`, `unknown` (no line of this socket) or `rate`; `line` is null for a word that names none |
 
 `why` of `wait` is `notShown`, `noSound`, `crossing` (less than a second in the space), `call` or `later` (no room, or the line was lost: it is tried
-again after 15 seconds, or one); of `off` it is `asked` or `none`, one word for whatever makes that there are no voices here. A line stays for ten
+again after 15 seconds, or one; or the server's voices are gone, for less than a minute); of `off` it is `asked` or `none`, one word for whatever makes that there are no voices here. A line stays for ten
 seconds at a door, with nobody to hear; for every other reason it ends at once. A page may say 30 of the first three words in a minute and 120 on its
 line, and a user is given 10 lines in a minute and has 4 at once. Past that it is told `rate`, but silence is never refused: `off` and
 `mic` off are then taken with the next turn.
 
 There are voices only while [call media](../interfaces/WebRTC.md#turning-it-on) runs on the server, and **not on a cluster with another live
-member**, whose people would be seen in the space and not heard. The settings, of the same `endpoint`: `room-voices` (`true`), `room-voice-people` (50 with a
+member**, whose people would be seen in the space and not heard. When they go, as with a media server that starts anew, all sound and every line end at once. If they
+are back within a minute, who listened hears again, with the microphone off; else each page that wanted a voice is told `off`, and all are sent `joined` with `voice` false, and
+again as they come back. The settings, of the same `endpoint`: `room-voices` (`true`), `room-voice-people` (50 with a
 line in one space) and `room-voice-lines` (200 on the server; they do not count among its calls).
 
 ### Invite-only rooms

@@ -208,7 +208,11 @@ impl World {
     }
 
     fn told(&self, page: &Page) -> Vec<Json> {
-        let frames = page.slot.latest.take(self.now).into_iter();
+        #[cfg(feature = "rtc")]
+        let read = self.read(page);
+        #[cfg(not(feature = "rtc"))]
+        let read = Vec::new();
+        let frames = read.into_iter().chain(page.slot.latest.take(self.now));
         frames
             .filter_map(|frame| match frame {
                 axum::extract::ws::Message::Text(text) => Some(serde_json::from_str(&text).unwrap()),

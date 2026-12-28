@@ -63,6 +63,14 @@ impl Voices {
     }
 
     #[allow(clippy::unused_self)] // as in voice.rs
+    pub(super) fn look(&mut self, _limits: &Limits, _now: Instant) {}
+
+    #[allow(clippy::unused_self)] // as in voice.rs
+    pub(super) fn may_offer(&self, _slot: &Slot, _now: Instant) -> bool {
+        false
+    }
+
+    #[allow(clippy::unused_self)] // as in voice.rs
     pub(super) fn closed(&mut self, _socket: u64, _due: &mut Due) {}
 }
 
@@ -100,10 +108,6 @@ impl Held {
     pub(super) fn judge_voices(&mut self, _limits: &Limits, _now: Instant, _due: &mut Due) {}
 
     pub(super) fn tell_voices(&mut self, _now: Instant, _due: &mut Due) {}
-}
-
-pub(super) fn may_offer(_limits: &Limits, _slot: &Slot) -> bool {
-    false
 }
 
 pub(super) fn takes_long(_slot: &Slot, _text: &str, _now: Instant) -> bool {

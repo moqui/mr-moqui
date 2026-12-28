@@ -15,6 +15,10 @@
 //! The voices of a place: who may sound where, and that nothing which puts somebody out of a space leaves them a voice in it.
 //! What the thread is told is looked at as it would work it ([`World::hears`]).
 
+use std::cell::RefCell;
+
+use axum::extract::ws::Message;
+
 use super::*;
 use crate::rtc::place_voices::State;
 use voice::{line_told, takes_long, Due, Word as Said};
@@ -27,6 +31,10 @@ pub(super) struct Kept {
     /// The lines whose servers were asked and are not answered.
     asks: Vec<(u64, Arc<str>)>,
     no_answers: bool,
+    /// The pages read what they are sent as it comes, but for this one; and what they read, by their sockets.
+    reads: bool,
+    stalled: Option<u64>,
+    read: RefCell<HashMap<u64, Vec<Message>>>,
     /// Who goes on saying where they are ([`World::stand_others`]).
     others: Option<Arc<Slot>>,
 }
@@ -56,7 +64,28 @@ impl World {
         meet(users);
         let mut world = Self::new();
         world.limits.voices = true;
+        world.voices.reads = true;
         world
+    }
+
+    /// The page reads what it is sent now, and says so.
+    fn reads(&self, slot: &Slot) {
+        if !self.voices.reads || self.voices.stalled == Some(slot.id) {
+            return;
+        }
+        let frames = slot.latest.take(self.now);
+        for frame in &frames {
+            if let Message::Ping(ping) = frame {
+                slot.latest.heard(ping);
+            }
+        }
+        self.voices.read.borrow_mut().entry(slot.id).or_default().extend(frames);
+    }
+
+    /// What the page read since the last look.
+    pub(super) fn read(&self, page: &Page) -> Vec<Message> {
+        self.reads(&page.slot);
+        self.voices.read.borrow_mut().remove(&page.slot.id).unwrap_or_default()
     }
 
     /// As [`voice::go`], with the test for the thread and the TURN servers.
@@ -68,6 +97,12 @@ impl World {
         for (slot, n, frame) in due.tells {
             slot.latest.voice(n, &frame);
         }
+        let there: Vec<Arc<Slot>> = {
+            let held = lock(&self.rooms.held);
+            let members = held.places.values().flat_map(|place| &place.members);
+            members.map(|member| Arc::clone(&member.slot)).collect()
+        };
+        there.iter().for_each(|slot| self.reads(slot));
         self.voices.ended.extend(due.ended);
         self.voices.asks.extend(due.asks);
         if !self.voices.no_answers && !self.voices.asks.is_empty() {
@@ -312,11 +347,41 @@ fn where_there_are_no_voices_a_page_is_told_so() {
     let mut world = World::with_voices(&["none-ada", "none-key"]);
     let page = world.sounds("none-ada", [1.0, 2.0], &boss());
     world.told(&page);
+    // for as long as it takes to start the media anew it is silent, and hears again by itself with the microphone off
     world.limits.voices = false;
     world.pass(200);
-    let told = world.told_voice(&page);
-    assert_eq!((&told["state"], &told["why"]), (&json!("off"), &json!("none")));
+    let told = world.told(&page);
+    let voice = of(&told, "voice")[0];
+    assert_eq!((&voice["state"], &voice["why"]), (&json!("wait"), &json!("later")));
+    assert!(of(&told, "joined").is_empty());
     assert!(!page.slot.voice.has_line() && world.voices.state.voices.lines.is_empty());
+    let stay_there = |world: &mut World, seconds: u64| {
+        for n in 0..seconds {
+            world.pass(1_000);
+            world.answer_all(&boss());
+            if n % 30 == 0 {
+                world.stand(&page, [1.0, 2.0 + n as f64 / 100.0]);
+            }
+        }
+    };
+    stay_there(&mut world, 58);
+    world.limits.voices = true;
+    world.pass(200);
+    let told = world.told(&page);
+    let voice = *of(&told, "voice").last().unwrap();
+    assert_eq!(
+        (&voice["state"], &voice["listen"], &voice["mic"]),
+        (&json!("on"), &json!(true), &json!(false))
+    );
+    assert!(page.slot.voice.has_line());
+    // gone for longer there are none, which each page is told, as it is told when there are some again
+    world.limits.voices = false;
+    stay_there(&mut world, 61);
+    let told = world.told(&page);
+    let voice = *of(&told, "voice").last().unwrap();
+    assert_eq!((&voice["state"], &voice["why"]), (&json!("off"), &json!("none")));
+    let joined = of(&told, "joined");
+    assert_eq!((joined.len(), &joined[0]["voice"]), (1, &json!(false)));
     for message in [
         json!({ "do": "want", "listen": true, "no": 3 }),
         json!({ "do": "mic", "on": true, "in": 1 }),
@@ -327,6 +392,9 @@ fn where_there_are_no_voices_a_page_is_told_so() {
     assert!(!voice::is_open(&world.factory), "no call media runs in this test");
 
     world.limits.voices = true;
+    world.pass(200);
+    let told = world.told(&page);
+    assert_eq!(of(&told, "joined")[0]["voice"], true);
     let mut page = World::page("none-key");
     Arc::get_mut(&mut page.slot).unwrap().session_id = super::super::super::LOGIN_KEY.to_string();
     world.send(
@@ -407,7 +475,7 @@ fn who_crosses_is_silent_at_once() {
     );
     // the page did not know it yet
     world.voice(&ada, &json!({ "do": "mic", "on": true, "in": stay }));
-    world.pass(1_000);
+    world.pass(1_200);
     let told = world.told_voice(&ada);
     assert_eq!((&told["state"], &told["mic"]), (&json!("on"), &json!(false)));
     assert_eq!(
@@ -983,4 +1051,109 @@ fn a_socket_has_a_word_only_on_its_own_line() {
     );
     world.turn();
     assert!(!ada.slot.voice.has_line());
+
+    // an off that was refused with no wish there says nothing of a later one
+    let say = |world: &mut World, page: &Page, message: &Json| {
+        voice::receive(
+            &world.factory,
+            &world.rooms.inbox,
+            &page.slot,
+            message,
+            false,
+            world.now,
+        );
+    };
+    let off = json!({ "room": "voice", "do": "off", "no": 3 });
+    let want = json!({ "room": "voice", "do": "want", "listen": true, "no": 4 });
+    let refused = |page: &mut Page| errors(page).iter().any(|error| error["error"] == "rate");
+    let mut bob = bob;
+    for _ in 0..40 {
+        say(&mut world, &bob, &off);
+    }
+    world.turn();
+    assert!(refused(&mut bob) && world.told_voice(&bob)["why"] == "asked");
+    world.pass(2_000);
+    say(&mut world, &bob, &want);
+    world.pass(400);
+    assert_eq!(world.told_voice(&bob)["state"], "on");
+    // of the wish before the one that comes with it only the microphone is off, and one turned on after that is on
+    world.pass(2_000);
+    let on = json!({ "room": "voice", "do": "mic", "on": true, "in": world.holds(&bob)["in"] });
+    for (off, on, is_on) in [(off, want.clone(), false), (microphone(false), on, true)] {
+        world.pass(20_000);
+        world.speak(&bob);
+        while !refused(&mut bob) {
+            say(&mut world, &bob, &want);
+        }
+        world.take();
+        say(&mut world, &bob, &off);
+        world.now += Duration::from_secs(3);
+        say(&mut world, &bob, &on);
+        world.turn();
+        let told = world.told_voice(&bob);
+        assert_eq!((&told["state"], &told["mic"]), (&json!("on"), &json!(is_on)));
+    }
+}
+
+/// Who listens is heard of by the page first: a voice goes to nobody while its page's connection stands still and has not said
+/// that it read of them, however little waits there. Whom it read of before go on listening.
+#[test]
+fn nobody_listens_whom_the_speakers_page_did_not_read_of() {
+    let mut world = World::with_voices(&["still-ada", "still-bob", "still-cy"]);
+    let ada = world.sounds("still-ada", [1.0, 2.0], &boss());
+    let bob = world.sounds("still-bob", [3.0, 2.0], &boss());
+    world.pass(200);
+    assert_eq!(world.both_hear(&ada, &bob), [true; 2]);
+    world.voices.stalled = Some(ada.slot.id);
+    let cy = world.sounds("still-cy", [5.0, 2.0], &boss());
+    world.pass(2_000);
+    assert_eq!(world.both_hear(&ada, &cy), [true, false], "she is not told of him");
+    assert_eq!((world.hears(&bob, &ada), world.hears(&cy, &bob)), (true, true));
+    // sent, and not known to be read
+    let sent = ada.slot.latest.take(world.now);
+    world.pass(1_000);
+    assert!(!world.hears(&cy, &ada));
+    world.voices.stalled = None;
+    for frame in sent {
+        if let Message::Ping(ping) = frame {
+            ada.slot.latest.heard(&ping);
+        }
+    }
+    world.pass(200);
+    assert!(world.hears(&cy, &ada));
+    // and nothing it read in a place holds in the next
+    world.voices.stalled = Some(ada.slot.id);
+    world.send(&ada, &json!({ "room": "leave" }));
+    assert!(ada.slot.latest.listeners().is_empty());
+}
+
+/// A page that went leaves nothing: neither the wish that came after it closed, nor its line when nobody said that it did, nor
+/// the credential of a line that had ended before the answer came.
+#[test]
+fn a_page_that_went_leaves_no_line() {
+    let mut world = World::with_voices(&["went-ada", "went-bob", "went-cy"]);
+    let Page { slot, rx } = world.sounds("went-ada", [1.0, 2.0], &boss());
+    let line = slot.voice.line().unwrap();
+    drop(rx);
+    world.now += TURN;
+    world.turn();
+    assert_eq!((&world.voices.ended, slot.voice.line()), (&vec![line], None));
+    world.rooms.inbox.put(Word::Voice(Said::Want {
+        slot,
+        listen: true,
+        no: 2,
+    }));
+    world.take();
+    assert!(lock(&world.rooms.held).voices.is_quiet());
+
+    let bob = world.join("went-bob", [1.0, 2.0], &boss());
+    world.voices.no_answers = true;
+    world.want(&bob, true);
+    world.pass(1_000);
+    let (socket, line) = world.voices.asks.pop().unwrap();
+    world.voice(&bob, &json!({ "do": "off", "no": 2 }));
+    world.voices.ended.clear();
+    world.answer_ice(socket, Arc::clone(&line), Some(json!([])));
+    world.take();
+    assert_eq!((&world.voices.ended, bob.slot.voice.line()), (&vec![line], None));
 }
