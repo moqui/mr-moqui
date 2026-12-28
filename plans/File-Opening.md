@@ -240,6 +240,11 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   "only when there is exactly one" is the caller's. Readers may write `<ol start>`, `<li value>`, `<s>`, `colspan`, `rowspan`, `<pre>` and a
   list right in a list. Bold and italic that overlap within a word may lose the italic.
 - **Reader text.** Raise `document::TEXT_VERSION` whenever the text of an Office, EPUB or RTF reader changes again.
+- **Screens** (C1, B1, E1, E2, 2026-12-28; only `Inbox` has no committed check of an opener, as it would take its spec over 15 s):
+  `moqui.markdown.attachmentName(src)` is the browser's one rule for `_attachments/<name>`. `Files.xml` `convertImage`. `Notes` has the
+  transition `attachment` and a file list; `NotesTui` lists no files yet, and the snippet in the Notes list shows a picture's address as text
+  (both for C2). `MapOverlays.js` exports `maxBytes()`, and `store#Overlay` and Browse's `addOverlay` answer `bounds`.
+  `mantle.work.CalendarServices.import#Calendar` takes `fileLocation`, internal. A track over the antimeridian opens on the whole world.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)
