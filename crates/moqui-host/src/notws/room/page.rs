@@ -103,6 +103,7 @@ pub(super) enum Word {
     Closed {
         socket: u64,
     },
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
     Voice(super::voice::Word),
     /// The user's own chat status is another, or whether they are in a call.
     Status {

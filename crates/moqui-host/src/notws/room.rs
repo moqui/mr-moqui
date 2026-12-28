@@ -122,6 +122,7 @@ struct Person {
     /// The zones they see in full or veiled.
     sees: Arc<[Arc<str>]>,
     /// They have a line for their voice; none of those on another member.
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
     voice: Option<voice::Talk>,
 }
 
@@ -401,7 +402,9 @@ struct Limits {
     moves: f64,
     /// The people with a line in one space, and the lines of this server.
     voices: bool,
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
     voice_people: usize,
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
     voice_lines: usize,
 }
 
