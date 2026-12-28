@@ -131,6 +131,11 @@ const talking = async () => {
     return page
 }
 const sending = () => connections.at(-1).transceivers[0].sender.track
+/** A call the person is in on another device, or was. */
+const far = (status = "active") => ({
+    ...{callSessionId: "C2", status, myLegStatus: "answered"},
+    participants: [{userId: call.me, legs: [{callLegId: "L9", status: "answered", type: "web", live: true}]}]
+})
 
 test("one offer of nine audio lines for a line, and its answer with DTX", async () => {
     window.RTCPeerConnection = real.Connection
@@ -291,6 +296,8 @@ test("it goes off by itself, its device too, and no word of the server's turns i
         elsewhere: [({state}) => state({micWhy: "elsewhere"}), "elsewhere", true],
         ringing: [() => call.state.ringing.push("C1"), "call", false, () => call.state.ringing.splice(0)],
         call: [() => (call.state.current = "C1"), "call", false, () => (call.state.current = null)],
+        // answered on another device of theirs, which rings here no more
+        elsewhereCall: [() => (call.state.calls.C2 = far()), "call", false, () => (call.state.calls.C2 = far("ended"))],
         lobby: [() => lobbies.push(call.showLobby("C1")), "call", false, () => lobbies.pop()()]
     }
     for (const [name, [happens, micWhy, isHeard, ends]] of Object.entries(reasons)) {
@@ -336,6 +343,18 @@ test("it goes off by itself, its device too, and no word of the server's turns i
 test("a call comes first: nothing is asked for while one rings, and none of its state is written", async () => {
     const was = JSON.stringify(call.state),
         page = await talking()
+    // one known from before a lost socket may have ended meanwhile: whether it goes on is the server's word
+    call.state.calls.C3 = far()
+    assert.equal(page.voice.state.why, "call")
+    page.socket("closed")
+    page.socket("open")
+    page.says({voice: true}, "joined")
+    assert.deepEqual(page.did(), ["off", "want true"])
+    call.state.calls.C3 = far()
+    await page.later(250)
+    assert.deepEqual([page.did(), page.voice.state.why], [["off"], "call"])
+    delete call.state.calls.C3
+    page.did()
     const rung = JSON.stringify([...call.state.ringing, "C1"])
     call.state.ringing.push("C1")
     page.did()

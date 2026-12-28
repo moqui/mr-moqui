@@ -51,9 +51,13 @@
     const silence = () => Array(SLOTS).fill(0)
     const callState = () => (moqui.call && moqui.call.state) || null
     const chosenOutput = () => (callState() && callState().settings && callState().settings.audioOut) || ""
-    const isInCall = () => {
+    /** Whether a call rings here, is entered or has its lobby open, or the person is in one by another window or device; not by a view of `old`,
+     *  of which this page may have missed the end. */
+    const isInCall = old => {
         const state = callState()
-        return !!state && (state.ringing.length > 0 || !!state.current || Object.keys(state.lobbies).length > 0)
+        if (!state) return false
+        if (state.ringing.length > 0 || state.current || Object.keys(state.lobbies).length > 0) return true
+        return Object.values(state.calls || {}).some(view => !old.has(view) && moqui.call.legElsewhere(view))
     }
     /** Whether an element is as loud as the page says: an iPhone keeps each at 1. */
     const setsVolume = () => {
@@ -204,7 +208,9 @@
                 spent: "",
                 isUnknown: false,
                 tries: 0,
-                againAt: null
+                againAt: null,
+                // the calls as they were known when a socket was lost
+                oldCalls: new WeakSet()
             })
             this.player.output = this.output
             this.forget()
@@ -223,7 +229,7 @@
                 () => PRESSES.forEach(type => root.removeEventListener(type, press, true))
             ]
             // as a call rings, and not with the next look at the time
-            if (root.Vue && root.Vue.watch) this.offs.push(root.Vue.watch(isInCall, () => this.lookAside(), {flush: "sync"}))
+            if (root.Vue && root.Vue.watch) this.offs.push(root.Vue.watch(() => isInCall(this.oldCalls), () => this.lookAside(), {flush: "sync"}))
             this.lookAside()
         }
 
@@ -345,7 +351,7 @@
         }
         /** A call or a rest: all of it is off meanwhile, and listening comes back. */
         lookAside() {
-            const why = isInCall() ? "call" : this.isResting ? "rest" : ""
+            const why = isInCall(this.oldCalls) ? "call" : this.isResting ? "rest" : ""
             if (this.isClosed || why === this.asideWhy) return
             this.asideWhy = why
             if (why) this.endMic(why, why)
@@ -357,6 +363,9 @@
             Object.assign(this, {told: null, frame: null, againAt: null, isPlaced: false, outWhy: "later"})
             this.drop()
             this.endMic("later", "lost")
+            // that one of them ends is not heard until there is another: the server knows, and says "call" for one that goes on
+            for (const view of Object.values((callState() && callState().calls) || {})) this.oldCalls.add(view)
+            this.lookAside()
             this.refresh()
         }
 
