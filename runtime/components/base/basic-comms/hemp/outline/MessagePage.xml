@@ -20,8 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="s38ti" title="Message">
         <element id="e9x6n" kind="label" label="Message">
             <shows>the message, who sent and received it and when, its files, and the record it is about</shows>
+            <interaction>a file downloaded, or opened or imported in another application</interaction>
             <response>a message that is not the user's to see is not found</response>
             <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+            <link type="designs" ref="framework:story/FilesAndPages#akf7q" pin="c6b128e7"/>
             <link type="designs" ref="framework:story/Mail#afq4g" pin="aabe38f6"/>
         </element>
         <element id="ebys1" kind="label" label="Headers and source">

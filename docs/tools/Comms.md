@@ -45,7 +45,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - **Attach from Files and Save to Files.** Compose's Attach from Files opens the drive picker: the user's drives (My
   files first), the recent files, a folder or a search by name. A picked file is copied onto the message; a file over
   25 MB, or a folder, goes in as a view link instead. An attachment in the Inbox has Save to Files, which copies it into
-  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. The picker shows only what
+  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. An attachment that an
+  app of the user can open or import has Open with, a menu of those screens
+  ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)). The picker shows only what
   the drives let the user open (`org.moqui.comms.FilePickerServices` over `FileServices`), and a user with no drive
   sees neither button.
 - **Chat.** Rooms (private, public, direct), threads, mentions, reactions, polls, pinned messages and files; presence

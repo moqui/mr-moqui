@@ -475,7 +475,8 @@ It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and 
 `document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
 those of a download, and those of Assist's reads as well in an agent's run
 ([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Never send the
-location to a client, and write nothing when the screen is only opened.
+location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
+([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 
 The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five

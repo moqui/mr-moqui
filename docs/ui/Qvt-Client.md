@@ -1972,6 +1972,34 @@ carries the same lists as `extActions` and `extPanels`:
 - The terminal client lists the page screen's `screen` actions in its drawer under Actions, their parameters taken from the
   page's own.
 
+## Openers of a file
+
+A screen that opens or imports a file the user has on the server is declared in its app root's `<shell-providers>`, and is
+then in the menu of every file with one of its extensions, wherever that file is shown:
+
+```xml
+<file-opener name="page" label="Make a page" icon="sym_o_article" screen="Commons/PageImport" extensions="docx,odt" dialog="true"/>
+```
+
+`name` is its key in a `screen-extend` and what it is offered once by when two apps have it. `dialog` opens it in the shell's
+dialog, else it is the page. `condition-service` asks beyond the grant of its screen
+([Shell data and providers](#shell-data-and-providers)). The menus are in the Files rows and preview, a mail message's files
+and a page's files.
+
+- **The screen** takes the parameter `fileSource`, the file's typed keys as JSON (`{"kind": "drive", "driveId", "path"}`,
+  `{"kind": "mail", "store", "attachmentId"}`, `{"kind": "wiki", "wikiPageId", "attachment"}`), and resolves it as the user
+  with `fileFor` ([JS-Framework-Services](../dev/JS-Framework-Services.md#documentservices)). A link reaches it as well as the
+  menu, so the menu grants nothing: opening the screen writes nothing, and it checks its user again. It works as a dialog and
+  as a page, and in the terminal.
+- **`<m-file-openers :source="source" :name="file.name">`** is a button with the menu, and with `as="items"` the menu's items
+  for a `q-list`. It draws nothing when no opener takes the file. Attributes such as `label` or `round` go to the button. It
+  emits `open` before the screen opens, so a host in a dialog closes that one first (no dialog opens over another).
+- **`moqui.files`**: `openers(source, fileName)` lists them, one for a name, the current app's first, in `sequence` order;
+  `opener(name)` is one by its name, or null; `open(opener, source, params)` opens it, with no `fileSource` when the source is
+  null (a screen that asks for the file itself).
+- **A server screen** (the terminal's) lists them as links with `openersFor(fileSource, fileName)` of
+  `component://framework/service/org/moqui/resource/FileOpeners.js`: `[{name, label, icon, url}]`.
+
 ## Install and Web Push
 
 `/qapps` is an installable web app (a PWA): `Header.html.fancy` links `/manifest.webmanifest` (start `/qapps`, scope `/`,

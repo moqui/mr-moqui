@@ -27343,6 +27343,7 @@ module.exports = {
                   const _component_q_skeleton = _resolveComponent("q-skeleton")
                   const _component_m_ext_actions = _resolveComponent("m-ext-actions")
                   const _component_m_html_view = _resolveComponent("m-html-view")
+                  const _component_m_file_openers = _resolveComponent("m-file-openers")
                   const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
                   const _component_m_dialog = _resolveComponent("m-dialog")
                   const _component_q_spinner = _resolveComponent("q-spinner")
@@ -30826,7 +30827,13 @@ module.exports = {
                                                                         ]),
                                                                         _: 1
                                                                       }, 8, ["aria-label", "onClick"]))
-                                                                    : _createCommentVNode("", true)
+                                                                    : _createCommentVNode("", true),
+                                                                  _createVNode(_component_m_file_openers, {
+                                                                    source: { kind: 'mail', store: item.message.store, attachmentId: String(file.id) },
+                                                                    name: file.name,
+                                                                    round: "",
+                                                                    size: "sm"
+                                                                  }, null, 8, ["source", "name"])
                                                                 ]))
                                                               }), 128))
                                                             ]))

@@ -110,6 +110,7 @@ A screen that opens or imports a file already on the server gets it as `fileSour
 - **An agent's run has Assist's rules too.** An agent reaches these screens with its `screen` tool, so in a run (`ec.user.agentAtWork`, `ec.llm.inAgentRun()`) `fileFor` also applies the rules of `open`, which reads documents for Assist: the `AgentUse` permission, no external user or remote member, no records drive, mirror or folder of the server, no page of a chat room hidden from agents, and the document reader's size. A session of `agent-apps` over SSH is the user's own there, as at a download.
 - **It answers a location, never bytes**, to server script alone; a screen does not send it to the client. An internal message keeps its file's bytes itself, so those are written to `runtime://tmp/drive-source/<random>/<name>`, the name reduced to `[A-Za-z0-9._-]`, and `clean#DriveTempFiles` removes them after a day. A question about the file alone (`infoOnly`) writes nothing.
 - **A link only prefills.** Opening a screen with a `fileSource` changes nothing; what it saves is a post.
+- **The menus grant nothing.** A `file-opener` is offered by its screen's grant (and its `condition-service`) and a file name's extension, which says nothing of the content; the menu sends the source as the page has it, and the screen is authorized and `fileFor` asked as for a link.
 
 ## The `/resources` file manager (elFinder)
 

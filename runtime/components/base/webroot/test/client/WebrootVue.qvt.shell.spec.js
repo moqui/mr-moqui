@@ -3,7 +3,7 @@
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
-    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootVue.qvt.js"],
+    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootExt.js", "/js/WebrootVue.qvt.js"],
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.shell.page.js",
 })
 
@@ -13,6 +13,52 @@ browser.runInPage({
     scripts: ["/libs/vue/vue.runtime.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js",
         "/js/WebrootVue.qvt.render.js", "/js/WebrootVue.qvt.js"],
     test: "/files/component/webroot/test/client/pages/WebrootPalette.page.js",
+})
+
+// The openers of a file in a host's dialog, as the Files preview has them (m-file-openers), with the real dialogs and menu.
+feature("a file's Open with menu closes the dialog it is in, then opens the screen in the shell's dialog or as the page", {
+    when() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-dialog v-model="preview" title="Preview"><div id="tools"><m-file-openers :source="source" :name="name" label="Open with" @open="note"></m-file-openers></div></m-dialog>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/MoquiL10n.js"></script><script src="/js/WebrootExt.js"></script>
+            <script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=0;Quasar.QMenu.props.transitionDuration.default=0;
+            const opener=(name,label,dialog)=>({name,label,icon:null,url:"/qapps/Hub/"+name,extensions:["docx"],dialog});
+            const app=Vue.createApp({data(){return {preview:true,name:"plan.docx",source:{kind:"drive",driveId:"D1",path:"a/plan.docx"},order:[],
+                quickCreateShow:false,quickCreateUrl:"",quickCreateTitle:"",shellData:{apps:[{name:"Hub",providers:{fileOpeners:[opener("page","Make a page",true),
+                opener("notes","Open in Notes",false)]}}]},currentAppName:"Hub",basePath:"/apps",linkBasePath:"/qapps"};},
+                methods:{note(opener){this.order.push(opener.name);this.preview=false;},setUrl(url){this.order.push(url);},
+                    shellLoadPath(url){return url.replace("/qapps/","/apps/");},addContainer(){},labels(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            app.component("m-dialog",moqui.qvt.components["m-dialog"]);app.component("m-file-openers",moqui.qvtComponents["m-file-openers"]);
+            app.directive("close-popup",Quasar.ClosePopup);
+            window.vm=moqui.webrootVue=app.mount("#app");
+            </script></body></html>`)
+        const choose = (name) => {
+            page.waitFor(() => document.querySelector("#tools .q-btn"))
+            page.locator("#tools .q-btn").click()
+            page.waitFor(() => document.querySelector("[data-file-opener]"))
+            page.locator("[data-file-opener=" + name + "]").click()
+            page.waitFor(() => !document.querySelector("#tools"))
+        }
+        choose("page")
+        const dialog = page.waitFor(() => vm.quickCreateShow && { title: vm.quickCreateTitle, url: vm.quickCreateUrl })
+        page.evaluate(() => { vm.quickCreateShow = false; vm.preview = true })
+        choose("notes")
+        const order = page.waitFor(() => vm.order.length === 3 && vm.order.slice())
+        page.evaluate(() => { vm.name = "plan.zip"; vm.preview = true })
+        const none = page.waitFor(() => document.querySelector("#tools") && { buttons: document.querySelectorAll("#tools .q-btn").length })
+        page.close()
+        return { dialog, order, none }
+    },
+    then({ dialog, order, none }) {
+        dialog.title == "Make a page"
+        dialog.url == "/apps/Hub/page?fileSource=" + encodeURIComponent('{"kind":"drive","driveId":"D1","path":"a/plan.docx"}')
+        order == ["page", "notes", "/qapps/Hub/notes?fileSource=" + encodeURIComponent('{"kind":"drive","driveId":"D1","path":"a/plan.docx"}')]
+        none.buttons == 0
+    },
 })
 
 // moqui.push.endHere, with a service worker's registration of the test's own

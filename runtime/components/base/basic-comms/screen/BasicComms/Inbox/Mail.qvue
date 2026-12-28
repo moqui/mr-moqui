@@ -542,6 +542,7 @@ along with this software (see the LICENSE.md file). If not, see
                                                     @click="askAttachment(item.message, file)"><q-tooltip>{{t('Ask Assist')}} · {{file.name}}</q-tooltip></q-btn>
                                             <q-btn v-if="hasDrive" flat round dense size="sm" icon="sym_o_drive_folder_upload" :aria-label="t('Save to Files')"
                                                     @click="openSaveFiles(item.message, file)"><q-tooltip>{{t('Save to Files')}}</q-tooltip></q-btn>
+                                            <m-file-openers :source="{ kind: 'mail', store: item.message.store, attachmentId: String(file.id) }" :name="file.name" round size="sm"></m-file-openers>
                                         </span>
                                     </div>
                                     <!-- the records it is filed on, each removable -->
