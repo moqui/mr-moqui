@@ -182,6 +182,33 @@ feature("a user who is not in the call is refused what works for john.doe, throu
     }
 })
 
+feature("a room's meeting starts quietly and is told of through the transitions, to a member and not to a stranger", {
+    when() {
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        const {chatRoomId} = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec meeting", memberUserIdList: [CALLER]}).call())
+        const started = post(root, "startCall", {chatRoomId, quiet: "true", video: "true"}).json
+        const again = post(root, "startCall", {chatRoomId, quiet: "true", video: "true"}).json
+        const rooms = {chatRoomIdList: "NO_SUCH_ROOM," + chatRoomId}
+        ec.user.internalLoginUser("basic.comms.caller")
+        const member = {rooms: request(root, "Calls/roomCalls", rooms, null).json, ringing: request(root, "Calls/activeCalls", {}, null).json}
+        const joined = post(root, "joinCall", {callSessionId: started.callSessionId}).json
+        ec.user.internalLoginUser("basic.comms.call.stranger")
+        const stranger = request(root, "Calls/roomCalls", rooms, null).json
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        post(root, "endCall", {callSessionId: started.callSessionId})
+        return {chatRoomId, started, again, member, joined, stranger}
+    },
+    then({chatRoomId, started, again, member, joined, stranger}) {
+        started.callLegId != null && started.call.status == "active"
+        again.reasonCode == "callActive" && again.callSessionId == started.callSessionId
+        member.rooms.roomCallList.map(r => [r.chatRoomId, r.callSessionId, r.inCount]) == [[chatRoomId, started.callSessionId, 1]]
+        !member.ringing.callList.some(c => c.callSessionId == started.callSessionId)
+        joined.callLegId != null
+        stranger.roomCallList == [] && stranger.errors == null
+    }
+})
+
 /** A speech provider for the captions' policy check only: a loopback endpoint nothing here calls. */
 const SPEECH = "basic-comms-calls-spec-speech"
 function speechProvider(present) {

@@ -96,6 +96,12 @@ are not there see that it goes on. The call is the room's own, with everything a
   chatRoomId, callSessionId, inCount}` on `chatUser:<userId>` (it has no `kind`; nobody is named), after the change is
   committed. In a room of more than 30 members the changes of two seconds are one push (`publish#RoomCall`,
   `service/room_call.rs`, which has `send#RoomCall` read the state and send it).
+- **The transitions.** `component://basic-comms/template/CallTransitions.xml` has those a page takes part in a call with, which
+  the Calls screen includes: `startCall`, `joinCall`, `leaveCall`, `callState`, `roomCalls`, `iceServers`, `capabilities`, the
+  call settings, recording, captions, the whiteboards and the rest. A screen of another component includes those it needs by
+  name (`transition-include`). They are then its own, open to whom that screen is open; the services check the user's part in
+  the call, and the screen checks what they cannot know, such as that the room or the call named is the one it is for
+  (`startCall` takes `calleeUserIdList` too). The stage and a raised hand go over the socket.
 
 ## The call's flow
 
@@ -463,16 +469,16 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   what a leg said is kept until it leaves the call. A node keeps with each leg the node
   that told of it, and a leg node tells the origin of its own connected legs as their link comes up. Each node works out
   the active speaker itself, since it hears every leg.
+- **Raised hands.** The call's media node numbers the hands in the order they go up (`{rtc: 'hand', from, callLegId, raised,
+  handOrder}`), from 1: a hand keeps its number while it is up, one raised again is the last, and no number is given twice in
+  a call, so every page has the same order. A leg node asks it and tells its legs what it answered. The page whose hand it is
+  gets the same frame without `from`, also as it comes back with its hand up.
 - **Limits.** At most 8 links a room and 64 a node (`SfuConfig`). Past them the origin refuses the link explicitly
   (`tooManyRelays`): the leg node's legs get `mediaLost` and, as they reconnect, bind to the call's node
   (`CallLeg.mediaNodePinned`).
 - **Losses.** The origin lost ends the call ("media server lost"), as before. A leg node lost ends only its legs, with
   the same reason (`expire#Calls`). A link lost (its ICE or DTLS failed) is fenced at both ends: the leg node's legs get
   `mediaLost`, reconnect, and the leg node links again with a new link; a room with phone legs on the leg node links
-- **Raised hands.** The call's media node numbers the hands in the order they go up (`{rtc: 'hand', from, callLegId, raised,
-  handOrder}`), from 1: a hand keeps its number while it is up, one raised again is the last, and no number is given twice in
-  a call, so every page has the same order. A leg node asks it and tells its legs what it answered. The page whose hand it is
-  gets the same frame without `from`, also as it comes back with its hand up.
   again at once. Whatever ended a link, each end takes the legs it heard of over it off the connected ones and tells its
   legs and other nodes (`participant`, `connected: false`), so a leg that joins then is not told of them; each is told of
   again as its media reconnects. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the

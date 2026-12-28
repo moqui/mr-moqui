@@ -26,157 +26,51 @@ along with this software (see the LICENSE.md file). If not, see
 
     <subscreens default-item="History"/>
 
-    <transition name="snapshotBoard" method="post"><actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.comms.AnnotationServices.snapshot#Board').parameters({callSessionId,pageName,frameFile,scene}).disableAuthz().call()
-        if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse(out)
-    ]]></script></actions><default-response type="none"/></transition>
-    <transition name="boardDrawing" method="post"><actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.call.CallServices.set#BoardDrawing').parameters({callSessionId,wikiPageId,memberCanEdit,guestCanEdit}).disableAuthz().call()
-        if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse(out)
-    ]]></script></actions><default-response type="none"/></transition>
-    <transition name="createMeetingBoard" method="post"><actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.call.CallServices.create#MeetingBoard').parameters({callSessionId,pageName}).disableAuthz().call()
-        if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse(out)
-    ]]></script></actions><default-response type="none"/></transition>
-    <transition name="meetingBoards" method="get" read-only="true"><actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.call.CallServices.find#MeetingBoards').parameters({callSessionId}).disableAuthz().call()
-        if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse(out)
-    ]]></script></actions><default-response type="none"/></transition>
-    <transition name="startCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.start#Call').parameters({calleeUserIdList: calleeUserIdList ? (Array.isArray(calleeUserIdList) ? calleeUserIdList : String(calleeUserIdList).split(',')) : null,
-                chatRoomId: chatRoomId || null, video: String(video) !== 'false', idempotencyKey: idempotencyKey || null,
-                requireE2ee: typeof requireE2ee !== 'undefined' && String(requireE2ee) === 'true', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callSessionId: out.callSessionId || null, callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="answerCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.answer#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="declineCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.decline#Call').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="joinCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.join#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="leaveCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.leave#Call').parameters({callSessionId: callSessionId || '', callLegId: callLegId || null, generation: generation || null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="endCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.end#Call').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): a new leg here, the other device's leaving once it connects -->
-    <transition name="moveCall" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.move#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, movedFromLegId: out.movedFromLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- the mobile app's native screen share (plans/archive/Comms-Whiteboard.md §3.6): a screen leg of the user's own -->
-    <transition name="addScreenLeg" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.add#ScreenLeg').parameters({callSessionId: callSessionId || '', callLegId: (typeof callLegId !== 'undefined' && callLegId) || null, sframe: typeof sframe !== 'undefined' && String(sframe) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, screenOfLegId: out.screenOfLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- call waiting (§8.3 item 7): the user's own leg on hold while they answer another call, or off it -->
-    <transition name="holdOwnLeg" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.hold#OwnLeg').parameters({callSessionId: callSessionId || '', callLegId: (typeof callLegId !== 'undefined' && callLegId) || null,
-                held: typeof held === 'undefined' || String(held) !== 'false'}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="callState" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.get#Call').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="activeCalls" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.find#ActiveCalls').parameters({}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callList: out.callList || []}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- an end-to-end encrypted call (W8): this browser's leg names its crypto device, before its media binds -->
-    <transition name="registerCallDevice" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.register#CallDevice').parameters({callSessionId: callSessionId || '',
-                callLegId: (typeof callLegId !== 'undefined' && callLegId) || null, cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="capabilities" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.get#Capabilities').parameters({}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {supported: !!out.supported, configured: !!out.configured, active: !!out.active, e2ee: !!out.e2ee}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
+    <!-- taking part in a call: shared with other components' screens -->
+    <transition-include name="startCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="answerCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="declineCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="joinCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="leaveCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="endCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="moveCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="addScreenLeg" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="holdOwnLeg" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="callState" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="activeCalls" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="roomCalls" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="registerCallDevice" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="capabilities" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="setCallShareMode" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="admitGuest" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="denyGuest" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="removeParticipant" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="iceServers" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="recordingState" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="startRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="stopRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="pauseRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="resumeRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="ackRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="withdrawRecording" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="startCaptions" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="stopCaptions" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="startCallAssist" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="stopCallAssist" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="setAssistDirector" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="setAssistLook" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="answerAssistLook" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="startCallTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="stopCallTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="ackTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="withdrawTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="captionState" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="snapshotBoard" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="boardDrawing" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="createMeetingBoard" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="meetingBoards" location="component://basic-comms/template/CallTransitions.xml"/>
+
     <!-- a call link: made (its path, with the token, in this answer only), and its meeting opened by its owner -->
-    <transition name="setCallShareMode" method="post"><actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.call.CallServices.set#CallShareMode')
-            .parameters({callSessionId,shareModeEnumId}).requireNewTransaction(true).disableAuthz().call() || {}
-        ec.web.sendJsonResponse({call:out.call || null,reasonCode:out.reasonCode || null,errors:ec.message.hasError() ? ec.message.errorsString : null})
-    ]]></script></actions><default-response type="none"/></transition>
     <transition name="createCallLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.create#CallLink').parameters({name: name || '', chatRoomId: chatRoomId || null, policy: policy === 'link' ? 'link' : 'lobby', wikiPageId:wikiPageId || null, shareModeEnumId:shareModeEnumId || null,
@@ -194,34 +88,6 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {callSessionId: out.callSessionId || null, callLegId: out.callLegId || null, call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- the lobby of a call link's meeting, and the host's removing someone -->
-    <transition name="admitGuest" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.admit#Guest').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="denyGuest" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.deny#Guest').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="removeParticipant" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.remove#Participant').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse(Object.assign({reasonCode: out.reasonCode || null, errors}, {call: out.call || null}))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -339,195 +205,6 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the leg's ICE servers (TURN with a short-lived credential), for its RTCPeerConnection: an admitted leg only -->
-    <transition name="iceServers" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallServices.get#IceServers').parameter('callSessionId', callSessionId || '')
-                .requireNewTransaction(true).disableAuthz().call() || {}
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({iceServers: out.iceServers || []})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- recording (W5, org.moqui.call.CallRecordingServices): the policy and the call's recording for the page, the host's
-        start, stop, pause and resume, and each leg's acknowledgement or withdrawal; every answer carries the recording -->
-    <transition name="recordingState" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingState').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, enabled: !!out.enabled, ackRequired: !!out.ackRequired,
-                canRecord: !!out.canRecord, recording: out.recording || null, myConsent: out.myConsent || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="startRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.start#Recording').parameters({callSessionId: callSessionId || '',
-                kind: kind === 'mixed' ? 'mixed' : 'perTrack'}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="stopRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.stop#Recording').parameters({callSessionId: callSessionId || '',
-                callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="pauseRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.pause#Recording').parameters({callSessionId: callSessionId || '',
-                callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="resumeRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.resume#Recording').parameters({callSessionId: callSessionId || '',
-                callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="ackRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#RecordingNotice').parameters({callSessionId: callSessionId || ''})
-                .requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="withdrawRecording" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.withdraw#RecordingConsent').parameters({callSessionId: callSessionId || ''})
-                .requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- live captions (W6): on and off by someone in the call (CallCaptionServices), and whether the CC button shows -->
-    <transition name="startCaptions" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#Captions').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="stopCaptions" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#Captions').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
-    <transition name="startCallAssist" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="stopCallAssist" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="setAssistDirector" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistDirector').parameters({callSessionId: callSessionId || '',
-                callParticipantId: callParticipantId || '', director: String(director) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, assistDirector: out.assistDirector === true})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- a host lets Assist look at a shared screen when asked; the sharer's page answers with one picture -->
-    <transition name="setAssistLook" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistLook').parameters({callSessionId: callSessionId || '',
-                look: String(look) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="answerAssistLook" method="post" begin-transaction="false">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.answer#AssistLook').parameters({runId: runId || '', requestId: requestId || '',
-                frameFile: typeof frameFile !== 'undefined' ? frameFile : null, problem: (typeof problem !== 'undefined' && problem) || null}).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({errors, taken: out.taken === true})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one or stops; anyone acknowledges its notice or
-        withdraws (CallCaptionServices) -->
-    <transition name="startCallTranscript" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallTranscript').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="stopCallTranscript" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallTranscript').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="ackTranscript" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, transcript: out.transcript || null, myConsent: out.myConsent || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="withdrawTranscript" method="post">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.withdraw#TranscriptConsent').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
-            const errors = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, transcript: out.transcript || null, myConsent: out.myConsent || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
     <!-- a transcript saved where the host picks (plans/archive/Machine-Learning.md §2.9; CallTranscriptServices, which check who
         may read the call or recording): the save dialog's defaults and the summary's provider, then the save -->
     <transition name="transcriptOptions" method="get" read-only="true">
@@ -549,16 +226,6 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, saved: out.saved || null})
-        ]]></script></actions>
-        <default-response type="none"/>
-    </transition>
-    <transition name="captionState" method="get" read-only="true">
-        <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.get#CaptionState').parameter('callSessionId', callSessionId || '')
-                .requireNewTransaction(true).disableAuthz().call() || {}
-            ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, captions: out.captions || {allowed: false, on: false},
-                myTranscriptConsent: out.myTranscriptConsent || null, assistLooks: out.assistLooks || []})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
