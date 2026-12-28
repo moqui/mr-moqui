@@ -961,8 +961,8 @@ release_torrent_files() {
 }
 
 # release_archives_torrents <dir> <version>: <file>.torrent beside each file of the release, with the release's homes as
-# its web seeds (docs/release-homes). None while there is one home: such a torrent adds nothing to the download it names,
-# and a slow one from GitHub alone stops for good in some clients, whose link to the file GitHub lets expire within an hour
+# its web seeds (docs/release-homes). None while there is one home: such a torrent adds no address to the download it
+# names, and a slow one from GitHub alone can stop for good in some clients, once GitHub's link to the file has expired
 # (plans/Distribution.md).
 release_archives_torrents() {
     local dir=$1 version=$2 name home

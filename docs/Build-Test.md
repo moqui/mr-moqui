@@ -1467,9 +1467,9 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
   `If-None-Match` has the store refuse to replace a file that is there (412), so a loop that stopped can run again and a
   published release is never overwritten. This has not been run against R2 yet.
 - **The torrents.** Once `release-homes` lists two homes, `--sign` makes `<file>.torrent` of each file but the inventory,
-  with the homes as web seeds, before the sums, so the signature covers them. With GitHub alone it makes none: GitHub
-  sends each download on to a link that expires within an hour, and the clients on libtorrent do not ask for another, so
-  a slow download would stop for good. A published release's torrents stay as signed: a home added later is in the next
+  with the homes as web seeds, before the sums, so the signature covers them. With GitHub alone it makes none: they
+  would add no address, and GitHub sends each download on to a link that is good for an hour, which the clients on
+  libtorrent do not ask for again, so a slow download of a file GitHub has in no cache can stop for good. A published release's torrents stay as signed: a home added later is in the next
   release's. The maker is `crates/moqui-release/src/torrent.rs`; what was tried, and why one torrent a file, is in
   [Distribution](../plans/Distribution.md).
 
