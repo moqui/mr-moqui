@@ -606,9 +606,9 @@
         <cache name="moqui.chat.people.hook.asked" type="distributed" expire-time-live="3600" max-elements="200000" value-type="Long"/>
         <!-- the contacts hook's last answer for a user (ChatPeopleServices.find#ChatPeople), JSON: shared by their tabs and
             devices and by the people and mail line requests for three minutes, so the room list spends one hook slot -->
+        <cache name="moqui.chat.people.contacts" type="distributed" expire-time-live="180" max-elements="20000" value-type="String"/>
         <!-- the browser tabs a user types in in a chat room now (signal#Typing), by room and user -->
         <cache name="moqui.chat.typing.tabs" type="distributed" expire-time-live="10" max-elements="20000" value-type="String"/>
-        <cache name="moqui.chat.people.contacts" type="distributed" expire-time-live="180" max-elements="20000" value-type="String"/>
         <!-- whether the Login screen's Test Login still holds (UserServices.get#TestLoginOffered), by a digest of the
             test account's stored hash, so an anonymous render runs the password check at most once a minute -->
         <cache name="webroot.login.test" type="local" expire-time-live="60" max-elements="10" value-type="Boolean"/>
