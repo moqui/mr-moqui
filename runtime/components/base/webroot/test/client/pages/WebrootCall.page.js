@@ -1633,11 +1633,13 @@ test("raised hands have the media server's order, this page's own too", () => {
         Object.assign(state, { current: "H1", legId: "L1", hand: false });
         call.toggleHand();
         hand("L2", true, 1);
-        hand("L1", true, 2);
+        hand(undefined, true, 2);
         assert.deepEqual([state.hand, state.handOrder, state.remotes.L2.handOrder], [true, 2, 1]);
         hand("L2", false);
-        hand("L1", true, 1);
-        assert.deepEqual([state.handOrder, state.remotes.L2.hand, state.remotes.L2.handOrder], [1, false, 0]);
+        assert.deepEqual([state.handOrder, state.remotes.L2.hand, state.remotes.L2.handOrder], [2, false, 0]);
+        call.toggleHand();
+        hand(undefined, true, 2);
+        assert.deepEqual([state.hand, state.handOrder], [false, 0], "a late answer to the press before");
         call.handleFrame({ rtc: "mute", callSessionId: "H1", from: "L1", audioMuted: true });
         assert.deepEqual(Object.keys(state.remotes), ["L2"], "this page is not one of the others");
     } finally {

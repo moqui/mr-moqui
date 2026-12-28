@@ -104,7 +104,8 @@
         // the mobile app's native screen share: its screen leg (shareNative), while it lasts
         screenLegId: null,
         stage: {kind:null,callLegId:null,requests:[]}, stageRevision:-1, following:false,followDenied:false, inkStrokes:[], shareMode:"CsmAnyone", picking:false, capture:null,
-        // handOrder: which raised hand is whose turn, from 1, as the media server says it (0: down, or not told yet)
+        // handOrder: the raised hands' numbers in the order they went up, the lowest first, as the media server gives them
+        // (0: down, or not told yet)
         hand: false,
         handOrder: 0,
         participantsOpen: false,
@@ -1539,11 +1540,11 @@
                     }
                     break;
                 case "hand":
-                    // the media server says whose turn it is (handOrder), of this page's own hand too
-                    if (frame.from) {
-                        const order = (frame.raised && Number(frame.handOrder)) || 0;
-                        Object.assign(frame.from === state.legId ? state : call.remote(frame.from), { hand: !!frame.raised, handOrder: order });
-                    }
+                    // the media server numbers the hands as they go up (handOrder), this page's own too, whose frame names
+                    // nobody; an answer to a press before the last one says nothing of the hand as it is now
+                    const order = (frame.raised && Number(frame.handOrder)) || 0;
+                    if (frame.from && frame.from !== state.legId) Object.assign(call.remote(frame.from), { hand: !!frame.raised, handOrder: order });
+                    else if (!!frame.raised === state.hand) state.handOrder = order;
                     break;
                 case "quality":
                     state.quality = frame.kbps;

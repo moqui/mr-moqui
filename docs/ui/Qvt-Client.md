@@ -2210,8 +2210,8 @@ app, uses these:
 
 `state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. Nothing but
 the user's own press opens a device: not the talk key, a headset's or Telecom's mute, nor Resume after a hold.
-`state.hand` and `state.remotes[legId].hand` are the raised hands and `handOrder` whose turn it is, from 1, the same on
-every page.
+`state.hand` and `state.remotes[legId].hand` are the raised hands, and the `handOrder` beside each its number in the order
+they went up, the lowest first and the same on every page (0 when it is down or not numbered yet).
 
 What is received of each person is the greatest that any wish asks for, the call's own window among them while it is
 open; with no wish, it is what that window shows. Less is asked for once it has stayed less for a second and a half. The
