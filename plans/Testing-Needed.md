@@ -164,6 +164,22 @@ runs under 15 s with the add-ons since 2026-11-26.
 | Terminals | Knowledge in a real terminal: a review by an administrator who asked for it too (three buttons in one row), long pages, Chinese and emoji in the compare, Spanish and Chinese at 80 columns | [Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal) |
 | Texts | A native reader's check of the Spanish and Chinese of December 27: Knowledge and Notes in the terminal, the save check of Files, Wake Endpoints | mr-l10n |
 
+### Files opened and imported
+
+From [File-Opening](File-Opening.md). The specs use files made in code and by LibreOffice; no file of another program was at hand.
+
+| Check | How | Reference |
+| --- | --- | --- |
+| Make a page of real documents | From Files, from mail and from the user's device: a Word contract with numbered clauses, comments and tracked changes, a PowerPoint deck with notes, a Google Docs export (DOCX, ODT and Markdown), an RTF of WordPad and one of TextEdit, a saved web page. Compare the page with the document and read the notes on what was left out | [File-Opening](File-Opening.md#built) |
+| A real e-book | An EPUB of a shop or of Project Gutenberg as one page and as a page for each chapter: the chapters' names and order, the pictures, the time it takes | same |
+| Spreadsheets | An `.xlsx` of Excel with a pivot table, a chart and a macro: Open in CalcGrid, change a cell, Save to Files as a copy and as a new version, then open both in Excel and compare with what the page said is lost. A CSV with leading zeros and long numbers | same |
+| Importers | An `.ics`, a `.vcf`, an `.mbox` and a `.gpx` of other programs, from Files and from a mail | same |
+| A board of two people | A picture, an `.excalidraw`, a Mermaid text and three pages of a PDF added while another person has the board open | same |
+| Viewers | A ZIP, a tar.gz, an EML, an MBOX and a SQLite file of other programs; a Word and an Excel file with a password, which should say so | same |
+| In a terminal | A file read, edited and saved in a real terminal, with a conflict; the same over `agent-apps`, which must not offer to edit | same |
+| Assist beside an open file | With a model: Assist fills in an import form for a file it may open, and is told nothing of a sheet from a records drive | same |
+| Spanish and Chinese | A speaker of each reads Files, Make a page, CalcGrid and Add to a board; the texts were checked only by agents | same |
+
 ### Maps
 
 Plan [Maps](archive/Maps.md) (archived 2026-11-26); guide [Maps](../docs/tools/Maps.md).

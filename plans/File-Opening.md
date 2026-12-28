@@ -249,10 +249,8 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   profile offers, or one over no data that is their own. A decimal of any length in a CSV is a number; a leading zero or more than 15 digits
   before the point keep a column as text. A policy field `calcDocuments` false (Commons) refuses documents, shares and panels. A 32 MB workbook
   fits a script's heap when one array is held at a time. Unsaved sheets are kept by a request marked `X-Moqui-Watch-Check`, which does not keep
-  the sign-in, and for 20 minutes after the page is left. Still open: the page shows the edit tools on a document the person may not change (the
-  edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
-  the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
-  tools should refuse a room its person opened from a file Assist may not open.
+  the sign-in, and for 20 minutes after the page is left. Still open: the same content saved again is told as a
+  conflict, as the workbook holds its time; the terminal saves copies only.
 - **Boards** (E3, E4, 2026-12-28). The page does it: `Boards/Board` with the transitions `boardFile` (get; `info` answers the name and kind
   alone), `imageRoom` (get) and `removeImages` (post, never a picture the board shows). `m-whiteboard` has `takes()`, `addPictures()`,
   `addScene()` and `openMermaid()`, which answers whether the diagram was inserted; pictures are uploaded before anything is placed.
@@ -277,6 +275,14 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
 - **Texts** (2026-12-28). CalcGrid's page, its sheet (`WebrootCalc.js`) and its terminal page are in the viewer's language, with es and zh rows for
   the lanes so far. The engine's errors that hold a value, and the terminal's own Rust strings, stay English. A short word whose row has
   another sense takes a key with `##` (mr-l10n, `docs/Voice.md`). Outside this work: `t('In')` in basic-comms `Settings/Rules.qvue` reads Entrada.
+- **Viewers in Files, record files and the terminal** (B2, 2026-12-28). Files and record files show archives, and say why there is no preview, with
+  `Try again` where that can help; the words are made once (`ironstone/shared/FilePreviews.js`). Documents and workbooks give a reason too; pictures,
+  PDF files and recordings do not yet. A document's kept preview has no `TEXT_VERSION` in its key: raise `document-v1` in `FileServices.xml` when a
+  reader changes. In a terminal, `FilesTui` shows one file (`service/ironstone/commons/TerminalFile.js`) and edits a text of up to 64 KiB and 5,000
+  lines, not one with characters a terminal drops. `agent-apps` reads there what `fileFor` allows and never edits; an Assist run is shown no
+  content. The terminal's code editor keeps its cursor and undo log over a save.
+- **Seen, not of this work.** Two saves of one file at the same moment take the same version number (`dbresource.rs`, `write_bytes`), and the second is
+  refused by the primary key with the database's own message, not told as a conflict. No text is lost.
 - **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
   read by eye), a real e-book, an EML and an MBOX of other programs, a real SQLite file.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
