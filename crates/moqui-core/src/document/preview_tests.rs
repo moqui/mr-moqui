@@ -146,6 +146,13 @@ fn a_document_is_its_text_or_says_why_not() {
     );
     let made = preview("a.rtf", text, "", Most { rows: 1, chars: 5 }).unwrap();
     assert_eq!((made.text.as_deref(), made.truncated), (Some("One\nT"), true));
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    let body = "<w:p><w:t>One</w:t></w:p><w:tbl><w:tr><w:tc><w:p><w:t>Two</w:t></w:p></w:tc></w:tr></w:tbl>";
+    write!(zip, "<w:document><w:body>{body}</w:body></w:document>").unwrap();
+    let made = shown("a.docx", &zip.finish().unwrap().into_inner()).unwrap();
+    assert_eq!((made.text.as_deref(), made.truncated), (Some("One\nTwo"), false));
     let mut kinds = vec!["docx", "odt", "pptx", "odp", "epub"];
     if cfg!(feature = "xlsx") {
         kinds.extend(["xlsx", "xlsm", "xlsb", "ods"]);

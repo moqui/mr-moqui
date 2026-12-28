@@ -3013,13 +3013,12 @@ along with this software (see the LICENSE.md file). If not, see
             const readJson = (ref) => { try { return ref.exists ? JSON.parse(String(ref.getText())) : null } catch (e) { return null } }
             const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
             const isDocument = ['docx', 'odt', 'pptx', 'odp', 'epub', 'rtf'].includes(ext)
-            // what preview#Document gives of the file, or why it gives nothing (reasonCode); null after an error, and where none
-            // is kept for one that asks for a kept one alone
-            const readDocument = (table, language, isKeptOnly) => {
+            // what preview#Document gives of the file, or why it gives nothing (reasonCode); null after an error
+            const readDocument = (table, language) => {
                 const limit = ec.factory.getConfValue('resource-facade/document-reader@max-bytes')
                 const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`document-v1\n${limit}\n${language}\n${table}`)}.json`)
                 const kept = readJson(ref)
-                if (kept != null || isKeptOnly) return kept
+                if (kept != null) return kept
                 // by location, as an internal caller: the right to the file is checked above
                 const out = ec.service.sync().name('org.moqui.resource.DocumentServices.preview#Document')
                     .parameters({location: location, fileName: name, table: table || null, maxChars: isDocument ? 4000 : null}).disableAuthz().call()
@@ -3071,14 +3070,13 @@ along with this software (see the LICENSE.md file). If not, see
                 const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet-v2-100x26\n${askedSheet}`)}.json`)
                 let sheet = readJson(ref)
                 if (sheet == null) {
-                    // one that was found not to open is not read again
-                    const why = readDocument('', '', true)
-                    if (!why?.reasonCode) sheet = ec.resource.readSheetPreview(location, askedSheet, 100, 26)
+                    sheet = ec.resource.readSheetPreview(location, askedSheet, 100, 26)
                     if (sheet != null) ref.putText(JSON.stringify(sheet))
                     else {
                         kind = 'none'
-                        // a workbook that opens after all was not read for another reason: a server that was busy
-                        reasonCode = (why?.reasonCode ? why : readDocument('', '', false))?.reasonCode ?? 'unavailable'
+                        // one that opens there was not read for another reason, as a server that was busy; and one that is refused
+                        // there is still read at the next view, as that reader takes less than readSheetPreview does
+                        reasonCode = readDocument('', '')?.reasonCode ?? 'unavailable'
                         return
                     }
                 }
@@ -3126,7 +3124,7 @@ along with this software (see the LICENSE.md file). If not, see
                 else contentType = fileType
             } else if (isDocument || ['zip', 'tar', 'tgz', 'gz', 'eml', 'mbox', 'sqlite', 'sqlite3', 'db'].includes(ext)) {
                 // the text of a message or mailbox has words in the language of who asks
-                const made = readDocument(askedSheet, ['eml', 'mbox'].includes(ext) ? String(ec.user.locale || '') : '', false)
+                const made = readDocument(askedSheet, ['eml', 'mbox'].includes(ext) ? String(ec.user.locale || '') : '')
                 if (made == null) return
                 reasonCode = made.reasonCode
                 // a document of pictures alone has no text to show
