@@ -298,7 +298,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.lookup#Records').parameters({operation: 'card',
                 recordEntityName: recordEntity || '', recordId: recordId || ''}).call()
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : (out.card || {}))
+            const card = out.card || {}
+            // a status that the app of the record names by its id, in the word of the app that mounts Chat (ScreenMount.js)
+            if (card.status?.statusId) card.status = {...card.status, label: ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').word(card.status.statusId, card.status.label)}
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : card)
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

@@ -44,8 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
         hasAccount = false
         deliveredHere = false
         // mail goes on customer and supplier records only where an app keeps them and answers the Inbox (its inbox-source
-        // provider); a plain server has no records to put it on, so the choice is not offered there
-        recordsAvailable = Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#Providers').parameter('hook', 'inbox-source')
+        // provider); a plain server has no records to put it on, so the choice is not offered there, nor where the app that mounts the
+        // settings leaves it out; an account of several people is not offered where that app has none (ScreenMount.js)
+        const {hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+        recordsAvailable = !hide.mailFiling && Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#Providers').parameter('hook', 'inbox-source')
                 .call()?.providerList || []).length > 0
         memberRows = []
         optionsError = null
@@ -63,6 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
             accountKindEnumId: detail.account.accountKindEnumId}
         const L = (text) => ec.l10n.localize(text)
         kindOptions = [{key: 'EakExternal', text: L('Personal: my own address')}, {key: 'EakShared', text: L('Shared: a team address such as sales@ or support@, read by several people')}]
+        if (hide.mailShared && !isShared) kindOptions.pop()
         if (detail.account.accountKindEnumId === 'EakHosted') kindOptions.unshift({key: 'EakHosted', text: L('Hosted here')})
     ]]></script></actions>
     <widgets>

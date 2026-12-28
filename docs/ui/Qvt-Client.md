@@ -2101,11 +2101,15 @@ mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message 
 - A `.qvue` file is the same for every mount, so the transition that gives it its data sends what it needs of the map
   (Chat's `chatData` answers `mount`). A part the map may leave out shows once that answer is there, so that it does not come and go.
 - The names belong to the screen that asks for them: grep `mount.hide` and `ScreenMount.js`. basic-comms has `publicRooms` (Browse rooms,
-  the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization), and
+  the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization),
+  `mailRequests` (a request made from a message), `mailboxes` (an app's mailboxes that several people read), `mailShared` (a mail account of
+  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts), and
   the words `chatStart` and `chatPanelStart`.
 - The map is data, never authority. It hides and renames, and the service of a hidden part answers whoever may call it: what a
   person must not do or read is the service's to refuse. The root of an app whose screens are all its own sets the map to null, so that a
-  request parameter of the name is no policy; a value that is not a map leaves nothing out.
+  request parameter of the name is no policy, as does a screen that an app puts under another's root; a value that is not a map leaves
+  nothing out.
+- A status said in a message, a history or a card is in the words too: the service answers its `statusId`, and the transition asks `word`.
 
 `app-root` ([above](#declared-actions-and-panels)) is for what an app adds to another's screen, `mountPolicy` for what is in the screen.
 

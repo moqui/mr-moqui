@@ -36,10 +36,12 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ran.result || {}
             // mailboxes, the Internal account and its views are an app's: offered when an app answers the Inbox; so are linking a
             // message to a record and making a task, request or event from it (search#LinkRecords, link#ThreadRecord and
-            // prepare#CreateFromMessage are an app's alone), which a plain server does not offer
+            // prepare#CreateFromMessage are an app's alone), which a plain server does not offer. With what the app that mounts the Inbox
+            // leaves out of it (ScreenMount.js)
+            const {mounted, hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {accountList: out.accountList, internalEmailAccountId: out.internalEmailAccountId,
-                mailboxesAvailable: !!ran.source, recordsAvailable: !!ran.source, mailboxList: out.mailboxList || [], searchList: out.searchList, totals: out.totals, me: out.me, prefs: out.prefs, failedParts: out.failedParts,
-                outOfOfficeList: out.outOfOfficeList})
+                mailboxesAvailable: !!ran.source && !hide.mailboxes, recordsAvailable: !!ran.source, mailboxList: (!hide.mailboxes && out.mailboxList) || [], searchList: out.searchList, totals: out.totals, me: out.me, prefs: out.prefs, failedParts: out.failedParts,
+                outOfOfficeList: out.outOfOfficeList, ...(mounted ? {hide} : {})})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

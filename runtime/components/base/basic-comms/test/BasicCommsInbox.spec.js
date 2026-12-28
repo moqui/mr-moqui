@@ -372,14 +372,17 @@ feature("Mail offers only what an account allows and asks before deleting foreve
             .render("apps/BasicComms/Inbox/MessageDetail", {emailMessageId: MESSAGE}, null))
         const print = {output: String(printed.output || ""), errors: Array.from(printed.errorMessages || []).join(" | ")}
         ec.message.clearErrors()
-        const gated = (source.match(/<q-item v-if="data\.recordsAvailable" clickable v-close-popup @click="(openLink|createFrom)\(/g) || []).length
-        return {source, detail, composer, print, mailScreen, gated}
+        const gated = (source.match(/<q-item v-if="data\.recordsAvailable( && !hide\.mailRequests)?" clickable v-close-popup @click="(openLink|createFrom)\(/g) || []).length
+        // in both menus the request alone may also be left out by the app that mounts the Inbox (ScreenMount.js)
+        const requests = (source.match(/hide\.mailRequests" clickable v-close-popup @click="createFrom\([\w.]+, 'request'\)"/g) || []).length
+        return {source, detail, composer, print, mailScreen, gated, requests}
     },
-    then({source, detail, composer, print, mailScreen, gated}) {
+    then({source, detail, composer, print, mailScreen, gated, requests}) {
         // linking to a record and Create a task, request or event are an app's (its inbox-source): on a plain server neither
         // More menu nor MessageDetail offers them
         mailScreen.includes("recordsAvailable: !!ran.source")
         gated == 8
+        requests == 2
         !/<q-item clickable v-close-popup @click="(openLink|createFrom)\(/.test(source)
         detail.includes('<container-dialog id="LinkRecordDialog" condition="recordsAvailable"')
         // COM-UI-021: the mutations are gated on the account's send right, and applyAction refuses the rest

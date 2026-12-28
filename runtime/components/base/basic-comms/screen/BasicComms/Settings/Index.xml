@@ -23,7 +23,10 @@ along with this software (see the LICENSE.md file). If not, see
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
         // no reply of its own for people inside the organization where the app that mounts the settings has none (ScreenMount.js)
-        mailInsideShown = !ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state().hide.mailInside
+        // and no word of accounts of several people where it has none of those
+        const {hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+        mailInsideShown = !hide.mailInside
+        mailSharedShown = !hide.mailShared
         accountsText = null
         accountsProblem = false
         oooText = null
@@ -47,7 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="h5" text="Settings" style="q-mt-none q-mb-sm"/>
         <container-row id="SettingsCards">
             <row-col md="4" sm="6"><container-box type="${accountsProblem ? 'warning' : 'default'}"><box-header title="Mail accounts"/><box-body>
-                <label type="p" text="Your email accounts: add Gmail, Outlook.com, your own domain or a shared team address; sign-in, servers, sync and members." style="m-muted"/>
+                <label type="p" text="Your email accounts: add Gmail, Outlook.com, your own domain or a shared team address; sign-in, servers, sync and members." style="m-muted" condition="mailSharedShown"/>
+                <label type="p" text="Your email accounts: add Gmail, Outlook.com or your own domain; sign-in, servers and sync." style="m-muted" condition="!mailSharedShown"/>
                 <label type="p" text="${accountsText}" style="${accountsProblem ? 'text-negative text-weight-medium' : 'text-body2'}" condition="accountsText"/>
                 <container style="row q-gutter-sm">
                     <link url="../MailAccounts" text="Mail accounts" icon="sym_o_mail"/>
