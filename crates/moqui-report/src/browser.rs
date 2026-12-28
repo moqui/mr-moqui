@@ -3,8 +3,9 @@
 //! (the webroot's `rum.xml`), whose transitions have checked its session and CSRF token. Here each is held to `<telemetry><browser>`:
 //! on, within its body limit and its session's rate; the page's identity is replaced with the session's
 //! (`moqui_core::telemetry::browser::scrub`); a token route's token is left out of every string, records and replay
-//! events alike (`token_route::redact_json`); and a replay is held to its time and byte caps. Replays are read back
-//! only by a user with `MONITOR_REPLAY`, and each read is logged.
+//! events alike (`token_route::redact_json`); what names a private path is dropped, records and replay chunks alike
+//! (`telemetry::private_path`); and a replay is held to its time and byte caps. Replays are read back only by a user with
+//! `MONITOR_REPLAY`, and each read is logged.
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Mutex;
@@ -14,9 +15,10 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::document::Document;
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_core::search::{self, telemetry::REPLAYS, Query, SearchRequest, SortField, Target};
-use moqui_core::telemetry::browser::{scrub, BrowserIdentity};
-use moqui_core::telemetry::client::{Level, ATTEMPT};
+use moqui_core::telemetry::browser::{drop_private, scrub, BrowserIdentity};
+use moqui_core::telemetry::client::{note_private, Level, ATTEMPT};
 use moqui_core::telemetry::ingest::{Decoder, Signal};
+use moqui_core::telemetry::private_path::{private_paths, PrivatePaths};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::Value as Json;
@@ -101,12 +103,19 @@ pub fn client_level(ec: &ExecutionContext) -> &'static str {
 }
 
 /// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing. `level` is the
-/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at.
+/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at, and `privatePaths`
+/// where they collect nothing whatever these say, none with no one signed in.
 fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     let settings = page_settings(ec).map_or(Value::Null, |json| moqui_lib::json::from_json(&json));
+    let paths: Vec<Value> = if signed_in().is_ok() {
+        private_paths(ec.factory()).list().map(Value::String).collect()
+    } else {
+        Vec::new()
+    };
     Ok(Parameters::from_iter([
         ("settings".to_string(), settings),
         ("level".to_string(), Value::string(client_level(ec))),
+        ("privatePaths".to_string(), Value::List(paths)),
     ]))
 }
 
@@ -342,6 +351,8 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         .factory()
         .extension(|_| Decoder::default())
         .decode_value(signal, &json, "browser", "browser");
+    let private = drop_private(decoded.index, &mut decoded.documents, &private_paths(ec.factory()));
+    note_private(ec.factory(), private);
     let rum_only = if rum_on(ec) {
         0
     } else {
@@ -365,7 +376,7 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
             document.insert("moqui.visit.id".into(), Value::string(&visit));
         }
     }
-    let rejected = decoded.rejected + refused + rum_only + client_refused;
+    let rejected = decoded.rejected + refused + private + rum_only + client_refused;
     telemetry.note_dropped(rejected);
     telemetry.try_ingest(decoded.index, decoded.documents)?;
     Ok(Parameters::from_iter([(
@@ -427,6 +438,18 @@ fn page_path(url: &str) -> String {
     url.split(['?', '#']).next().unwrap_or("").chars().take(2048).collect()
 }
 
+/// Whether a replay chunk is of a private page: the address it was recorded at, or one that an event of it says the page
+/// had. The links that its snapshot shows (a menu's) are no page anybody was on.
+fn of_private_page(chunk: &Json, private: &PrivatePaths) -> bool {
+    let is_private = |address: &Json| address.as_str().is_some_and(|address| private.matches(address));
+    is_private(&chunk["url"])
+        || chunk["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|event| is_private(&event["data"]["href"]))
+}
+
 /// One chunk of a replay: `bodyText` is `{replayId, seq, start, end, url, traceIds, events}`, `events` the rrweb
 /// events the page recorded, already masked there.
 fn receive_replay(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
@@ -449,6 +472,10 @@ fn receive_replay(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         .ok_or_else(|| Error::new("a replay chunk needs its seq"))?;
     if !chunk["events"].is_array() {
         return Err(Error::new("a replay chunk needs its events"));
+    }
+    if of_private_page(&chunk, &private_paths(ec.factory())) {
+        note_private(ec.factory(), 1);
+        return Err(Error::new("nothing is recorded of a private page"));
     }
     // a token route's token is its credential: the page's URL and the links its snapshot holds have `/<name>/:token`
     let token_routes = moqui_core::screen::token_route::redaction(ec.factory());

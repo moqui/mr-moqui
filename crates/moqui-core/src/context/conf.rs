@@ -456,6 +456,13 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
             keys(&["telemetry", "client", "event"]),
             None,
         );
+        // and the parts of the site where no browser reports anything
+        base_telemetry.merge_children_by_keys(
+            &over_telemetry,
+            "private-path",
+            keys(&["telemetry", "private-path"]),
+            None,
+        );
         base_telemetry.merge_child_with_child_key(
             &over_telemetry,
             "cases",

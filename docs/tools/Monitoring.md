@@ -83,7 +83,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   replaces the page's resource with its own (`service.name` is `service-name`, by default the server's with
   `-browser`; `user.id` and `moqui.visit.id` from the session; `source.id` `browser`), drops record attributes that
   name a user, visit, source or service, and keeps only CLIENT and INTERNAL spans, at most 512 records a post, within
-  `body-limit` (256 KiB) and `requests-per-minute` (120) per user and visit. Only URL paths are sent, never queries.
+  `body-limit` (256 KiB) and `requests-per-minute` (120) per user and visit. Only URL paths are sent, never queries. On a
+  [private path](#private-paths) the page sends nothing.
 - **Session replay.** With `replay-enabled="true"` as well, a `replay-sample-ratio` (0.1) of tab sessions records an
   rrweb replay (`libs/rrweb`, loaded only then): every input and all text masked in the browser, except text under
   `replay-unmask-selector`; `[data-moqui-block]`, canvas, video, iframes and `replay-block-selector` recorded as empty
@@ -91,7 +92,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `replay-max-bytes` (5 MiB), which the server holds each replay to; it keeps them gzipped in `browser_replays` for
   `replay-retention-days` (7). `replay-user-bytes-per-hour` (50 MiB) holds the event bytes one user's replays send in
   an hour on each server, whatever replay ids the page picks. A replay is read and listed as the session of its first
-  chunk sent it; a chunk another session sends under its id is left out. Replays are never a report dataset: Monitor › Replays reads them through services that
+  chunk sent it; a chunk another session sends under its id is left out. A replay stops for the rest of the page load as
+  the page comes to a [private path](#private-paths). Replays are never a report dataset: Monitor › Replays reads them through services that
   need `MONITOR_REPLAY` (ADMIN has it), and each one opened is logged.
   Replay JSON requests have their own `replay-body-limit` (1 MiB by default); an explicitly configured `body-limit`
   remains the replay cap unless `replay-body-limit` overrides it. Trace/log defaults stay at 256 KiB, and the webapp's
@@ -121,7 +123,7 @@ attempt at a task is a span named `moqui.attempt` (`moqui.attempt.task`, `.outco
 
 A user lowers their own level with the preference `telemetry.client.level` (unless `user-may-lower="false"`). A
 preference cannot raise the level above the ceiling. `get#BrowserSettings` answers the session's level as `level`.
-A page or an app reads it there and cannot raise it. The server holds a browser's records to that level, and an
+A page or an app reads it there and cannot raise it, with the [private paths](#private-paths) as `privatePaths`. The server holds a browser's records to that level, and an
 ingest key's to the ceiling.
 
 **Registry.** Each `<event name level attributes enums max-per-minute>` declares one event. The framework declares
@@ -143,6 +145,7 @@ its own in `MoquiDefaultConf.xml`. A component declares its events in its `Moqui
 | The event's level is above the sender's level | Record refused | `reason="level"` |
 | More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
 | The record carries a deleted token | Record refused | `reason="deleted"` |
+| The record names a [private path](#private-paths), or is a browser's attempt or `moqui.form.abandon` without its page (`moqui.screen.path`) | Record refused | `reason="private"` |
 | More than 4 deletion requests a minute from one session, or 60 with one ingest key | Request refused | `reason="rate"` |
 | A declared event with a body, an attempt with events or an `exception.*` attribute | The body, events and attributes dropped, the record kept | `client_attributes_dropped` |
 | An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
@@ -151,7 +154,8 @@ its own in `MoquiDefaultConf.xml`. A component declares its events in its `Moqui
 
 An attempt span keeps only `moqui.attempt.task`, `.outcome`, `.reason`, `.steps`, `.backtracks`, `.revision`,
 `moqui.input.count`, `.keys`, `.pointer`, `moqui.wait.ms` and `moqui.active.ms` (`session.id` too with
-`session-id="true"`). The Prometheus form has the names with `moqui_` and `_total`. The attributes that name a part of an app
+`session-id="true"`). A browser sends the page of an attempt and of an abandoned form (`moqui.screen.path`) for the server to
+judge by; it is not stored with them. The Prometheus form has the names with `moqui_` and `_total`. The attributes that name a part of an app
 (`moqui.ui.control`, `moqui.attempt.task`, `moqui.form.name`, `moqui.form.field`) keep a value only when it is shaped as a
 name: letters, digits and `_ $ # . : / -`, from a letter or `_`, with fewer than 5 digits.
 
@@ -209,6 +213,37 @@ SYSTEM_APP holds their artifacts (`org.moqui.report.dataset.experience-.*`). The
 | `experience-frustration` | `otel_logs`, `moqui.user_action.frustration` | `moqui.screen.path`, `moqui.ui.control`, `moqui.frustration.type` |
 | `experience-search` | `otel_logs`, `moqui.search` | `moqui.search.scope`, `moqui.search.results` |
 | `experience-reliability` | `otel_logs`, `app.crash`, `device.anr`, `app.jank` | version, event, `exception.type` |
+
+### Private paths
+
+A part of the site where nobody's browser is to report anything is named in the conf. The framework names none; a component
+adds its own in its `MoquiConf.xml`, and each is beside the others:
+
+```xml
+<telemetry>
+    <private-path path="/apps/village"/>
+</telemetry>
+```
+
+It means that path and all below it, by whole segments: `/apps/villages` is another place. A path under `/apps` is meant
+under `/qapps` and the other render mounts too, with a render extension (`village.qvt`) or without. The conf is read on each batch
+and for each page.
+
+- **On a private page** `WebrootRum.js` records no event, attempt, task, error, navigation, request or page load, and sends
+  no `traceparent`. As the page comes to one, an open attempt, a form with input and a click that waits for its answer are
+  forgotten, and the navigation that leads there ends without a record. A session replay stops, for the rest of that page
+  load, and none starts on such a page.
+- **On any other page** a request to a private path, a slow resource from one, a click on a link to one and an error whose
+  message or stack names one are left out, as a private page can lie behind another.
+- **The server** drops the same of what a browser sends, as a page's word is not enough: each span and log record with a private path
+  in any text, the other spans of its trace in the same post, and a replay chunk whose address, or one its events give the
+  page, is private. A client event or an attempt from an ingest key that names one is refused too. An attempt or an abandoned
+  form that a browser sends without its page is refused, as nobody can tell where it was. All are counted as
+  `client_events_refused{reason="private"}`. The server's own client events (`moqui.form.validation`, `moqui.search`, `moqui.export`) are
+  not written in a request for a private path.
+- **What stays:** the server's traces, logs and visits have the requests for these pages as they have every request, with the
+  account and the time. For an id in a path that they should not hold, use a `token-path`
+  ([Revision-Management](../data/Revision-Management.md#token-routes-and-the-public-shell)).
 
 ## Turning it on and sampling
 

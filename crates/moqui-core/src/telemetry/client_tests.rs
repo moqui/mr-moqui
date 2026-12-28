@@ -9,7 +9,9 @@ const CONF: &str = r#"<moqui-conf><telemetry><client level="interaction" max-str
     <event name="app.crash" level="crash" attributes="exception.type"/>
     <event name="moqui.undo" level="interaction" attributes="moqui.undo.of" max-per-minute="2"/>
     <event name="moqui.telemetry.deletion_request" level="crash" attributes="moqui.deletion.id"/>
-</client></telemetry></moqui-conf>"#;
+    <event name="moqui.form.abandon" level="interaction" attributes="moqui.form.name"/>
+    <event name="browser.user_action.click" level="interaction" attributes="moqui.ui.control,moqui.screen.path"/>
+</client><private-path path="/apps/village"/></telemetry></moqui-conf>"#;
 
 const TOKEN: &str = "0f3c2a9e77aa4d1b9c2e";
 
@@ -216,7 +218,7 @@ fn an_event_has_no_body_and_an_attempt_no_span_events() {
     let admission = admit_at(Level::Crash, false, &mut documents);
     assert_eq!(documents[0].get("body"), Some(&Value::Null));
     assert_eq!(admission.attributes_dropped, 1);
-    let mut span = attempt("ok", &[]);
+    let mut span = attempt("ok", &[string("moqui.screen.path", "/qapps/orders")]);
     span.insert("events".into(), Value::List(vec![Value::Map(Document::default())]));
     span.insert("exception.message".into(), Value::string("a note"));
     let mut spans = vec![span];
@@ -420,6 +422,90 @@ fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
         0,
     );
     assert!(ok.is_empty(), "a finished attempt needs interaction");
+}
+
+/// A record of a private page is refused with a reason of its own, from an ingest key too; a page's click elsewhere keeps the
+/// page it was on, and the page of a neighbour with a longer name is no private one.
+#[test]
+fn an_event_of_a_private_page_is_refused() {
+    let click = |path: &str| ("browser.user_action.click", json!([string("moqui.screen.path", path)]));
+    for strict in [true, false] {
+        let mut documents = logs(&[
+            click("/qapps/village/Town"),
+            click("/apps/villages"),
+            click("/qapps/orders"),
+            (
+                "moqui.form.submit",
+                json!([string("moqui.form.name", "/apps/village/Town")]),
+            ),
+        ]);
+        let admission = admit_at(Level::Interaction, strict, &mut documents);
+        assert_eq!(admission.refused.get("private"), Some(&2), "strict {strict}");
+        let kept: Vec<_> = documents
+            .iter()
+            .map(|document| attributes(document).get("moqui.screen.path").cloned())
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                Some(Value::string("/apps/villages")),
+                Some(Value::string("/qapps/orders"))
+            ]
+        );
+    }
+}
+
+/// An attempt and an abandoned form of a browser are taken only with the page they were on, which is not kept: a script from
+/// before pages said so cannot tell of a private one. An ingest key's app has no pages and needs none.
+#[test]
+fn a_browsers_attempt_and_abandoned_form_need_their_page() {
+    let page = |path: &str| string("moqui.screen.path", path);
+    let abandoned = |attributes: serde_json::Value| ("moqui.form.abandon", attributes);
+    let form = string("moqui.form.name", "EditOrder");
+    let mut documents = logs(&[
+        abandoned(json!([form.clone()])),
+        abandoned(json!([form.clone(), page("/qapps/village/Map")])),
+        abandoned(json!([form.clone(), page("/qapps/orders")])),
+    ]);
+    let admission = admit_at(Level::Interaction, true, &mut documents);
+    assert_eq!(admission.refused.get("private"), Some(&2));
+    assert_eq!(admission.attributes_dropped, 0, "the page is no attribute lost");
+    assert_eq!(documents.len(), 1);
+    assert!(attributes(&documents[0]).contains_key("moqui.form.name"));
+    assert!(!attributes(&documents[0]).contains_key("moqui.screen.path"));
+    assert_eq!(documents[0].get("moqui.screen.path"), None);
+    assert_eq!(
+        admit_at(Level::Interaction, false, &mut logs(&[abandoned(json!([form]))])).refused_total(),
+        0
+    );
+
+    for (strict, refused, kept) in [(true, 2, 1), (false, 1, 2)] {
+        let mut spans = vec![
+            attempt("ok", &[]),
+            attempt("failed", &[page("/apps/village")]),
+            attempt("ok", &[page("/qapps/orders")]),
+        ];
+        let sender = Sender {
+            level: Level::Interaction,
+            strict,
+            key: "k",
+        };
+        let admission = admit_documents(
+            &registry(),
+            crate::search::telemetry::SPANS,
+            &mut spans,
+            &sender,
+            &Rates::default(),
+            &|_| false,
+            0,
+        );
+        assert_eq!(admission.refused.get("private"), Some(&refused), "strict {strict}");
+        assert_eq!(admission.attributes_dropped, 0);
+        assert_eq!(spans.len(), kept);
+        assert!(spans
+            .iter()
+            .all(|span| !attributes(span).contains_key("moqui.screen.path")));
+    }
 }
 
 /// A store of documents that answers the queries [`delete_token`] makes: field eq and range, and bool all and none.

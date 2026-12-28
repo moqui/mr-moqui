@@ -1,6 +1,6 @@
 //! Browser RUM and session replay on a real seeded PostgreSQL server: the qvt shell loads the RUM script only for a
 //! signed-in user, /rum/traces and /rum/logs take a session's OTLP/JSON under its CSRF token with the session's
-//! identity forced on, and /rum/replay holds a replay to its size cap, readable only with MONITOR_REPLAY
+//! identity forced on and nothing of a private path, and /rum/replay holds a replay to its size cap, readable only with MONITOR_REPLAY
 //! (plans/archive/Monitoring.md, Later: Browser RUM).
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "telemetry"))]
 use crate::common::{self, exchange, http_request, merge_cookies, session_token, sign_in};
@@ -54,7 +54,7 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
         Some(
             r#"<entity-facade-xml type="seed"><moqui.security.UserAccount userId="RUM_VIEWER" username="rum.viewer" disabled="N"/></entity-facade-xml>"#,
         ),
-        r#"<telemetry sample-ratio="0"><browser enabled="true" replay-enabled="true" replay-max-bytes="700000"/></telemetry>"#,
+        r#"<telemetry sample-ratio="0"><browser enabled="true" replay-enabled="true" replay-max-bytes="700000"/><private-path path="/apps/village"/></telemetry>"#,
         &[],
     );
     let address = gate.server.address();
@@ -70,6 +70,10 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
         "the shell loads RUM for a signed-in user"
     );
     assert!(
+        html.contains("privatePaths") && html.contains("/apps/village"),
+        "the page is told where to report nothing"
+    );
+    assert!(
         post(address, "/rum/traces", &cookie, None, &spans(trace, now)).0 >= 400,
         "no CSRF token"
     );
@@ -80,6 +84,23 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
     assert_eq!(
         answer["partialSuccess"]["rejectedSpans"], "1",
         "the SERVER span is refused: {text}"
+    );
+    // nothing of a private path is taken from a page, whatever its script makes of it
+    let elsewhere = "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d";
+    let mut of_village = spans(elsewhere, now);
+    of_village["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"key":"url.path","value":{"stringValue":"/qapps/village/Town"}}));
+    let (status, text) = post(address, "/rum/traces", &cookie, Some(&token), &of_village);
+    assert_eq!(status, 200, "{text}");
+    let answer: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["partialSuccess"]["rejectedSpans"], "2", "{text}");
+    let village_replay = json!({"replayId":"0123abcd-replay-village-01","seq":0,"start":now,"end":now,"url":"/qapps/system",
+        "events":[{"type":4,"data":{"href":"https://town.example/qapps/village/Town"},"timestamp":now}]});
+    assert_eq!(
+        post(address, "/rum/replay", &cookie, Some(&token), &village_replay).0,
+        413
     );
     let error = json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[{"timeUnixNano":(now * 1_000_000).to_string(),
         "severityNumber":17,"body":{"stringValue":"rum fixture error"},"traceId":trace,

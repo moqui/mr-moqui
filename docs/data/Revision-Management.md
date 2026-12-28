@@ -625,4 +625,6 @@ segment with a `token-path` of the same webapp; it changes nothing of how the pa
 <token-path pattern="/**/held-mail/{token}"/>     <!-- after any segments, such as a mount's -->
 ```
 
-A segment there of 8 to 200 letters, digits, `.`, `_`, `~` and `-` is recorded as `:token`; what follows it is kept.
+A segment there of 8 to 200 letters, digits, `.`, `_`, `~` and `-` is recorded as `:token`; what follows it is kept. For an id
+that is shorter, such as a record's, set `min-length` (8 by default); each other name of that length in its place, such as a
+transition's, is then left out too.

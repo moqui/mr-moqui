@@ -27,6 +27,7 @@ pub mod maintenance;
 pub mod operation;
 #[cfg(feature = "http")]
 pub mod otlp;
+pub mod private_path;
 pub(crate) mod profile;
 pub mod received;
 pub mod scrape;

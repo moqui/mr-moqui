@@ -479,6 +479,19 @@ along with this software (see the LICENSE.md file). If not, see
                 The OTel semantic conventions version the declared events follow, which clients send as
                 telemetry.schema_url. Default 1.40.0.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element>
+        <xs:element name="private-path" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+            <xs:annotation><xs:documentation>A part of the site where nobody's browser reports anything
+                (docs/tools/Monitoring.md, Private paths). On such a page js/WebrootRum.js records no click, form, attempt,
+                error, navigation, request or page load, and a session replay stops there for the rest of that page load.
+                The server drops each record, client event and replay chunk of a browser that names one, counted on
+                /metrics as client_events_refused with the reason private. The server's own traces of the requests for these
+                pages stay. The framework has none; a component adds its own in its MoquiConf.xml. Read on each
+                batch and for each page.</xs:documentation></xs:annotation>
+            <xs:attribute name="path" type="xs:string" use="required"><xs:annotation><xs:documentation>A path from the
+                root, such as /apps/village: it and all below it, by whole segments, so not /apps/villages. A path under
+                /apps is meant under /qapps and the other render mounts too, and with a render extension
+                (village.qvt).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
         <xs:element name="cases" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>The cases business dataset (docs/tools/Monitoring.md, Cases): each statusId
                 change of a case entity, from its EntityAuditLog rows, with the wait since its previous change, whether
@@ -777,6 +790,11 @@ along with this software (see the LICENSE.md file). If not, see
                             <xs:annotation><xs:documentation>Literal segments, then {token}: /preview/{token} at the root
                                 only, /**/held-mail/{token} after any segments (a mount's). The token is a segment of 8 to
                                 200 letters, digits, '.', '_', '~' and '-'; what follows it is kept.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-length" type="xs:positiveInteger" default="8">
+                            <xs:annotation><xs:documentation>The fewest characters of a segment that is taken for the token. A
+                                shorter one is kept, as an operation's name in the same place. Set it lower for ids that are short,
+                                such as a record's: then each name of that length in its place is left out as well.
+                                Default 8.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" name="first-hit-in-visit"><xs:complexType><xs:sequence><xs:element ref="actions"/></xs:sequence></xs:complexType></xs:element>
