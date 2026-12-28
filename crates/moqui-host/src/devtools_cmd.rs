@@ -988,6 +988,7 @@ struct SurfaceArgs {
     component: String,
     out: Option<PathBuf>,
     check: bool,
+    write: bool,
     grade: Option<PathBuf>,
     project: Option<ProjectArg>,
 }
@@ -1001,6 +1002,7 @@ fn parse_surface_args(args: &[String]) -> Result<SurfaceArgs, Error> {
         match arg.as_str() {
             "--out" => parsed.out = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
             "--check" => parsed.check = true,
+            "--write" => parsed.write = true,
             "--grade" => parsed.grade = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
             other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
                 parsed.project = Some(found.ok_or_else(usage)?);
@@ -1011,17 +1013,20 @@ fn parse_surface_args(args: &[String]) -> Result<SurfaceArgs, Error> {
         }
     }
     parsed.component = component.ok_or_else(usage)?;
-    if parsed.check && parsed.grade.is_some() {
-        return Err(Error::new("moqui surface: --check and --grade are two runs"));
+    if usize::from(parsed.check) + usize::from(parsed.write) + usize::from(parsed.grade.is_some()) > 1 {
+        return Err(Error::new(
+            "moqui surface: --check, --write and --grade are separate runs",
+        ));
     }
     Ok(parsed)
 }
 
-/// `moqui surface <component> [--out DIR] [--check] [--grade DIR] [--project DIR | --java DIR]`: what a component
-/// offers its callers as six sorted files of one fact a line (`moqui_devkit::surface`), from the artifact index read
-/// into memory and a model-only boot: no database. It writes them into DIR (the component's `test/surface/`), only
-/// the files whose text changed; `--check` writes nothing and fails when a file there differs from the code's;
-/// `--grade DIR` lists each fact that differs from the files in DIR with its grade and fails on a significant one.
+/// `moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]`: what a
+/// component offers its callers as six sorted files of one fact a line (`moqui_devkit::surface`), from the artifact
+/// index read into memory and a model-only boot: no database. It compares them with the files in DIR (the component's
+/// `test/surface/`), writes nothing and fails when one differs, with `--check` or no flag; `--write` alone writes them
+/// there, only the files whose text changed; `--grade DIR` lists each fact that differs from the files in DIR with its
+/// grade and fails on a significant one.
 pub(crate) fn dispatch_surface(args: &[String]) -> Result<(), Error> {
     use moqui_devkit::surface::{self, grade::Grade};
     let parsed = parse_surface_args(args)?;
@@ -1064,14 +1069,14 @@ pub(crate) fn dispatch_surface(args: &[String]) -> Result<(), Error> {
         }
         return Ok(());
     }
-    if parsed.check {
+    if !parsed.write {
         let stale = made.stale_in(&out);
         if !stale.is_empty() {
             return Err(Error::new(format!(
                 "moqui surface: {} in {} differ from the code: {}",
                 stale.join(", "),
                 out.display(),
-                "the change must update them (moqui surface with the owner's approval of the difference)"
+                "nothing was written (--write updates them, with the owner's approval of the difference)"
             )));
         }
         println!("surface: {} matches the code", out.display());

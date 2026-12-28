@@ -1510,10 +1510,12 @@ runtime of that tree with all that its conf names, so run one only where you wou
   over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
   /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
   index of those loaded components' files, and names each file by its `component://` location.
-- **`moqui surface <component>`** writes what a component offers its callers into its `test/surface/` as six sorted
-  files of one fact a line, and grades a change of them ([The surface lock](#the-surface-lock)). `--check` writes
-  nothing and exits 1 when a committed file differs from the code; `--grade DIR` lists each fact that differs from
-  the files in DIR with its grade and exits 1 on a significant one; `--out DIR` writes elsewhere.
+- **`moqui surface <component>`** compares what a component offers its callers with the six sorted files of one fact a
+  line in its `test/surface/`, and grades a change of them ([The surface lock](#the-surface-lock)). With `--check` or
+  no flag it writes nothing and exits 1 when a file is missing or differs from the code; only `--write` writes the
+  files, and for a component's own that needs the owner's approval of the difference; `--grade DIR` lists each fact
+  that differs from the files in DIR with its grade and exits 1 on a significant one; `--out DIR` compares or writes
+  there instead.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key

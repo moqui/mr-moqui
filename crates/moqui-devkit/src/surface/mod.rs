@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The surface lock (docs/tools/Dev-AIDE.md, "The surface lock"): `moqui surface <component>` writes what a
-//! component offers its callers into `test/surface/` as six sorted text files of one fact a line (entities, services,
-//! screens, REST, authorizations, seed data), so a diff of them is the list of facts that changed, and [`grade`] says
+//! The surface lock (docs/tools/Dev-AIDE.md, "The surface lock"): `moqui surface <component>` compares what a
+//! component offers its callers with the six sorted text files of one fact a line in its `test/surface/` (entities,
+//! services, screens, REST, authorizations, seed data), and `--write` writes them, so a diff of them is the list of facts that changed, and [`grade`] says
 //! how much each change matters. It reads the model on a model-only boot, as `moqui autodoc` does: which component
 //! defines what comes from the artifact index ([`owned`]), the details from the entity model, the service registry
 //! and the screen definitions (with the forms typegen assembles), and the REST and data files of the component. It

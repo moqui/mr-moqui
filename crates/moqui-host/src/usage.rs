@@ -52,7 +52,7 @@ Check
   check            [paths] [--extensions] [--json]          Check Moqui XML files: schema, references, expressions
   refs             <name> [--in|--out] [--kind k] [--hemp] [--json]  What uses an artifact, or what it uses
   autodoc          [--out dir] [--kinds k,...] [options]    Markdown docs of the artifacts, with diagrams
-  surface          <component> [--check] [--grade dir]      What a component offers its callers, one fact a line
+  surface          <component> [--write] [--grade dir]      What a component offers its callers, one fact a line
   lsp              [--server URL]                           A language server for editors and coding agents
   dev-cert         [--shared] [--replace] [--rotate]        Prepare the localhost development certificate
   install          [--from DIR] [--with-data] [--force]     Install this runtime for the current user
@@ -558,23 +558,24 @@ does not open a database. --project DIR (or --java DIR) reads another Moqui proj
 ";
 
 const SURFACE: &str = "\
-moqui surface <component> [--out DIR] [--check] [--grade DIR] [--project DIR | --java DIR]
+moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]
     What a component offers its callers, as six sorted text files of one fact a line.
 
-Writes entities.txt, services.txt, screens.txt, rest.txt, authz.txt and seed.txt into DIR (default the
-component's test/surface/): each entity, field, relationship, index, view member and entity ECA rule;
+Compares entities.txt, services.txt, screens.txt, rest.txt, authz.txt and seed.txt in DIR (default the
+component's test/surface/) with the code: each entity, field, relationship, index, view member and entity ECA rule;
 each service with its in and out parameters and each service ECA rule; each screen with its
 parameters, subscreens, transitions and form fields with their widgets; each REST path and method;
 the artifact groups, members and authorizations of its data (not demo or test data); and the
 enumerations, status items, status flow transitions and type records of its seed data. Descriptions,
-file paths and line numbers are left out, so the files change only when behavior does. Only the files
-whose text changed are written. --check writes nothing and exits 1 when a file in DIR differs from
-the code. --grade DIR lists each fact that differs from the files in DIR as same, minor or
+file paths and line numbers are left out, so the files change only when behavior does. With --check or
+no flag it writes nothing and exits 1 when a file in DIR is missing or differs from the code. --write
+writes the files whose text changed; in a component's test/surface/ that needs the owner's approval of
+the difference. --grade DIR lists each fact that differs from the files in DIR as same, minor or
 significant (a removal, a rename, a type or default change, a new required input, any authz change)
 and exits 1 on a significant one. This does not open a database.
 
   moqui surface example
-  moqui surface example --check
+  moqui surface example --write
   moqui surface my-site --grade /tmp/base-surface
 ";
 
@@ -1619,7 +1620,7 @@ pub fn command_usage(command: &str) -> Error {
         "convert" => "moqui convert --groovy [--write] <dir> ...",
         "types" => "moqui types [--out dir]",
         "autodoc" => "moqui autodoc [--out DIR] [--kinds k,...] [--components c,...] [--packages p,...] [--include-source] [--templates DIR] [--clean]",
-        "surface" => "moqui surface <component> [--out DIR] [--check] [--grade DIR] [--project DIR | --java DIR]",
+        "surface" => "moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]",
         "serve" => "moqui serve [options]",
         "test" => "moqui test [component ...] [options]",
         "test-client" => "moqui test-client [component | path ...] [options]",
