@@ -729,8 +729,8 @@ shows itself through its own transitions, which is its app window's
   `tel:`/`sip:` link; a second number fills the Dialer already shown. The camera and microphone are granted as to the
   app windows, and an encrypted call's keys go over the shell's crypto device, its SFrame worker the one the CSP allows.
 - An app window rings silently. Its Answer, Join and Return open the call in the shell (`open_in_shell`), and it never
-  ends the shell's call. A plain call started there is created there and joined in the shell; an encrypted room's call
-  opens the room in the shell (`moqui.callKeys.prepare` refuses with `elsewhere`).
+  ends the shell's call. A plain call started there is created there, for no tab, and joined in the shell with that
+  leg; an encrypted room's call opens the room in the shell (`moqui.callKeys.prepare` refuses with `elsewhere`).
 - Offline, a call's screen and the Dialer say they need a connection, and read again when it is back. Switching account
   or signing out in a call asks first and leaves it.
 - A call started or answered in the shell shows in the side panel at the right of the screen it is on (a window 1024 px

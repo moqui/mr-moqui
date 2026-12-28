@@ -1749,9 +1749,9 @@ test("started, joined or moved here to listen, a call asks for no device: on the
     reset();
     const media = navigator.mediaDevices, host = window.moquiDesktop;
     const prior = { ask: media.getUserMedia, request: moqui.request, connect: call.connect, prepareKeys: call.prepareKeys, vm: call.vm };
-    const asked = [], urls = [], opened = [];
+    const asked = [], urls = [], opened = [], said = [];
     media.getUserMedia = async (wanted) => { asked.push(JSON.stringify(wanted)); return stream(...["audio", "video"].filter((kind) => wanted[kind])); };
-    moqui.request = async (url) => { urls.push(url); return { json: { callSessionId: "S1", callLegId: "L1" } }; };
+    moqui.request = async (url, options) => { urls.push(url); said.push(options.params.tab); return { json: { callSessionId: "S1", callLegId: "L1" } }; };
     Object.assign(call, { connect: () => Promise.resolve(null), prepareKeys: () => Promise.resolve(null),
         vm: { currentPathList: ["qapps", "hall"], currentParameters: {}, setUrl: (url) => opened.push(url) } });
     const ways = { startCall: (options) => call.startCall({ chatRoomId: "R1" }, options), joinCall: (options) => call.joinCall("S1", options),
@@ -1776,12 +1776,17 @@ test("started, joined or moved here to listen, a call asks for no device: on the
         let off = 0;
         preview.getTracks()[0].stop = () => (off += 1);
         for (const [name, start] of Object.entries(ways)) {
+            said.length = 0;
             await start({ listenOnly: true, through: "/apps/hall/R1" });
             assert.deepEqual([...listening(), shell], ["S1", true, true, []], name + " in an app window");
+            assert.equal(said[0], moqui.tab.id, "its own media: its own tab");
             call.hangUp("ended");
             call.keepPath("S1", null);
+            said.length = 0;
             await start({ listenOnly: true, stream: preview });
             assert.deepEqual([state.current, shell.splice(0)], [null, [call.callUrl("S1") + "&listenOnly=true"]], name + " to the main window");
+            // the main window is another tab, which joins with the leg that is made: a leg of this one's would be left beside it
+            assert.ok(said.every((tab) => tab === undefined), name + " says no tab for it");
         }
         assert.equal(off, 3, "a preview's camera goes off where the call is taken elsewhere");
         window.moquiDesktop = host;

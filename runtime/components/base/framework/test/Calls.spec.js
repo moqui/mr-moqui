@@ -645,6 +645,31 @@ feature("a call answered in one tab rings no more in the others, which may join;
     }
 })
 
+feature("a call started for no tab is the first tab's that joins it, on the direct path; a second tab takes it off that path for good", {
+    when() {
+        // as an app window of the desktop client starts one, whose media the main window takes
+        const started = as(A, "start#Call", {calleeUserIdList: [B]})
+        const id = started.callSessionId
+        const taken = as(A, "join#Call", {callSessionId: id, tab: TABS[0]})
+        const answered = as(B, "answer#Call", {callSessionId: id, tab: TABS[1]})
+        for (const [userId, leg] of [[A, taken], [B, answered]]) as(userId, "bind#Connection", {callSessionId: id, callLegId: leg.callLegId, direct: true})
+        const direct = () => as(A, "get#Call", {callSessionId: id}).call.direct
+        const alone = direct()
+        const beside = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
+        const two = direct()
+        as(B, "leave#Call", {callSessionId: id, callLegId: beside.callLegId})
+        const after = as(A, "get#Call", {callSessionId: id}).call
+        as(A, "end#Call", {callSessionId: id})
+        return {started, taken, alone, beside, two, after}
+    },
+    then({started, taken, alone, beside, two, after}) {
+        taken.callLegId == started.callLegId && taken.repeated == true
+        alone == true
+        beside.callLegId != null && two == false
+        after.status == "active" && after.direct == false && tabsOf(after, B) == [null]
+    }
+})
+
 feature("a move takes the call from the tab it names, and the user's other tab stays in it", {
     when() {
         const started = callRoom([B])

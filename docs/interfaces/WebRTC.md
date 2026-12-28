@@ -119,7 +119,8 @@ picture and hand. There is still one `CallParticipant` a user.
 - **Which tab.** The page says a random id of its tab (`moqui.tab`, [Qvt-Client](../ui/Qvt-Client.md#the-browser-tab)) as
   `tab` in `start#Call`, `answer#Call`, `join#Call` and `move#Call`. The leg keeps it (`CallLeg.tabId`) while it is open and
   loses it as it closes. 8 to 32 small hexadecimal digits are an id, anything else is none, and without one a call goes
-  as it does for a user with one page.
+  as it does for a user with one page. An app window of the desktop client says none for a call it starts there: the main
+  window is another tab, takes the call's media, and its join gets the leg that was made.
 - **Joining.** `join#Call` answers the leg the tab has (`repeated`: a reload), else takes over one of the user's that says no
   tab and has no socket (a call started by a form), else makes a new leg. It never answers with the leg of another tab, also
   when that tab is gone: such a leg leaves by itself a minute after its socket. A user has at most four browser legs in a call.

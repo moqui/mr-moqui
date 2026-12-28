@@ -566,7 +566,9 @@
             if (call.aborted(options)) return Promise.resolve(call.giveUp({}, null, options));
             const through = options && options.through;
             const encrypted = !!(params && params.requireE2ee);
-            return call.requestWithDevice("startCall", Object.assign({ idempotencyKey: "c" + Date.now() + Math.random().toString(36).slice(2) }, call.tabOf(), params,
+            // a call whose media the main window takes is started for no tab: that window is another, and its join gets this leg
+            const tab = call.takenInShell(options) ? {} : call.tabOf();
+            return call.requestWithDevice("startCall", Object.assign({ idempotencyKey: "c" + Date.now() + Math.random().toString(36).slice(2) }, tab, params,
                 encrypted ? { requireE2ee: "true" } : {}), encrypted, null, options).then((json) => {
                 if (call.aborted(options)) return call.giveUp(json, json.callSessionId, options);
                 // its media here, or from an app window of the desktop client in the main window, which joins it with this leg
