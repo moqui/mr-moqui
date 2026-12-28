@@ -41,7 +41,9 @@ function quietly(what, run) {
  */
 function maySee(entity, id) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId, entity, id].join("|")
+    // by the scope an app put the request in too, when it did (HomeServices.js scopeKey)
+    const scope = ec.user.context.scopeMode
+    const key = [ec.user.userId, entity, id].concat(scope ? [JSON.stringify(scope)] : []).join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.visible
     const own = Object.hasOwn(OWN_RULES, entity) ? OWN_RULES[entity] : null

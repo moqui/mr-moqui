@@ -824,6 +824,31 @@ fn the_rows_of_a_created_parent_come_from_the_held_creates() {
     .unwrap();
 }
 
+/// A record made for one that is there, with the same key and no foreign key to it, is no created parent of it: the row
+/// is still found by its key with a further condition.
+#[test]
+fn a_stored_row_is_found_after_the_frame_creates_a_record_of_its_key() {
+    let facade = testing::open();
+    let geo = "moqui.basic.Geo";
+    let mut place = facade.make_value(geo).unwrap();
+    place.set("geoId", Value::string("G1"));
+    place.set("geoName", Value::string("Place"));
+    place.create(&facade).unwrap();
+    let tx = facade.transactions_for(geo).unwrap();
+    run(&tx, TransactionAttribute::Cache, || {
+        put(&facade, "moqui.basic.GeoPostalCode", "geoId", "G1");
+        let named = facade
+            .find(geo)?
+            .eq("geoId", Value::string("G1"))
+            .eq("geoName", Value::string("Place"));
+        assert!(named.one()?.is_some());
+        assert_eq!(named.count()?, 1);
+        assert_eq!(named.list()?.len(), 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A creator can commit between a first lookup and the lock on a different entity that serializes
 /// creation. A list can already have a match for someone else while missing the one we need.
 #[test]
