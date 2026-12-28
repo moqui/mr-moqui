@@ -7039,6 +7039,7 @@
     // joined}), rejoin (false, for a document the server seeds again when its room closes, such as a Dev AIDE file: a
     // join answered with another room seed than the first, `seed` of the joined frame, falls back (410) instead of
     // merging this doc into it, for the owner to start a new doc; an error that keeps the room joins again as always),
+    // readOnly (true: this one never writes, whatever it may, and tells no place in it: a picture of the document),
     // follows (true: this one came to see what the others write, and is one who edits from their first change on; onWrote is
     // called then), batchMs. joinedInfo is the last join's {seed, hash} (a file's room: the hash of the file it was seeded from).
     // (50: local updates in that time go as one message), joinTimeoutMs (20 s: a join no one answers on an open socket is a
@@ -7099,7 +7100,7 @@
             };
         }
         start() {
-            moqui.coedit.open.set(this.docKey, (moqui.coedit.open.get(this.docKey) || 0) + 1);
+            if (!this.options.readOnly) moqui.coedit.open.set(this.docKey, (moqui.coedit.open.get(this.docKey) || 0) + 1);
             this.listenerOff = this.client.registerListener("collab:" + this.docKey, this.onMessage);
             this.stateOff = this.client.onState((state) => { if (state === "open") this.join(); else this.closed(); });
             this.doc.on("update", this.onDocUpdate);
@@ -7163,7 +7164,7 @@
             this.send({ collab: "update", id: this.nextId, update: moqui.coedit.toBase64(update) });
         }
         sendAwareness() {
-            if (!this.joined || this.destroyed || !this.client.isOpen()) return;
+            if (!this.joined || this.destroyed || !this.client.isOpen() || this.options.readOnly) return;
             const update = this.lib.encodeAwarenessUpdate(this.awareness, [this.awareness.clientID]);
             this.send({ collab: "awareness", update: moqui.coedit.toBase64(update) });
         }
@@ -7200,7 +7201,7 @@
             } else if (message.type === "peer") { if (!own) this.onPeer(message); }
             // the right to change it was given or taken away: given, a join says what was written meanwhile, on both sides
             else if (message.type === "access") {
-                if (!own || (message.canEdit === true) === this.canEdit) return;
+                if (!own || this.options.readOnly || (message.canEdit === true) === this.canEdit) return;
                 if (message.canEdit === true) this.join();
                 else this.noEdit();
             }
@@ -7237,7 +7238,7 @@
             this.joinedInfo = { seed: message.seed || null, hash: message.hash || null };
             this.joined = true;
             this.joinedOnce = true;
-            this.canEdit = message.canEdit !== false;
+            this.canEdit = message.canEdit !== false && !this.options.readOnly;
             this.dropQueue();
             if (message.update) this.applyRemote(message.update);
             this.peers = (message.peers || []).filter((peer) => peer && peer.client !== this.clientId).map(peerOf);
@@ -7275,7 +7276,8 @@
         // another code joins again (the exchange of state vectors makes the document whole), three times without an ack between.
         onError(message) {
             const code = Number(message.code) || 500;
-            if (!this.joined) { this.fail("server", code, message.message); return; }
+            // one that never writes is refused only for what it may no longer see
+            if (!this.joined || (code === 403 && this.options.readOnly)) { this.fail("server", code, message.message); return; }
             if (code === 403) { this.noEdit(message.message); return; }
             this.retries += 1;
             if (this.retries > 3) { this.fail("server", code, message.message); return; }
@@ -7319,9 +7321,11 @@
             if (this.destroyed) return;
             if (this.queue.length) { clearTimeout(this.batchTimer); this.flush(); }
             this.destroyed = true;
-            const editors = (moqui.coedit.open.get(this.docKey) || 1) - 1;
-            if (editors) moqui.coedit.open.set(this.docKey, editors); else moqui.coedit.open.delete(this.docKey);
-            if (moqui.watch && !editors) moqui.watch.leftDocument(this.docKey);
+            if (!this.options.readOnly) {
+                const editors = (moqui.coedit.open.get(this.docKey) || 1) - 1;
+                if (editors) moqui.coedit.open.set(this.docKey, editors); else moqui.coedit.open.delete(this.docKey);
+                if (moqui.watch && !editors) moqui.watch.leftDocument(this.docKey);
+            }
             clearTimeout(this.joinTimer);
             clearTimeout(this.awarenessTimer);
             this.dropQueue();
@@ -7340,14 +7344,26 @@
         legId: message.legId || null, agent: message.agent || null, section: message.section || null });
     moqui.coedit.Provider = CoeditProvider;
 
+    // A whiteboard's picture for a page that is no board (docs/ui/Qvt-Client.md, Whiteboards and ink): the drawing bundle
+    // is loaded for the first of these and never before.
+    const boardScript = () => moqui.loadScript("/js/WebrootWhiteboard.js", null, () => !!moqui.whiteboard).then(() => moqui.whiteboard);
+    moqui.board = {
+        paint: (address, canvas, options) => boardScript().then((board) => board.paint(address, canvas, options)),
+        watch(address, listener) {
+            let end = null, ended = false;
+            boardScript().then((board) => { if (!ended) end = board.watch(address, listener); })
+                .catch((err) => { if (!ended) listener({ live: false, error: String((err && err.message) || err) }); });
+            return () => { ended = true; if (end) end(); };
+        }
+    };
+
     if (root.Vue && root.Vue.defineAsyncComponent) {
         for (const [name,key] of [["m-ink-layer","layer"],["m-image-markup","markup"]]) {
             component(name, root.Vue.defineAsyncComponent(() =>
                 moqui.loadScript("/js/WebrootInk.js", null, () => !!moqui.ink).then(() => moqui.ink[key])));
         }
         component("m-whiteboard", root.Vue.defineAsyncComponent(() =>
-            moqui.loadScript("/js/WebrootWhiteboard.js", null, () => !!moqui.whiteboard)
-                .then(() => moqui.whiteboard.component)));
+            boardScript().then((board) => board.component)));
     }
 
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the

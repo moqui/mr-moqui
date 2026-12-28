@@ -2231,7 +2231,9 @@ selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `_
 seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
 answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
-their first change, which `wrote` tells of: a room with only such users has its version saved and stays open.
+their first change, which `wrote` tells of: a room with only such users has its version saved and stays open. With `readOnly`
+the provider writes nothing and tells no caret, whatever the user may do, and a 403 at any time is a fallback: a picture
+of the document, not an editor of it.
 
 `moqui.coedit.Provider` speaks the protocol on the shell's notification socket, `{client, docKey, doc, awareness, lib}` (`lib` is
 the `Yjs` global of `libs/yjs`, or `Tiptap`, which re-exports it; the others' awareness states are cleaned as they arrive,
@@ -2274,6 +2276,17 @@ and the Y doc.
 `m-whiteboard` mounts Excalidraw. A `wiki-page-id` joins that wiki page’s collaborative room. For a meeting, supply `meeting-id`, `leg-id`, `socket-client` and `user-name`; `guest-files` supplies the guest image read and upload callbacks. `stage` selects the stage layout, and `follow` identifies the presenter leg whose viewport to follow. The component emits `unfollow` when the viewer pans away.
 
 In file mode supply `scene` (an object or JSON text) and a `save-url` that accepts a POST with the scene, note and SVG preview. `files-url` and `upload-url` locate image attachments. `preview-url` supplies the fallback image. `read-only` disables editing. `skeleton` supplies initial shapes, `libraries` supplies shape library URLs, and `link-schemes` declares application links returned to the host via `open-link`. Other events include `editors`, `saved` and `error`.
+
+**A board's picture on another page.** `moqui.board.paint(address, canvas, {width})` draws a board once onto a canvas, as
+wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`.
+`address` is the board's screen, `/qapps/<comms>/Boards/Board?wikiPageId=...`; for one that a call shows, with
+`&callSessionId=...&callLegId=...`, which reads it by the call. The board is drawn as it was saved, or, while the page
+watches it, as it is now. `moqui.board.watch(address, listener)` follows it and answers the function that ends it:
+`listener({live: true})` comes once it is there and as it changes, at most four times a second, for the page to `paint`
+again; `{live: false, error}` when it cannot be read, or no longer may be, which ends the watch, and the page takes its
+picture down. A watch writes nothing and shows nobody's pointer, its own user's included; those who have the board open
+see who looks on. The drawing bundle (`libs/excalidraw/editor.js`, 4.9 MB, 1.6 MB compressed) is loaded for the first
+of these calls and not before.
 
 `m-ink-layer` displays normalized strokes over the shared image and captures strokes while active. `m-image-markup` takes `src`, `name` and `busy`, and emits `save` with a flattened PNG or `close`. Chat sends the PNG as a separate attachment.
 

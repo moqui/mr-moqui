@@ -802,6 +802,8 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   the next co-editing tick (`collab-recheck`). A call with no room uses the starter's notes space.
 - **A call's boards.** `moqui.call.CallBoard` {callSessionId, wikiPageId, opened and closed} is what a call has shown,
   for its history and its guests' grant; `CallLink.wikiPageId` is a recurring meeting's board.
+- **A board's picture elsewhere.** `moqui.board.paint` and `watch` draw a board on a canvas of another page, read only
+  ([Qvt-Client, Whiteboards and ink](../ui/Qvt-Client.md#whiteboards-and-ink)).
 - **The stage.** `CallSession.shareModeEnumId` (`CsmAnyone`, `CsmHosts`, `CsmAsk`; a call link's own copied when a
   meeting opens) and one stage per call: a screen, a board or a followed screen. The frames are in
   [WebRTC, Presenting in a call](../interfaces/WebRTC.md#presenting-in-a-call).

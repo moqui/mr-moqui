@@ -119,6 +119,8 @@ A signed-in local web leg gets the `member_screen` flag at bind. The socket trac
 
 A collaboration join for a meeting board binds the page to the meeting, leg and actor. Reads, edits and outgoing frames use that room’s in-memory grant. Call and membership changes publish `collab-recheck` after commit, prompting a check on the next tick. The periodic check asks again every ten seconds. A socket has an allowance of updates and of awareness messages. After some excess updates in a row, one removes that socket’s clients from the document.
 
+A board's picture on another page (`moqui.board`) is no way in of its own: it reads the board screen's `board` and `image` transitions or joins the board's room as any editor does, with the same checks, and is taken down on the room's 403. The page sends no update and no pointer from it.
+
 A board element that runs a page (`iframe`, `embeddable`, a magic frame) or carries generated HTML (`customData.generationData`) is refused by the codec and dropped by the page, and an update may set only the background and grid. Guests get no other editor's user id; a presence's name and followed leg are the server's. A board's SVG previews are attachments served as `image/svg+xml` with an attachment disposition and the sandboxing CSP, shown only through `<img>`.
 
 The guest page’s POST transitions `boardFile` and `uploadBoardFile` check the link token against the guest credential’s link, then require a live board grant with view or edit access respectively. Revoking a link ends its guest credentials and schedules the grant recheck. A replacement link uses a new token.
