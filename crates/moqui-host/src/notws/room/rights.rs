@@ -202,6 +202,7 @@ impl Rights {
     }
 
     /// The sound of a zone, where it counts for them: one they may enter and see in full.
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
     pub(super) fn sound(&self, zone: &str) -> Option<Arc<str>> {
         let zone = self.zones.iter().find(|one| *one.id == *zone)?;
         zone.sound.clone().filter(|_| zone.enters && zone.sees == Sees::Full)
