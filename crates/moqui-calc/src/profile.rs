@@ -29,6 +29,9 @@
 //! and, under a record that has filter sets, only when a filter applies to it
 //! ([`Profile::check_scoped`]), so an entity nobody wrote a filter for is refused, not read whole.
 //!
+//! A grant of the profile for view reads under it. One for update too has its holder author under that profile, and under
+//! no other ([`may_author`]).
+//!
 //! The Tools app's own access (no profile) is the `admin` case: every source the data grid offers, no filter.
 
 use std::collections::BTreeSet;
@@ -43,8 +46,9 @@ pub const PROFILE_PREFIX: &str = "org.moqui.calc.profile.";
 pub const ENTITY_PREFIX: &str = "org.moqui.calc.entity.";
 /// The artifact name of an offered search dataset is this and the dataset's id (plans/archive/IronCalc-DB2.md CG5.5).
 pub const DATASET_PREFIX: &str = "org.moqui.calc.dataset.";
-/// Who holds update on this artifact authors documents: makes one over a source and saves it. Without it a holder of a
-/// profile opens the documents shared with them.
+/// Who holds update on this artifact authors documents under every profile they hold: makes one and saves it. Who holds
+/// update on a profile's own artifact does so under that one ([`may_author`]). With neither a holder of a profile opens
+/// the documents shared with them.
 pub const DOCUMENT_ARTIFACT: &str = "org.moqui.calc.document";
 const NOT_AVAILABLE: &str = "Not available";
 
@@ -344,8 +348,11 @@ impl Drop for Entered {
     }
 }
 
-/// Whether the caller authors documents (update on [`DOCUMENT_ARTIFACT`]), checked whatever the caller disabled.
+/// Whether the caller authors documents in a call made under `profile`: they hold update on [`DOCUMENT_ARTIFACT`], or on
+/// the artifact of that profile. What they hold on another profile does not count: one who authors over their own files
+/// is still a reader of the sales figures. With no profile only the first is asked. Checked whatever the caller disabled.
 #[must_use]
-pub fn may_author() -> bool {
-    moqui_core::user::permitted_own("AT_SERVICE", DOCUMENT_ARTIFACT, "update").unwrap_or(false)
+pub fn may_author(profile: Option<&str>) -> bool {
+    let update = |artifact: &str| moqui_core::user::permitted_own("AT_SERVICE", artifact, "update").unwrap_or(false);
+    update(DOCUMENT_ARTIFACT) || profile.is_some_and(|id| update(&format!("{PROFILE_PREFIX}{id}")))
 }

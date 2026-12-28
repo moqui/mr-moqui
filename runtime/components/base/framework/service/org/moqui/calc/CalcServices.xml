@@ -18,14 +18,16 @@
     <!-- hemp: framework:process/CoEditWorkbook -->
     <service verb="open" noun="CalcDocument" type="rust" location="moqui_calc::service::open_calc_document" transaction="ignore">
         <description>Open a document into a room: a saved one (definitionId), a new one over a data grid source (source,
-            with columns, sort and filter, as get#DataGridRows takes them), or a workbook file (workbookLocation: an xlsx
-            with its formulas and styles, or xls, xlsb, ods and other xlsx as values), or an empty one (blank). A new one
+            with columns, sort and filter, as get#DataGridRows takes them), or a workbook file (workbookLocation: an xlsx or
+            xlsm with its formulas and styles, or an xlsb, ods or other xlsx as values with its formulas; an xls is refused),
+            or an empty one (blank). A new one
             over a source has an empty sheet beside its data sheet, to type in. Each data sheet is read as the
             caller, up to maxDataRows rows, and the workbook is evaluated. An uploaded workbook (workbookBytes, at most
-            32 MB, inflated within 64 MiB) opens alone under the Tools app's access, or with a source as the overlay of
-            a new document over it, its formulas reading the data sheet filled as the caller: under a profile only so,
-            and only by an author. It may not have a sheet named as the data sheet, nor a table or a name of the data
-            sheet's table name, and without its data it is at most 8 MB.</description>
+            32 MB, inflated within 64 MiB) opens alone, or with a source as the overlay of
+            a new document over it, its formulas reading the data sheet filled as the caller: under a profile only for an
+            author under it. Over a source it may not have a sheet named as the data sheet, nor a table or a name of the
+            data sheet's table name, and without its data it is at most 8 MB. A workbookLocation is the Tools app's access
+            alone. Of a workbook file it is answered what the room does not have of it (asValues, leftOut, lost).</description>
         <in-parameters>
             <parameter name="profileId"><description>The access profile to read under; without it the Tools app's own access.</description></parameter>
             <parameter name="definitionId"/>
@@ -62,6 +64,12 @@
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
             <parameter name="functions" type="List"><description>The function names a formula being typed completes to.</description></parameter>
+            <parameter name="asValues" type="Boolean"><description>Of a workbook file: it was read as its values, with its formulas
+                typed over them and no style (an xlsb, an ods, an xlsx the engine does not take).</description></parameter>
+            <parameter name="leftOut" type="List"><description>Of a workbook file: the names of the sheets that could not be read.</description></parameter>
+            <parameter name="lost" type="List"><description>Of a workbook file: what it has that a workbook written from the room does
+                not, each a text for the user: macros, pivot tables, comments, tables, links to other workbooks, form controls,
+                drawings. Print settings, data validation and protection may be lost too and are not told.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="CalcCells" type="rust" location="moqui_calc::service::get_calc_cells" transaction="ignore">
@@ -119,7 +127,7 @@
             saves a new one under definitionId, or an id made from the title.</description>
         <in-parameters>
             <parameter name="roomId" required="true"/>
-            <parameter name="profileId"><description>Under a profile only an author saves (update on org.moqui.calc.document).</description></parameter>
+            <parameter name="profileId"><description>Under a profile only an author under it saves (get#CalcProfiles canAuthor).</description></parameter>
             <parameter name="title"/>
             <parameter name="definitionId"/>
             <parameter name="userGroupId"><description>Share the document with this group, as save#Definition allows. With none a
@@ -156,7 +164,10 @@
     </service>
     <service verb="get" noun="CalcProfiles" type="rust" location="moqui_calc::service::get_calc_profiles" transaction="ignore">
         <description>How the caller may use CalcGrid: tools (the Tools app's own access: every source of the data grid, no
-            filter), the access profiles they hold (profileId, description), and canAuthor (they make and save documents).
+            filter), the access profiles they hold (profileId, description, and canAuthor: they make, edit and save
+            documents under that one), and canAuthor (under the Tools app's access, or under every profile they hold). An
+            author holds update on org.moqui.calc.document, for every profile, or on the profile's own artifact, for that
+            one alone: such an author changes a document only when the profile offers the data it is over.
             A profile is an artifact group with the artifact org.moqui.calc.profile.[profileId] (inheritAuthz Y) and an
             artifact org.moqui.calc.entity.[entityName] (or a pattern) for each entity and view it offers, granted
             AUTHZT_ALWAYS for view, with the entity filter sets of the grant as its row scope.</description>

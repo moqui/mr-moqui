@@ -24,8 +24,9 @@
 //! (restricted entities, password fields). A call is made one of two ways ([`Access`]). With no `profileId` it is the
 //! Tools app's: it needs the Tools app, and a SQL source needs SQL, whatever calls it. With a `profileId` it is under
 //! that access profile ([`crate::profile`]), which the caller must hold: only entities and views the profile offers
-//! are read, with the entity filters of the profile's grant, and no SQL or file. A room is read only the way it was
-//! opened. A refusal is a message error and no out-parameters.
+//! are read, with the entity filters of the profile's grant, and no SQL or file. Its authors ([`profile::may_author`])
+//! make, edit and save documents, also over no data: a blank one, or a workbook file they upload. A room is read only
+//! the way it was opened. A refusal is a message error and no out-parameters.
 
 use std::collections::BTreeMap;
 
@@ -300,6 +301,30 @@ impl Access {
         }
     }
 
+    /// Whether the caller authors documents under this access ([`profile::may_author`]).
+    fn authors(&self) -> bool {
+        match self {
+            Self::Tools => true,
+            Self::Profile(profile) => profile::may_author(Some(&profile.id)),
+        }
+    }
+
+    /// Whether an author ([`Access::authors`]) may change the document open in `room`. One who authors only under this
+    /// profile changes a document whose data the profile offers, or one over no data: the edits of a document go to all
+    /// its rooms, so a reader of the sales figures who authors under a profile of their own files would otherwise edit a
+    /// shared sales document by opening it under that profile.
+    fn may_change(&self, facade: &EntityFacade, room: &SharedRoom) -> bool {
+        match self {
+            Self::Tools => true,
+            Self::Profile(profile) => {
+                profile::may_author(None) || {
+                    let sheets = moqui_lib::sync::lock(room).data_sheets.clone();
+                    sheets.iter().all(|sheet| offers_sheet(facade, profile, sheet))
+                }
+            }
+        }
+    }
+
     /// The access of a call that names no profile and is not a screen's: a dashboard panel, a scheduled report. It is
     /// the caller's current one ([`PROFILE_PREFERENCE`], which the CalcGrid screen sets when a profile is chosen)
     /// while they still hold it, else the Tools app's own access when they have it, else the first profile they hold.
@@ -327,6 +352,19 @@ impl Access {
         }
         let first = Profile::held_ids(facade).ok()?.into_iter().next()?;
         Profile::held(facade, &first).ok().map(Self::Profile)
+    }
+}
+
+/// Whether `profile` offers what `sheet` reads: the entity or view, or the search dataset. Nothing is read.
+fn offers_sheet(facade: &EntityFacade, profile: &Profile, sheet: &DataSheet) -> bool {
+    let source = from_json(&sheet.spec["source"]);
+    if let Some(id) = crate::dataset::source_id(Some(&source)) {
+        return profile.offers_dataset(&id);
+    }
+    match Source::parse(Some(&source), facade) {
+        Ok(Source::Entity { entity_name, .. }) => moqui_core::entity::info::entity_full_name(facade, &entity_name)
+            .is_some_and(|full| profile.offers(facade, &full)),
+        _ => false,
     }
 }
 
@@ -629,6 +667,9 @@ fn data_sheets(body: &Json) -> Vec<DataSheet> {
         .collect()
 }
 
+/// The refusal of a change by one who may not make it under the access the document is open under ([`Access::may_change`]).
+const OTHER_ACCESS: &str = "This document is over data that this access does not offer: only its authors change it";
+
 const ROOM_GONE: &str = "ROOM_GONE: this document is no longer open on the server; open it again";
 
 /// The room of the call's `roomId`: one the caller has open, opened the way the call is made (the same profile, or
@@ -925,6 +966,8 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     // a workbook uploaded with a source, prepared over its data sheet once the sheet's columns are read
     let mut uploaded = false;
+    // of a workbook file, what is not in the room it opens as
+    let mut file_out = BTreeMap::new();
     let definition_id = text(parameters, "definitionId");
     let workbook_location = text(parameters, "workbookLocation");
     let workbook_bytes = match parameters.get("workbookBytes") {
@@ -943,19 +986,14 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         let title = definition["title"].as_str().unwrap_or(&definition_id).to_string();
         (base, data_sheets(body), charts, title, definition["version"].as_i64())
     } else if let Some(bytes) = workbook_bytes {
-        // an uploaded workbook: alone, the Tools app's file; with a source, the overlay of a new document whose data
-        // sheet is the source, read as the caller (plans/archive/IronCalc-DB2.md CG4.4)
+        // an author's uploaded workbook: alone it is the document, over no data; with a source, the overlay of a new
+        // document whose data sheet is the source, read as the caller (plans/archive/IronCalc-DB2.md CG4.4)
         let sheet = new_data_sheet(parameters);
-        if let Access::Profile(_) = access {
-            if !profile::may_author() {
-                return refused("Not available");
-            }
-            if sheet.is_none() {
-                return refused("Under an access profile a workbook is opened over the data it is for: choose it");
-            }
+        if !access.authors() {
+            return refused("Not available");
         }
         let names: Vec<String> = sheet.iter().map(|sheet| sheet.name.clone()).collect();
-        let (model, title) = match crate::upload::open(
+        let (opened, title) = match crate::upload::open(
             bytes,
             &text(parameters, "workbookName"),
             &text(parameters, "title"),
@@ -966,9 +1004,10 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         };
         // over a source it is prepared over the data sheet once its columns are read; alone it opens as a file does
         uploaded = sheet.is_some();
+        let model = from_file(opened, &mut file_out);
         (Ok(model), sheet.into_iter().collect(), Vec::new(), title, None)
-    } else if matches!(access, Access::Profile(_)) && (!workbook_location.is_empty() || !profile::may_author()) {
-        // under a profile a new document is over an entity the profile offers, and is its author's to make
+    } else if matches!(access, Access::Profile(_)) && (!workbook_location.is_empty() || !access.authors()) {
+        // under a profile a new document is its author's to make, and no file is read by its location
         return refused("Not available");
     } else if !workbook_location.is_empty() {
         // from the places a file source may be read (the user's uploads, the import places), one vague refusal otherwise
@@ -983,13 +1022,9 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             ));
         }
         let name = workbook_location.rsplit('/').next().unwrap_or("Workbook").to_string();
-        let model = crate::book::workbook_model(&bytes, &name).map(|(model, left_out)| {
-            // the opener is told which sheets are not there (the response's messages)
-            if !left_out.is_empty() {
-                let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));
-                ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
-            }
-            model
+        let model = crate::book::workbook_model(&bytes, &name).map(|opened| {
+            crate::upload::tell_left_out(&opened);
+            from_file(opened, &mut file_out)
         });
         (model, Vec::new(), Vec::new(), name, None)
     } else if let Some(sheet) = new_data_sheet(parameters) {
@@ -1093,7 +1128,26 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         rooms.drop_room(&id);
         return refused(err.message());
     }
-    Ok(opened_out(facade, &held, &user_id))
+    let mut out = opened_out(facade, &held, &user_id);
+    out.append(&mut file_out);
+    Ok(out)
+}
+
+/// The model of a workbook file, with what the file has that the model does not put in `out`: `asValues`, `leftOut` and
+/// `lost` ([`Opened`](crate::book::Opened)), the texts of `lost` in the caller's language where they are translated.
+fn from_file(
+    opened: crate::book::Opened,
+    out: &mut BTreeMap<String, Value>,
+) -> moqui_core::workbook::ironcalc::base::Model<'static> {
+    let lost = opened.lost.into_iter();
+    let lost = lost.map(|what| Value::String(moqui_core::l10n::localize(&what).unwrap_or(what)));
+    out.insert("asValues".to_string(), Value::Bool(opened.as_values));
+    out.insert(
+        "leftOut".to_string(),
+        Value::List(opened.left_out.into_iter().map(Value::String).collect()),
+    );
+    out.insert("lost".to_string(), Value::List(lost.collect()));
+    opened.model
 }
 
 /// `get#CalcCells`: a rectangle of a sheet's cells, as the engine's block in JSON text (`blockJson`) with the merged
@@ -1255,12 +1309,15 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    if matches!(access, Access::Profile(_)) && !profile::may_author() {
+    if !access.authors() {
         return refused("Not available");
     }
     let Some(shared_room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
+    if !access.may_change(facade, &shared_room) {
+        return refused(OTHER_ACCESS);
+    }
     let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) else {
         return refused("no execution context is entered");
     };
@@ -1380,12 +1437,15 @@ fn revert_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    if matches!(access, Access::Profile(_)) && !profile::may_author() {
+    if !access.authors() {
         return refused("Not available");
     }
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
+    if !access.may_change(facade, &room) {
+        return refused(OTHER_ACCESS);
+    }
     let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) else {
         return refused("no execution context is entered");
     };
@@ -1473,7 +1533,8 @@ fn close_calc_document(parameters: &BTreeMap<String, Value>, _facade: &EntityFac
 }
 
 /// `get#CalcProfiles`: how the caller may use CalcGrid: `tools` (the Tools app's own access: every source of the data
-/// grid, no filter), the access `profiles` they hold (`profileId`, `description`), and `canAuthor`.
+/// grid, no filter), the access `profiles` they hold (`profileId`, `description`, and whether they author under it,
+/// `canAuthor`), and `canAuthor`: whether they author under the Tools app's access, or under every profile they hold.
 fn get_calc_profiles(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let tools =
         moqui_core::user::permitted_own("AT_XML_SCREEN", "component://tools/screen/Tools.xml", "view").unwrap_or(false);
@@ -1481,14 +1542,14 @@ fn get_calc_profiles(_parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     for id in Profile::held_ids(facade).map_err(|err| LibError::new(err.message()))? {
         if let Ok(held) = Profile::held(facade, &id) {
             profiles.push(from_json(
-                &json!({"profileId": held.id, "description": held.description}),
+                &json!({"profileId": held.id, "description": held.description, "canAuthor": profile::may_author(Some(&held.id))}),
             ));
         }
     }
     let mut out = BTreeMap::new();
     out.insert("tools".to_string(), Value::Bool(tools));
     out.insert("profiles".to_string(), Value::List(profiles));
-    out.insert("canAuthor".to_string(), Value::Bool(tools || profile::may_author()));
+    out.insert("canAuthor".to_string(), Value::Bool(tools || profile::may_author(None)));
     Ok(out)
 }
 
@@ -1546,12 +1607,15 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    if matches!(access, Access::Profile(_)) && !profile::may_author() {
+    if !access.authors() {
         return refused("Not available");
     }
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
+    if !access.may_change(facade, &room) {
+        return refused(OTHER_ACCESS);
+    }
     let mut ops: Vec<Json> = match parameters.get("ops").map(to_json) {
         Some(Json::Array(ops)) => ops,
         _ => return refused("ops is a list of edits"),
@@ -1750,12 +1814,15 @@ fn take_back_calc_edit(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    if matches!(access, Access::Profile(_)) && !profile::may_author() {
+    if !access.authors() {
         return refused("Not available");
     }
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
+    if !access.may_change(facade, &room) {
+        return refused(OTHER_ACCESS);
+    }
     let kept = parameters.get("undo").map_or(Json::Null, to_json);
     let mut held = moqui_lib::sync::lock(&room);
     let taken = if held.shared {

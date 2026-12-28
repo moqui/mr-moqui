@@ -174,6 +174,7 @@ pub fn read_book_bytes(bytes: &[u8]) -> Result<BookSheets, LibError> {
 pub struct CheckedBook<'a> {
     bytes: &'a [u8],
     slot: BookSlot,
+    lost: Vec<&'static str>,
 }
 
 impl CheckedBook<'_> {
@@ -181,6 +182,14 @@ impl CheckedBook<'_> {
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         self.bytes
+    }
+
+    /// What the book has that a workbook opened from it does not, by its parts' names, checked for the engine: its
+    /// macros, pivot tables, comments, tables, links to other workbooks and form controls, in English. Never the whole
+    /// of it: what else a reader leaves out (print settings, data validation, protection) has no part of its own.
+    #[must_use]
+    pub fn lost(&self) -> &[&'static str] {
+        &self.lost
     }
 }
 
@@ -192,12 +201,13 @@ impl CheckedBook<'_> {
 /// When no slot frees or the check refuses the bytes.
 pub fn checked_book(bytes: &[u8], cells: u64, engine: bool) -> Result<CheckedBook<'_>, LibError> {
     let slot = book_slot()?;
-    if engine {
-        check_book_for_engine(bytes, cells)?;
+    let lost = if engine {
+        check_book_for_engine(bytes, cells)?
     } else {
         check_book(bytes, cells)?;
-    }
-    Ok(CheckedBook { bytes, slot })
+        Vec::new()
+    };
+    Ok(CheckedBook { bytes, slot, lost })
 }
 
 /// Every sheet of a checked book, as [`read_book_bytes`] answers them, in the book's slot.

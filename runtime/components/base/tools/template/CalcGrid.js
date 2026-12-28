@@ -53,7 +53,7 @@ function schedulesPath(mount) {
 }
 
 // How the viewer may use CalcGrid here: the profiles to choose from (none when the mount names one), the Tools app's own
-// access where there is no mount, whether they author, whether and where they schedule a document, and the profile in
+// access where there is no mount, whether they author under each, whether and where they schedule a document, and the profile in
 // use.
 function access() {
     const mount = mountLib.state()
@@ -64,7 +64,8 @@ function access() {
         schedulesPath: schedules
     })
 }
-// The part of it that no screen is needed for: the accesses, the current one, and whether they author.
+// The part of it that no screen is needed for: the accesses, each profile with whether they author under it (canAuthor),
+// the current one, and whether they author under that.
 function offers(mount = mountLib.state()) {
     const found = ask(CALC + ".get#CalcProfiles", {})
     const fixed = mount.policy.calcProfile
@@ -91,7 +92,7 @@ function offers(mount = mountLib.state()) {
         tools,
         current,
         profiles,
-        canAuthor: found.canAuthor === true
+        canAuthor: current === "" ? tools : (profiles.find(profile => profile.profileId === current) || {}).canAuthor === true
     }
 }
 // Keep the access the viewer chose (a profile, or the Tools app's own) as their current one: what a dashboard panel and
@@ -140,8 +141,8 @@ function opened() {
     if (!found.errors && found.readable === true) ec.entity.watchRecord("moqui.report.ReportDefinition", definitionId, {focus: true})
     return {errors: found.errors}
 }
-// A new document from an uploaded workbook (the request's file) over an entity the viewer chose: the workbook its
-// sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
+// A new document from an uploaded workbook (the request's file), alone or over an entity the viewer chose: the workbook
+// its sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
 // before it is read; the engine checks the rest (an author only under a profile, the inflated size, the data sheet's
 // names, the stored size).
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
