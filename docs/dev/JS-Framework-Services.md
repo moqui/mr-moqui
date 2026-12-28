@@ -484,6 +484,42 @@ user and four per server. Results have at most 12,000 characters, 100 parts or 2
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
 
+#### A file as a page
+
+`convert#Document` gives a file as Markdown and its pictures, for a page of a wiki space. It writes nothing, and the caller
+has checked that the user may have the file.
+
+```js
+const made = ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document")
+    .parameters({fileName: file.fileName, contentType: file.contentType, location: file.location}).call()
+if (made.reasonCode) { ec.message.addError(made.message); return }
+const [page] = made.sectionList // {title, markdown, filenameList}
+for (const {filename, content} of made.imageList) ec.resource.getLocationReference(folder + "/" + filename).putStream(content)
+```
+
+`content` (an uploaded file, a stream or bytes) is given in place of `location`. `sectionList` has one section, or with
+`split` one for each chapter of an EPUB, whose `filenameList` names the pictures it uses. The Markdown has them as
+`![alt](_attachments/<filename>)`. Each `content` of `imageList` is a stream, so a script holds none of the bytes.
+Call it with no transaction in place, and have `MalwareScan.js` look at the pictures before they are kept.
+
+| Input | Kept | Left out |
+| --- | --- | --- |
+| HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
+| MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
+| TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The page of contents |
+| DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
+| ODT | As DOCX, an equation as it was typed | As DOCX |
+
+PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
+there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any
+other the words stay. `noteList` tells the user what was left out, as localized texts.
+
+A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
+Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
+in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`.
+
 ### FileServices
 
 A drive is a tree of files with members and permissions; every user has a personal drive.
@@ -551,7 +587,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `SpreadsheetServices.calculate#Spreadsheet` | `location` or `contentBytes` (an xlsx with formulas), `cellValues` (cell to value: `B2`, `Inputs!B2`; a text is set as typed, so `=B2*2` is a formula), `readCells` (cells and ranges), `outputLocation`, `returnBytes` → `sheetNameList`, `valueMap`, `textMap` (as formatted), `contentBytes`. Sets the cells, evaluates the workbook on the IronCalc engine and reads; xlsx only, and a workbook given back keeps no charts, images or pivot tables |
 | `SpreadsheetServices.load#SpreadsheetEntity` | `entityName*`, `location` or `contentBytes`, `fieldMap`, `loadMode` → `recordCount` |
 | `ResourceServices.upload#RichTextImage`, `get#RichTextImage` | `contentFile*` → `url`; `imageId*` → `location` |
-| `MalwareServices.scan#File` | `location` or `content` (bytes or text), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
+| `MalwareServices.scan#File` | `location` or `content` (bytes, text or a stream), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
 | `ResourceServices.gc#ContentBlobs` | `dryRun` → `deletedCount`, `deletedBytes`: the job that removes unreferenced blobs |
 | `CollabServices.get#CollabDocument`, `save#CollabDocument` | `documentKey*`, `versionNote` → `snapshotText`, `isOpen`, `versionName`. The `collab` feature |
 | `DavServices.get#SyncAddresses` | `driveId` → `enabled`, `davUrl`, `filesUrl`, `calendarsUrl`, `addressBooksUrl`, `sftpUrl` ([Sync](../interfaces/Sync.md)). The `dav` feature |

@@ -23,6 +23,7 @@ use crate::screen::PdfStop;
 use serde_json::{json, Value as Json};
 
 mod away;
+mod convert;
 mod formats;
 mod page;
 mod readers;
@@ -32,12 +33,13 @@ mod specialist_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) use away::{work_apart, APART};
+pub(crate) use convert::{work_apart as convert_apart, APART as CONVERT_APART};
 pub(crate) use service::register;
 pub use service::{resolve, Source};
 
 const MAX_CHARS: usize = 2_000_000;
 /// Raise this when what a reader of [`office_text`] gives for a file changes: a text kept from before is then read anew.
-pub const TEXT_VERSION: u32 = 1;
+pub const TEXT_VERSION: u32 = 2;
 type Result<T> = std::result::Result<T, &'static str>;
 
 /// An ordered, citeable result, and images to deliver through the caller's vision pipeline.

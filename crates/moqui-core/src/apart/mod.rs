@@ -78,6 +78,7 @@ pub fn register(name: &'static str, work: Work) {
 fn work_of(name: &str) -> Option<Work> {
     match name {
         crate::document::APART => Some(crate::document::work_apart),
+        crate::document::CONVERT_APART => Some(crate::document::convert_apart),
         #[cfg(feature = "image")]
         crate::service::APART_PICTURE => Some(crate::service::picture_apart),
         #[cfg(feature = "image")]

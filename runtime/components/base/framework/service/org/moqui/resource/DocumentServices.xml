@@ -74,4 +74,35 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="convert" noun="Document" type="rust" location="moqui_core::document::convert::convert_document" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>A file as the Markdown of a page, with its pictures as streams: HTML, MD, TXT, EPUB, DOCX or ODT
+            (docs/dev/JS-Framework-Services.md has what each keeps, and the limits). It writes nothing. A text past a limit is
+            refused, never cut; a picture past one leaves its alternative text and is counted in noteList. Call it with no
+            transaction in place, as it may take as long as document-reader@timeout-seconds, and have MalwareScan.js look at the
+            pictures before they are kept. The caller has checked that the user may have the file. A file that is not converted
+            gives reasonCode (busy, timeout, canceled, limit, malformed, encrypted, unsupportedFormat, featureOff, unavailable) and
+            a localized message, and nothing else.</description>
+        <in-parameters>
+            <parameter name="fileName" required="true" allow-html="any"/>
+            <parameter name="contentType"/>
+            <parameter name="location"/>
+            <parameter name="content" type="Object" allow-html="any"><description>With no location: an uploaded file, a stream or
+                bytes</description></parameter>
+            <parameter name="split" type="Boolean" default="false"><description>A book as a section for each
+                chapter</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="title"/>
+            <parameter name="format"><description>html, md, txt, epub, docx or odt</description></parameter>
+            <parameter name="sectionList" type="List"><description>Of {title, markdown, filenameList}: one, or with split one for
+                each chapter. The Markdown names a picture as ![alt](_attachments/filename)</description></parameter>
+            <parameter name="imageList" type="List"><description>Of {filename, contentType, size, content}, content a stream; each
+                filename is its own in the answer and of a-z, 0-9, dot, dash and underscore</description></parameter>
+            <parameter name="noteList" type="List"><description>What the page does not have as the file has it, as localized
+                texts</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
 </services>
