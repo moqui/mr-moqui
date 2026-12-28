@@ -23,19 +23,98 @@ use quick_xml::{
     events::{BytesStart, Event},
     Reader, XmlVersion,
 };
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 type Attrs = HashMap<String, String>;
 
+/// The most spaces that one counted run of an OpenDocument text is read as.
+const MOST_SPACES: usize = 1_000;
+
+/// Whose XML a part is. A document type is only ever named: nothing is fetched for it, and none may declare anything.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    /// An Office part names no document type, and has XML's own five entities.
+    Office,
+    /// A part of a book may name the XHTML, OPF or NCX one before its root, and use the entities HTML names.
+    Book,
+}
+
+impl Dialect {
+    fn of(kind: &str) -> Self {
+        if kind == "epub" {
+            Self::Book
+        } else {
+            Self::Office
+        }
+    }
+
+    /// Refuse a document type where there may be none, and any that has a subset of its own.
+    fn check_type(self, named: &str, before_root: bool) -> Result {
+        if self == Self::Book && before_root && !named.contains('[') {
+            Ok(())
+        } else {
+            Err("malformed")
+        }
+    }
+
+    fn entity(self, name: &str) -> Option<Cow<'static, str>> {
+        if let Some(text) = quick_xml::escape::resolve_xml_entity(name) {
+            return Some(Cow::Borrowed(text));
+        }
+        if self == Self::Office {
+            return None;
+        }
+        // a name without its `;` is there too, and one that only begins others is there with no character
+        let &(first, second) = html5ever::data::NAMED_ENTITIES.get(&format!("{name};"))?;
+        let text: String = [first, second]
+            .into_iter()
+            .filter(|code| *code != 0)
+            .filter_map(char::from_u32)
+            .collect();
+        (!text.is_empty()).then_some(Cow::Owned(text))
+    }
+
+    /// An attribute's value with the names only HTML knows written as numbers, which XML knows.
+    fn by_number<'a>(self, value: &'a str) -> Cow<'a, str> {
+        if self == Self::Office || !value.contains('&') {
+            return Cow::Borrowed(value);
+        }
+        let mut out = String::with_capacity(value.len());
+        let mut parts = value.split('&');
+        out.push_str(parts.next().unwrap_or_default());
+        for part in parts {
+            out.push('&');
+            let named = part.split_once(';').and_then(|(name, rest)| {
+                let known = !name.starts_with('#') && quick_xml::escape::resolve_xml_entity(name).is_none();
+                known.then(|| self.entity(name)).flatten().map(|text| (text, rest))
+            });
+            let Some((text, rest)) = named else {
+                out.push_str(part);
+                continue;
+            };
+            out.pop();
+            for c in text.chars() {
+                out.push_str(&format!("&#{};", u32::from(c)));
+            }
+            out.push_str(rest);
+        }
+        Cow::Owned(out)
+    }
+}
+
 /// Parse each start tag's attributes only once. Stop a pathologically wide start tag
 /// before XML duplicate checks become quadratic.
-fn attrs(tag: &BytesStart<'_>) -> Result<Attrs> {
+fn attrs(tag: &BytesStart<'_>, dialect: Dialect) -> Result<Attrs> {
     let mut out = Attrs::new();
     for (i, a) in tag.attributes().enumerate() {
         if i >= 128 {
             return Err("limit");
         }
-        let a = a.map_err(|_| "malformed")?;
+        let mut a = a.map_err(|_| "malformed")?;
+        if let Cow::Owned(value) = dialect.by_number(&a.value) {
+            a.value = Cow::Owned(value);
+        }
         let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(|_| "malformed")?;
         out.insert(a.key.as_ref().to_owned(), value.into_owned());
     }
@@ -50,21 +129,23 @@ fn xml(bytes: &[u8]) -> Result<Reader<&[u8]>> {
 }
 
 /// Read a manifest or a relationship file, in file order.
-fn tags(data: &[u8], doc: &Document, mut visit: impl FnMut(&str, &Attrs) -> Result) -> Result {
+fn tags(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(&str, &Attrs) -> Result) -> Result {
     let mut reader = xml(data)?;
     let mut depth = 0usize;
+    let mut root = false;
     loop {
         doc.check()?;
         match reader.read_event().map_err(|_| "malformed")? {
             Event::Start(tag) => {
+                root = true;
                 depth += 1;
                 if depth > 128 {
                     return Err("limit");
                 }
-                visit(tag.local_name().as_ref(), &attrs(&tag)?)?;
+                visit(tag.local_name().as_ref(), &attrs(&tag, dialect)?)?;
             }
             Event::End(_) => depth = depth.checked_sub(1).ok_or("malformed")?,
-            Event::DocType(_) => return Err("malformed"),
+            Event::DocType(named) => dialect.check_type(&named, !root)?,
             Event::Eof => return if depth == 0 { Ok(()) } else { Err("malformed") },
             _ => {}
         }
@@ -102,7 +183,7 @@ fn relationships(zip: &mut Package<'_>, source: &str, kind: &str, doc: &Document
     if zip.index_for_name(&name).is_none() {
         return Ok(rels);
     }
-    tags(&part(zip, &name, doc)?, doc, |tag, a| {
+    tags(&part(zip, &name, doc)?, Dialect::Office, doc, |tag, a| {
         if tag == "Relationship"
             && a.get("Type").is_some_and(|v| v.rsplit('/').next() == Some(kind))
             && !a.get("TargetMode").is_some_and(|v| v.eq_ignore_ascii_case("external"))
@@ -121,16 +202,41 @@ fn relationships(zip: &mut Package<'_>, source: &str, kind: &str, doc: &Document
     Ok(rels)
 }
 
+/// Whether a book's list of encrypted parts names more than fonts: the EPUB container format and Adobe's tools each have
+/// a way to only obscure one, which protects no text.
+fn is_protected(zip: &mut Package<'_>, doc: &Document) -> Result<bool> {
+    const LIST: &str = "META-INF/encryption.xml";
+    const OBSCURED: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
+    if zip.index_for_name(LIST).is_none() {
+        return Ok(false);
+    }
+    let (mut parts, mut obscured, mut other) = (0usize, 0usize, false);
+    tags(&part(zip, LIST, doc)?, Dialect::Book, doc, |tag, a| {
+        match tag {
+            "EncryptedData" => parts += 1,
+            "EncryptedKey" => other = true,
+            "EncryptionMethod" => match a.get("Algorithm") {
+                Some(name) if OBSCURED.contains(&name.as_str()) => obscured += 1,
+                _ => other = true,
+            },
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(other || parts != obscured)
+}
+
 fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<Option<String>>> {
     let mut paths = HashMap::new();
     let mut refs = Vec::new();
     let mut file = "ppt/presentation.xml".to_owned();
+    let dialect = if epub { Dialect::Book } else { Dialect::Office };
     if epub {
-        if zip.index_for_name("META-INF/encryption.xml").is_some() {
+        if is_protected(zip, doc)? {
             return Err("encrypted");
         }
         let mut root = None;
-        tags(&part(zip, "META-INF/container.xml", doc)?, doc, |tag, a| {
+        tags(&part(zip, "META-INF/container.xml", doc)?, dialect, doc, |tag, a| {
             if tag == "rootfile" && root.is_none() {
                 root = a.get("full-path").cloned()
             }
@@ -140,7 +246,7 @@ fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<
     } else {
         paths = relationships(zip, &file, "slide", doc)?;
     }
-    tags(&part(zip, &file, doc)?, doc, |tag, a| {
+    tags(&part(zip, &file, doc)?, dialect, doc, |tag, a| {
         match tag {
             "item"
                 if epub
@@ -177,7 +283,8 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
             "content.xml"
         };
         if ext != "docx" && zip.index_for_name("META-INF/manifest.xml").is_some() {
-            tags(&part(&mut zip, "META-INF/manifest.xml", doc)?, doc, |name, _| {
+            let manifest = part(&mut zip, "META-INF/manifest.xml", doc)?;
+            tags(&manifest, Dialect::Office, doc, |name, _| {
                 if name == "encryption-data" {
                     Err("encrypted")
                 } else {
@@ -269,15 +376,7 @@ fn hidden_element(kind: &str, name: &str, attributes: &Attrs) -> bool {
         "epub" => {
             attributes.contains_key("hidden")
                 || value("aria-hidden") == "true"
-                || value("style")
-                    .split(';')
-                    .filter_map(|p| p.split_once(':'))
-                    .any(|(key, value)| {
-                        let key = key.trim();
-                        let value = value.split('!').next().unwrap_or_default().trim();
-                        (key.eq_ignore_ascii_case("display") && value.eq_ignore_ascii_case("none"))
-                            || (key.eq_ignore_ascii_case("visibility") && value.eq_ignore_ascii_case("hidden"))
-                    })
+                || moqui_lib::html_md::is_hidden_style(value("style"))
         }
         _ => false,
     }
@@ -371,6 +470,7 @@ impl<'a> Text<'a> {
         }
         self.cell = 0;
         let office = matches!(self.kind, "docx" | "pptx");
+        let dialect = Dialect::of(self.kind);
         loop {
             doc.check()?;
             match xml.read_event().map_err(|_| "malformed")? {
@@ -384,7 +484,7 @@ impl<'a> Text<'a> {
                     }
                     let local = tag.local_name();
                     let tag_name = local.as_ref();
-                    let a = attrs(&tag)?;
+                    let a = attrs(&tag, dialect)?;
                     if depth == 1 {
                         if root {
                             return Err("malformed");
@@ -427,6 +527,11 @@ impl<'a> Text<'a> {
                             doc.warn("Hidden content omitted");
                             continue;
                         }
+                    }
+                    // where a paragraph's tabs stop, not a tab
+                    if office && matches!(tag_name, "tabs" | "tabLst") {
+                        skip = depth;
+                        continue;
                     }
                     if hidden_element(self.kind, tag_name, &a)
                         || matches!(
@@ -511,7 +616,12 @@ impl<'a> Text<'a> {
                         "body" if !office => capture = depth,
                         "tab" => text.push('\t'),
                         "br" | "line-break" => text.push('\n'),
-                        "s" if !office => text.push(' '),
+                        "s" if matches!(self.kind, "odt" | "odp") => {
+                            // the count is the file's own word: it makes no text of a size nobody typed
+                            let count = a.get("text:c").and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+                            let room = super::super::MAX_CHARS.saturating_sub(text.len());
+                            text.extend(std::iter::repeat_n(' ', count.min(MOST_SPACES).min(room)));
+                        }
                         _ => {}
                     }
                 }
@@ -553,10 +663,10 @@ impl<'a> Text<'a> {
                     if let Some(c) = r.resolve_char_ref().map_err(|_| "malformed")? {
                         text.push(c)
                     } else {
-                        text.push_str(quick_xml::escape::resolve_xml_entity(&r).ok_or("malformed")?)
+                        text.push_str(&dialect.entity(&r).ok_or("malformed")?)
                     }
                 }
-                Event::DocType(_) => return Err("malformed"),
+                Event::DocType(named) => dialect.check_type(&named, !root)?,
                 Event::Eof => return if depth == 0 && root { Ok(true) } else { Err("malformed") },
                 _ => {}
             }
