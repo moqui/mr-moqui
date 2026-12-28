@@ -688,6 +688,41 @@ fn a_code_editor_sets_its_form_field_checks_after_typing_and_submits_with_ctrl_s
     assert_eq!(saved.expect("the form is submitted")["body"], "<a/>b");
 }
 
+/// A form-bound code editor over a text that another user saved meanwhile: the reload asks, and the editor shows what its
+/// field holds, the user's own while it is kept and the other's once it is taken.
+#[test]
+fn a_code_editor_shows_what_its_field_holds_after_a_reload_brings_another_text() {
+    let screen = |text: &str| {
+        let json = r#"{"v":1,"screen":{"path":"/edit","title":"Edit"},"c":[{"t":"form","id":"EditFile","name":"EditFile","transitionUrl":"/edit/save","c":[
+            {"t":"field","id":"EditFile.body","name":"body","w":{"kind":"hidden","value":"TEXT"}},
+            {"t":"component","id":"Editor","name":"code","base":"/edit","props":{"text":"TEXT","form":"EditFile","field":"body"}}]}]}"#;
+        FakeLink::from_json(&[&json.replace("TEXT", text)]).unwrap()
+    };
+    for (answer, shown) in [("Keep mine", "mine one"), ("Take theirs", "one theirs")] {
+        let (link, theirs) = (screen("one"), screen("one theirs"));
+        let mut session = Session::start("/edit");
+        session.run_now(&link);
+        focus(&mut session, &link, "Editor");
+        for typed in "mine ".chars() {
+            press(&mut session, &link, Key::Char(typed));
+        }
+        let text = |session: &Session| session.component_state("Editor").unwrap().local["text"].clone();
+        press(&mut session, &theirs, Key::F(5));
+        assert_eq!(text(&session), "mine one");
+        if answer == "Take theirs" {
+            press(&mut session, &theirs, Key::Right);
+        }
+        press(&mut session, &theirs, Key::Enter);
+        assert_eq!(session.buffer("EditFile.body"), shown);
+        // the next key goes on from it
+        focus(&mut session, &theirs, "Editor");
+        press(&mut session, &theirs, Key::End);
+        press(&mut session, &theirs, Key::Char('!'));
+        assert_eq!(text(&session), format!("{shown}!"));
+        assert_eq!(session.buffer("EditFile.body"), format!("{shown}!"));
+    }
+}
+
 /// CG3.4: while the loop sends frames, each sheet joins its room's topic, a frame pushed on a topic goes to the sheet
 /// that joined it and not to another, and reads no counter; a notification is not taken for a frame however it is
 /// named; a sheet's place goes out as a `select`; a room that cannot follow is left.

@@ -201,6 +201,32 @@ fn scroll_left(col: usize, width: usize) -> usize {
     (col + 1 - width).div_ceil(half) * half
 }
 
+/// An editor whose form field was given a value other than by its keys goes by the field: `edited` is what is typed in the
+/// field and not saved, which a reload keeps over the props' new text, or None for the props' text once the edits are
+/// given up.
+pub fn follow(props: &Value, state: &mut ComponentState, edited: Option<&str>) {
+    let shown = Editor::deserialize(&state.local).ok().filter(|editor| editor.loaded);
+    let Some(edited) = edited else {
+        if shown.is_some_and(|editor| editor.modified()) {
+            state.local = Value::Null;
+        }
+        return;
+    };
+    let base = prop(props, "text", "");
+    let mut editor = shown.unwrap_or_else(|| Editor::of(props, state));
+    if editor.text == edited && editor.base == base {
+        return;
+    }
+    if editor.text != edited {
+        editor.text = edited.to_string();
+        editor.cursor = editor.cursor.min(editor.len());
+        editor.anchor = None;
+        editor.history = History::default();
+    }
+    editor.base = base.to_string();
+    editor.store(state);
+}
+
 impl Editor {
     /// The editor of the state, or a new one from the props.
     fn of(props: &Value, state: &ComponentState) -> Self {

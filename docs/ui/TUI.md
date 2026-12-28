@@ -735,7 +735,8 @@ The `code` component's props:
   the cursor starts; `rows`, the lines shown (else what fits the terminal).
 - `form` and `field` name a field of the form the component is in, usually a `hidden` one. Each edit sets that field as
   typing in a field does, so the form's own submit posts the text: Ctrl+S or Alt+Enter with the editor focused submits
-  the form `form` names.
+  the form `form` names. The editor shows what the field holds: after a reload that brings another text, what was typed
+  while it is kept, and the other's once that is taken.
 - `problems`, `[{line, column, severity, message}]`, 1-based, severity `error`, `warning` or `info`.
 - `check`: a transition posted with `text` and `language` 800 ms after the typing stops. Its answer's `problems`
   take the place of the props'.

@@ -991,6 +991,32 @@ impl Session {
             .map(|item| item.id.clone())
     }
 
+    /// The code editors bound to a form field show what the field holds ([`crate::components::code::follow`]): after a
+    /// reload, whose edits stay in the fields, and after an answer that keeps, takes or gives up a field's text.
+    pub(super) fn follow_editors(&mut self) {
+        for (id, info) in &self.index.components {
+            if info.name != "code" {
+                continue;
+            }
+            let prop = |name: &str| info.props[name].as_str().unwrap_or("");
+            let Some(key) = self.component_form_field(prop("form"), prop("field")) else {
+                continue;
+            };
+            let edited = self.edits.is_dirty(&key).then(|| self.edits.get(&key));
+            // a field that came without the editor's text, or was saved while the screen stayed, says nothing of the props'
+            if edited.is_none() && self.edits.get(&key) != prop("text").replace("\r\n", "\n") {
+                continue;
+            }
+            if let Some(state) = self.components.get_mut(id) {
+                crate::components::code::follow(&info.props, state, edited);
+            } else if edited.is_some() {
+                let mut state = ComponentState::default();
+                crate::components::code::follow(&info.props, &mut state, edited);
+                self.components.insert(id.clone(), state);
+            }
+        }
+    }
+
     // ---- a wizard ----
 
     /// Next: the step's form is saved first, changed or not, and the next step follows its answer, so the step's

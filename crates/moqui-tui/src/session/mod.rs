@@ -2747,6 +2747,7 @@ impl Session {
             let at = self.rows.entry(id).or_insert(0);
             *at = (*at).min(rows.saturating_sub(1));
         }
+        self.follow_editors();
         self.rebuild_focus();
     }
 
