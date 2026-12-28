@@ -56,7 +56,7 @@ The same access controls and secret-field exclusions apply. Deprecation leaves s
 | An entity | An entity find. Conditions are search-form inputs, and the order ends with the primary key so pages are stable | Yes |
 | A view entity, `DbViewEntity` or `DataDocument.<id>` | The same find. A data document's expression fields are read-only columns, computed in the rows | No |
 | SQL (`db`, `sql`) | One `SELECT`, `WITH`, `VALUES` or `TABLE`, wrapped as `SELECT * FROM (sql) q`, run read only and audited | Only when every column is of one table, with its entity's whole primary key and `lastUpdatedStamp`, from a statement with no join, set operation, `DISTINCT`, `GROUP BY` or subquery in its `FROM` |
-| A file (`location`, `sheet`, `headerRow`, `format`, `delimiter`) | CSV, or XLSX, XLSM, XLSB, XLS or ODS. A sheet is cached per node (64 MB); a CSV is read for each call | No |
+| A file (`location`, `sheet`, `headerRow`, `format`, `delimiter`) | CSV, or XLSX, XLSM, XLSB or ODS. A sheet is cached per node (64 MB); a CSV is read for each call | No |
 
 - **Opening a source.** The screen opens an entity by name, a saved view, a SQL result handed over by the SQL
   screen's "Open in grid", or a file.
@@ -144,7 +144,7 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
   profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
+  or xlsm its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
   typed over them, in a pass of their own, and calculated by the engine, with no styles: an xlsb's where
   calamine decodes them as the file has them (not one it cannot decode, which is passed by and the
   rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an area with
@@ -164,6 +164,15 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   extraction). An xls (Excel 97-2003) is refused, to be
   saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
   sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
+- **A CSV or TSV file** opens the same way, as a workbook of one sheet named for the file
+  (`crates/moqui-calc/src/delimited.rs`). Its text is UTF-8 or UTF-16 by its mark, else UTF-8, else Windows-1252. The
+  delimiter is the one a first line `sep=;` names, a tab for a `.tsv` or `.tab`, else the one of comma, semicolon, tab
+  and `|` that its first 20 records agree on. Only what is plainly a number (`-12.50`) is one, and it shows with the
+  digits it has in the file; a decimal of more than 15 digits (`0.30000000000000004`) is the nearest number and shows
+  short (`0.3`), as in Excel. A column with a leading zero or more than 15 digits before the point in it is text in
+  every row, as ids are; dates, percents, currencies, decimal commas and a text that looks like a formula stay text
+  too. Blank lines keep their rows. A file with more than 1,048,576 rows, 16,384 columns or 2 million cells, or with
+  more than 32,767 characters in a cell, is refused and never cut, and so is one that is no text.
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
@@ -322,7 +331,7 @@ What a person reads there is set in the authorization data, not in a document. A
 | Profile artifact | `org.moqui.calc.profile.<profileId>`, a service-type member with `inheritAuthz` Y. CalcGrid enters it before it reads a source, so every find below is authorized by the profile's grant and gets that grant's entity filters, whatever other grants the user holds |
 | Offered entities | A service-type member `org.moqui.calc.entity.<entityName>` (or a pattern) for each entity and view. An offer is CalcGrid's own name, as a report dataset's artifact is: it grants nothing on the entity anywhere else. A view is read only with every member entity offered too |
 | Offered datasets | A service-type member `org.moqui.calc.dataset.<datasetId>` (or a pattern) for each search dataset a data sheet may be over. It grants nothing on the dataset: the dataset is read under its own policy, as the reader (below) |
-| Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view |
+| Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view. One for all actions also makes its holders authors, under this profile alone (below) |
 | Row scope | `ArtifactAuthzFilter` rows on that grant, naming `EntityFilterSet`s. The Entity Facade applies them on each find, through a view's aliases too; a filter that cannot be applied fails closed |
 
 - **Refused, not read whole.** Under a grant that has a filter set, an offered entity that no filter of the sets
@@ -356,32 +365,63 @@ What a person reads there is set in the authorization data, not in a document. A
   works in (`setup#UserOrganizationInfo`, which an app's root screen calls; the Dashboards screen, and CalcGrid itself
   when it enters a profile with no screen before it, call it where Mantle is there). With no organization the filters
   match nothing.
-- **Who may do what:** `CALC_GRID` is the screen and its services; `CALC_GRID_AUTHOR` (update on
-  `org.moqui.calc.document`) is making, editing and saving documents. A holder of a profile without it opens the
+- **Who may do what:** `CALC_GRID` is the screen and its services. An author makes, edits and saves documents. Under
+  every profile they hold that is who has `CALC_GRID_AUTHOR` (update on `org.moqui.calc.document`); under one profile
+  alone, who has update on that profile's own artifact (`may_author`). No other profile's rights count, and
+  `get#CalcProfiles` says `canAuthor` for each. A holder of a profile who is no author under it opens the
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
-  document they read, with the others who have it open; it is its owner's to save and delete.
+  document they read, with the others who have it open; it is its owner's to save and delete. An author under one
+  profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
+  a shared document under another profile gives its reader no edit of it. Whether they may save a document is the report
+  engine's to say (`calcAccess` `canSave`: whether `save#Definition` is permitted to them on this screen, which its grant opens and an
+  app's deny closes): where they may not, the page offers Save to Files alone.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
   sheet over no data, under a profile an author's, saved and shared as any document.
-- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xls, xlsb or ods, at most
-  32 MB, inflated within 64 MiB) beside the entity: the workbook's sheets, formulas and styles are the new document's,
-  and the entity is its data sheet, added after them and read as the author (`calcUpload`, `open#CalcDocument`
-  `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the entity's table
-  (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it. Under a profile it is
-  an author's, and always over a source; with the Tools app's own access a workbook alone opens as a file does. A
-  workbook with a sheet named as the data sheet, or a table or name of the data sheet's table name, is refused (rename it
-  first), and so is a tab that differs from it only by what a name may hold unseen (a trailing space, a zero-width,
-  bidirectional or other ignorable mark, an accent written apart); one of other letters that look alike is another
-  name. What the import leaves out of a workbook (a shape, a chart of a kind there is none of, a drawing past the
-  first 10,000, charts past 32 MiB, links past about a million) is not said here, and is gone from the document once
-  it is saved. The data sheet holds only the rows its reader may read. Over an entity, without its data it is at most
-  8 MB, as a saved document is. A saved document's workbook is held the same way when it opens, whatever wrote its
-  definition: what a data sheet holds below its header, and what is drawn over its rows or hides them (conditional
-  formats, merged cells, comments, drawings, links, hidden rows, columns or sheet, a width or height too small to see
-  or too large to see past), is taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain
-  style of their own, never the workbook's first, and its dates in the workbook's date system (a 1904 workbook from
-  Excel for Mac shows the same days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning,
-  so the document still opens; and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is
-  renamed like a data sheet.
+- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,
+  at most 32 MB, inflated within 64 MiB), alone or beside an entity: the workbook's sheets, formulas and styles are the new
+  document's, and the entity is its data sheet, added after them and read as the author (`calcUpload`,
+  `open#CalcDocument` `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the
+  entity's table (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it.
+  Under a profile it is an author's. A workbook alone is a document over no data, as a blank one is; it may open larger
+  than a document stores (8 MB), and is then exported and not saved. By its location (`workbookLocation`) a file opens
+  only with the Tools app's own access. Over an entity a workbook with a sheet named as the data sheet, or a table or
+  name of the data sheet's table name, is refused (rename it first), and so is a tab that differs from it only by what
+  a name may hold unseen (a trailing space, a zero-width, bidirectional or other ignorable mark, an accent written
+  apart); one of other letters that look alike is another name. What the import leaves out of a workbook is gone from
+  the document once it is saved, and from a file written from it. `open#CalcDocument` answers what it can tell of it:
+  `leftOut` (sheets that could not be read), `asValues` (values and formulas, no style) and `lost`: macros, pivot
+  tables, comments, tables, links to other workbooks and form controls by the names of the file's parts, and the
+  engine's notes on its drawings (a shape, a chart of a kind there is none of, a drawing past the first 10,000, charts
+  past 32 MiB). Print settings, data validation, protection and links past about a million are not told. The data sheet
+  holds only the rows its reader may read. Over an entity, without its data it is at most 8 MB, as a saved document is.
+  A saved document's workbook is held the same way when it opens, whatever wrote its definition: what a data sheet
+  holds below its header, and what is drawn over its rows or hides them (conditional formats, merged cells, comments,
+  drawings, links, hidden rows, columns or sheet, a width or height too small to see or too large to see past), is
+  taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain style of their own, never the
+  workbook's first, and its dates in the workbook's date system (a 1904 workbook from Excel for Mac shows the same
+  days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning, so the document still opens;
+  and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is renamed like a data sheet.
+- **A file of the viewer's own.** **Open in CalcGrid** in the menus of files ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file),
+  the file-opener `calcgrid` of Dashboards, Insights and Commons) opens a workbook or CSV of a drive, a mail message or a
+  page as a new document over no data: `calcOpenFile` takes it as `fileSource`, resolved as the viewer
+  (`DocumentSources.js` `fileFor`), under the same bounds as an upload, and writes nothing. It opens under the current
+  access when the viewer authors under that, else under the first they author under (`calcAccess` `fileAccess`). The opener
+  is offered to one who authors under any (`offer#FileOpener`).
+- **Save to Files** (`calcSaveFile`) writes any open sheet as an XLSX to a drive: a copy, beside the file it was opened from
+  or in My files where the viewer may not write there, or a new version of that file. A new version is offered only for
+  an XLSX read whole (nothing in `leftOut`, not `asValues`), on a drive that keeps versions, that the viewer may write;
+  the dialog says what may be lost. It is saved only while the file has the digest it was opened with: otherwise the
+  answer is `conflict` with `currentDigest`, or `gone`, nothing is written, and the user chooses a copy or their version
+  over the change. A sheet with database rows says that the file holds the rows, for everyone who may open it. A
+  workbook over 32 MB is refused (`export#CalcDocument` `maxBytes`) and can be downloaded. The terminal has Save to Files
+  last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved,
+  and the server drops a room after 20 minutes without a request (`room.rs` `IDLE`) or when it restarts. While it has
+  changes that are not saved the page asks for it every four minutes, until twelve hours after the last change, and the
+  terminal every five minutes while its screen is open. The page asks as a check
+  ([Entity Watch](../logic/Entity-Watch.md)), which is no use of the sign-in: a sign-in nobody uses still ends at
+  `session-config@timeout`, and the sheet 20 minutes after it. When the page is left for another screen the room stays, and
+  CalcGrid opened again in the same app and tab within 20 minutes offers the sheet. The list of such sheets is in the
+  tab's memory: closing or reloading the tab loses it, and only the CalcGrid page asks first.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart
@@ -394,7 +434,12 @@ What a person reads there is set in the authorization data, not in a document. A
   not offer a sheet's source gets that sheet as "Not available" and the rest of the document.
 - **An exported XLSX** holds the rows its exporter could read, and is a file from then on.
 - **A mount** names the profile with `reportPolicy.calcProfile`, or leaves the choice to the viewer among the ones
-  they hold.
+  they hold. With `reportPolicy.calcDocuments` false it keeps no documents: files open and are saved to Files, and Save
+  document, sharing, the list and panels are refused.
+- **The profile `files`** (`CALC_PROFILE_FILES`, `tools/data/MonitoringSecurityData.xml`) offers no entity and no dataset,
+  so its holders author over their own files and read no data by it. An app grants it for all actions; BOSS does to every
+  internal user and shows Commons' CalcGrid under it alone. A profile that offers nothing comes last among the ones a
+  person holds (`held_ids`), so it is never what they read under when they chose none and hold another.
 - **The current access.** The profile a person chooses in CalcGrid (the Data select) is kept as theirs (the user
   preference `calc.profile`, `set#CalcProfile`; `tools` for the Tools app's own access). What an application grants a
   person is so what they see in the Dashboards app too, and they switch between the profiles they hold there.

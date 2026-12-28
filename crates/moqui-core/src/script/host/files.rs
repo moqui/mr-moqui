@@ -34,8 +34,8 @@
 //!                                             {reasonCode: badType | tooLarge, format, width, height}: a PNG, GIF or WebP
 //!                                             (its type read from its bytes), no side over maxSide (read from its header,
 //!                                             before it is decoded), decoded within a small memory limit
-//! ec.resource.makePdfPreview(source, target, maxSize) -> {width, height, pages, contentType} or null (no PDF engine,
-//!                                             or the PDF does not open: logged)
+//! ec.resource.makePdfPreview(source, target, maxSize, page) -> {width, height, pages, contentType} or null (no PDF
+//!                                             engine, or the PDF does not open: logged)
 //! ec.resource.readSheetPreview(location, sheetName, maxRows, maxCols)
 //!                                          -> {sheetNames, sheetName, rows, truncated} or null (not a spreadsheet)
 //! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]], rowNumbers} or null (not a
@@ -120,8 +120,9 @@ macro_rules! files_js {
         host.filesThumbnail(String(source), String(target), maxSize == null ? 256 : Number(maxSize));
     ec.resource.makeStickerThumbnail = (source, target, maxSide, thumbSize) =>
         host.filesStickerThumbnail(String(source), String(target), maxSide == null ? 512 : Number(maxSide), thumbSize == null ? 128 : Number(thumbSize));
-    ec.resource.makePdfPreview = (source, target, maxSize) =>
-        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize));
+    ec.resource.makePdfPreview = (source, target, maxSize, page) =>
+        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize),
+            page == null ? 1 : Number(page));
     ec.resource.readSheetPreview = (location, sheetName, maxRows, maxCols) =>
         host.filesSheetPreview(String(location), sheetName == null ? "" : String(sheetName),
             maxRows == null ? 100 : Number(maxRows), maxCols == null ? 26 : Number(maxCols));
@@ -185,7 +186,12 @@ pub(super) static METHODS: &[Method] = &[
         [Text, Text, Number, Number],
         files_sticker_thumbnail
     ),
-    method!("tools", "filesPdfPreview", [Text, Text, Number], files_pdf_preview),
+    method!(
+        "tools",
+        "filesPdfPreview",
+        [Text, Text, Number, Number],
+        files_pdf_preview
+    ),
     method!(
         "tools",
         "filesSheetPreview",
@@ -877,12 +883,14 @@ fn log_no_pdf_engine() {
     }
 }
 
-/// `makePdfPreview(source, target, maxSize)`: page 1 of the PDF at `source` as a PNG at `target`, no side longer than
-/// `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not open (logged by location).
+/// `makePdfPreview(source, target, maxSize, page)`: a page of the PDF at `source`, from 1 (the first by default), as a
+/// PNG at `target`, no side longer than `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not
+/// open (logged by location). A page the PDF does not have writes nothing and is 0 by 0, with the pages there are.
 fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
+    let page = u32::try_from(bounded(call.number(3).unwrap_or_default(), 1, 1_000_000, 1)).unwrap_or(1);
     if !crate::screen::PdfRenderer::available() {
         log_no_pdf_engine();
         return Ok(Ret::Value(Value::Null));
@@ -895,8 +903,8 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     };
     let max = u32::try_from(bounded(max_size, 16, 4096, 1024)).unwrap_or(1024);
-    let preview = match crate::screen::PdfRenderer::preview(&bytes, true, max, 0, 0) {
-        Ok(preview) if !preview.png.is_empty() => preview,
+    let preview = match pdf_page(&bytes, page, max) {
+        Ok(preview) if !preview.png.is_empty() || page > preview.pages && preview.pages > 0 => preview,
         Ok(_) => {
             tracing::error!(location = %source, "PDF preview not made: the PDF has no pages");
             return Ok(Ret::Value(Value::Null));
@@ -906,13 +914,44 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
             return Ok(Ret::Value(Value::Null));
         }
     };
-    with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    if !preview.png.is_empty() {
+        with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    }
     let mut map = indexmap::IndexMap::default();
     map.insert("width".to_string(), Value::I64(i64::from(preview.width)));
     map.insert("height".to_string(), Value::I64(i64::from(preview.height)));
     map.insert("pages".to_string(), Value::I64(i64::from(preview.pages)));
     map.insert("contentType".to_string(), Value::string("image/png"));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// One page of a PDF as a PNG that fits `max` pixels, with its size and the page count; no PNG for a page it does not
+/// have.
+fn pdf_page(bytes: &[u8], page: u32, max: u32) -> Result<crate::screen::PdfPreview, crate::context::Error> {
+    use crate::screen::{PdfPageRange, PdfRenderer, PdfStop};
+    if page <= 1 {
+        return PdfRenderer::preview(bytes, true, max, 0, 0);
+    }
+    let range = PdfPageRange {
+        from: page,
+        to: page,
+        images: 1,
+        draw_all: true,
+    };
+    let stop: PdfStop = std::sync::Arc::new(|| false);
+    // one character of its text: with none the engine reads no page
+    let mut read = PdfRenderer::pages(bytes, range, max, 1, &stop)?;
+    if let Some(drawn) = read.list.pop() {
+        (read.width, read.height) = png_size(&drawn.png).unwrap_or_default();
+        read.png = drawn.png;
+    }
+    Ok(read)
+}
+
+/// The sides of a PNG by its header.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let side = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
+    Some((side(16)?, side(20)?))
 }
 
 /// `readSheetPreview(location, sheetName, maxRows, maxCols)`: the first rows of a sheet of the spreadsheet at

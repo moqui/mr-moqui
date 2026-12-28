@@ -306,10 +306,11 @@ pub(crate) fn open_xlsx_here(bytes: &[u8], name: &str) -> Result<Model<'static>,
     // each one the part lists and a cell of each `c`
     let checked = crate::service::spreadsheet::checked_book(bytes, crate::service::spreadsheet::MAX_SHEET_CELLS, true)
         .map_err(|err| Error::new(err.to_string()))?;
-    open_xlsx_checked(&checked, name)
+    open_xlsx_checked(&checked, name).map(|(model, _)| model)
 }
 
-/// [`open_xlsx`] of bytes that already passed the engine's check, in their slot.
+/// [`open_xlsx`] of bytes that already passed the engine's check, in their slot, with the engine's notes on the drawings
+/// it left out (a shape, a chart of a kind it has none of), each a sentence in English.
 ///
 /// # Errors
 ///
@@ -317,11 +318,11 @@ pub(crate) fn open_xlsx_here(bytes: &[u8], name: &str) -> Result<Model<'static>,
 pub fn open_xlsx_checked(
     checked: &crate::service::spreadsheet::CheckedBook<'_>,
     name: &str,
-) -> Result<Model<'static>, Error> {
+) -> Result<(Model<'static>, Vec<String>), Error> {
     // the workbook as the file has it, its values those the file holds: the caller calculates it
-    let (workbook, _) = ironcalc::import::load_from_xlsx_bytes_with_notes(checked.bytes(), name, "en", "UTC")
+    let (workbook, notes) = ironcalc::import::load_from_xlsx_bytes_with_notes(checked.bytes(), name, "en", "UTC")
         .map_err(|err| Error::new(format!("Error reading xlsx: {err}")))?;
-    model_of(workbook)
+    Ok((model_of(workbook)?, notes))
 }
 
 /// The engine's model of `workbook`, its cells with the values it holds. The engine itself works out the conditional

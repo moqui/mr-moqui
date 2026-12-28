@@ -48,7 +48,7 @@ profile is granted that. Existing profile grants are view-only, so nobody else g
 `{kind:'mail',store,attachmentId}` or `{kind:'wiki',wikiPageId,attachment}`. Opening one writes nothing. Each target
 resolves it again as the user through `fileFor(source)` in `DocumentSources.js`, which returns a location, never bytes.
 - `fileFor` keeps the per-source access checks and drops the Assist-only `eligible()` rule.
-- In an agent run (`ec.llm.inAgentRun()`) it applies all of `open()`'s rules. Otherwise an agent could use these screens
+- For an agent, in its run or over `agent-apps`, it applies all of `open()`'s rules. Otherwise an agent could use these screens
   to reach a records drive or a hidden chat room's page.
 
 **The menu.** A `<file-opener name label icon screen extensions dialog condition-service>` entry in the existing
@@ -232,7 +232,7 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   The first step that declares a target adds it to a committed spec of `KnowledgeTui`, `MessageDetail` or `Mail.qvue`, which only had a
   check by hand. `openersFor` has cost 2 to 3 s in a debug build for the first terminal page with attachments (`PagesTui`): time it in the full run.
 - **fileFor** asks access in transactions of its own, so rows the caller has not committed are not seen. An `agent-apps` session over
-  SSH has no agent origin, so it counts as the person's own session, as for a download.
+  SSH follows Assist's rules too (the owner, 2026-12-28), told by `ec.screen.isAgentRender()`: with no `AgentUse` it opens no file. A worker is not told, so call `fileFor` in the screen's own request, never in async work or a job.
 - **Text.** `create#TextFile` `crlf` decides only new and changed lines; an unchanged line keeps its end. `RecordFiles` shows neither
   the advice nor an SVG from its text yet (B2), and `get#Preview` answers kind none for an SVG.
 - **html_md.** With `document`, `resolve` that gives nothing keeps a picture's alt text and a link's words. Hidden elements, nav, forms and
@@ -240,6 +240,30 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   "only when there is exactly one" is the caller's. Readers may write `<ol start>`, `<li value>`, `<s>`, `colspan`, `rowspan`, `<pre>` and a
   list right in a list. Bold and italic that overlap within a word may lose the italic.
 - **Reader text.** Raise `document::TEXT_VERSION` whenever the text of an Office, EPUB or RTF reader changes again.
+- **Screens** (C1, B1, E1, E2, 2026-12-28; only `Inbox` has no committed check of an opener, as it would take its spec over 15 s):
+  `moqui.markdown.attachmentName(src)` is the browser's one rule for `_attachments/<name>`. `Files.xml` `convertImage`. `Notes` has the
+  transition `attachment` and a file list; `NotesTui` lists no files yet, and the snippet in the Notes list shows a picture's address as text
+  (both for C2). `MapOverlays.js` exports `maxBytes()`, and `store#Overlay` and Browse's `addOverlay` answer `bounds`.
+  `mantle.work.CalendarServices.import#Calendar` takes `fileLocation`, internal. A track over the antimeridian opens on the whole world.
+- **CalcGrid** (D1 to D4, 2026-12-28). `Access::may_change` is the rule for an author under one profile alone: a document whose data the
+  profile offers, or one over no data that is their own. A decimal of any length in a CSV is a number; a leading zero or more than 15 digits
+  before the point keep a column as text. A policy field `calcDocuments` false (Commons) refuses documents, shares and panels. A 32 MB workbook
+  fits a script's heap when one array is held at a time. Unsaved sheets are kept by a request marked `X-Moqui-Watch-Check`, which does not keep
+  the sign-in, and for 20 minutes after the page is left. Still open: the page shows the edit tools on a document the person may not change (the
+  edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
+  the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
+  tools should refuse a room its person opened from a file Assist may not open.
+- **Boards** (E3, E4, 2026-12-28). The page does it: `Boards/Board` with the transitions `boardFile` (get; `info` answers the name and kind
+  alone), `imageRoom` (get) and `removeImages` (post, never a picture the board shows). `m-whiteboard` has `takes()`, `addPictures()`,
+  `addScene()` and `openMermaid()`, which answers whether the diagram was inserted; pictures are uploaded before anything is placed.
+  `sceneCost` in `WebrootWhiteboard.js` counts what a drawing costs to draw: a new element type, or an Excalidraw update that changes its
+  canvas margins or labelled arrows, has to be counted there. PDF pages stay at 20 an add: about 0.4 s a page of text and 1.5 s of a scan in a
+  debug build. Older faults left as they are: a board of over about 5,000 shapes cannot be saved as a version (the script heap), and a
+  downloaded `.excalidraw` does not hold its pictures, so adding it to another board leaves them out and counts them.
+- **Converter, A4** (on its lane): also a limit of 8 MiB of Markdown for all sections; `format` is html, md, txt or epub; tel links are kept;
+  `html_md` keeps the pictures of an `<svg>` of a document. Markdown files pass through with their raw HTML, so the import runs
+  `StringUtilities.cleanMarkdown` on them. A picture on a website keeps its address and is counted in a note. The first section of a split
+  book may be `Opening pages`.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)

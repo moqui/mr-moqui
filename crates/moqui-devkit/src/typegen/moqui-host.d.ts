@@ -970,8 +970,8 @@ interface MoquiResourceFacade {
     makeThumbnail(source: string, target: string, maxSize?: number | null): { width: number; height: number; contentType: string } | null;
     /** A chat sticker's picture: its type from its bytes, its sides from its header before it is decoded, a small decode. */
     makeStickerThumbnail(source: string, target: string, maxSide?: number | null, thumbSize?: number | null): { format?: string; contentType?: string; width?: number | null; height?: number | null; thumbWidth?: number; thumbHeight?: number; reasonCode?: "badType" | "tooLarge" };
-    /** Page 1 of a PDF as a PNG at target, no side over maxSize (1024), with the page count; null when there is no PDF engine or the PDF does not open. */
-    makePdfPreview(source: string, target: string, maxSize?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
+    /** A page of a PDF, from 1 (the first when not given), as a PNG at target, no side over maxSize (1024), with the page count; a page it does not have writes nothing and is 0 by 0; null when there is no PDF engine or the PDF does not open. */
+    makePdfPreview(source: string, target: string, maxSize?: number | null, page?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
     /** The first rows of a sheet (the first when sheetName is empty), from the first used row and column; null when it is not a spreadsheet. */
     readSheetPreview(location: string, sheetName?: string | null, maxRows?: number | null, maxCols?: number | null): { sheetNames: string[]; sheetName: string; rows: unknown[][]; truncated: boolean } | null;
     /** One sheet of an xlsx, xlsb or ods as a CSV's rows of text, with each row's row in the sheet: each cell its saved value (a formula never calculated), a date ISO; an xls, or a sheet past a limit, is refused; null when it is not a spreadsheet. */
@@ -1507,6 +1507,8 @@ interface MoquiScreenFacade {
     isRenderModeText(mode: string): boolean;
     /** A screen-output mode such as xlsx, whose render is bytes. */
     isRenderModeBinary(mode: string): boolean;
+    /** `sri.isAgentRender()` for a script with no `sri`, such as a service a screen calls; false where no render is running. */
+    isAgentRender(): boolean;
     getMimeTypeByMode(mode: string): string | null;
     /** The server-static qvt report of a screen with the full check (an html render with real data), as the current user. */
     staticReport(options: { rootScreen: string; screenPath: string; parameters?: Record<string, unknown> }): {

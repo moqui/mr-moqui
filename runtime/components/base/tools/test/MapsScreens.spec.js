@@ -177,7 +177,8 @@ feature("Browse renders its terminal twin for a Maps user, and the app is refuse
         shareCall(PLAIN, "stop#Share", {shareId: theirs})
         return {
             live,
-            tui: as(WRITER, "apps/maps/Browse", {}, null, "tui"),
+            // opened with a file, from the menu of one in the terminal
+            tui: as(WRITER, "apps/maps/Browse", {fileSource: "{}"}, null, "tui"),
             terminal: as(
                 WRITER,
                 "apps/maps/Browse/terminalMap",
@@ -202,6 +203,7 @@ feature("Browse renders its terminal twin for a Maps user, and the app is refuse
         tui.output.includes("terminalMap")
         tui.output.includes('"t":"dynamicContainer"')
         tui.output.includes("LocationSharesTui")
+        tui.output.includes("A file is added to your maps in the browser")
         // the list: the writer's own share with whom and Stop, and the one shared with them, each its age and coordinates;
         // Stop ends the writer's own, and another's share is not theirs to stop
         live.shares.status == 200

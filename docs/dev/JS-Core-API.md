@@ -411,7 +411,7 @@ timestamp. Omitting it retains the use indefinitely. Retention on reads and rele
 | `markdownHtml(text, base)` | CommonMark as HTML, not sanitized; relative link and image destinations resolved against `base` when given. A markdown `javascript:`, `vbscript:` or link `data:` destination is written as `#` |
 | `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the file is not an image, or is past the image services' limits (64 megapixels, 183 MiB) |
 | `makeStickerThumbnail(source, target, maxSide, thumbSize)` | A chat sticker's picture checked before it is decoded: its format from its bytes (PNG, GIF or WebP only), its sides from its header (none over `maxSide`, 512), then decoded within 16 MiB and its still PNG thumbnail (`thumbSize`, 128) written: `{format, contentType, width, height, thumbWidth, thumbHeight}`, or `{reasonCode: badType or tooLarge, format, width, height}` |
-| `makePdfPreview(source, target, maxSize)` | Writes page 1 of a PDF as a PNG (1024): `{width, height, pages, contentType}`; null when the engine is missing, the PDF exceeds the document reader byte limit or it cannot open |
+| `makePdfPreview(source, target, maxSize, page)` | Writes a page of a PDF, from 1 (the first), as a PNG no side of which is over `maxSize` (1024): `{width, height, pages, contentType}`; a page the PDF does not have writes nothing and is 0 by 0, with the `pages` there are; null when the engine is missing, the PDF exceeds the document reader byte limit or it cannot open |
 | `imageAvailable` | Whether this build can read images |
 | `theme` | The theme composition adapter: `validate`, `render`, `engines`, `engineInfo`, `limits`, `sanitizeSvg`, `sanitizeRichText` ([Themes](../ui/Themes.md)) |
 
@@ -1170,6 +1170,7 @@ Screen renders from a script: a report as text or bytes, an email body, a test o
 | `isRenderModeValid(mode)` | Whether the render mode is configured |
 | `isRenderModeText(mode)` | Whether the mode writes text |
 | `isRenderModeBinary(mode)` | Whether it is a screen-output mode such as `xlsx`, whose render is bytes |
+| `isAgentRender()` | Whether the screen render or transition this runs in is an agent's (an Assist screen session, the data tool, `agent-apps`) or runs inside one: `sri.isAgentRender()` for a service or library script, which has no `sri`. False where no render is running, as in a job or async work; `ec.user.agentAtWork` tells of an agent's run there, and nothing tells of `agent-apps` |
 | `getMimeTypeByMode(mode)` | The content type of a mode, or null |
 | `getAllRootScreenLocations()` | The locations of the root screens of the webapps |
 | `getScreenInfoList(rootLocation, levels)` | A row for each screen under a root, down a number of levels (2), each with `getIndentedName()` |
@@ -1558,7 +1559,7 @@ Members Moqui Java does not have.
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
 | `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`, `addJsonKeyIndex`, `dropJsonKeyIndex`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
 | `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `addPropertyParameter`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |
-| `ec.screen` | `render(options)`, `renderBytes`, `isRenderModeBinary`, `staticReport`, `getTransitionInfo`; a screen test's `header`, `clientModes`, `withStaticData`, `agent`, and a result's `status`, `headers`, `header` |
+| `ec.screen` | `render(options)`, `renderBytes`, `isRenderModeBinary`, `isAgentRender`, `staticReport`, `getTransitionInfo`; a screen test's `header`, `clientModes`, `withStaticData`, `agent`, and a result's `status`, `headers`, `header` |
 | `ec.web` | `rotateSession`, `renewSession`, `declineSession`, `noteAuthFailure`, `getPageMessages`, `request.bodyText`, `request.bodyBytes`, `request.headerPairs`, `response.write`, `response.forward` |
 | `ec.factory` | `hasFeature`, `getStartupReport`, `getInstanceId`, `getThreadList` |
 | `ec.makeNotificationMessage()` | `reason`, `reasonEnumId`, `record`, `recordEntityName`, `recordId`, `actorUserId`, `appName` |

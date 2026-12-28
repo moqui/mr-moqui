@@ -535,6 +535,99 @@ fn menu(props: &Value, state: &mut ComponentState, at: usize) -> Vec<Act> {
     CalcGrid.key(props, state, &KeyPress::plain(Key::Enter), false).unwrap()
 }
 
+/// The items before Save to Files keep their places, which people and agents press by count; it is last, where the screen
+/// has it, and copies the file the sheet was opened from. A screen that keeps no documents does not offer to save one.
+#[test]
+fn save_to_files_is_last_in_the_menu_and_says_the_name_the_copy_has() {
+    assert_eq!(
+        (MENU[SAVE_MENU], MENU[15], MENU[MERGE_MENU + 1], MENU[FILES_MENU]),
+        (
+            "Save the document",
+            "Export as XLSX",
+            "Unmerge the cells selected",
+            "Save to Files"
+        )
+    );
+    assert_eq!(MENU.len(), FILES_MENU + 1);
+    let (mut props, mut state) = loaded(true);
+    assert!(!menu_items(&View::of(&props, &state), &props).contains(&FILES_MENU));
+    props["saveToFiles"] = json!(true);
+    props["fileSource"] = json!("{\"kind\":\"drive\"}");
+    props["fileName"] = json!("budget.csv");
+    let items = menu_items(&View::of(&props, &state), &props);
+    assert_eq!((items[SAVE_MENU], items.last()), (SAVE_MENU, Some(&FILES_MENU)));
+    let acts = menu(&props, &mut state, items.len() - 1);
+    let [Act::Call { url, parameters }] = acts.as_slice() else {
+        panic!("{acts:?}")
+    };
+    assert_eq!(url, "calcSaveFile");
+    let sent = |name: &str| parameters[name].as_str();
+    assert_eq!(
+        (sent("roomId"), sent("profileId"), sent("mode")),
+        ("d1", "sales", "copy")
+    );
+    assert_eq!(
+        (sent("fileSource"), sent("name")),
+        ("{\"kind\":\"drive\"}", "budget.csv")
+    );
+    let answer = json!({"name": "budget.xlsx", "path": "Reports/budget.xlsx", "driveId": "D", "errors": null});
+    CalcGrid.receive(&props, &mut state, answer);
+    assert_eq!(View::of(&props, &state).message, "Saved to Files as budget.xlsx");
+    props["documents"] = json!(false);
+    assert!(!menu_items(&View::of(&props, &state), &props).contains(&SAVE_MENU));
+}
+
+/// A sheet of a file is on the server alone: while it has edits that are not in Files it is asked for, so that the server
+/// keeps it, and an edit made while a save runs is one of those.
+#[test]
+fn a_sheet_with_edits_saved_nowhere_is_kept_on_the_server() {
+    let (mut props, mut state) = loaded(true);
+    props["saveToFiles"] = json!(true);
+    let answer = |seq: i64| json!({"roomId": "d1", "shared": false, "seq": seq, "sheets": props["room"]["sheets"]});
+    let (opened, first, second) = (answer(0), answer(1), answer(2));
+    props["room"] = opened;
+    state.local = Value::Null;
+    assert_eq!(CalcGrid.poll_millis(&props, &state), None, "nothing to lose yet");
+    CalcGrid.receive(&props, &mut state, first);
+    assert_eq!(CalcGrid.poll_millis(&props, &state), Some(KEEP_MILLIS));
+    let last = menu_items(&View::of(&props, &state), &props).len() - 1;
+    menu(&props, &mut state, last);
+    CalcGrid.receive(&props, &mut state, second);
+    let saved = json!({"name": "budget.xlsx", "path": "budget.xlsx", "errors": null});
+    CalcGrid.receive(&props, &mut state, saved.clone());
+    assert_eq!(CalcGrid.poll_millis(&props, &state), Some(KEEP_MILLIS));
+    menu(&props, &mut state, last);
+    CalcGrid.receive(&props, &mut state, saved);
+    assert_eq!(CalcGrid.poll_millis(&props, &state), None);
+}
+
+/// A sheet of a file saved as a document is the document's room, under another id: the view goes on in that one, from the
+/// start of its edit log, and does not ask for the room that is gone.
+#[test]
+fn a_sheet_saved_as_a_document_goes_on_in_the_documents_room() {
+    let (mut props, mut state) = loaded(true);
+    let answer = |room: &str, shared: bool, seq: i64| json!({"roomId": room, "shared": shared, "seq": seq, "sheets": props["room"]["sheets"]});
+    let (opened, edited, now) = (answer("s1", false, 0), answer("s1", false, 5), answer("d9", true, 0));
+    props["room"] = opened;
+    state.local = Value::Null;
+    CalcGrid.receive(&props, &mut state, edited);
+    let saved = json!({"roomId": "d9", "definitionId": "calc-budget", "version": 1, "title": "Budget", "errors": null});
+    CalcGrid.receive(&props, &mut state, saved.clone());
+    let (url, asked) = CalcGrid.source(&props, &state).unwrap();
+    assert_eq!((url.as_str(), asked["roomId"].as_str()), ("calcState", "d9"));
+    CalcGrid.receive(&props, &mut state, now);
+    let view = View::of(&props, &state);
+    assert_eq!((view.seq, view.message.as_str()), (0, "Document saved"));
+    assert_eq!(
+        CalcGrid.poll_millis(&props, &state),
+        Some(POLL_MILLIS),
+        "followed as the others' edits are"
+    );
+    // one that was a document already stays where it is
+    CalcGrid.receive(&props, &mut state, saved);
+    assert!(!View::of(&props, &state).need_state);
+}
+
 /// The `charts` edit an answer posts: the document's whole list of charts.
 fn charts_sent(acts: &[Act]) -> Value {
     let [Act::Call { url, parameters }] = acts else {

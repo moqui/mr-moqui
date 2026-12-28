@@ -35,7 +35,8 @@ failed), last sync, unread and unsent mail, with **Sync now**, **Pause** or **Re
 failed sign-in. An account's page has its sign-in and servers (Save and test, Test the connection, and Sign out for
 one signed in with its provider), its folders (which one is Sent, Drafts, Archive, Spam or Trash when the server does
 not say, and whether each is synced), its options, the people it is shared with, and **Import mail** (.eml files or an
-.mbox mailbox into a folder; a message already there is not imported twice). An account becomes shared at any time,
+.mbox mailbox into a folder; a message already there is not imported twice). For such a file in Files, a message or a
+page, choose **Import into mail** in its menu, then the folder, of any account you may send from. An account becomes shared at any time,
 and personal again only when one person is left on it. A member who does not manage an account sees its details and
 may **Leave** it.
 

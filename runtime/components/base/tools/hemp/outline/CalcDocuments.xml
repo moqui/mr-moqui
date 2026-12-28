@@ -14,17 +14,25 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="CalcGrid" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Workbooks over data. The terminal lists and opens them.</description>
+    <description>Workbooks over data, and spreadsheets of the user's own files. The terminal lists and opens them.</description>
     <link type="implements" artifact="screen:component://tools/screen/Dashboards/CalcGrid.xml"/>
     <section id="sg10l" title="Documents">
         <element id="eefrx" kind="field" label="Document">
             <shows>the documents the user may read, and, where they have several, the access profile they read the
                 data under</shows>
-            <interaction>one opened, or New: a blank one, one over an entity, a view or a dataset, or one from a
-                workbook</interaction>
+            <interaction>one opened, or New, for an author under that profile: a blank one, one over an entity, a view
+                or a dataset, or one from a workbook or CSV file, alone or over such data</interaction>
             <response>its data sheets are read again, as the user who opens it</response>
             <link type="designs" ref="story/AnalyseFigures#au8mi" pin="93953337"/>
             <link type="designs" ref="framework:story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>
+        </element>
+        <element id="ek4wd" kind="field" label="File">
+            <shows>the file opened from a drive, a mail message or a page, what the sheet does not have of it, and
+                whether its changes are saved</shows>
+            <response>the sheet is over no data, and nothing is written until the user saves it. Left for another
+                screen with changes that are not saved, it is offered here again for 20 minutes</response>
+            <link type="designs" ref="framework:story/FilesAndPages#akf7q" pin="c6b128e7"/>
+            <link type="implements" artifact="transition:component://tools/screen/Dashboards/CalcGrid.xml#calcOpenFile:post"/>
         </element>
     </section>
     <section id="spk3x" title="Sheet">
@@ -42,6 +50,14 @@ along with this software (see the LICENSE.md file). If not, see
                 read</response>
             <link type="designs" ref="story/AnalyseFigures#au8mi" pin="93953337"/>
             <link type="designs" ref="story/AnalyseFigures#agiw5" pin="348fcad0"/>
+        </element>
+        <element id="e7qhm" kind="button" label="Save to Files">
+            <interaction>a copy with a name, or a new version of the file it was opened from</interaction>
+            <response>a workbook in the user's files, with the rows it shows; a file changed by someone else meanwhile is
+                not saved over until the user says so. Where the application keeps no documents this is the only way to
+                save</response>
+            <link type="designs" ref="framework:story/FilesAndPages#a0ym3" pin="920fe6de"/>
+            <link type="implements" artifact="transition:component://tools/screen/Dashboards/CalcGrid.xml#calcSaveFile:post"/>
         </element>
         <element id="ejbqg" kind="form" label="Add to dashboard">
             <interaction>a range or a chart of the document and one of the user's own dashboards chosen</interaction>

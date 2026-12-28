@@ -87,7 +87,7 @@ fn a_sheet_the_engine_refuses_keeps_its_cells_where_they_are_when_it_starts_past
         workbook::open_xlsx(&bytes, "offset").is_err(),
         "the fallback is what reads it"
     );
-    let (model, left_out) = workbook_model(&bytes, "offset").unwrap();
+    let Opened { model, left_out, .. } = workbook_model(&bytes, "offset").unwrap();
     assert!(left_out.is_empty());
     assert_eq!(model.workbook.get_worksheet_names(), ["Costs", "Notes"]);
     let value = |sheet, row, column| model.get_formatted_cell_value(sheet, row, column).unwrap();
@@ -109,7 +109,7 @@ fn a_sheet_that_cannot_be_read_is_left_out_and_named_and_the_rest_open() {
     let item = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>item</t></is></c></row>"#;
     let too_large = r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="500000"><c r="Z500000"><v>2</v></c></row>"#;
     let bytes = xlsx_without_styles(&[("Costs", item), ("Huge", too_large), ("Notes", item)]);
-    let (model, left_out) = workbook_model(&bytes, "partly").unwrap();
+    let Opened { model, left_out, .. } = workbook_model(&bytes, "partly").unwrap();
     assert_eq!(left_out, ["Huge"]);
     assert_eq!(model.workbook.get_worksheet_names(), ["Costs", "Notes"]);
     assert_eq!(model.get_formatted_cell_value(1, 1, 1).unwrap(), "item");
@@ -127,7 +127,9 @@ fn a_workbook_the_engine_refuses_opens_as_values_and_one_it_takes_keeps_its_form
         workbook::open_xlsx(&bytes, "minimal").is_err(),
         "the engine's reader needs a styles part"
     );
-    let (model, _) = workbook_model(&bytes, "minimal").unwrap();
+    let opened = workbook_model(&bytes, "minimal").unwrap();
+    assert!(opened.as_values, "no style of it was read");
+    let model = opened.model;
     assert_eq!(model.workbook.get_worksheet_names(), ["Costs"]);
     assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), "item");
     assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), "Truck");
@@ -138,15 +140,81 @@ fn a_workbook_the_engine_refuses_opens_as_values_and_one_it_takes_keeps_its_form
     made.set_user_input(0, 1, 1, "2".to_string()).unwrap();
     made.set_user_input(0, 2, 1, "=A1*21".to_string()).unwrap();
     made.evaluate();
-    let (model, _) = workbook_model(&workbook::model_xlsx(&made).unwrap(), "made").unwrap();
+    let opened = workbook_model(&workbook::model_xlsx(&made).unwrap(), "made").unwrap();
+    assert!(
+        !opened.as_values && opened.lost.is_empty(),
+        "read whole: {:?}",
+        opened.lost
+    );
+    let model = opened.model;
     assert_eq!(model.get_cell_formula(0, 2, 1).unwrap().as_deref(), Some("=A1*21"));
     assert!(workbook_model(b"not a workbook", "bad").is_err());
 }
 
+/// What a file has that the workbook opened from it does not is told by its parts, each kind once, and by the engine's
+/// notes on its drawings: a workbook saved over the file would be without them.
+#[test]
+fn an_opened_file_tells_what_it_has_that_the_workbook_does_not() {
+    let mut made = fill::new_model("Sheet1").unwrap();
+    made.set_user_input(0, 1, 1, "2".to_string()).unwrap();
+    let plain = workbook::model_xlsx(&made).unwrap();
+    // the workbook with more parts beside its own, the sheet's drawing among them
+    let with = |parts: &[(&str, &str)]| {
+        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(plain.clone())).unwrap();
+        for (name, text) in parts {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+    let more = with(&[
+        ("xl/vbaProject.bin", "macro"),
+        ("xl/pivotTables/pivotTable1.xml", "<a/>"),
+        ("xl/pivotCache/pivotCacheDefinition1.xml", "<a/>"),
+        ("xl/comments1.xml", "<comments/>"),
+        ("xl/threadedComments/threadedComment1.xml", "<a/>"),
+        ("xl/tables/table1.xml", "<a/>"),
+        ("xl/externalLinks/externalLink1.xml", "<a/>"),
+        ("xl/ctrlProps/ctrlProp1.xml", "<a/>"),
+        ("xl/printerSettings/printerSettings1.bin", "x"),
+        ("customXml/comments.xml", "<a/>"),
+    ]);
+    let opened = workbook_model(&more, "more.xlsm").unwrap();
+    assert!(!opened.as_values);
+    let told = [
+        "Macros",
+        "Pivot tables",
+        "Cell comments",
+        "Tables (their cells stay)",
+        "Links to other workbooks",
+        "Form controls",
+    ];
+    assert_eq!(opened.lost, told);
+
+    let drawn = with(&[
+        (
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/drawings/drawing1.xml",
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:absoluteAnchor/></xdr:wsDr>"#,
+        ),
+    ]);
+    let lost = workbook_model(&drawn, "drawn.xlsx").unwrap().lost;
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(
+        lost[0].starts_with("Sheet1: ") && lost[0].contains("left out"),
+        "{lost:?}"
+    );
+}
+
 /// The values and the evaluated texts a workbook read as values shows, after its formulas are typed over them.
 fn evaluated(bytes: &[u8], name: &str) -> moqui_core::workbook::ironcalc::base::Model<'static> {
-    let (mut model, left_out) = workbook_model(bytes, name).unwrap();
-    assert!(left_out.is_empty(), "{left_out:?}");
+    let opened = workbook_model(bytes, name).unwrap();
+    assert!(opened.left_out.is_empty(), "{:?}", opened.left_out);
+    assert!(opened.as_values, "{name}: no style is read");
+    let mut model = opened.model;
     model.evaluate();
     model
 }
