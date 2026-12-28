@@ -1606,7 +1606,10 @@
         runtime), model-roots a comma list of other directories a model may be added from by hand, which should hold
         model files and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its
         directory). download is ask (an administrator fetches a model: moqui models fetch), auto (fetched at first use,
-        in the background) or never (air-gapped: copy the files in). threads is the compute threads (0: candle's own
+        in the background) or never (air-gapped: copy the files in). download-endpoint is where the catalog's Hugging Face
+        files are asked for: another https address is a mirror with the same paths, as HF_ENDPOINT names one to Hugging
+        Face's own tools (that variable is not read), whose redirects are followed; one that does not read makes download
+        never, and every file is still checked against the catalog's SHA-256. threads is the compute threads (0: candle's own
         count, RAYON_NUM_THREADS else the physical or performance cores, when that leaves at least two logical cores
         free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's
         element-wise operations run on threads of its own, sized by CANDLE_NUM_THREADS else RAYON_NUM_THREADS else the
@@ -1628,8 +1631,8 @@
         tensors held on the CPU, or on a Mac's GPU, from their file rather than copying them (Unix;
         docs/ai/Built-In-Models.md): false where
         the model files are on a network filesystem, where a map may fault when the server goes away. -->
-    <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
+    <ml enabled="true" models-location="models" model-roots="" download="ask" download-endpoint="https://huggingface.co"
+            threads="0" max-concurrent="4" max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
             helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 
     <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,

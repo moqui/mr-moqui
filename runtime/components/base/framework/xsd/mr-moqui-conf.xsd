@@ -2624,6 +2624,10 @@ along with this software (see the LICENSE.md file). If not, see
                 models arrive: ask (an administrator fetches one, moqui models fetch), auto (fetched in the background at
                 first use; the call answers notDownloaded until it is done) or never (air-gapped: the files are copied
                 in).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="download-endpoint" type="xs:string" default="https://huggingface.co"><xs:annotation><xs:documentation>Where
+                the catalog's Hugging Face files are asked for: an https address with the same paths below it
+                (REPOSITORY/resolve/REVISION/PATH), such as a mirror or a company's proxy repository. Its redirects are
+                followed, and every file is checked against the catalog's SHA-256.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threads" type="xs:string" default="0"><xs:annotation><xs:documentation>Compute threads,
                 one pool for the process sized at boot. 0 is candle's own count (RAYON_NUM_THREADS, else the physical cores, the
                 performance cores on Apple silicon) when that leaves at least two logical cores free, else half the logical

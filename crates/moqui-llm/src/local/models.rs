@@ -71,8 +71,9 @@ pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 120;
 /// The directory samples past a frame's payload limit cross to and from the helper through, in the runtime directory.
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
-/// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes call-timeout-seconds parked-mb device isolation helper helper-idle-exit-minutes map-weights/>`.
+/// The `ml` conf element: `<ml enabled models-location model-roots download download-endpoint threads max-concurrent
+/// max-memory-mb idle-unload-minutes call-timeout-seconds parked-mb device isolation helper helper-idle-exit-minutes
+/// map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -82,6 +83,11 @@ pub struct MlSettings {
     pub models_location: PathBuf,
     pub model_roots: Vec<PathBuf>,
     pub download: DownloadPolicy,
+    /// `ml@download-endpoint`: where the catalog's Hugging Face files are asked for, a mirror with the same paths, with no
+    /// slash at its end.
+    pub download_endpoint: String,
+    /// Why `ml@download-endpoint` does not read. `download` is `never` then, so nothing falls back to Hugging Face.
+    pub download_refusal: Option<String>,
     pub threads: usize,
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
@@ -112,8 +118,8 @@ pub struct MlSettings {
 impl MlSettings {
     /// The settings in `runtime`, each attribute's text from `attr` (empty when the conf has none: its default). A value
     /// that does not read is logged and its default used, except where that would open something: an `enabled` that is
-    /// not a boolean is off, a `download` that does not read is `never`, and an `isolation` that does not read keeps
-    /// the engine from starting ([`MlSettings::refusal`]).
+    /// not a boolean is off, a `download` or `download-endpoint` that does not read is a `download` of `never`, and an
+    /// `isolation` that does not read keeps the engine from starting ([`MlSettings::refusal`]).
     pub fn read(runtime: &Path, attr: impl Fn(&str) -> String) -> MlSettings {
         let text = |name: &str| attr(name).trim().to_string();
         let number = |name: &str, default: u64| -> u64 {
@@ -135,7 +141,15 @@ impl MlSettings {
             }
         };
         let location = text("models-location");
+        let (download_endpoint, download_refusal) = match endpoint(&text("download-endpoint")) {
+            Ok(endpoint) => (endpoint, None),
+            Err(why) => {
+                tracing::error!("{why}; ml@download never is used until it reads");
+                (moqui_ml_meta::catalog::HUGGING_FACE.to_string(), Some(why))
+            }
+        };
         let download = match text("download").to_ascii_lowercase().as_str() {
+            _ if download_refusal.is_some() => DownloadPolicy::Never,
             "" | "ask" => DownloadPolicy::Ask,
             "auto" => DownloadPolicy::Auto,
             "never" => DownloadPolicy::Never,
@@ -202,6 +216,8 @@ impl MlSettings {
                 .map(path)
                 .collect(),
             download,
+            download_endpoint,
+            download_refusal,
             threads: usize::try_from(number("threads", 0)).unwrap_or(0),
             // `auto` (0) is the helper's to compute from its device (plans/archive/ML-Helper.md H-6)
             max_concurrent: if text("max-concurrent").eq_ignore_ascii_case("auto") {
@@ -268,6 +284,47 @@ impl MlSettings {
     pub fn download_name(&self) -> &'static str {
         download_name(self.download)
     }
+
+    /// The mirror `ml@download-endpoint` names; none for Hugging Face.
+    pub fn download_mirror(&self) -> Option<&str> {
+        (self.download_endpoint != moqui_ml_meta::catalog::HUGGING_FACE).then_some(self.download_endpoint.as_str())
+    }
+
+    /// `ml@download` for a line that says how the server is set: `ask`, `ask from https://mirror.example`, or `never` and
+    /// why when the endpoint does not read.
+    pub fn download_text(&self) -> String {
+        let name = self.download_name();
+        match (&self.download_refusal, self.download_mirror()) {
+            (Some(why), _) => format!("{name}, since {why}"),
+            (None, Some(mirror)) => format!("{name} from {mirror}"),
+            (None, None) => name.to_string(),
+        }
+    }
+}
+
+/// `ml@download-endpoint` as the files' URLs begin with it, with no slash at its end; empty is Hugging Face. An error
+/// for anything but `https://`, a host and maybe a path. A user and password in it are refused too: the conf is shown
+/// to administrators and scripts, and a download sends no credentials.
+fn endpoint(value: &str) -> Result<String, String> {
+    if value.is_empty() {
+        return Ok(moqui_ml_meta::catalog::HUGGING_FACE.to_string());
+    }
+    let endpoint = value.trim_end_matches('/');
+    let reads = endpoint.starts_with("https://")
+        && !endpoint.contains(['@', '?', '#'])
+        && moqui_lib::net::url_parts(endpoint).is_some_and(|parts| parts.host.is_some());
+    if reads {
+        return Ok(endpoint.to_string());
+    }
+    // what stands before an @ may be a password
+    let shown = if value.contains('@') {
+        String::new()
+    } else {
+        format!(" ({value:?})")
+    };
+    Err(format!(
+        "ml@download-endpoint{shown} is not https://, a host and maybe a path, with no user, password or query"
+    ))
 }
 
 /// Directories a test's files locations may be in (their scratch directories are under `/tmp` or a home's hidden
@@ -409,8 +466,8 @@ impl Sources {
     }
 
     /// Every component's `ml/catalog.json`, merged in order, with the defaults of `ml`'s settings (`parked-mb`) for
-    /// the entries that set none. A file that does not read is logged and skipped; an entry that does not check, or
-    /// repeats an id, is logged and skipped by the catalog.
+    /// the entries that set none and its Hugging Face files at `download-endpoint`. A file that does not read is logged
+    /// and skipped; an entry that does not check, or repeats an id, is logged and skipped by the catalog.
     pub fn catalog(&self, ml: &MlSettings) -> Catalog {
         let mut catalog = Catalog::default();
         for (name, dir) in &self.components {
@@ -427,6 +484,7 @@ impl Sources {
             }
         }
         catalog.default_setting("parked_mb", &serde_json::json!(ml.parked_mb));
+        catalog.download_endpoint(&ml.download_endpoint);
         catalog
     }
 

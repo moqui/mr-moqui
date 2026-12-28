@@ -516,3 +516,29 @@ fn no_framework_model_asks_more_of_a_gpu_than_its_working_memory() {
     }
     assert!(models.iter().any(|m| m["settings"]["gpu_working_mb"].is_u64()));
 }
+
+#[test]
+fn hugging_faces_files_move_to_the_download_endpoint_and_no_others() {
+    let weights = serde_json::json!({"path": "a/model.gguf", "sha256": SHA, "size": 9});
+    let own = "https://models.example/huggingface.co/config.json";
+    let near = "https://huggingface.community/config.json";
+    let text = serde_json::json!({"format": 1, "models": [entry("m", serde_json::json!({
+        "mode": "chat",
+        "embedding": null,
+        "vision": {"path": "mmproj.gguf", "sha256": SHA, "size": 9},
+        "files": [weights, {"path": "own.json", "url": own, "sha256": SHA, "size": 9},
+                  {"path": "near.json", "url": near, "sha256": SHA, "size": 9}],
+    }))]});
+    let mut catalog = Catalog::default();
+    catalog.add(&text.to_string(), "test").unwrap();
+    assert_eq!(catalog.models.len(), 1, "{catalog:?}");
+    // a proxy's address may have a path of its own
+    catalog.download_endpoint("https://proxy.example/api/hf");
+    let model = &catalog.models[0];
+    let at = |path: &str| format!("https://proxy.example/api/hf/Qwen/Qwen3-Embedding-0.6B/resolve/{REV}/{path}");
+    assert_eq!(model.files[0].url, at("a/model.gguf"));
+    assert_eq!(model.files[1].url, own);
+    assert_eq!(model.files[2].url, near);
+    assert_eq!(model.of_vision().unwrap().files[0].url, at("mmproj.gguf"));
+    assert_eq!(model.files[0].sha256, SHA);
+}

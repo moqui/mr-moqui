@@ -29,7 +29,7 @@ to a release is held to 256 MiB).
 | DI4 | One torrent a file (the owner's choice to make torrents, 2026-12-28), hybrid v1 and v2, no tracker, no magnet links | v2 alone shuts out Transmission, aria2, rqbit and WebTorrent. A torrent of several files needs padding in a hybrid, which Transmission and aria2 do not handle. A magnet link cannot start in the common clients without a peer |
 | DI5 | Torrents only with a second home | With GitHub alone a torrent adds no address, and in libtorrent a slow download can stop for good (below) |
 | DI6 | The torrents are under the signed `SHA256SUMS`, which vouches for the files; made by our own code, about 200 lines, on the `sha1` and `sha2` crates | No new crate. It is held to libtorrent's bytes by its tests |
-| DI7 | `ml@download-endpoint` lets an operator name a mirror for models, https only (the owner's, 2026-12-28) | The SHA-256 pins hold whatever the host. The project still hosts none (D15 of [Machine-Learning](archive/Machine-Learning.md)) |
+| DI7 | `ml@download-endpoint` lets an operator name a mirror for models, https only and with no credentials (the owner's, 2026-12-28); one that does not read stops downloads | The SHA-256 pins hold whatever the host. The project still hosts none (D15 of [Machine-Learning](archive/Machine-Learning.md)) |
 
 **Not taken:** serving an `HF_ENDPOINT` mirror from MR Moqui (306 GB that Hugging Face serves free, and D15); a BitTorrent
 client in the server (a large dependency and a port open to everyone, for what any client does); Metalink (curl removed
@@ -53,9 +53,9 @@ served.
   was proposed upstream (arvidn/libtorrent pull request 9387) and was in no release on December 28.
 - GitHub's own links are good for an hour or less, but are checked only for a file that is not in its cache. The
   source archive, downloaded shortly before, was still served by a link 96 seconds past its end, and by a new one with its
-  time and signatures altered. Of seven older Moqui files, six refused an altered link (403, or 618) until a good one had brought the file into
-  the cache, and answered it after that. So the stop above can come with GitHub alone, for a file few people download, and
-  does not always; it was not seen with GitHub itself.
+  time and signatures altered. Of seven older Moqui files, six refused an altered link (403, or 618) until a good one had
+  brought the file into the cache, and answered it after that. So the stop above can come with GitHub alone, for a file
+  few people download, and does not always; it was not seen with GitHub itself.
 - Transmission with its own download speed limit set stopped at 91 to 94% in each local run, v1 and hybrid, redirecting
   and not; slowed by the server instead it finished every one, as the table has it. Its run with both homes asked for its
   last part before a link ended, so only the redirecting home alone shows it past that.

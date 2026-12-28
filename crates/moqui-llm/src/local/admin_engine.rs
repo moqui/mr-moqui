@@ -798,7 +798,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             "The built-in engine is running: {} catalog models, the store in {}, ml@download {}",
             engine.catalog().models.len(),
             here.settings.models_location.display(),
-            here.settings.download_name()
+            here.settings.download_text()
         ),
         Err(why) => why.clone(),
     };
