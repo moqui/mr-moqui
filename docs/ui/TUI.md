@@ -842,6 +842,12 @@ user's messages, the answers, a step row per tool call such as `· screen /apps/
 decision, the done line `✓ Done · 2 steps · 940 tokens · 3 s`), the cards waiting, the status line (Working, Waiting
 for your approval, …) and the composer.
 
+**A link to an agent.** A link with the parameter `assistAgent=<agentId>` opens its page and then the pane at that agent,
+in a new conversation unless the one shown is empty and that agent's; what was typed stays and nothing is sent. The
+parameter is the link's, not the page's: Back and a refresh do not open the pane again. An agent the user is not offered
+is ignored ([Who is offered an agent](../ai/Assist.md#who-is-offered-an-agent-and-where-it-may-be)), and in a session that
+an agent works (`--agent`, the screen tool) no pane opens.
+
 | Key | In the pane |
 | --- | --- |
 | Enter | In the composer: send. On a card: review it |
