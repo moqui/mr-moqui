@@ -123,8 +123,30 @@ fn load_chat_setup(facade: &EntityFacade) {
     crate::entity::load_feed::load_entity_xml_text(facade, "ChatSetupData.xml", &data, &Default::default()).unwrap();
 }
 
-/// Users with these ids, each named by the id with a capital letter.
+/// The organization's users with these ids: [`accounts`] in a group that grants nothing, as an account in no group is one
+/// from outside, which no other user's presence reaches.
 fn users(facade: &EntityFacade, ids: &[&str]) {
+    const GROUP: &str = "CHAT_STAFF";
+    accounts(facade, ids);
+    let is_there = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let groups = facade.find("moqui.security.UserGroup").unwrap();
+        groups.eq("userGroupId", text(GROUP)).one().unwrap().is_some()
+    };
+    if !is_there {
+        row(facade, "moqui.security.UserGroup", &[("userGroupId", text(GROUP))]);
+    }
+    for id in ids {
+        row(
+            facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", text(GROUP)), ("userId", text(id)), ("fromDate", int(0))],
+        );
+    }
+}
+
+/// Accounts with these ids, in no group, each named by the id with a capital letter.
+fn accounts(facade: &EntityFacade, ids: &[&str]) {
     for id in ids {
         let mut name: Vec<char> = id.chars().collect();
         name[0] = name[0].to_ascii_uppercase();
@@ -3410,6 +3432,51 @@ fn agents_keep_out_of_a_room_with_a_guarded_account() {
         .unwrap()
         .is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An account in no group is one from outside for presence too: beside insiders in a room it reads its own status only and
+/// hears of no one else's, while what the server publishes of somebody is read whole, whoever's request it runs in.
+#[test]
+fn an_account_in_no_group_gets_no_other_users_presence() {
+    let (ctx, facade, dir) = setup("no_group", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    install(&dir);
+    users(&facade, &["poin", "popeer"]);
+    accounts(&facade, &["poout"]);
+    let tape = Tape::start(&["poin", "popeer", "poout"]);
+    login("poin");
+    room("private", "With a customer", &["popeer", "poout"]);
+    let ids_read = || {
+        let asked = [("userIdList", list(&["poin", "popeer", "poout"]))];
+        let statuses = out_map(&ok("get#UserStatuses", &asked), "statusMap");
+        statuses.keys().cloned().collect::<Vec<_>>()
+    };
+    let told = |pushes: &[Pushed], user: &str| pushes.iter().any(|(_, users, _)| users.iter().any(|id| id == user));
+    tape.clear();
+    ok("heartbeat#UserStatus", &[("idleSeconds", int(0))]);
+    let pushes = tape.take("userStatus");
+    assert!(told(&pushes, "popeer"), "{pushes:?}");
+    assert!(!told(&pushes, "poout"), "{pushes:?}");
+    assert_eq!(ids_read(), ["poin", "popeer", "poout"]);
+
+    login("poout");
+    assert_eq!(ids_read(), ["poout"]);
+    tape.clear();
+    {
+        // as a service of the server does in the request of whoever called it
+        let _authz = ctx.disable_authz();
+        ok(
+            "publish#UserStatus",
+            &[("userId", text("poin")), ("force", Value::Bool(true))],
+        );
+    }
+    let pushes = tape.take("userStatus");
+    assert!(told(&pushes, "popeer"), "{pushes:?}");
+    assert!(!told(&pushes, "poout"), "{pushes:?}");
+    assert!(
+        pushes.iter().all(|(_, _, message)| message["presence"] == "online"),
+        "{pushes:?}"
+    );
 }
 
 /// An external user (the permission EXTERNAL_USER, which an app grants its client contacts) reaches no record room, not

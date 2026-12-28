@@ -45,8 +45,9 @@
 //!
 //! An external user: `check#RecordVisible` answers false for them before any hook is asked (so no record room is read,
 //! joined or mentioned into, and no records drive folder is reached, whatever the app says), and `push#Signal` drops
-//! them from a record room's pushes and from the presence of other users. A failure to read whether a user is external
-//! counts as external.
+//! them from a record room's pushes. The presence of other users is kept from every outside account
+//! ([`crate::user::is_outside_account`]: an external user, or one in no group besides `ALL_USERS`). A failure to read
+//! whether a user is external, or outside, counts as that.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, Weak};
@@ -188,9 +189,9 @@ pub(super) fn push_signal(
     Ok(BTreeMap::new())
 }
 
-/// The recipients of a push less the external users ([`crate::user::is_external_user`]) who may not have it: on
-/// `userStatus` an external user hears only of themselves (no other user's presence), and on `chatRoom:<id>` of a room
-/// bound to a record (or that cannot be read) none of them hears anything. The services keep them out of such rooms;
+/// The recipients of a push less those from outside who may not have it: on `userStatus` an outside account
+/// ([`crate::user::is_outside_account`]) hears only of itself (no other user's presence), and on `chatRoom:<id>` of a room
+/// bound to a record (or that cannot be read) no external user ([`crate::user::is_external_user`]) hears anything. The services keep them out of such rooms;
 /// this holds for a member row made before, or by a path that did not ask.
 fn without_external(
     facade: &EntityFacade,
@@ -202,7 +203,7 @@ fn without_external(
         let about = message.get("userId").map(to_plain_string).unwrap_or_default();
         return users
             .into_iter()
-            .filter(|user| *user == about || !crate::user::is_external_user(user))
+            .filter(|user| *user == about || !crate::user::is_outside_account(user))
             .collect();
     }
     let Some(room_id) = topic.strip_prefix(ROOM_TOPIC) else {

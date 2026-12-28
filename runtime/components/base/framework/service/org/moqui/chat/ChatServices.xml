@@ -29,7 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
     record), not as a member either, and no public room but one they are a member of; nobody adds them to a record room;
     check#RecordVisible answers false for them before any hook, so they are never mentioned into a record room; they
     see no other user's presence (get#UserStatuses), and push#Signal leaves them out of a record room's pushes and of
-    others' presence (get#ExternalUsers names them). Members post, react, pin and edit or delete their own messages; moderators and owners also delete others'
+    others' presence (get#ExternalUsers names them). An account in no group besides ALL_USERS sees and hears of no other
+    user's presence either (ec.user.isOutsideAccount). Members post, react, pin and edit or delete their own messages; moderators and owners also delete others'
     messages and change members; owners change visibility and archive. Another user's view is for internal work only
     (authorization disabled).
 
@@ -526,7 +527,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: send message to the users of userIdList on a chat topic (chatRoom:id, chatUser:userId,
             userStatus, or chatUser alone for the same message to each user on their own chatUser:userId) as a NotificationMessage that is not persisted and shows no alert; after the caller's transaction
             commits (nothing on a rollback), and at once outside one. An external user (EXTERNAL_USER) is left out of the
-            pushes of a record room and of the presence of other users on userStatus.</description>
+            pushes of a record room, and an account from outside (that, or in no group besides ALL_USERS) of the presence
+            of other users on userStatus.</description>
         <in-parameters>
             <parameter name="topic" required="true"/>
             <parameter name="userIdList" type="List" required="true"/>
@@ -5945,7 +5947,8 @@ along with this software (see the LICENSE.md file). If not, see
             has come clears the text and emoji and puts the status back to online (expire#UserStatuses writes it). Another
             user who is offline (invisible included) is answered with no lastActiveDate and inCall false. With the
             current user among them, myStatus adds statusEnumId and status (online, away, dnd, invisible: what the user
-            chose) and autoAwayMinutes. An external current user (EXTERNAL_USER) gets only their own: others are left out of
+            chose) and autoAwayMinutes. A current user whose account is one from outside (ec.user.isOutsideAccount: it holds
+            EXTERNAL_USER, or is in no group besides ALL_USERS) gets only their own: others are left out of
             statusMap.</description>
         <in-parameters><parameter name="userIdList" type="List"/></in-parameters>
         <out-parameters>
@@ -5953,47 +5956,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="myStatus" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-            const OFFLINE_AFTER = 3 * 60000
-            const CODES = {UpsOnline: 'online', UpsAway: 'away', UpsDnd: 'dnd', UpsInvisible: 'invisible'}
-            statusMap = {}; myStatus = null
             const me = ec.user.userId
             let ids = Array.from(new Set((userIdList || []).map((id) => String(id || '').trim()).filter((id) => id))).slice(0, 500)
-            // an external current user (EXTERNAL_USER; a failed check counts as external) sees only their own status
-            if (me && ids.some((id) => id !== me) && ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
-                    .parameter('userIdList', [me]).disableAuthz().call()?.anyExternal !== false) ids = ids.filter((id) => id === me)
-            if (!ids.length) return
-            const now = Number(ec.user.nowTimestamp)
-            const rows = {}
-            for (const row of ec.entity.find('moqui.security.UserStatus').condition('userId', 'in', ids).disableAuthz().list()) rows[row.userId] = row
-            const awayMinutes = {}
-            for (const pref of ec.entity.find('moqui.security.UserPreference').condition('userId', 'in', ids)
-                    .condition('preferenceKey', 'CHAT_AUTO_AWAY_MINUTES').disableAuthz().list()) {
-                const minutes = Number(pref.preferenceValue)
-                if (minutes > 0) awayMinutes[pref.userId] = minutes
-            }
-            for (const id of ids) {
-                const row = rows[id]
-                const minutes = awayMinutes[id] || 10
-                const expired = row && row.clearAtDate && toMillis(row.clearAtDate) <= now
-                const chosen = row && !expired ? (row.statusEnumId || 'UpsOnline') : 'UpsOnline'
-                const seen = row ? toMillis(row.lastSeenDate) : null
-                const active = row ? toMillis(row.lastActiveDate) : null
-                let presence
-                if (!seen || now - seen > OFFLINE_AFTER || chosen === 'UpsInvisible') presence = 'offline'
-                else if (chosen === 'UpsDnd') presence = 'dnd'
-                else if (chosen === 'UpsAway') presence = 'away'
-                else if (!active || now - active >= minutes * 60000) presence = 'away'
-                else presence = 'online'
-                const item = {userId: id, presence: presence, statusText: row && !expired ? row.statusText ?? null : null,
-                    emoji: row && !expired ? row.emoji ?? null : null, clearAtDate: row && !expired ? toMillis(row.clearAtDate) : null,
-                    inCall: !!row && row.inCall === 'Y', lastActiveDate: active}
-                // an offline (or invisible) user's activity and call are not told to others
-                if (presence === 'offline' && id !== me) { item.inCall = false; item.lastActiveDate = null }
-                statusMap[id] = item
-                if (id === me) myStatus = Object.assign({}, item, {statusEnumId: chosen, status: CODES[chosen] || 'online', autoAwayMinutes: minutes,
-                    connected: !!seen && now - seen <= OFFLINE_AFTER})
-            }
+            // an account from outside (a failed read counts as one) sees only its own status
+            if (me && ids.some((id) => id !== me) && ec.user.isOutsideAccount()) ids = ids.filter((id) => id === me)
+            const found = ec.resource.script('component://framework/service/org/moqui/chat/UserStatuses.js').statusesOf(ids, me)
+            statusMap = found.statusMap; myStatus = found.myStatus
         ]]></script></actions>
     </service>
 
@@ -6008,8 +5976,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="published" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
             published = false
-            const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses').parameter('userIdList', [userId]).call()
-            const item = out && out.statusMap ? out.statusMap[userId] : null
+            // read as it is, not as the current user may see it: an outside account's hang-up also changes its colleagues' status
+            const item = ec.resource.script('component://framework/service/org/moqui/chat/UserStatuses.js').statusesOf([userId]).statusMap[userId]
             if (!item) return
             const row = ec.entity.find('moqui.security.UserStatus').condition('userId', userId).disableAuthz().one()
             if (!force && row && row.lastPresence === item.presence) return
