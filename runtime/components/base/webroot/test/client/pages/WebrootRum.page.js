@@ -373,6 +373,61 @@ test("an attempt ends when its answer settles, fails with its status, or times o
     } finally { box.remove(); }
 });
 
+test("a click that makes no request ends with the page's change, and input in a form is an attempt at that form", () => {
+    const box = fixture();
+    try {
+        const create = box.querySelector("#create"), save = box.querySelector("[name=save]"), input = box.querySelector("[name=quantity]");
+        const outcomes = (run) => run.attempts.map((item) => item.attributes["moqui.attempt.task"] + " " + item.attributes["moqui.attempt.outcome"]);
+        const tab = measured();
+        tab.measure.click(create);
+        tab.measure.mutation();
+        tab.clock.advance(300);
+        assert.deepEqual(outcomes(tab), ["createOrder ok"]);
+        tab.clock.advance(600000);
+        assert.equal(tab.attempts.length, 1, "nothing is left open to time out");
+
+        const dialog = measured();
+        dialog.measure.click(create);
+        dialog.measure.mutation();
+        dialog.clock.advance(200);
+        dialog.measure.input("input", input);
+        dialog.clock.advance(5000);
+        dialog.measure.requestStart("POST");
+        dialog.measure.requestEnd(200, false);
+        dialog.clock.advance(300);
+        assert.deepEqual(outcomes(dialog), ["EditOrder ok"]);
+
+        const inForm = measured();
+        inForm.measure.click(save);
+        inForm.measure.mutation();
+        inForm.clock.advance(300);
+        const nothing = measured();
+        nothing.measure.click(create);
+        nothing.clock.advance(600000);
+        assert.deepEqual(outcomes(inForm).concat(outcomes(nothing)), [], "a change in a form, and a click that did nothing");
+    } finally { box.remove(); }
+});
+
+test("nothing is counted of what is typed in a password's field", () => {
+    const box = document.createElement("div");
+    box.innerHTML = '<form name="AskAgain"><input name="password" type="password"><input name="shown" type="text" autocomplete="current-password">' +
+        '<input name="note" type="text"></form>';
+    document.body.appendChild(box);
+    try {
+        const { measure, attempts, events } = measured();
+        for (const name of ["password", "shown"]) {
+            const field = box.querySelector("[name=" + name + "]");
+            measure.input("keydown", field);
+            measure.input("input", field);
+        }
+        measure.leave("pagehide");
+        assert.equal(attempts.length + events.length, 0);
+        measure.input("keydown", box.querySelector("[name=note]"));
+        measure.leave("pagehide");
+        assert.equal(attempts[0].attributes["moqui.input.keys"], 1);
+    } finally { box.remove(); }
+});
+
 test("frustration: rage is 4 presses within 1 s and 24 px, dead a click that changes nothing in 1 s, error one within 1 s of a click", () => {
     const box = fixture();
     try {
@@ -428,7 +483,12 @@ test("a client event is a log record with its event name and no body, and a cont
     const box = fixture();
     try {
         assert.equal(otlp.controlOf(box.querySelector("[name=quantity]")), "EditOrder.quantity");
-        assert.equal(otlp.controlOf(box.querySelector("#create")), "createOrder");
+        const link = box.querySelector("#create");
+        assert.equal(otlp.controlOf(link), "createOrder");
+        for (const href of ["/qapps/wiki/Our plan.pdf", "/qapps/orders/DEMO_100000", "/files/report", "https://elsewhere.test/qapps2/a"]) {
+            link.setAttribute("href", href);
+            assert.equal(otlp.controlOf(link), "", href);
+        }
         assert.equal(otlp.controlOf(box.querySelector("#plain")), "");
     } finally { box.remove(); }
 });

@@ -140,8 +140,9 @@
     // ---- client events (telemetry/client) ----
     const LEVELS = { off: 0, crash: 1, error: 2, interaction: 3 };
     const levelOf = (text) => LEVELS[String(text || "off")] || 0;
-    // A control's id: its form's name and its field's name, else the last path step of a link to a screen of the apps (any
-    // other link's path may be all it takes to open what it names); never a label or a text.
+    // A control's id: its form's name and its field's name, else the last path step of a link to a screen of the apps when
+    // it is shaped as a screen's name (any other link's path may be all it takes to open what it names, and another step an id
+    // or a page's title); never a label or a text.
     const clip = (text) => String(text || "").slice(0, 64);
     const nameOf = (element) => (element && element.getAttribute ? element.getAttribute("name") || element.getAttribute("id") || "" : "");
     const controlOf = (element) => {
@@ -154,8 +155,8 @@
             if (formName) return clip(fieldName ? formName + "." + fieldName : formName);
             const link = element.closest("a[href]");
             if (link) {
-                const path = pathOf(link.getAttribute("href"));
-                return /^\/[a-z]?apps\//.test(path) ? clip(path.split("/").filter(Boolean).pop()) : "";
+                const step = (/^\/[a-z]?apps\/(?:.*\/)?([A-Za-z][A-Za-z_]*\d{0,2})\/?$/.exec(pathOf(link.getAttribute("href"))) || [])[1];
+                return clip(step);
             }
             return clip(fieldName);
         } catch (_) { return ""; }
@@ -165,6 +166,8 @@
     // Text fields, sliders and lists are no taps to count as rage or dead (PostHog's exclusions).
     const EXCLUDED = "input:not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]),textarea," +
         "[contenteditable=true],[role=slider],[role=listbox],[role=textbox],[data-no-analytics]";
+    // A secret's field: how much was typed there is not counted, also while the page shows what it holds (type text then).
+    const SECRET = "input[type=password],[autocomplete=current-password],[autocomplete=new-password],[autocomplete=one-time-code]";
     const within = (element, selector) => { try { return !!(element && element.closest && element.closest(selector)); } catch (_) { return false; } };
     // The attempts, inputs, wait and frustration of a page (C3.3), apart from the page so the specs drive it: now(),
     // later(fn, ms) and cancel(id) are its clock, emit(name, attributes) writes an event, finish(span) ends an attempt,
@@ -177,8 +180,14 @@
         const screen = () => { try { return options.path() || undefined; } catch (_) { return undefined; } };
         const frustration = (type, control) => options.emit("moqui.user_action.frustration",
             { "moqui.frustration.type": type, "moqui.ui.control": control || undefined, "moqui.screen.path": screen() });
-        const start = (task, form) => {
-            attempt = { traceId: randomHex(32), spanId: randomHex(16), task: clip(task) || "unknown", form: form || "", start: now(),
+        // an attempt with nothing but its click so far
+        const idle = () => attempt && !attempt.count && !attempt.keys && !attempt.steps;
+        const unsettle = () => { if (settle !== null) { cancel(settle); settle = null; } };
+        const drop = () => { if (attempt) cancel(attempt.timer); attempt = null; unsettle(); };
+        // a click whose answer may be a change of the page alone: one that made no request, and in a form no input either
+        const shown = () => attempt && attempt.clicked && open === 0 && !attempt.steps && (!attempt.form || idle());
+        const start = (task, form, clicked) => {
+            attempt = { clicked: !!clicked, traceId: randomHex(32), spanId: randomHex(16), task: clip(task) || "unknown", form: form || "", start: now(),
                 count: 0, keys: 0, pointer: 0, steps: 0, backtracks: 0, wait: 0, waitFrom: 0, open: 0, failed: "" };
             attempt.timer = later(() => end("timeout"), timeoutMs);
         };
@@ -200,7 +209,13 @@
         // the answer has settled: no request open and no change to the page for 300 ms
         const settled = () => {
             if (settle !== null) cancel(settle);
-            settle = later(() => { settle = null; if (attempt && open === 0) end(attempt.failed ? "failed" : "ok"); }, 300);
+            settle = later(() => {
+                settle = null;
+                if (!attempt || open > 0) return;
+                // a click in a form that only changed the page is no attempt at the form: its first input begins one
+                if (idle() && attempt.form) drop();
+                else end(attempt.failed ? "failed" : "ok");
+            }, 300);
         };
         const changed = () => { if (clickWait) clickWait.changed = true; };
         const abandon = () => {
@@ -212,7 +227,10 @@
             current: () => attempt,
             // input, change and keydown are counted: the event's type and its target's form are all that is read
             input(type, target) {
+                if (within(target, SECRET)) return;
                 const formName = clip(nameOf(target && target.closest ? target.closest("form") : null));
+                // input in a form is an attempt at that form, not at what was clicked to come to it
+                if (formName && idle()) { if (attempt.form === formName) unsettle(); else drop(); }
                 if (!attempt && formName) start(formName, formName);
                 if (attempt) { if (type === "keydown") attempt.keys++; else attempt.count++; }
                 if (formName && type !== "keydown") {
@@ -238,12 +256,14 @@
                 if (control) options.emit("browser.user_action.click", { "moqui.ui.control": control, "moqui.screen.path": screen() });
                 if (!attempt) {
                     const formName = clip(nameOf(target.closest("form")));
-                    start(formName || control, formName);
+                    start(formName || control, formName, true);
                 }
                 const waiting = clickWait = { changed: false };
                 later(() => {
                     if (clickWait === waiting) clickWait = null;
-                    if (!waiting.changed) frustration("dead", control);
+                    if (waiting.changed) return;
+                    frustration("dead", control);
+                    if (idle() && open === 0) drop();
                 }, 1000);
             },
             submit(target) {
@@ -268,7 +288,8 @@
             },
             mutation() {
                 changed();
-                if (settle !== null) settled();
+                // the answer still draws, or the answer of a click is a change of the page with no request
+                if (settle !== null || shown()) settled();
             },
             // error: an uncaught error within 1 s of a click
             error() {

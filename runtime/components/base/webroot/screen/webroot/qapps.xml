@@ -671,11 +671,13 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/MoquiLib.js')
         // Real-user monitoring (telemetry/browser) and client events (telemetry/client): only for a signed-in user, with RUM
         // on or the session's client level at error or above (the page has no crash events of its own), and right after
-        // MoquiLib, so it sees the page's errors and requests from the start. With both off nothing is loaded.
+        // MoquiLib, so it sees the page's errors and requests from the start. With both off nothing is loaded, and nothing
+        // on a page of vaults, where even how much is typed says something.
         const browserSettings = ec.user.userId ? ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call() || {} : {}
         const rumSettings = browserSettings.settings || null
         const clientLevel = String(browserSettings.level || 'off')
-        if (rumSettings || clientLevel === 'error' || clientLevel === 'interaction') footer_scripts.add('/js/WebrootRum.js')
+        const vaultPage = !!(ec.web.request && ec.web.request.getAttribute('moqui.vault.document') === true)
+        if (!vaultPage && (rumSettings || clientLevel === 'error' || clientLevel === 'interaction')) footer_scripts.add('/js/WebrootRum.js')
         footer_scripts.add('/js/MoquiL10n.js')
         // the chat store and the account menu's status (moqui.chat), before the client, which registers its components
         footer_scripts.add('/js/WebrootChat.js')
