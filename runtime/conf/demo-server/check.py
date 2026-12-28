@@ -21,7 +21,14 @@ SCREENS = [
     "Projects/Home", "marble/dashboard", "marble/Shipment/ShipmentDetail?shipmentId=BOSS_WH_SHIP_OUT",
     "marble/Accounting/Invoice/EditInvoice?invoiceId=BOSS_ACCT_INVOICE", "marble/Asset/Asset/FindAsset",
     "marble/Order/FindOrder", "marble/Accounting/Payment/EditPayment?paymentId=BOSS_ACCT_PAY_VALIDATED",
+    # John Doe is in no household, so of Household he has the page that makes one
+    "village/Map", "village/Town", "Household/SetUp",
 ]
+# the screens with a viewer of mr-three, by a text of the viewer: without mr-three the screen is there and the text is not
+VIEWERS = {
+    "Warehouse/Locations/BoxTypes": "Box types to scale", "Warehouse/Shipping/Pack?shipmentId=BOSS_WH_SHIP_BOXES": "How to pack",
+    "Products/Products/Product360/Dimensions?productId=ZIZI_MX76": "Shipping size, to scale",
+}
 SHOP_PAGES = ["/", "/categories/ZIZI_OFFICE/office-supplies", "/products/ZIZI_MX76/pneumatic-memo-express", "/Cart"]
 REPOSITORY = "/biziwork/memo-express"
 COMMUNITY_PAGES = {
@@ -83,6 +90,9 @@ for screen in SCREENS:
     # a screen that only the shell has sends there (CalcGrid)
     shell = status == 302 and headers.get("Location", "").endswith("/qapps/" + screen)
     check(screen, shell or status == 200 and "<title>" in text, f"{status} {headers.get('Location') or title(text)}")
+for screen, shown in VIEWERS.items():
+    status, _, text = get(APPS, "/apps/" + screen)
+    check(f"{screen}, with its viewer", status == 200 and shown in text, f"{status} {title(text)}")
 for page in SHOP_PAGES:
     status, _, text = get(SHOP, page)
     check(f"Shop {page}", status == 200 and "Biziwork Retail Store" in text, f"{status} {title(text)}")

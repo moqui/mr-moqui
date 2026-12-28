@@ -15,7 +15,7 @@ Sections: [1 summary](#1-summary) · [2 why](#2-why-native-first) · [3 relation
 
 mr-three's technical design, cited below by section, is
 [design-technical.md](../../runtime/components/addon/mr-three/plan/design-technical.md) in the mr-three repository.
-mr-three is itself in design: nothing of it is built.
+mr-three is being built: its [State](../../runtime/components/addon/mr-three/README.md#state) says what runs.
 
 ---
 
