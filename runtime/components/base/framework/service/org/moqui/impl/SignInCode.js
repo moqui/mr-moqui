@@ -6,7 +6,8 @@
 // sign-in, and never good for a sign-in itself. Nobody but the account's user learns or sets a password.
 //
 // Who may help whom is an application's to say. It asks that, with a recent sign-in, and calls issue#SignInCode with
-// authorization disabled (Mantle's household: mantle.party.HouseholdServices). What is asked here holds for every caller.
+// authorization disabled (Mantle's household: mantle.party.HouseholdServices). What is asked here holds for every caller. None is
+// made until such an application turns user-facade/password@sign-in-codes on, which also has the password form speak of them.
 //
 // The code is in no log, message or audit row; who made, ended and used one is on the account's audit log. CC0 plus patent grant.
 const {find, one, text, nowMillis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
@@ -17,6 +18,7 @@ const CODE = "moqui.security.UserResetPassword"
 const CODE_MINUTES = 15
 
 const codesOf = userId => find(CODE, {userId}).condition("issuedByUserId", "is-not-null", null).useCache(false)
+const areMade = () => ec.factory.getConfValue("user-facade/password@sign-in-codes") === "true"
 // Held to the end of the transaction, as a password change holds it: a code made, ended or used waits for the others.
 const lockAccount = userId => find(ACCOUNT, {userId}).forUpdate(true).one()
 function requireChecked(verbNoun) {
@@ -32,6 +34,7 @@ function evidence(userId, summary) {
 // issue#SignInCode: the code, answered this once. The one before it ends.
 function issue(id) {
     requireChecked("issue#SignInCode")
+    if (!areMade()) throw new Error(ec.l10n.localize("Sign-in codes are not used on this server"))
     const me = ec.user.userId
     if (!me) throw new Error(ec.l10n.localize("Sign in to make a sign-in code"))
     const userId = text(id)
@@ -57,21 +60,26 @@ function issue(id) {
     evidence(userId, "made, good for " + CODE_MINUTES + " minutes")
     return {username: account.username, signInCode: digits.replace(/(\d{4})(?=\d)/g, "$1 "), expireDate}
 }
-// end#SignInCode
-function end(id) {
+// end#SignInCode: of any maker, or only one that issuedByUserId made, who may no longer have
+function end({userId: id, issuedByUserId}) {
     requireChecked("end#SignInCode")
     const userId = text(id)
+    const maker = text(issuedByUserId)
     if (!lockAccount(userId)) return {ended: false}
-    const wasOpen = !!open(userId)
-    codesOf(userId).deleteAll()
-    if (wasOpen) evidence(userId, "ended")
-    return {ended: wasOpen}
+    const code = open(userId)
+    const codes = codesOf(userId)
+    if (maker) codes.condition("issuedByUserId", maker)
+    codes.deleteAll()
+    const ended = !!code && (!maker || code.issuedByUserId === maker)
+    if (ended) evidence(userId, "ended")
+    return {ended}
 }
 // The account's code while it is good, as who made it and when, or null: asked again by the password change that stands on it,
-// once it holds the account.
+// once it holds the account. It is good no longer than its maker's own account.
 function open(userId) {
     const row = codesOf(userId).condition("expireDate", "greater", ec.user.nowTimestamp).forUpdate(true).list()[0]
-    return row ? {issuedByUserId: row.issuedByUserId, fromDate: row.fromDate} : null
+    if (!row || closed(one(ACCOUNT, {userId: row.issuedByUserId}))) return null
+    return {issuedByUserId: row.issuedByUserId, fromDate: row.fromDate}
 }
 // Once a password change took the code: the account is told who made it and when (AccountNotice.js).
 function used(userId, code) {

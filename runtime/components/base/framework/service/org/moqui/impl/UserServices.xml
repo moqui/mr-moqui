@@ -589,7 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="end" noun="IssuedAccess" authenticate="false" allow-remote="false">
         <description>End what was mailed or handed out for an account and lets its holder in later: the reset passwords, the
-            codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
+            sign-in codes its user made for others, the codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
             UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate),
             when it opens again (without the invitations) and when its email address changes; a service that revokes an account's access calls it too. An application's rule on this
             service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
@@ -727,7 +727,8 @@ along with this software (see the LICENSE.md file). If not, see
             time, good for fifteen minutes and one change; it signs nobody in, and a second factor is still asked for. It
             decides no authority: the caller asked who may, by a recent sign-in, and calls it with authorization disabled, which
             it needs. The signed-in user is kept as its maker, and is refused their own account, a closed one, and one that holds
-            access they lack (heldBeyond).</description>
+            access they lack (heldBeyond). None is made while user-facade/password@sign-in-codes is false, as it ships. The code
+            ends with its maker's account.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="username"/>
@@ -740,9 +741,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="end" noun="SignInCode" authenticate="false" allow-remote="false">
         <description>End the account's sign-in code (issue#SignInCode), if it has one, and what a session proved with it. It decides
             no authority: the caller has, and calls it with authorization disabled, which it needs.</description>
-        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="issuedByUserId"><description>Only a code this user made, who may make none for the account any
+                more.</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="ended" type="Boolean"/></out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').end(userId))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').end({userId, issuedByUserId}))</script></actions>
     </service>
 
     <service verb="get" noun="TestLoginOffered" authenticate="anonymous-view" allow-remote="false">

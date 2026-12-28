@@ -52,7 +52,7 @@
 <input id="change_form_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required placeholder="${ec.l10n.localize("Authentication Code")}" aria-label="${ec.l10n.localize("Authentication Code")}">
 <#else>
 <input type="password" name="oldPassword" required autocomplete="current-password" placeholder="${ec.l10n.localize("Old Password")}" aria-label="${ec.l10n.localize("Old Password")}" aria-describedby="change_form_old_hint">
-<p class="muted" id="change_form_old_hint">${ec.l10n.localize("If you were given a reset password or a sign-in code, enter it as the old password.")}</p>
+<p class="muted" id="change_form_old_hint"><#if signInCodesMade>${ec.l10n.localize("If you were given a reset password or a sign-in code, enter it as the old password.")}<#else>${ec.l10n.localize("If you were given a reset password, enter it as the old password.")}</#if></p>
 </#if>
 <input type="password" name="newPassword" required autocomplete="new-password" placeholder="${ec.l10n.localize("New Password")}" aria-label="${ec.l10n.localize("New Password")}">
 <input type="password" name="newPasswordVerify" required autocomplete="new-password" placeholder="${ec.l10n.localize("New Password Verify")}" aria-label="${ec.l10n.localize("New Password Verify")}">

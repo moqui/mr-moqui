@@ -1222,6 +1222,7 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `password@screen` | `true` | Refuses a new password that is common or breached, or has a name of the account, the server's domain or the organization in it |
 | `password@refuse-words` | empty | More words a new password may not contain, comma separated |
 | `password@refuse-words-service` | empty | A service that answers the organization's names as the list `words`; mr-mantle sets its own |
+| `password@sign-in-codes` | `false` | Whether somebody who helps a user with no mailbox can have a [sign-in code](security/Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) made for them; an application with households sets it |
 | `login@sent-code-minutes` | 10 | How long a code sent by email or text message is good for; 10 is the most |
 | `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
 | `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |

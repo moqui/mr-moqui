@@ -224,6 +224,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="username" from="ec.web.errorParameters?.username || ''"/>
         </else></if>
 
+        <!-- whether the change form speaks of a sign-in code beside a reset password -->
+        <set field="signInCodesMade" from="ec.factory.getConfValue('user-facade/password@sign-in-codes') === 'true'"/>
         <set field="minLength" from="ec.user.passwordRules.minLength"/>
         <set field="minDigits" from="ec.user.passwordRules.minDigits"/>
         <set field="minOthers" from="ec.user.passwordRules.minOthers"/>

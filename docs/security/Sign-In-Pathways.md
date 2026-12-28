@@ -29,7 +29,7 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | Recovery of a lost factor, web and PASS | password in this session, and a one-time code an administrator gave or the mailbox received after a wait | replaced: its first code finishes the sign-in ([Factor-Recovery](Factor-Recovery.md)) | count; web limits | always for staff; `factor-recovery@customer-enabled` | `FactorRecovery.js`; `login.rs` |
 | HTTP Basic, `authUsername` | password | left signed out when one is owed | count; ban | always on | `screen/mod.rs` `authenticate` |
 | Login changePassword | old or reset password, or a sign-in code; then signed in with the new one | asked | count | always on | `Login.xml` |
-| Sign-in code made for a child, on the two pages that change a password | sixteen digits that an organizer of the child's household had made, once, for 15 minutes; they set a new password and sign nobody in ([below](#a-sign-in-code-from-somebody-who-helps)) | asked | count | an application's; none makes one without households | `SignInCode.js`; `login.rs` `reset_proof`; mr-mantle `HouseholdSignIn.js` |
+| Sign-in code made for a child, on the two pages that change a password | sixteen digits that an organizer of the child's household had made, once, for 15 minutes; they set a new password and sign nobody in ([below](#a-sign-in-code-from-somebody-who-helps)) | asked | count | `password@sign-in-codes`, off; an application with households turns it on | `SignInCode.js`; `login.rs` `reset_proof`; mr-mantle `HouseholdSignIn.js` |
 | `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
 | Device key | key made after a sign-in | at its making | ban | per device; 2160 h, renewed | `login.rs`; `user_keys.rs` |
 | Scoped key (Git, tasks, gateway) | key, on its declared paths, one request | none | ban | per key | `login.rs`; `key-scope` in `.rest.xml` |
@@ -129,7 +129,9 @@ username as the old password, where a password is changed, and chooses a new one
 
 - **What it is.** Sixteen digits (53 bits), shown once to who had it made, kept as an argon2 hash, and in no mail, log or
   audit row. It ends after 15 minutes, with one password change, when another is made, and with everything that ends a reset
-  password ([Credentials](Credentials.md)).
+  password ([Credentials](Credentials.md)), of the account or of who made it: a closed maker's code opens nothing.
+- **Where there are any.** None is made while `user-facade/password@sign-in-codes` is false, as it ships; the application that
+  makes them sets it. The Change Password form speaks of a code only where it is true.
 - **What it does.** It changes the password and never signs in by itself. A wrong one counts as a failed sign-in, a locked
   account takes it once the lock ends, and a second factor is still asked for. The change ends the account's other sessions,
   login keys and app passwords, as one with a mailed reset password does.
@@ -143,9 +145,15 @@ username as the old password, where a password is changed, and chooses a new one
 
 Mantle has the one use of it: an organizer of a household, for a child whose account that household made
 (`mantle.party.HouseholdServices.issue#SignInCode`). It is refused for an account that reaches anything beside households: a
-user group that `mantle@household-account-groups` does not name, an organization that is no household, a public site. The organizer
-is not told which; the server's log says it. Whoever hands a child the code could type it themselves. They would be setting a
-password the child does not know, and the child finds the notice, and that their password changed.
+user group that `mantle@household-account-groups` does not name, an organization that is no household, a public site. It is refused
+too for one whose person is an adult member of another household, where the code would open that household's records and their part
+in it; a child or a guest elsewhere is still helped. The organizer is not told which; the server's log says it. An open code ends when
+the child leaves, becomes a member here or in another household, and when who made it organizes the household no more. What the
+account is given in the code's fifteen minutes otherwise, such as a user group, does not end it. That is accepted: the time is short,
+and the account is told of a code that was used. Where it matters, end the code first (`end#SignInCode`).
+
+Whoever hands a child the code could type it themselves. They would be setting a password the child does not know, and the child
+finds the notice, and that their password changed.
 
 ## What a new password may not be
 

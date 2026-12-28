@@ -1,6 +1,6 @@
 // What was mailed or handed out for an account and lets its holder in later: reset passwords, codes and links. They were given
 // for the account as it was then, so they end when it is closed, when its email address changes and when its access is
-// revoked (UserServices end#IssuedAccess, the UserAccountIssuedAccess rule of Security.eecas.xml). An application ends its own
+// revoked; so do the sign-in codes that its user had made for others (UserServices end#IssuedAccess, the UserAccountIssuedAccess rule of Security.eecas.xml). An application ends its own
 // with a rule on that service, as Mantle its invitations (Party.secas.xml). Those of every account at once are
 // admin/GivenLinks.js's. What signs in on its own (sessions, keys, app
 // passwords, devices) is revoke#AccountAccess's.
@@ -15,6 +15,8 @@ const enders = {
             .condition("resetPassword", "is-not-null", null)
             .updateAll({resetPassword: null, resetPasswordSetDate: null}) +
         of("moqui.security.UserResetPassword", userId).deleteAll(),
+    // the sign-in codes this user made for somebody they help (SignInCode.js)
+    codesMade: userId => ec.entity.find("moqui.security.UserResetPassword").condition("issuedByUserId", userId).deleteAll(),
     // the codes sent by mail or text for a factor; the codes a user keeps on a list are a factor of their own
     sentCodes: userId =>
         of("moqui.security.UserAuthcFactor", userId)

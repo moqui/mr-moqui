@@ -10,7 +10,8 @@
 // those in the history.
 // Beside them stands a sign-in code (issue#SignInCode, impl/SignInCode.js): made by another user, shown once and mailed to
 // nobody, good for one change and fifteen minutes; neither it nor the mailed ones stand in the other's way, and the account is
-// told in the application who made it.
+// told in the application who made it. None is made for an account with access its maker lacks or one that is closed, nor where
+// user-facade/password@sign-in-codes is off, and one ends with its maker's account.
 // Run: ./moq test framework --spec ResetPassword
 const ONCE = "RESETPW_SPEC_ONCE"
 const LATE = "RESETPW_SPEC_LATE"
@@ -27,6 +28,7 @@ const NEWER_PASSWORD = "Lagoon-quartz-11!"
 const USER = "org.moqui.impl.UserServices."
 const REFUSED = "Password could not be updated with the information provided."
 const EXPIRE_HOURS = "user-facade/password@email-expire-hours"
+const CODES_MADE = "user-facade/password@sign-in-codes"
 const capture = ec.factory.getTool("MailCapture")
 // the PASSWORD_RESET template's from address before the spec, and the reset password mailed to each account
 let templateFrom = null
@@ -129,6 +131,8 @@ spec({
         templateFrom = sys(() => ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "PASSWORD_RESET")
             .one().fromAddress)
         setTemplateFrom("accounts@reset-spec.example.test")
+        // as an application that makes them turns them on
+        setConf(CODES_MADE, "true")
         capture.enable()
         capture.clear()
     },
@@ -317,6 +321,60 @@ feature("a sign-in code is made for another account by a service that asked who 
         signedIn == false
         unasked.signInCode == null
         own.signInCode == null
+    }
+})
+
+feature("no code is made for an account with access its maker lacks, for a closed one, or where codes are off", {
+    when() {
+        const codesOf = (userId) => find("moqui.security.UserResetPassword", {userId}).filter((row) => row.issuedByUserId).length
+        // an administrator, whose groups the maker is not in
+        const beyond = {out: byMaker("issue#SignInCode", "EX_JOHN_DOE"), codes: codesOf("EX_JOHN_DOE")}
+        const setDisabled = (disabled) => sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", SAME)
+            .updateAll({disabled, disabledDateTime: null}))
+        setDisabled("Y")
+        const closed = {out: byMaker("issue#SignInCode", SAME), codes: codesOf(SAME)}
+        setDisabled("N")
+        const off = {out: withConf(CODES_MADE, "false", () => byMaker("issue#SignInCode", SAME)), codes: codesOf(SAME)}
+        return {beyond, closed, off, opened: byMaker("issue#SignInCode", SAME), why: ({out}) => `${out.thrown} ${out.said}`}
+    },
+    then({beyond, closed, off, opened, why}) {
+        ![beyond, closed, off].some(({out, codes}) => out.signInCode || codes)
+        why(beyond).includes("is not yours to make")
+        why(closed).includes("That account is not available")
+        why(off).includes("Sign-in codes are not used on this server")
+        opened.signInCode.length == 19
+    }
+})
+
+feature("a code ends with the account of who made it", {
+    when() {
+        const setMaker = (fields) => sys(() => {
+            const row = ec.entity.find("moqui.security.UserAccount").condition("userId", MAKER).one()
+            row.setFields(fields, true, null, null)
+            row.update()
+        })
+        // its end date passes, which no update of the account says
+        const {signInCode} = byMaker("issue#SignInCode")
+        setMaker({terminateDate: new Date(Date.now() + 300)})
+        const before = codeRows().length
+        sleep(350)
+        const late = change(CODE, signInCode, NEWER_PASSWORD)
+        setMaker({terminateDate: null})
+        const made = byMaker("issue#SignInCode").signInCode
+        const open = codeRows().length
+        setMaker({disabled: "Y", disabledDateTime: null})
+        ec.factory.waitWorkerPoolEmpty(50)
+        const left = codeRows().length
+        setMaker({disabled: "N"})
+        return {before, late, made, open, left, after: account(CODE)}
+    },
+    then({before, late, made, open, left, after}) {
+        before == 1
+        late.said == REFUSED
+        matches(PASSWORD, after.currentPassword)
+        made.length == 19
+        open == 1
+        left == 0
     }
 })
 
