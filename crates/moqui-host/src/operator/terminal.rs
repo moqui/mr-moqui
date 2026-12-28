@@ -14,7 +14,8 @@
 
 //! The seal at the operator's terminal (plans/archive/Sealed-Secrets.md §3.3): a `moqui` started with its standard input
 //! and error on a terminal asks there for what the seal needs instead of stopping. `moqui load` and the other commands
-//! that boot a runtime do it in their gate ([`install`], [`moqui_core::seal::terminal`]); a server waiting sealed does it
+//! that boot a runtime do it in their gate ([`install`], [`moqui_core::seal::terminal`]), and `save-db` and `load-save`
+//! before they start ([`crate::dump_seal`]); a server waiting sealed does it
 //! beside its operator socket, which still takes an operator's `unseal` ([`attend`]). The questions and what they do are
 //! the desktop app's ([`crate::parent_seal::open`]): the production seal of a runtime with none or with the dev seal (a
 //! passphrase, and the recovery shares shown once), the passphrase, or the recovery shares and then a new passphrase.
