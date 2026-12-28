@@ -1502,8 +1502,9 @@
             }
             // with no microphone and no camera an offer has nothing in it, which no browser takes (max-bundle): one empty
             // audio line, so the page hears and sees the others
-            if (!pc.getTransceivers().length) pc.addTransceiver("audio", { direction: "inactive" });
-            call.audioCodecs(audioTx, id);
+            // an encrypted call's without RED too: the media server goes by the first offer for every audio line after it
+            const emptyTx = pc.getTransceivers().length ? null : pc.addTransceiver("audio", { direction: "inactive" });
+            call.audioCodecs(audioTx || emptyTx, id);
             // W8: what an encrypted call's page sends goes through its SFrame worker
             if (call.keysOn(id)) {
                 if (audioTx) moqui.callKeys.attachSender(audioTx.sender, "audio");
@@ -3462,8 +3463,8 @@
             const audioTx = audio ? pc.addTransceiver(audio, { direction: "sendonly", streams: [stream] }) : null;
             const videoTx = camera ? pc.addTransceiver(camera, { direction: "sendonly", streams: [stream] }) : null;
             call.cameraTx = videoTx;
-            if (!audio && !camera) pc.addTransceiver("audio", { direction: "recvonly" });
-            call.audioCodecs(audioTx, id);
+            const emptyTx = audio || camera ? null : pc.addTransceiver("audio", { direction: "recvonly" });
+            call.audioCodecs(audioTx || emptyTx, id);
             if (call.keysOn(id)) {
                 if (audio) moqui.callKeys.attachSender(audioTx.sender, "audio");
                 if (camera) moqui.callKeys.attachSender(videoTx.sender, "video");

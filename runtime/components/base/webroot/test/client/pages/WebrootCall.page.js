@@ -665,6 +665,30 @@ test("the mobile app's native call: its audio routes, picture-in-picture, Teleco
 });
 
 // The microphone refused at the Answer on the phone, or a computer with none: the page still joins, to hear and see
+test("who joins an encrypted call to listen offers no RED, which the media server would send every voice in and no page could decrypt", async () => {
+    reset();
+    const prior = { keys: moqui.callKeys, send: call.send, pc: call.pc, vm: call.vm };
+    const frames = [];
+    moqui.callKeys = { state: { active: true, callSessionId: "RED1" }, attachSender() {}, attachReceiver() {} };
+    Object.assign(call, { send: (frame) => frames.push(frame), vm: null });
+    Object.assign(state, { current: "RED1", legId: "L1", phase: "joining", listenOnly: true, calls: { RED1: view("RED1", { e2ee: true }) } });
+    try {
+        await call.connectWith(null, []);
+        const join = frames.find((frame) => frame.rtc === "join");
+        assert.ok(/m=audio/.test(join.sdp) && !/ red\/48000/i.test(join.sdp), join.sdp);
+        moqui.callKeys.state.callSessionId = "another";
+        state.calls.RED1 = view("RED1");
+        frames.length = 0;
+        await call.connectWith(null, []);
+        assert.ok(/ red\/48000/i.test(frames.find((frame) => frame.rtc === "join").sdp), "a plain call's has it");
+    } finally {
+        if (call.pc) call.pc.close();
+        moqui.callKeys = prior.keys;
+        Object.assign(call, { send: prior.send, pc: prior.pc, vm: prior.vm });
+        reset();
+    }
+});
+
 test("a page with no microphone and no camera still offers a connection and joins", async () => {
     reset();
     const send = call.send, frames = [];
