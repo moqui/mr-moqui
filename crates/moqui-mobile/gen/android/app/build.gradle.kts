@@ -260,8 +260,10 @@ dependencies {
     // (MoquiCredentialProviderService.kt, plans/archive/Autofill-Tools.md §3.12, §3.13): AndroidX, Apache-2.0, from Google's Maven
     implementation("androidx.credentials:credentials:1.6.0")
     // the shell's own telemetry (Measure.kt): opentelemetry-android (Apache-2.0) with its crash, ANR and slow rendering
-    // instrumentations only (1.9.0 turns off the session and screen attributes), and the OTLP/HTTP exporter
+    // instrumentations only (1.9.0 turns off the session and screen attributes), and the OTLP/HTTP exporter. agent-api
+    // has the OpenTelemetryRum that core's builder makes, which core does not export
     implementation("io.opentelemetry.android:core:1.9.0-alpha")
+    implementation("io.opentelemetry.android:agent-api:1.9.0")
     implementation("io.opentelemetry.android.instrumentation:crash:1.9.0-alpha")
     implementation("io.opentelemetry.android.instrumentation:anr:1.9.0-alpha")
     implementation("io.opentelemetry.android.instrumentation:slowrendering:1.9.0-alpha")

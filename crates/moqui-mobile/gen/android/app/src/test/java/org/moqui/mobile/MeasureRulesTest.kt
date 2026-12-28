@@ -48,6 +48,24 @@ class MeasureRulesTest {
     }
 
     @Test
+    fun anotherLevelOrServerBuildsTheSdkAgain() {
+        val erp = MeasureRules.Running(Level.ERROR, "https://erp.example.com")
+        assertEquals(MeasureRules.Change.NONE, MeasureRules.change(erp, erp.copy()))
+        assertEquals(MeasureRules.Change.NONE, MeasureRules.change(null, null))
+        assertEquals(MeasureRules.Change.START, MeasureRules.change(null, erp))
+        assertEquals(MeasureRules.Change.STOP, MeasureRules.change(erp, null))
+        assertEquals(MeasureRules.Change.RESTART, MeasureRules.change(erp, erp.copy(level = Level.CRASH)))
+        assertEquals(MeasureRules.Change.RESTART, MeasureRules.change(erp, erp.copy(server = "https://other.example.com")))
+    }
+
+    @Test
+    fun slowFramesAreInstrumentedFromTheErrorLevelUp() {
+        assertTrue("slowrendering" in MeasureRules.suppressed(Level.CRASH))
+        assertFalse("slowrendering" in MeasureRules.suppressed(Level.ERROR))
+        for (level in Level.values()) assertTrue("network" in MeasureRules.suppressed(level))
+    }
+
+    @Test
     fun rageIsFourTapsOnOneViewWithinASecondAndFiftyDp() {
         // density 2: 50 dp is 100 px
         val rage = MeasureRules.RageTaps(2f)

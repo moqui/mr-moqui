@@ -46,6 +46,29 @@ object MeasureRules {
     fun collects(level: Level, endpoint: String, key: String): Boolean =
         level >= Level.CRASH && endpoint.startsWith("https://") && key.isNotEmpty()
 
+    /** What the running SDK was built with: the level it collects at and the server it sends to. */
+    data class Running(val level: Level, val server: String)
+
+    /** What to do with the SDK when the settings are read again. */
+    enum class Change { NONE, STOP, START, RESTART }
+
+    /**
+     * [Change] from what is `running` (null: nothing) to `wanted` (null: nothing is collected). Another level or another
+     * account's server builds it again: the level is on its resource and decides its instrumentations, and what it still
+     * holds is the other server's.
+     */
+    fun change(running: Running?, wanted: Running?): Change = when {
+        running == wanted -> Change.NONE
+        wanted == null -> Change.STOP
+        running == null -> Change.START
+        else -> Change.RESTART
+    }
+
+    /** The instrumentations of opentelemetry-android left out at `level`: slow frames below `error`, the others always. */
+    fun suppressed(level: Level): List<String> =
+        listOf("activity", "fragment", "network", "startup", "session", "screen_orientation") +
+            (if (allows(level, "app.jank")) emptyList() else listOf("slowrendering"))
+
     /** The OTLP logs and traces addresses of `server` (a local node or the server the shell is a client of). */
     fun endpoints(server: String): Pair<String, String> {
         val base = server.trimEnd('/')

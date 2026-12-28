@@ -40,8 +40,9 @@ import org.json.JSONObject
  * the level the server gives (`Native.telemetrySettings`, from get#BrowserSettings) and never above it. The pages in
  * the WebView measure themselves (WebrootRum.js). Nothing is created with the level `off`, without the build's ingest
  * key, or before the first frame; the SDK starts off the main thread. When the level becomes `off` the SDK is shut
- * down (its instrumentations uninstalled) and what it still holds is dropped, not sent. No session id, no screen
- * attributes, no device model, no text of a view.
+ * down (its instrumentations uninstalled) and what it still holds is dropped, not sent; another level or another
+ * account's server does the same and builds it again. No session id, no screen attributes, no device model, no text of
+ * a view.
  */
 object Measure {
     private const val TAG = "MoquiMeasure"
@@ -52,8 +53,11 @@ object Measure {
     @Volatile
     private var rum: OpenTelemetryRum? = null
 
-    /** Whether the exporters send: closed, what the SDK still holds is dropped. */
-    private val sending = AtomicBoolean(false)
+    /** What [rum] was built with. */
+    private var builtWith: MeasureRules.Running? = null
+
+    /** Whether the exporters of [rum] send: closed, what that SDK still holds is dropped. Each SDK has its own. */
+    private var sending = AtomicBoolean(false)
     private val main = Handler(Looper.getMainLooper())
     private val dead = MeasureRules.DeadTaps()
     private var rage: MeasureRules.RageTaps? = null
@@ -87,16 +91,18 @@ object Measure {
     @Synchronized
     private fun apply(app: Application, newLevel: MeasureRules.Level, server: String, key: String) {
         level = newLevel
-        if (!MeasureRules.collects(newLevel, server, key)) {
-            stop()
-            return
-        }
-        if (rum != null) return
+        val wanted = if (MeasureRules.collects(newLevel, server, key)) MeasureRules.Running(newLevel, server) else null
+        val change = MeasureRules.change(builtWith, wanted)
+        if (change == MeasureRules.Change.NONE) return
+        stop()
+        if (wanted == null) return
+        val gate = AtomicBoolean(true)
         try {
-            sending.set(true)
-            rum = build(app, server, key, newLevel)
+            rum = build(app, server, key, newLevel, gate)
+            sending = gate
+            builtWith = wanted
         } catch (err: Throwable) {
-            sending.set(false)
+            gate.set(false)
             Log.w(TAG, "Telemetry did not start", err)
         }
     }
@@ -104,27 +110,26 @@ object Measure {
     /** Collection off: nothing more is sent, what is queued is dropped, the instrumentations are uninstalled. */
     private fun stop() {
         sending.set(false)
+        builtWith = null
         main.post { attempt = null }
-        val running = rum ?: return
+        val old = rum ?: return
         rum = null
         try {
-            running.shutdown()
+            old.shutdown()
         } catch (err: Throwable) {
             Log.w(TAG, "Telemetry did not stop cleanly", err)
         }
     }
 
-    private fun build(app: Application, server: String, key: String, at: MeasureRules.Level): OpenTelemetryRum {
+    private fun build(app: Application, server: String, key: String, at: MeasureRules.Level, gate: AtomicBoolean): OpenTelemetryRum {
         val config = OtelRumConfig()
             .disableSessionId()
             .disableScreenAttributes()
             .disableNetworkAttributes()
             .disableSdkInitializationEvents()
             .setMetricsDisabled()
-        // crash, ANR and slow rendering only: no lifecycle, network, startup, session or orientation events
-        for (name in listOf("activity", "fragment", "network", "startup", "session", "screen_orientation")) {
-            config.suppressInstrumentation(name)
-        }
+        // crash and ANR, and slow rendering from its level up: no lifecycle, network, startup, session or orientation events
+        for (name in MeasureRules.suppressed(at)) config.suppressInstrumentation(name)
         val (logs, traces) = MeasureRules.endpoints(server)
         val resource = Resource.empty().toBuilder()
             .put("service.name", BuildConfig.APPLICATION_ID)
@@ -137,15 +142,15 @@ object Measure {
         return OpenTelemetryRumBuilder.create(app, config)
             .setResource(resource)
             .addLogRecordExporterCustomizer {
-                GatedLogs(OtlpHttpLogRecordExporter.builder().setEndpoint(logs).addHeader("Authorization", "Bearer $key").build())
+                GatedLogs(gate, OtlpHttpLogRecordExporter.builder().setEndpoint(logs).addHeader("Authorization", "Bearer $key").build())
             }
             .addSpanExporterCustomizer {
-                GatedSpans(OtlpHttpSpanExporter.builder().setEndpoint(traces).addHeader("Authorization", "Bearer $key").build())
+                GatedSpans(gate, OtlpHttpSpanExporter.builder().setEndpoint(traces).addHeader("Authorization", "Bearer $key").build())
             }
             .build()
     }
 
-    private class GatedLogs(private val delegate: LogRecordExporter) : LogRecordExporter {
+    private class GatedLogs(private val sending: AtomicBoolean, private val delegate: LogRecordExporter) : LogRecordExporter {
         override fun export(logs: Collection<LogRecordData>): CompletableResultCode =
             if (sending.get()) delegate.export(logs) else CompletableResultCode.ofSuccess()
 
@@ -153,7 +158,7 @@ object Measure {
         override fun shutdown(): CompletableResultCode = delegate.shutdown()
     }
 
-    private class GatedSpans(private val delegate: SpanExporter) : SpanExporter {
+    private class GatedSpans(private val sending: AtomicBoolean, private val delegate: SpanExporter) : SpanExporter {
         override fun export(spans: Collection<SpanData>): CompletableResultCode =
             if (sending.get()) delegate.export(spans) else CompletableResultCode.ofSuccess()
 

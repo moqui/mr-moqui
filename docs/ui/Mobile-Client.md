@@ -1049,18 +1049,24 @@ disappearing messages at their time as the desktop's does ([Desktop-Client](Desk
 The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
 current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
 client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
-each time the app comes to the front. Nothing starts with the level `off` or without an ingest key in the build.
+each time the app comes to the front. Nothing starts with the level `off` or without an ingest key in the build. Another
+level, or an account of another server, stops the SDK and builds it again, at that moment and not before: until the app next
+comes to the front it goes on as it was.
 
 - **What it sends.** opentelemetry-android 1.9.0 with its crash, ANR and slow rendering instrumentations only, no
-  session id, no screen attributes and no device model. On native views: attempts, rage and dead taps, and undo.
+  session id, no screen attributes and no device model. On native views: rage and dead taps. (`Measure` has members for
+  attempts and undo too; no native screen calls them yet.)
   Text fields, sliders, lists, the WebView and `FLAG_SECURE` windows are not measured; the WebView's pages measure
   themselves with `WebrootRum.js`.
 - **Where.** OTLP/HTTP to the current account's server (`/v1/logs`, `/v1/traces`), or to
   `MOQUI_ANDROID_TELEMETRY_ENDPOINT` (an https receiver such as a local node), with the ingest key of the app's
-  source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent.
-- **Off.** When the level becomes `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
+  source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent. Whoever has the
+  APK can read the key: give it a source of its own, which may write telemetry and nothing else, and take what comes with
+  it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
+  device key, and a build's pin of the server's key does not cover them.
+- **Off.** When the app comes to the front and the level is `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
   is shut down, which uninstalls its instrumentations.
-- **Tests.** `MeasureRulesTest` (JVM): the levels, the rage and dead tap thresholds, the exclusions and an attempt's
+- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions and an attempt's
   counts. `native_tests.rs`: the level read from the kept client config.
 
 ## Web requests and media of a server page

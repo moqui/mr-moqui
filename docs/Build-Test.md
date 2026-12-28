@@ -1100,7 +1100,10 @@ In the Play Console, once:
   cannot be reached and the app looks for it on the network: what it finds there stays on the phone but for the
   connection to the user's own server or radio; with Firebase, the FCM token goes to the user's server and Google; with a
   UnifiedPush distributor, that app gets an endpoint for each account under a random name; pushes are sealed to the
-  account's keys. The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is
+  account's keys; a build with `MOQUI_ANDROID_TELEMETRY_KEY` sends crash logs and diagnostics (crashes, ANRs, slow frames)
+  and, at the level `interaction`, rage and dead taps on native buttons (app interactions) to the user's server or the
+  build's `MOQUI_ANDROID_TELEMETRY_ENDPOINT`: declare both as collected, optional, for analytics, and as shared when the
+  endpoint is another's ([Mobile-Client, Telemetry](ui/Mobile-Client.md#telemetry)); a build without the key sends none. The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is
   encrypted (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made
   (`allowBackup` off).
 - **Remote code:** the app shows the user's server's screens in its WebView; whether that is fine under Play's device

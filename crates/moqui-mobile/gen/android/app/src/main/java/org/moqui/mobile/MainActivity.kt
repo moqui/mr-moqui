@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
@@ -222,11 +221,6 @@ class MainActivity : TauriActivity() {
     Native.work { Measure.refresh(application) }
   }
 
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    Measure.touched(this, event)
-    return super.dispatchTouchEvent(event)
-  }
-
   override fun onPause() {
     ChatNotifications.foreground = false
     LocationShare.foreground = false
@@ -322,6 +316,7 @@ class MainActivity : TauriActivity() {
   /** A tap in the page, told before the page has it: the one file it may save then needs no question ([DownloadQuestion]). */
   override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
     if (tapWatch.taps(event.actionMasked, event.x, event.y, LocationRules.obscured(event.flags))) Native.pageTappedSafe()
+    Measure.touched(this, event)
     return super.dispatchTouchEvent(event)
   }
 

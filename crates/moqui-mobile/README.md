@@ -87,6 +87,8 @@ name and icon, installs beside the main app. Set these when you build:
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
 | `MOQUI_ANDROID_EXTENSION` | a directory of native code and assets built into the app, absolute path (none by default; [A native extension](#a-native-extension)) |
 | `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
+| `MOQUI_ANDROID_TELEMETRY_KEY` | the ingest key the app sends its crashes, ANRs and slow frames with (none by default, and then it sends none; [Telemetry](../../docs/ui/Mobile-Client.md#telemetry)). Anyone with the APK can read it |
+| `MOQUI_ANDROID_TELEMETRY_ENDPOINT` | an https receiver for them (default: the server of the current account) |
 | `MOQUI_ANDROID_CALLS` | `false` for an app with no calls: nothing calls need (microphone, notifications) is asked at sign-in; each feature asks for what it uses (default `true`) |
 
 ```sh
