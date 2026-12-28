@@ -1668,7 +1668,7 @@ regression keeps rules and fixed bugs only.
   read-only, failing on boot or page errors or on any recorded non-empty table that became empty.
 - **Gate and locked files.** `moqui journey gate --require <artifacts>` checks that every required job artifact under
   `$MOQUI_CI_NEEDS` (or `--artifacts`) exists and passed, and that every entry in `test/journeys/catalog.txt` has a file.
-  `test/journeys/**`, `test/surface/**`, `test/budget`, `test/journeys/budget`, and `ci.xml` are locked: `moqui journey
+  `test/journeys/**`, `test/surface/**`, `test/journeys/budget`, and `ci.xml` are locked: `moqui journey
   record` is refused when `MOQUI_CI` is set, the repository's `.claude/settings.json` hook refuses agent edits to locked
   paths, and Smithy's `protectedPaths` branch rule requires an approval of the current head from the owner group.
 

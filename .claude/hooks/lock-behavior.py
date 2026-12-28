@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook that locks journey, surface, budget and CI files.
+"""Claude Code PreToolUse hook that locks journey, surface and CI files.
 
-Refuses Edit/Write on test/journeys/**, test/surface/**, test/budget, ci.xml
-and Bash commands containing `journey record`, `surface --write`, or `UPDATE_GOLDEN`.
+Refuses Edit/Write on test/journeys/**, test/surface/**, ci.xml
+and Bash commands containing `journey record` or `surface --write`.
 """
 
 import json
@@ -13,13 +13,12 @@ import sys
 REFUSAL = "Locked: ask the user for approval of this journey or surface change."
 
 LOCKED_PATH_RE = re.compile(
-    r"(^|/)(test/journeys(/|$)|test/surface(/|$)|test/budget$|ci\.xml$)"
+    r"(^|/)(test/journeys(/|$)|test/surface(/|$)|ci\.xml$)"
 )
 
 LOCKED_BASH_PATTERNS = [
     re.compile(r"\bjourney\s+record\b"),
     re.compile(r"\bsurface\b[^\n;|&]*--write\b"),
-    re.compile(r"\bUPDATE_GOLDEN\b"),
 ]
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}

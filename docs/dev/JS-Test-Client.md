@@ -843,7 +843,7 @@ moqui journey gate --require a,b,c [--artifacts dir]        # verifies required 
 - **Loading**: request counts (by kind and total) and transfer bytes (+10%) are hard limits. Times (`settleMs`,
   `longTasks`, `serverMs`) are compared against `--baseline loading-baseline.json` (failing when median exceeds baseline by
   > 20%, > 3× spread, and > 100 ms); pass `--write-baseline` (or `--runs 5`) to produce a baseline.
-- **Locked files**: `test/journeys/**`, `test/surface/**`, `test/budget`, `test/journeys/budget`, and `ci.xml` require
+- **Locked files**: `test/journeys/**`, `test/surface/**`, `test/journeys/budget`, and `ci.xml` require
   explicit user approval to change.
 
 ## Comparing with Moqui Java
