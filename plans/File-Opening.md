@@ -270,6 +270,13 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
 - **Viewers on the server** (A2, 2026-12-28). `get#Preview` answers kind archive with rows [name, size in bytes], and `reasonCode` with kind none;
   empty when there is no more to say. Only limit, malformed, encrypted and unsupportedFormat are kept in the cache. `sheetName` picks a SQLite
   table. A message or mailbox may have 50,000 characters of text, kept for each language, with `truncated`; other texts have 4,000.
+- **CalcGrid follow-ups** (2026-12-28). The room of a file that Assist's rules refuse is marked (`keptFromAgents`) and `open_room` refuses it to an
+  agent; saving it as a document ends the mark. `check#AssistFile` (`fileFor` with `assistRules`) decides whether a page's `fileSource` is told to
+  Assist, for every opener whose parameter is named `fileSource`; a database from before needs the new row of `AgentTypeData.xml`, and until then
+  each is left out. A workbook uploaded from the user's computer is not marked. A document its reader may not change is read only, with the reason.
+- **Texts** (2026-12-28). CalcGrid's page, its sheet (`WebrootCalc.js`) and its terminal page are in the viewer's language, with es and zh rows for
+  the lanes so far. The engine's errors that hold a value, and the terminal's own Rust strings, stay English. A short word whose row has
+  another sense takes a key with `##` (mr-l10n, `docs/Voice.md`). Outside this work: `t('In')` in basic-comms `Settings/Rules.qvue` reads Entrada.
 - **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
   read by eye), a real e-book, an EML and an MBOX of other programs, a real SQLite file.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
