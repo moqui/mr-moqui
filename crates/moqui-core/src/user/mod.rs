@@ -109,8 +109,9 @@ pub use policy::{log_sign_in_settings, password_acceptable};
 pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
-    current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
-    is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,
+    assert_own_preference, current_user_external, get_preference, get_preference_for, get_preferences, has_permission,
+    is_external_user, is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER,
+    EXTERNAL_WITHHELD,
 };
 pub use screen::password_refused;
 pub(crate) use session::Memory;
@@ -119,10 +120,11 @@ pub use session::{
     bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
     end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
     invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark, presenter_mark_of,
-    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name, session_key,
-    set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone, try_current_log_actor,
-    verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use, HttpLogIdentity,
-    SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
+    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name,
+    session_is_own, session_key, set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone,
+    try_current_log_actor, verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use,
+    HttpLogIdentity, SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME,
+    VISITOR_COOKIE_NAME,
 };
 pub use session::{derived_cookie_key, purpose_keys};
 pub use standing::PasswordStanding;

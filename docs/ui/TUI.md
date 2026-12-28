@@ -506,6 +506,10 @@ A form with `background-submit` whose answer is this screen again, or none, leav
 form's value now, other edits and the cursor stay, and the levels above are not asked for either. A dialog it is in closes. One
 filled in together with others is as any form.
 
+On a screen with `update-in-place` a save answered with the same record is read again as F5 reads it: the other edits, the rows picked
+and the cursor stay, and no step is added to F3. The rule for the same record is the browser's
+([Qvt-Client](Qvt-Client.md), Pages updated in place).
+
 A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
 Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.

@@ -50,9 +50,21 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What the current user is told others are called where they edit a document together: the names of get#People, for
             users the server found in the document. The full name for one of the same organization, else the username, and none when
             that is an email address, or for one who is invisible in chat. An external user is told usernames only. Adds no
-            error.</description>
-        <in-parameters><parameter name="userIdList" type="List" required="true"><description>200 at most</description></parameter></in-parameters>
-        <out-parameters><parameter name="nameMap" type="Map"><description>Each user's name, or null, by userId</description></parameter></out-parameters>
+            error. The people of a room of the notification socket are named by it too.</description>
+        <in-parameters>
+            <parameter name="userIdList" type="List" required="true"><description>200 at most</description></parameter>
+            <parameter name="chat" type="Boolean" default="false"><description>Also ask whom the user may start a chat
+                with</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="nameMap" type="Map"><description>Each user's name, or null, by userId</description></parameter>
+            <parameter name="chatUserIdList" type="List"><description>With chat: those of them the user may start a chat with, as
+                ChatServices.get#RefusedUsers says; nobody invisible in chat, and nobody when it fails</description></parameter>
+            <parameter name="usernameMap" type="Map"><description>With chat: the username of each whose username the user may be told, by
+                userId</description></parameter>
+            <parameter name="apartUserIdList" type="List"><description>With chat: those of them who blocked the user in the chat or whom the user
+                blocked there, for a place where neither is to be told of the other</description></parameter>
+        </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('names', context))</script></actions>
     </service>
 

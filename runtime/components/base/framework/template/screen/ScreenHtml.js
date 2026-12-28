@@ -1231,9 +1231,9 @@
             w(big ? "</div></div></div>\n" : "</div></div>\n");
         };
 
-        const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, xn(style) || null) }) + ">");
+        const rowOpen = (kind, style, n) => w("<div" + A({ id: n ? nodeId(n) || null : null, class: cls(kind, xn(style) || null) }) + ">");
         const colOpen = (n) => w("<div" + A({
-            class: cls("col", xn(at(n, "style")) || null), style: ["lg", "md", "sm", "xs"].filter((k) => xn(at(n, k)) && xn(at(n, k)) !== "null").map((k) => "--" + k + ":" + xn(at(n, k))).concat(at(n, "label-cols") ? ["--lc:" + at(n, "label-cols")] : []).join(";") || null
+            id: nodeId(n) || null, class: cls("col", xn(at(n, "style")) || null), style: ["lg", "md", "sm", "xs"].filter((k) => xn(at(n, k)) && xn(at(n, k)) !== "null").map((k) => "--" + k + ":" + xn(at(n, k))).concat(at(n, "label-cols") ? ["--lc:" + at(n, "label-cols")] : []).join(";") || null
         }) + ">");
 
         const fieldGroup = (n) => {
@@ -2430,7 +2430,7 @@
     // A container-row writes its children in order: each row-col its column, and a section or section-iterate the row-col
     // elements of its widgets (a column per entry), as ScreenQvt.js.
     const containerRowMacro = stmt((node, children) => js`
-        $h.rowOpen("row", ${lit(attr(node, "style"))});
+        $h.rowOpen("row", ${lit(attr(node, "style"))}${attr(node, "id") ? ", " + bareLit(node) : ""});
         ${children}
         sri.write("</div>\\n");
     `);

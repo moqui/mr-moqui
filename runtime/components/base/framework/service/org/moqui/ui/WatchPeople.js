@@ -41,7 +41,9 @@ function quietly(what, run) {
  */
 function maySee(entity, id) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId, entity, id].join("|")
+    // by the scope an app put the request in too, when it did (HomeServices.js scopeKey)
+    const scope = ec.user.context.scopeMode
+    const key = [ec.user.userId, entity, id].concat(scope ? [JSON.stringify(scope)] : []).join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.visible
     const own = Object.hasOwn(OWN_RULES, entity) ? OWN_RULES[entity] : null
@@ -95,19 +97,35 @@ function describe(ids) {
     return found
 }
 
-/** What the current user is told the users of ids are called, by id; null for one who is not named to them. */
-function names({userIdList}) {
+/**
+ * What the current user is told the users of ids are called, by id; null for one who is not named to them. With chat, also those
+ * they may start a chat with (chatUserIdList): nobody who is invisible, and nobody when that could not be asked; the usernames; and
+ * those with a block of the chat between them, whichever of the two made it (apartUserIdList).
+ */
+function names({userIdList, chat}) {
     const ids = Array.from(new Set(Array.from(userIdList || []).map(String))).slice(0, 200)
     const nameMap = {}
+    const usernameMap = {}
     if (!ids.length) return {nameMap}
     const invisible = new Set(Array.from(ec.entity.find("moqui.security.UserStatus").condition("userId", "in", ids).condition("statusEnumId", "UpsInvisible")
         .selectField("userId").disableAuthz().list()).map(row => row.userId))
     // one from outside has no organization here
     const same = signedIn() ? sameOrganization(ids.filter(id => !invisible.has(id))) : new Set()
     for (const account of ec.entity.find("moqui.security.UserAccount").condition("userId", "in", ids)
-            .selectField("userId").selectField("username").selectField("userFullName").disableAuthz().list())
-        nameMap[account.userId] = invisible.has(account.userId) ? null : nameFor(account, same.has(account.userId)).name
-    return {nameMap}
+            .selectField("userId").selectField("username").selectField("userFullName").disableAuthz().list()) {
+        const {name, username} = invisible.has(account.userId) ? {name: null, username: null} : nameFor(account, same.has(account.userId))
+        nameMap[account.userId] = name
+        usernameMap[account.userId] = username
+    }
+    if (!chat) return {nameMap}
+    const visible = ids.filter(id => id in nameMap && !invisible.has(id))
+    const refused = visible.length ? quietly("Whom the user may chat with", () =>
+        ec.service.sync().name(CHAT + "get#RefusedUsers").parameters({userIdList: visible, blocks: true}).call()) : null
+    const noChat = new Set(refused ? Array.from(refused.refusedUserIdList || []).map(String) : visible)
+    const blocks = ec.resource.script("component://framework/service/org/moqui/chat/ChatBlocks.js")
+    const blocked = new Set(Array.from(blocks.execute("blockedBy", {userId: ec.user.userId}).userIdList || []).map(String))
+    const apart = new Set(Array.from(blocks.execute("blockersOfMe", {userIdList: ids}).userIdList || []).map(String))
+    return {nameMap, usernameMap, chatUserIdList: visible.filter(id => !noChat.has(id)), apartUserIdList: ids.filter(id => blocked.has(id) || apart.has(id))}
 }
 
 /**

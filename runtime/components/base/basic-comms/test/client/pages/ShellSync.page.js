@@ -2539,7 +2539,7 @@ test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link'
             memberList: [{ userId: "ann", name: "Ann" }, { userId: "bob", name: "Bob" }], timeline: shown.chatRoomId === "R6" || shown.chatRoomId === "R7"
                 ? { eventList: [], hasMoreBefore: false, hasMoreAfter: false } : timelineOf({ chatRoomId: params.chatRoomId }) };
     };
-    answers["/apps/BasicComms/Chat/encryptionDefault"] = () => ({ encrypted: true });
+    answers["/apps/BasicComms/Chat/encryptionDefault"] = () => ({ encrypted: true, names: ["Cy Young"] });
     answers["/apps/BasicComms/Chat/createDirect"] = (params) => {
         created.push(clone(params));
         if (params.encrypted === "true") { roomList.push(sealedDirect); return { chatRoomId: "R7", created: true, encrypted: true }; }
@@ -2558,6 +2558,8 @@ test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link'
         const pendingLabel = await until(() => document.querySelector(".m-chat-pending-e2ee"), "the unsaved chat's label");
         assert.ok(pendingLabel.textContent.includes("end-to-end encrypted"), pendingLabel.textContent);
         assert.ok(chat.pendingLabel.lock, "the lock");
+        // a link that names nobody: the head says whom it goes to
+        await until(() => document.querySelector(".m-chat-pending-name")?.textContent === "Cy Young", "whom the message goes to");
         chat.pendingDirect.text = "hello cy";
         chat.sendPendingDirect();
         await until(() => host.added.find((op) => op.kind === "chat-send" && op.payload.chatRoomId === "R1" && JSON.stringify(op.payload).includes("hello cy")),

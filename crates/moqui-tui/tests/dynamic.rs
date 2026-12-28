@@ -1141,3 +1141,54 @@ fn a_background_submit_answered_with_another_screen_goes_there() {
     press(&mut session, &link, Key::Enter);
     assert_eq!(session.path(), "/part");
 }
+
+const IN_PLACE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/task", "title": "Task", "updateInPlace": true },
+  "c": [
+    { "t": "form", "id": "S", "name": "S", "transitionUrl": "/task/save",
+      "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
+    { "t": "form", "id": "O", "name": "O", "transitionUrl": "/task/other",
+      "c": [ { "t": "field", "id": "O.note", "name": "note", "title": "Note", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dialog", "id": "D", "title": "More",
+      "c": [ { "t": "form", "id": "D.F", "name": "F", "transitionUrl": "/task/more",
+        "c": [ { "t": "field", "id": "D.F.x", "name": "x", "title": "X", "w": { "kind": "textLine", "value": "" } } ] } ] }
+  ]
+}"#;
+
+/// `update-in-place`: a save answered with this record again reads the screen once and keeps what is typed elsewhere in it; one
+/// answered with another record goes there, as any does.
+#[test]
+fn a_screen_updated_in_place_keeps_the_other_edits() {
+    let (mut session, link) = started("/task?id=1", &[IN_PLACE_JSON]);
+    let answer = |url: &str| {
+        let mut saved = TransitionOutcome::saved("Task saved");
+        saved.screen_url = url.to_string();
+        link.answer_transition("/task/save", saved);
+    };
+    answer("/task?id=1&list=");
+    let before = levels(&link);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(levels(&link), before + 1, "the screen is read again, once");
+    assert_eq!(session.message(), "Task saved");
+    assert_eq!(session.focus_id(), "S.size");
+    assert_eq!(session.buffer("S.size"), "10", "what the screen says now");
+    assert_eq!(session.buffer("O.note"), "draft");
+    assert!(session.is_dirty("O.note"));
+
+    // the dialog the answer asks for opens, over the same edits
+    answer("/task?id=1&_openDialog=D");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "D.F.x");
+    assert_eq!(session.buffer("O.note"), "draft");
+    press(&mut session, &link, Key::Escape);
+
+    answer("/task?id=2");
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("O.note"), "", "another record");
+}

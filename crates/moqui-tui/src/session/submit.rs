@@ -391,6 +391,8 @@ impl Session {
             _ if !reload_id.is_empty() && self.reload_container(&reload_id) => {}
             // `background-submit`: nothing else on the screen changed.
             _ if stays_with.is_some() => {}
+            // `update-in-place`: this record again, with what is typed elsewhere on it.
+            _ if keep.is_none() && !goes_on && self.update_in_place(submitted.as_ref(), &outcome) => {}
             // A keep-open dialog stays on this screen: the screen again, so its list shows what was saved.
             _ if keep.is_none() && !outcome.screen_url.is_empty() && !goes_on => {
                 let mut location = Location::of_url(&outcome.screen_url);
@@ -424,6 +426,37 @@ impl Session {
                 self.after_level = Some(text);
             }
         }
+    }
+
+    /// The answer of a save on a screen with `update-in-place` that is the same record again: the screen is read again as F5
+    /// reads it, keeping the other edits, the rows picked and the focus. False when it is another screen or record, by the
+    /// browser's rule (`moqui.inPlace.same`): another path, or a parameter with another value.
+    fn update_in_place(&mut self, submitted: Option<&Submitted>, outcome: &TransitionOutcome) -> bool {
+        if !self.model().screen.update_in_place || outcome.screen_url.is_empty() {
+            return false;
+        }
+        let mut to = Location::of_url(&outcome.screen_url);
+        to.parameters.extend(outcome.parameters.clone());
+        let here = self.nav.location();
+        if to.path != here.path && super::shell::terminal_url(&to.path) != here.path {
+            return false;
+        }
+        let dialog = to.parameters.remove("_openDialog");
+        to.parameters.retain(|_, value| !value.is_empty());
+        let mut parameters = here.parameters;
+        parameters.remove("_openDialog");
+        let other =
+            |(name, value): (&String, &String)| parameters.get(name).is_some_and(|now| !now.is_empty() && now != value);
+        if to.parameters.iter().any(other) {
+            return false;
+        }
+        parameters.extend(to.parameters);
+        self.focus_after_submit(submitted, &here.path);
+        self.dialog_after = dialog.map(|dialog| (here.path.clone(), dialog));
+        // read from the root again, as what was saved may be in them
+        self.trees.clear();
+        self.request_level(&here.path, parameters, Intent::Reload);
+        true
     }
 
     /// Whether the screen an answer names is the one shown, or the one of the container or dialog the form is in.

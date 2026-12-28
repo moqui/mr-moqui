@@ -16916,7 +16916,7 @@
               }, null, 8, ["class", "icon", "label", "aria-expanded", "onClick"]))
             }
         } },
-        "m-status-bar": { hash: "161da308", make: function (Vue) {
+        "m-status-bar": { hash: "1afaa6e0", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, mergeProps: _mergeProps, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -16982,6 +16982,7 @@
                               "data-confirm": item.confirm,
                               "data-to-status": item.toStatusId,
                               "data-shortcut": _ctx.keys[item.toStatusId] || undefined,
+                              "data-shortcut-confirm": _ctx.keys[item.toStatusId] && !item.confirm ? item.asks : undefined,
                               "aria-keyshortcuts": _ctx.keys[item.toStatusId] ? _ctx.moqui.keymap.shortcutAria(_ctx.keys[item.toStatusId]) : undefined
                             }), {
                               default: _withCtx(() => [
@@ -16994,7 +16995,7 @@
                                   : _createCommentVNode("", true)
                               ]),
                               _: 2
-                            }, 1040, ["label", "data-confirm", "data-to-status", "data-shortcut", "aria-keyshortcuts"])
+                            }, 1040, ["label", "data-confirm", "data-to-status", "data-shortcut", "data-shortcut-confirm", "aria-keyshortcuts"])
                           ]),
                           _: 2
                         }, 1032, ["action", "fields-initial"]))

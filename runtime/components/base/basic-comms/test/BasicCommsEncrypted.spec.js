@@ -433,6 +433,9 @@ feature("a new direct or private room is encrypted when everyone in it has a dev
         twin == "refused" && withTwin.chatRoomId == switched.chatRoomId
         afterRevoke.chatRoomId == direct.chatRoomId && afterRevoke.encrypted == true
         bitE.encrypted == true
+        // what the link's own message says of whom it goes to, and nothing of one whom chat may not reach
+        ["E2EE E", username(E)].includes(bitE.names.join())
+        bitOutside.names == []
         bitD.encrypted == false
         bitC.encrypted == false
         bitOutside.encrypted == false

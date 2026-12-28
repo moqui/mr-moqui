@@ -864,7 +864,7 @@ test("a form in the quick-create dialog closes it when it submits without errors
     const hidden = [];
     const emitted = [];
     const make = (extra) => Object.assign({ $root: { setUrl() {}, hideContainer: (id) => hidden.push("container " + id), reloadContainer() {} },
-        submitHideId: null, submitReloadId: null, submitMessage: "Saved", mSubmitHide: { hide: () => hidden.push("dialog") }, fields: {}, focusRefused() {},
+        staysAfter: comp.methods.staysAfter, submitHideId: null, submitReloadId: null, submitMessage: "Saved", mSubmitHide: { hide: () => hidden.push("dialog") }, fields: {}, focusRefused() {},
         $emit: (name, value) => emitted.push([name, value]) }, extra);
     comp.methods.handleResponse.call(make(), { messageInfos: [] });
     comp.methods.handleResponse.call(make(), { errors: ["no"] });
@@ -896,7 +896,7 @@ test("a keep-open dialog stays after a save, its form started again but for the 
     const dialog = { id: "AddLineDialog", keepValues: "partyId, fromDate", $root: { currentLinkUrl: "/qapps/app/Lines", reloadSubscreens: () => log.push("reload page") },
         $refs: { dialog: { focusFirst: () => log.push("focus first") } }, $nextTick: (fn) => fn() };
     const make = (extra) => Object.assign({ $root: { setUrl: (url) => log.push("go " + url), hideContainer: (id) => log.push("hide " + id), reloadContainer: (id) => log.push("reload " + id) },
-        submitHideId: null, submitReloadId: null, submitMessage: "Saved", mSubmitHide: null, mKeepOpen: dialog, fieldErrors: {}, focusRefused() {},
+        staysAfter: comp.methods.staysAfter, submitHideId: null, submitReloadId: null, submitMessage: "Saved", mSubmitHide: null, mKeepOpen: dialog, fieldErrors: {}, focusRefused() {},
         fields: { partyId: "P1", productId: "W1", fromDate: "2026-12-09" }, fieldsOriginal: { partyId: "", productId: "", fromDate: "" }, $emit: (name) => log.push(name) }, extra);
     try {
         const form = make({ submitHideId: "AddLineDialog" });

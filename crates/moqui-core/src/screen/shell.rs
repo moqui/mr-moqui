@@ -35,7 +35,7 @@ use super::menu;
 use super::render::RenderState;
 use super::sri::{self, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE};
 use super::url::ScreenUrlInfo;
-use crate::context::{Authz, Error, ExecutionContext, Tarpit};
+use crate::context::{Authz, Error, ErrorKind, ExecutionContext, Tarpit};
 use crate::{l10n, user, web};
 
 type Item = moqui_lib::object::ValueMap;
@@ -227,7 +227,14 @@ pub const ACT_HOOK: &str = "world-act";
 /// framework's conf answers live location's "Sharing location" (plans/archive/Location-Sharing.md §3.3), a provider that reads
 /// only the caller's own rows, as a conf's provider must, since it runs with authorization disabled. And
 /// `same-organization`, which is asked for a user whatever apps they may open.
-pub const CONF_PROVIDER_HOOKS: [&str; 3] = ["sms-consent", "shell-indicator", "same-organization"];
+///
+/// [`ROOM_HOOK`] is one of them too, and alone among them runs as the user with authorization on ([`ask_room`]).
+pub const CONF_PROVIDER_HOOKS: [&str; 4] = ["sms-consent", "shell-indicator", "same-organization", ROOM_HOOK];
+
+/// Who may be in a room of the notification socket, where, and what they see there (moqui-host `notws/room.rs`,
+/// docs/tools/Comms.md "Rooms"). Only a conf answers it, and only the socket asks it: it is none of the
+/// [`PROVIDER_HOOKS`], so no app root declares it and `call#Providers` does not call it.
+pub const ROOM_HOOK: &str = "socket-room";
 
 /// A provider of one of the [`PROVIDER_HOOKS`].
 #[derive(Clone, Debug, Default)]
@@ -474,6 +481,46 @@ pub fn conf_providers(factory: &crate::context::ExecutionContextFactory, hook: &
         .filter(|provider| provider.hook == hook)
         .cloned()
         .collect()
+}
+
+/// Ask the conf's [`ROOM_HOOK`] provider `name` whether `user_id` may be in a room, with `parameters`. Unlike the other hooks
+/// a conf answers it runs as that user, in a context of its own with authorization on: what it answers is what the user may
+/// see, so the service and all it reads are held to their grants and filters. None when no conf has the provider, the account
+/// is closed, or the user lacks a grant: a refusal, as one the service answers, and no failure of it.
+///
+/// The parameters name a place and the errors may, with the person, so the call is not recorded
+/// ([`crate::telemetry::unrecorded`]): it has no span, and what the service, the framework for it, or a failure writes to the
+/// log is at debug.
+///
+/// # Errors
+///
+/// Returns the service's error, or the errors it recorded.
+pub fn ask_room(
+    name: &str,
+    user_id: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Result<Option<BTreeMap<String, Value>>, Error> {
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return Ok(None);
+    };
+    let Some(provider) = conf_providers(&factory, ROOM_HOOK)
+        .into_iter()
+        .find(|provider| provider.name == name)
+    else {
+        return Ok(None);
+    };
+    let options = crate::service::call::CallOptions {
+        require_new_transaction: Some(true),
+        ..Default::default()
+    };
+    let answer = crate::user::as_user(user_id, || {
+        let _unrecorded = crate::telemetry::unrecorded();
+        crate::service::shell::call_tolerant_with(&provider.service, parameters, &options)
+    });
+    match answer {
+        Some(Err(err)) if err.kind() == ErrorKind::Unauthorized => Ok(None),
+        answer => answer.transpose(),
+    }
 }
 
 // ---- screen-extend ----

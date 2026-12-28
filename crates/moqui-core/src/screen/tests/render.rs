@@ -940,6 +940,36 @@ fn the_pages_own_fetch_saves_its_parameters_for_the_next_request() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A screen that is to be in no history (`history="false"`) is in none by the shell's page at its address either, whose query may
+/// say more than its path.
+#[test]
+fn a_screen_of_no_history_is_not_recorded_by_the_shells_page() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let dir = std::env::temp_dir().join(format!("moqui-no-history-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/apps")).unwrap();
+    let write = |name: &str, attributes: &str| {
+        let text = format!(
+            r#"<screen require-authentication="false" {attributes}><widgets><subscreens-active/></widgets></screen>"#
+        );
+        std::fs::write(dir.join(name), text).unwrap();
+    };
+    write("Root.xml", "");
+    write("Root/apps.xml", "");
+    write("Root/qapps.xml", r#"allow-extra-path="true""#);
+    write("Root/apps/Shown.xml", "");
+    write("Root/apps/Walk.xml", r#"history="false""#);
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    for path in ["/qapps/Walk", "/apps/Walk", "/qapps/Shown", "/qapps/None"] {
+        let render = make_render(context.factory()).root_screen(root.clone());
+        let page = render.screen_path(path).history(true).render();
+        assert!(page.is_ok(), "{path}: {page:?}");
+    }
+    assert_eq!(crate::user::screen_history().unwrap(), ["/qapps/None", "/qapps/Shown"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `save-current-screen` stores the transition path and the request parameters for the next
 /// `screen-last`. It does not add a screen-history line.
 #[test]

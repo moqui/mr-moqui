@@ -1575,7 +1575,7 @@
             w("</div>");
         };
 
-        const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, xn(style) || null) }) + ">");
+        const rowOpen = (kind, style, n) => w("<div" + A({ id: n ? nodeId(n) || null : null, class: cls(kind, xn(style) || null) }) + ">");
         // the sizes may be expressions (lg="${wide}"); an empty one is not given
         const colOpen = (n, plain) => {
             const size = (key) => { const value = xn(at(n, key)); return value && value !== "null" ? value : ""; };
@@ -1591,7 +1591,7 @@
                 hasSm ? "col-sm-" + sm : (hasLg || hasMd) && !plain ? "col-sm-12" : null,
                 xs ? "col-xs-" + xs : (hasLg || hasMd || hasSm) && !plain ? "col-xs-12" : null, xn(at(n, "style")) || null
             ];
-            w("<div" + A({ class: cls(...classes) }) + ">");
+            w("<div" + A({ id: nodeId(n) || null, class: cls(...classes) }) + ">");
         };
 
         const fieldGroup = (n) => {
@@ -3261,7 +3261,7 @@
     // gutter pattern; this build's q-gutter-x-* rules are left-only, so the row margin is the one rule in the style sheet),
     // keeping the boxes in the columns flush with the full-width boxes above and below.
     const containerRowMacro = stmt((node, children) => js`
-        $v.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))});
+        $v.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))}${attr(node, "id") ? ", " + bareLit(node) : ""});
         ${children}
         sri.write("</div>\\n");
     `);

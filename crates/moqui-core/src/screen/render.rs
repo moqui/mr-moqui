@@ -1077,7 +1077,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         if !libraries.is_empty() {
             web::add_header("X-Moqui-Libraries", libraries.join(","));
         }
-        record_history(job, &state);
+        record_history(factory, job, &state);
         return Ok(());
     }
     if reads_only {
@@ -1121,7 +1121,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
             super::qvue_bundle::answer_render(&state, job.request);
         }
     }
-    record_history(job, &state);
+    record_history(factory, job, &state);
     Ok(())
 }
 
@@ -1246,10 +1246,17 @@ fn add_client_component_headers(state: &RenderState) {
     web::add_header("Cache-Control", "private, no-store");
     if state.render_mode == "qvt" {
         web::add_header("X-Moqui-Qvt", "merged-fragment");
+        if state.url_info.target_screen.update_in_place {
+            web::add_header(IN_PLACE_HEADER, "true");
+        }
     } else if is_static_component(state) {
         web::add_header(STATIC_COMPONENT_HEADER, "true");
     }
 }
+
+/// The header of a merged `.qvt` answer whose screen says `update-in-place`: the client may put another answer of the screen in the
+/// place of this one without making its components anew (`moqui.inPlace`).
+pub(crate) const IN_PLACE_HEADER: &str = "X-Moqui-In-Place";
 
 /// The header that tells the `/qapps` client a `.qvue` or `.qjs` answer is the same for everyone, so it may keep the
 /// component in the page (`moqui.componentCache`) while the HTTP answer stays `private, no-store` for a signed-in user.
@@ -1279,8 +1286,9 @@ fn is_public_island(state: &RenderState) -> bool {
 
 /// A screen the user got goes on the screen history, newest first, with its query, as Java's `saveScreenHistory`: not a
 /// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, the rows of
-/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
-fn record_history(job: &Job<'_>, state: &RenderState) {
+/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches, and
+/// the shell's page at the address of a screen that says so is that screen's.
+fn record_history(factory: &ExecutionContextFactory, job: &Job<'_>, state: &RenderState) {
     let target = &state.url_info.target_screen;
     if !(job.enforce_request_checks || job.history)
         || !job.method.eq_ignore_ascii_case("get")
@@ -1308,6 +1316,11 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
         "rpc",
     ]
     .contains(&first)
+    {
+        return;
+    }
+    if first == "qapps"
+        && ScreenUrlInfo::parse_page(factory, job.root, &path).is_ok_and(|shown| !shown.target_screen.history)
     {
         return;
     }
@@ -1558,18 +1571,19 @@ pub(super) fn json_envelope(
     // the document; they are moved in.
     let mut envelope = serde_json::Map::new();
     envelope.insert("v".to_string(), 1.into());
-    envelope.insert(
-        "screen".to_string(),
-        serde_json::json!({
-            "path": strip(&screen_path(info)),
-            "pathList": path_list,
-            "pathTitles": path_titles,
-            "extraPathCount": extra_path_count,
-            "title": strip(&title),
-            "renderModes": render_modes,
-            "standalone": info.render_path_difference,
-        }),
-    );
+    let mut screen = serde_json::json!({
+        "path": strip(&screen_path(info)),
+        "pathList": path_list,
+        "pathTitles": path_titles,
+        "extraPathCount": extra_path_count,
+        "title": strip(&title),
+        "renderModes": render_modes,
+        "standalone": info.render_path_difference,
+    });
+    if target.update_in_place {
+        screen["updateInPlace"] = true.into();
+    }
+    envelope.insert("screen".to_string(), screen);
     envelope.insert("parameters".to_string(), parameters);
     envelope.insert("messages".to_string(), messages);
     envelope.insert("focus".to_string(), strip(focus).into());

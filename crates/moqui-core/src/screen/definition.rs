@@ -1209,6 +1209,9 @@ pub struct ScreenDef {
     pub screen_theme_type: String,
     /// `density`: `handheld`, or None for the user's density preference. The screens below inherit it in the shell.
     pub density: Option<String>,
+    /// `update-in-place`: after a save answered with this screen again the client draws what changed in the page it shows, and
+    /// does not make the page anew.
+    pub update_in_place: bool,
     /// `ai-opt-out`: an agent's render shows a placeholder in place of the screen's widgets (design-people PE-21); the
     /// root unit's `screen` element carries it to the mode macros.
     pub ai_opt_out: bool,
@@ -1768,6 +1771,7 @@ impl ScreenDef {
                 .attribute("density")
                 .map(|text| text.trim().to_string())
                 .filter(|text| !text.is_empty()),
+            update_in_place: node.attribute_is("update-in-place", "true"),
             ai_opt_out: node.attribute("ai-opt-out").is_some_and(|text| text.trim() == "true"),
             render_modes,
             text_locations: text_locations(node),

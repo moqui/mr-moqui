@@ -1396,12 +1396,18 @@
             if (containerStyle && isDynamic(containerStyle)) { delete attrs.class; attrs[":class"] = "'q-ma-sm " + (shows ? "m-field-ro " : "") + "'+" + exp(containerStyle, null, "container-style", false); }
             w("<div" + A(attrs) + ">");
         };
-        const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, style || null) }) + ">");
+        const rowOpen = (kind, style, n) => {
+            const out = {};
+            if (n) plainAttr(out, "id", at(n, "id"), n);
+            w("<div" + A(Object.assign(out, { class: cls(kind, style || null) })) + ">");
+        };
         const colOpen = (n, plain) => {
+            const id = {};
+            plainAttr(id, "id", at(n, "id"), n);
             // a size that is an expression (lg="${wide}") is bound: $mq.cols makes the classes in the browser
             if (["lg", "md", "sm", "xs"].some((key) => isDynamic(at(n, key)))) {
                 const size = (key) => (!at(n, key) ? "''" : isDynamic(at(n, key)) ? exp(at(n, key), n, key, false) : sq(at(n, key)));
-                w("<div" + A({ class: at(n, "style") || null, ":class": "$mq.cols(" + ["lg", "md", "sm", "xs"].map(size).join(",") + "," + !!plain + ")" }) + ">");
+                w("<div" + A({ ...id, class: at(n, "style") || null, ":class": "$mq.cols(" + ["lg", "md", "sm", "xs"].map(size).join(",") + "," + !!plain + ")" }) + ">");
                 return;
             }
             const hasLg = !!at(n, "lg");
@@ -1412,7 +1418,7 @@
                 hasSm ? "col-sm-" + at(n, "sm") : (hasLg || hasMd) && !plain ? "col-sm-12" : null,
                 at(n, "xs") ? "col-xs-" + at(n, "xs") : (hasLg || hasMd || hasSm) && !plain ? "col-xs-12" : null, at(n, "style") || null
             ];
-            w("<div" + A({ class: cls(...classes) }) + ">");
+            w("<div" + A({ ...id, class: cls(...classes) }) + ">");
         };
         const fieldGroup = (n) => {
             const title = at(n, "title");
@@ -2854,7 +2860,7 @@
     // m-row-gutter cancels the columns' q-px-xs on the outside (the Quasar gutter pattern; this build's q-gutter-x-*
     // rules are left-only, so the row margin is the one rule in the style sheet), keeping the boxes flush with the
     // full-width boxes above and below.
-    const containerRowMacro = stmt((node, children) => `$s.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))});\n${children}sri.write("</div>\\n");\n`);
+    const containerRowMacro = stmt((node, children) => `$s.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))}${attr(node, "id") ? ", " + wlit(node, false) : ""});\n${children}sri.write("</div>\\n");\n`);
     const rowColMacro = stmt((node, children) => `$s.colOpen(${wlit(node, false)}, false);\n${children}sri.write("</div>");\n`);
 
     const containerSplitMacro = stmt((node) => {

@@ -1374,8 +1374,53 @@ fn a_second_login_as_keeps_the_time_of_the_sign_in() {
     };
     login::internal_login_user("ada").unwrap();
     assert_ne!(second_click.session_id(), moved);
+    assert!(!is_own());
     assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
     assert_eq!(signed_in_at(), signed_in);
+}
+
+/// The session of someone who signed in as another user is no session of that user's own, on this server and by its row,
+/// until they are themselves again or that user signs in; app code cannot say otherwise.
+#[test]
+fn a_session_of_login_as_is_not_the_users_own() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    for name in ["cleo", "ada", "bob"] {
+        create_user(&facade, name, "Secret1!");
+    }
+    let guard = bind(&factory, None, None, false).unwrap();
+    let own = || (is_own(), session_is_own(&factory, &guard.session_id()));
+    login::login_user("cleo", "Secret1!").unwrap();
+    assert!(is_own());
+    login::internal_login_user("ada").unwrap();
+    set_session_attribute(SIGNED_IN_BY, None);
+    set_session_attribute_json(SIGNED_IN_BY, None);
+    update_session_attribute(SIGNED_IN_BY, |_| None);
+    assert_eq!(own(), (false, false));
+    // through a second one, and with a login of a moment between
+    login::internal_login_user("bob").unwrap();
+    let kept = identity();
+    login::internal_login_user("cleo").unwrap();
+    assert!(is_own(), "they are themselves again");
+    restore_identity(&kept);
+    assert!(!is_own());
+    login::login_user("bob", "Secret1!").unwrap();
+    assert!(is_own(), "his own password");
+    login::internal_login_user("ada").unwrap();
+    let id = guard.session_id();
+    drop(guard);
+    flush_dirty(&factory).unwrap();
+    assert!(!session_is_own(&factory, &id));
+    lock_sessions(&factory).sessions.remove(&id);
+    assert!(!session_is_own(&factory, &id), "by its row");
+    assert!(!session_is_own(&factory, "none"));
+    // the work of no web session is its user's
+    let other = factory.new_context();
+    let _other = other.enter();
+    login::internal_login_user("cleo").unwrap();
+    login::internal_login_user("ada").unwrap();
+    assert!(is_own());
 }
 
 /// A second click whose sign-in waits for its second factor: its own session has that sign-in's first step, and not the
@@ -2465,6 +2510,7 @@ fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
     assert_eq!(login::sign_in_presenter_key(&key).unwrap(), "content:P1");
     assert_eq!(current_username().unwrap().as_deref(), Some("presenter.view"));
     assert_eq!(presenter_mark().as_deref(), Some("content:P1"));
+    assert!(!is_own(), "it shows the user's pages to others");
     set_session_attribute(PRESENTER_MARK, None);
     set_session_attribute_json(PRESENTER_MARK, Some(serde_json::json!("call:P1")));
     update_session_attribute(PRESENTER_MARK, |_| None);

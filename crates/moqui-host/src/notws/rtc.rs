@@ -1272,6 +1272,7 @@ async fn run_guest(
         topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
+        latest: super::room::Latest::default(),
     });
     super::register(&slot);
     for old in past_guest_sockets(&slot.user_id) {
@@ -1463,6 +1464,7 @@ mod tests {
                     topics: Default::default(),
                     tx: tx.clone(),
                     overflow: tokio::sync::Notify::new(),
+                    latest: crate::notws::room::Latest::default(),
                 }));
                 id
             })

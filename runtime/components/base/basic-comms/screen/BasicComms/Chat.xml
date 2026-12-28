@@ -643,13 +643,17 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- whether a new room of the user and these people (userIds, comma-separated) is encrypted by default: one bit
         (org.moqui.chat.ChatKeyServices.get#EncryptionDefault, which names no device), for the unsaved first message's label,
-        New room's toggle and Start an encrypted chat -->
+        New room's toggle and Start an encrypted chat; and what the user is told they are called (WatchServices.get#UserNames), of
+        those they may start a chat with, for the head of that message -->
     <transition name="encryptionDefault" method="get" read-only="true">
         <actions><script><![CDATA[
             const ids = String(userIds || '').split(',').map((id) => id.trim()).filter((id) => id)
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.get#EncryptionDefault').parameter('userIdList', ids).call() || {}
+            const names = ids.length && !out.reasonCode ? ec.service.sync().name('org.moqui.ui.WatchServices.get#UserNames').parameters({userIdList: ids, chat: true}).call() || {} : {}
             ec.message.clearErrors()
-            ec.web.sendJsonResponse({encrypted: out.encrypted === true, reasonCode: out.reasonCode || null})
+            const mayChat = new Set(Array.from(names.chatUserIdList || []).map(String))
+            ec.web.sendJsonResponse({encrypted: out.encrypted === true, reasonCode: out.reasonCode || null,
+                names: ids.filter((id) => mayChat.has(id)).map((id) => names.nameMap[id]).filter((name) => name)})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

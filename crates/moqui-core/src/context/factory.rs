@@ -890,6 +890,12 @@ impl ExecutionContextFactory {
         self.conf().authz_names(element)
     }
 
+    /// The values that others may set of the preference `key`, which only its user sets otherwise (`user-facade` `authz`
+    /// `own-preference`); none for a preference the conf does not name.
+    pub fn own_preference(&self, key: &str) -> Option<Vec<String>> {
+        self.conf().own_preference(key)
+    }
+
     /// The root URL of a conf `webapp` for a render with no request: Java's `makeWebappHost` with no
     /// web facade. `https://` and the https host and port when its links are https ([`Self::webapp_link_https`]), else
     /// `http://` and the http ones; an empty host is `localhost`, and the default port is left out. Empty when the

@@ -627,6 +627,7 @@ impl<'a> World<'a> {
             topics: Mutex::default(),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         super::super::register(&slot);
         person.socket = Some((slot, rx));

@@ -123,6 +123,11 @@ pub const ENTITY_WATCH: &str = "entity-watch";
 /// `notws/form.rs`): values nobody saved yet, so this topic is not sent over the notify transport, neither by a member that has
 /// it nor to one, as that may keep a message in the database.
 pub const FORM_DRAFT: &str = "form-draft";
+/// Who is where in the rooms of the notification socket, between the members of a cluster that have people in the same
+/// place (moqui-host `notws/room.rs`), each sent to one member (`target`): `{"from", "places"}` the places a member has people
+/// in, `{"from", "place", "n", "people"}` those shown there, and `{"from", "place", "say"}` a short message. Where somebody is
+/// is never in the database, so this topic is not sent over the notify transport, neither by a member that has it nor to one.
+pub const ROOM_PRESENCE: &str = "room-presence";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -147,6 +152,7 @@ pub const TOPICS: &[&str] = &[
     INSTANCE_LINK,
     ENTITY_WATCH,
     FORM_DRAFT,
+    ROOM_PRESENCE,
 ];
 
 const RECENT_IDS: usize = 1024;

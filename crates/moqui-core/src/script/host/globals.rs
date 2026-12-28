@@ -112,6 +112,7 @@ const GLOBALS_JS: &str = concat!(
         assertJobChange: hidden.assertJobChange,
         jobAsksRecentAuth: hidden.jobAsksRecentAuth,
         assertRecentAuth: hidden.assertRecentAuth,
+        assertOwnPreference: hidden.assertOwnPreference,
         recentAuthAnswered: (body) => {
             let result;
             hidden.recentAuthAnswered(body, () => { result = body(); });
@@ -657,6 +658,13 @@ pub(crate) static SHIM: Shim = Shim {
         method!("UserSecurityChecks", "assertRecentAuth", [], None, assert_recent_auth),
         method!(
             "UserSecurityChecks",
+            "assertOwnPreference",
+            [OptValue, OptValue, OptValue],
+            None,
+            assert_own_preference
+        ),
+        method!(
+            "UserSecurityChecks",
             "recentAuthAnswered",
             [Callback, Callback],
             None,
@@ -778,6 +786,15 @@ fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// and has none (`service::assert_recent_auth`).
 fn assert_recent_auth(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::service::assert_recent_auth().map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.assertOwnPreference(userId, preferenceKey, preferenceValue)`: a value of a preference that only its user
+/// sets, from the rule `UserPreferenceOwn` (`user::assert_own_preference`).
+fn assert_own_preference(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let value = call.opt_text(2);
+    let refused = crate::user::assert_own_preference(&id_text(call, 0), &id_text(call, 1), value.as_deref());
+    refused.map_err(|err| HostError::message(err.message()))?;
     Ok(Ret::Undefined)
 }
 
