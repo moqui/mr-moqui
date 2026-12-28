@@ -130,12 +130,12 @@ Exact, and shared by the lanes. Change one here before changing it in code.
 
 - PARAMETER fileSource, JSON text with string values only: {kind:'drive',driveId,path,versionName?} | {kind:'mail',store,attachmentId} | {kind:'wiki',wikiPageId,attachment}. A target opened with it writes nothing; it only prefills. Everything saved is a post. Each target resolves the source again as the user.
 - component://framework/service/org/moqui/resource/DocumentSources.js: ({open, fileFor, findFiles, mailAttachments}). fileFor(source: Map|JSON text, {maxBytes = document-reader@max-bytes, infoOnly = false} = {}) -> {fileName, contentType, size, location, versionName, driveId?, path?, canWrite?} | {reasonCode: 'unavailable'|'limit', message}. message is localized, and missing and forbidden files read the same. infoOnly gives no location. Called with authorization on. In an agent run (ec.llm.inAgentRun()) it applies open()'s rules. open() is unchanged.
-- component://framework/service/org/moqui/resource/FileKinds.js: ({kindOf, adviceFor, openersFor}). kindOf(name, isDirectory) -> {fileType, icon, isEditableText}. adviceFor(name) -> localized text for doc, ppt, xls and msg, else null. openersFor(fileSource, fileName) -> openers for terminal screens, over sri.getShellProviders('fileOpeners').
+- component://framework/service/org/moqui/resource/FileKinds.js: ({kindOf, adviceFor}). kindOf(name, isDirectory) -> {fileType, icon, isEditableText}. adviceFor(name) -> localized text for doc, ppt, xls and msg, else null. Beside it FileOpeners.js: openersFor(fileSource, fileName) -> [{name, label, icon, url, sequence}] for terminal screens, over sri.getShellProviders('fileOpeners'), with fileSource in the url.
 - Rust moqui_lib::resource: pub const TEXT_EXTENSIONS: &[&str]; pub fn is_editable_text_name(filename: &str) -> bool (a text content type, or a listed extension). Host member ec.resource.isEditableTextFilename(filename): boolean. content_type_for_name and isTextFilename are unchanged.
 - Rows of FileServices.list#Folder and find#Resources, DriveServices.find#FileRows and the item of get#ItemDetail gain isEditableText. get#ResourceInfo isText follows isEditableTextFilename. Removed: ironstone.commons.DriveServices.get#FileType and org.moqui.comms.FilePickerServices.get#FileType.
 - DriveServices.get#ItemText: + out crlf Boolean. DriveServices.create#TextFile: + in crlf Boolean. m-text-area: + prop fileName (file-name), used by editor-type code.
 - shell-providers element <file-opener name label icon screen extensions="xlsx,csv" dialog="true|false" condition-service sequence/>. The screen-extend key is name. The condition service has offer#QuickCreate's contract (in kind = name, out offer). In the shell data: providers.fileOpeners [{name, label, icon, url, extensions, dialog, sequence}], and a new PROVIDER_KINDS entry fileOpeners.
-- WebrootExt.js: moqui.files.openers(source, fileName) -> openers, one per name, the current app's first, by sequence. moqui.files.opener(name) -> opener|null. moqui.files.open(opener, source, params) uses moqui.ext.run. Component m-file-openers: props source, name, as ('items'|'button'); emits open before it opens, so the host closes its own dialog first; renders nothing with no opener.
+- WebrootExt.js: moqui.files.openers(source, fileName) -> openers, one per name, the current app's where it takes the file, else another app's, by sequence. moqui.files.opener(name) -> opener|null, for a screen opened with no file only, as it does not look at the extension. moqui.files.open(opener, source, params) uses moqui.ext.run. Component m-file-openers: props source, name, as ('items'|'button'); emits open before it opens, so the host closes its own dialog first; renders nothing with no opener.
 - file-opener names: calcgrid (xlsx xlsm xlsb ods csv tsv; page; Commons/CalcGrid under the `files` profile, Insights/CalcGrid and Dashboards/CalcGrid), page `Make a page` (docx odt rtf epub pptx odp html htm md markdown txt; dialog; Commons/PageImport), calendar (ics; page; Commons/Settings/Calendars), contacts (vcf vcard csv; page; Commons/Contacts/Import/Source?fresh=Y), mail (eml mbox; dialog; Comms or BasicComms/Settings/MailAccounts/Import), map (geojson topojson esrijson gpx kml gml wkt wkb; page; maps/Browse), board (png jpg jpeg webp gif heic heif tif tiff bmp pdf excalidraw mmd mermaid; page; Comms or BasicComms/Boards/Board).
 - org.moqui.resource.DocumentServices.convert#Document (Rust, allow-remote=false, view, read-only, transaction=ignore). In: fileName*, contentType, location (the caller checked access) or content (uploaded file, stream or bytes), split Boolean=false (EPUB only). Out: title, format, sectionList [{title, markdown, filenameList}] (one item unless split), imageList [{filename, contentType, size, content: stream}], noteList [localized text], reasonCode, message. Markdown names a picture ![alt](_attachments/<filename>); filename is [a-z0-9._-] and unique in the answer. Call it with no transaction in place.
 - convert#Document reasonCode: busy, timeout, canceled, limit, malformed, encrypted, unsupportedFormat, featureOff, unavailable. Limits: input document-reader@max-bytes, 64 MiB expanded, 1,000 members, 1 MiB of Markdown a page, 200 pictures, 10 MiB each, 32 MiB together. Text past a limit is refused; a picture past one leaves its alt text and is counted in noteList.
@@ -144,7 +144,7 @@ Exact, and shared by the lanes. Change one here before changing it in code.
 - org.moqui.resource.WikiServices.import#WikiPage (allow-remote=false, transaction=ignore). In: fileSource | file FileItem, wikiSpaceId (default the user's notes space), parentPath, pageName, split Boolean, keepOriginal Boolean. Out: wikiSpaceId, wikiPageId, pagePath, pageCount, imagesKept, warningList, failedPaths. Internal: keep#ImportedPage (one transaction a page) and save#PageFiles {wikiPageId, fileList [{filename, content}], versionNote} -> {filesKept, failedList}, in place of save#CaptureImages.
 - WikiPageName.js: + cleanName(text, maxChars=80, maxBytes=200), freePageName(wikiSpaceId, parentPath, name). MalwareServices.scan#File content also takes a stream.
 - Screen component://mr-boss/screen/Commons/PageImport.xml: parameters fileSource (none: a file field), wikiSpaceId, parentPath; transition importPage (post, begin-transaction=false). m-rich-text: + prop imageSource: Function(src) => display URL or null, used by an image node view and never written to the document.
-- org.moqui.resource.FileServices.upload#Resource: + in expectedDigest (one file, conflictPolicy replace); + out conflict, gone, currentDigest, with save#Text's meaning. FileServices.convert#ImageFile {driveId, path} -> {newPath, name, size} (PNG beside the original, keepBoth).
+- org.moqui.resource.FileServices.upload#Resource: + in expectedDigest (one file, conflictPolicy replace; the right is asked at the file, so an edit share on that file alone is enough); + out conflict, gone, currentDigest, with save#Text's meaning; uploadedList is empty on a conflict, and the new digest is not answered (take it with ec.resource.digest). The same content counts as saved when it is given as bytes, not as a stream. FileServices.convert#ImageFile {driveId, path} -> {newPath, name, size} (PNG beside the original, keepBoth; allow-remote=false, transaction=ignore, so call it from a transition with begin-transaction=false; a picture a PNG cannot hold is refused).
 - org.moqui.calc.CalcServices.open#CalcDocument: workbookBytes alone is allowed under a profile to an author under it (`may_author`, below); + out asValues Boolean, leftOut List, lost List. New condition service org.moqui.calc.CalcServices.offer#FileOpener {kind} -> {offer}.
 - CalcGrid.xml transitions: calcOpenFile (post: fileSource, profileId) -> open's answer + {file: {name, digest, asValues, leftOut, lost, canReplace, folder}}. calcSaveFile (post: roomId, profileId, fileSource, mode copy|replace, name, expectedDigest) -> {name, path, driveId, fileSource, digest} | {conflict, gone, currentDigest}. A copy goes beside the original, or to My files where the user may not write there or the source is no drive.
 - Rust moqui_calc::book::workbook_model(bytes, name) -> Result<Opened, Error>; struct Opened {model, left_out, lost, as_values}. moqui_calc::delimited::{is_delimited, model}, called inside workbook_model_here so it runs in the parse process.
@@ -205,7 +205,7 @@ Where the lanes disagreed or the code refuted a design.
 
 - Removed: open#FileSource and read#UserDocument as services, windowed byte reads, the asLocation option. fileFor in the script module covers all of it.
 - Removed: the host members documentMarkdown and readDocumentPreview; both are services.
-- Removed: `sources` and `permission` on file-opener, and FileOpeners.js as a file of its own.
+- Removed: `sources` and `permission` on file-opener.
 - Removed: $root.openScreenDialog; moqui.ext.run already opens a screen in the shell dialog.
 - Removed: importPage in Knowledge.xml, importNote in Notes.xml, get#PageImportOptions, and a second import form. Also separate `Knowledge page` and `Note` entries: one `Make a page` with a choice of space.
 - Removed: Boards/AddFile, add#BoardFile, find#BoardChoices, save#BoardImages, fileMap in edit#CollabBoard, WikiBoardDraw.pictures and WikiBoardTools.addPictures.
@@ -222,6 +222,25 @@ Where the lanes disagreed or the code refuted a design.
 ## Step detail
 
 D4 (the `files` profile and the Commons mount) is in [Steps](#steps) and [Interfaces](#interfaces).
+
+### Built
+
+Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What later steps build on:
+
+- **Openers.** A target declares `<file-opener>` in its app root ([Qvt-Client, Openers of a file](../docs/ui/Qvt-Client.md)), and its
+  screen calls `fileFor`. In the terminal every opener is a link to its page, so a target with `dialog="true"` must work as a page too.
+  The first step that declares a target adds it to a committed spec of `KnowledgeTui`, `MessageDetail` or `Mail.qvue`, which only had a
+  check by hand. `openersFor` has cost 2 to 3 s in a debug build for the first terminal page with attachments (`PagesTui`): time it in the full run.
+- **fileFor** asks access in transactions of its own, so rows the caller has not committed are not seen. An `agent-apps` session over
+  SSH has no agent origin, so it counts as the person's own session, as for a download.
+- **Text.** `create#TextFile` `crlf` decides only new and changed lines; an unchanged line keeps its end. `RecordFiles` shows neither
+  the advice nor an SVG from its text yet (B2), and `get#Preview` answers kind none for an SVG.
+- **html_md.** With `document`, `resolve` that gives nothing keeps a picture's alt text and a link's words. Hidden elements, nav, forms and
+  `<svg>` are dropped, so an EPUB's `<svg><image>` is turned into `<img>` first. `Pick::Article` takes the first article: the rule
+  "only when there is exactly one" is the caller's. Readers may write `<ol start>`, `<li value>`, `<s>`, `colspan`, `rowspan`, `<pre>` and a
+  list right in a list. Bold and italic that overlap within a word may lose the italic.
+- **Reader text.** Raise `document::TEXT_VERSION` whenever the text of an Office, EPUB or RTF reader changes again.
+- **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)
 
