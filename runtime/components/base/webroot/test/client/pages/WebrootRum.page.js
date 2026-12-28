@@ -593,14 +593,25 @@ test("nothing is recorded on a private page, of the way to it or of what names i
         assert.deepEqual(flushed("/rum/replay"), [], "the replay does not go on");
         assert.equal(recordings, 1);
 
+        // a page of another address that has a private one behind it ends its own, once: what the recorder tells after is not kept
+        await load("private-behind");
+        await Promise.resolve(); await Promise.resolve();
+        assert.equal(moqui.rum.replayStatus.state, "recording");
+        moqui.rum.endReplay(); moqui.rum.endReplay();
+        assert.equal(moqui.rum.replayStatus.state + " " + moqui.rum.replayStatus.reason, "stopped private page");
+        assert.equal(disposed, 2);
+        emit({ type: 3, timestamp: 3000, data: {} });
+        assert.deepEqual(flushed("/rum/replay"), []);
+
         // a page that opens on a private one records no replay, wherever it goes from there
         history.replaceState(null, "", "/qapps/village");
         await load("private-start");
         await Promise.resolve(); await Promise.resolve();
         history.replaceState(null, "", "/qapps/orders");
         moqui.rum.flush();
-        assert.equal(recordings, 1);
+        assert.equal(recordings, 2);
         assert.equal(moqui.rum.replayId, undefined);
+        moqui.rum.endReplay();
     } finally {
         box.remove();
         history.replaceState(null, "", previous.url);

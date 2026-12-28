@@ -232,7 +232,8 @@ and for each page.
 - **On a private page** `WebrootRum.js` records no event, attempt, task, error, navigation, request or page load, and sends
   no `traceparent`. As the page comes to one, an open attempt, a form with input and a click that waits for its answer are
   forgotten, and the navigation that leads there ends without a record. A session replay stops, for the rest of that page
-  load, and none starts on such a page.
+  load, and none starts on such a page. A page of another address with a private page behind it calls
+  `moqui.rum.endReplay()` before it shows anything of that, which ends the replay in the same way.
 - **On any other page** a request to a private path, a slow resource from one, a click on a link to one and an error whose
   message or stack names one are left out, as a private page can lie behind another.
 - **The server** drops the same of what a browser sends, as a page's word is not enough: each span and log record with a private path
