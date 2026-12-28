@@ -424,6 +424,13 @@ fn a_hook_asks_the_providers_of_the_suite_each_with_its_own_context() {
     };
     let all = every("home-source");
     assert_eq!((&all["sources"], &all["of"]), (&json!(["work.home"]), &json!([null])));
+    // one that apps of two suites register is each suite's own
+    let both = every("record-lookup");
+    assert_eq!(
+        both["sources"],
+        json!(["shared.lookup", "shared.lookup", "house.lookup"])
+    );
+    assert_eq!(both["of"], json!([null, "House:any", "House:any"]));
     let reached = suites.ask("bob", "/apps/Maps/ask", Some("house"), "chat-target");
     assert_eq!(reached["refused"], json!(["carol", "eve"]));
     assert_eq!(every("chat-target")["refused"], reached["refused"]);
