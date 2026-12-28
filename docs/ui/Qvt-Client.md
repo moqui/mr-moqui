@@ -159,8 +159,8 @@ other, and one with a `required` parameter is in neither.
   but for a form with a field of that name, whose value goes. Under a root that checks writes such a field may hold only the page's
   own value: for the choice of another one (the household a record moves to) give the field another name, such as `toPlaceId`. A
   template gets it with `getPageParameterMap()` of a URL.
-- **Requests of the page.** Every request of `moqui.request` to this site, and of a fetch or an upload of a screen's own that takes
-  `moqui.tabHeaders()`, has the header `X-Moqui-Page-Parameters` (`placeId=PLACE_B`, a query string). The server reads it only for a path under
+- **Requests of the page.** Every request of `moqui.request` and `moqui.fetchHere` to this site, and of a fetch or an upload of a screen's
+  own that takes `moqui.tabHeaders()`, has the header `X-Moqui-Page-Parameters` (`placeId=PLACE_B`, a query string). The server reads it only for a path under
   a root that declares the name, and only where the request does not say it itself; then it is a parameter of the request as any
   other. What a response saved in the session for the next request (`save-parameters`) never counts: that one may be another tab's.
   What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.

@@ -106,6 +106,25 @@ test("a fetch that follows no redirect asks once more after one, and then refuse
     } finally { window.fetch = prior; }
 });
 
+test("that fetch says what the page was opened for, to this site alone, beside the caller's own headers", async () => {
+    const [prior, kept] = [window.fetch, moqui.pageParameters], asked = [];
+    window.fetch = async (url, options) => {
+        const headers = new Headers(options.headers);
+        asked.push([headers.get(moqui.PAGE_PARAMETERS), headers.get("Accept"), options.method]);
+        return options.redirect === "manual" ? { type: "opaqueredirect", status: 0 } : new Response("{}");
+    };
+    try {
+        moqui.pageParameters = { placeId: "P 1" };
+        await moqui.fetchHere("/apps/home/save", { method: "POST" });
+        await moqui.fetchHere(window.location.origin + "/apps/home/data", { headers: { Accept: "text/html" } });
+        await moqui.fetchHere("/apps/home/data", { headers: new Headers({ Accept: "text/html", [moqui.PAGE_PARAMETERS]: "placeId=P2" }) });
+        await moqui.fetchHere("https://elsewhere.test/data", { headers: { Accept: "text/html" } });
+        const twice = (one) => [one, one];
+        assert.deepEqual(asked, [...twice(["placeId=P%201", null, "POST"]), ...twice(["placeId=P%201", "text/html", undefined]),
+            ...twice(["placeId=P2", "text/html", undefined]), ...twice([null, "text/html", undefined])]);
+    } finally { [window.fetch, moqui.pageParameters] = [prior, kept]; }
+});
+
 test("search text round trips with encoding and repeated names", () => {
     const text = moqui.objToSearch({ a: "x y&z", b: ["1", "2"], c: null, d: 0 });
     assert.equal(text, "a=x%20y%26z&b=1&b=2&d=0");

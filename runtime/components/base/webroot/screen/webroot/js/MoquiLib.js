@@ -400,11 +400,18 @@
 
         // A fetch whose answer must come from the very address asked, so it follows no redirect. One redirect is asked again:
         // a request on its way while the browser got a new session cookie is sent round with that cookie, to the same
-        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error".
+        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error". To this site it has the
+        // headers of the page's own requests (tabHeaders) beside those given, which stay as they are.
         fetchHere: async (url, options) => {
-            const answer = await root.fetch(url, Object.assign({}, options, { redirect: "manual" }));
+            const init = Object.assign({}, options);
+            const own = moqui.isOtherSite(url) ? [] : Object.entries(moqui.tabHeaders());
+            if (own.length) {
+                init.headers = new root.Headers(init.headers);
+                own.forEach(([name, value]) => { if (!init.headers.has(name)) init.headers.set(name, value); });
+            }
+            const answer = await root.fetch(url, Object.assign({}, init, { redirect: "manual" }));
             if (answer.type !== "opaqueredirect") return answer;
-            return root.fetch(url, Object.assign({}, options, { redirect: "error" }));
+            return root.fetch(url, Object.assign({}, init, { redirect: "error" }));
         },
 
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
