@@ -221,7 +221,18 @@ function classifyHttpFailure(alias, status, jsonBody, rawText) {
     return codedError("MODEL_UNAVAILABLE", "Model gateway failed for alias '" + alias + "' with HTTP " + status + ": " + errMsg)
 }
 
+// Whether no model works for the current user: from outside, or a guarded account (docs/ai/Guarded-Accounts.md). The gateway
+// knows only the key's user, so it is asked here. Nobody signed in is a job or the system.
+function modelsRefused() {
+    if (typeof ec === "undefined" || !ec || !ec.user || !ec.user.userId) return false
+    if (ec.user.hasPermission("GUARDED_ACCOUNT")) return true
+    const out = ec.service.sync().name("org.moqui.chat.ChatServices.get#ExternalUsers")
+        .parameter("userIdList", [ec.user.userId]).disableAuthz().call()
+    return !out || out.anyExternal !== false
+}
+
 function callModel(params) {
+    if (modelsRefused()) throw codedError("MODEL_REFUSED", "The models are not available to this user")
     const alias = String(params && params.alias || "").trim()
     if (!alias) throw codedError("MODEL_INVALID_REQUEST", "alias is required")
 

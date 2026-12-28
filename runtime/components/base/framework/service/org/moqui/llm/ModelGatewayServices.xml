@@ -20,7 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Run one chat completion call through the OpenAI-compatible /llm/v1 gateway using a configured
             alias. Enforces one-run-per-key idempotency when idempotencyKey is set, validates parsed JSON output
             against responseSchema when provided, and fails loudly with coded errors (MODEL_ALIAS_UNBOUND,
-            MODEL_UNAVAILABLE, MODEL_SCHEMA_MISMATCH, MODEL_INVALID_REQUEST) instead of returning empty results.</description>
+            MODEL_UNAVAILABLE, MODEL_SCHEMA_MISMATCH, MODEL_INVALID_REQUEST, and MODEL_REFUSED for a user no model works
+            for, docs/ai/Guarded-Accounts.md) instead of returning empty results. The gateway counts the call for the user of
+            the API key, and an answer kept for an idempotencyKey is given to whoever asks with the same alias and key: put in
+            the key what the answer depends on, the user's id too when it is for one user.</description>
         <in-parameters>
             <parameter name="alias" required="true"><description>Model gateway alias name</description></parameter>
             <parameter name="messages" type="List" required="true"><description>List of OpenAI-compatible chat messages [{role, content}]</description></parameter>
