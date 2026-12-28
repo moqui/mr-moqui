@@ -173,3 +173,36 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
     run::submit_started(&factory, &started)?;
     Ok(BTreeMap::from([("runId".to_string(), Value::string(&started.run_id))]))
 }
+
+#[cfg(test)]
+mod tests {
+    use moqui_core::context::ExecutionContextFactory;
+
+    use super::*;
+
+    /// A `!` command starts the user's `assist`, else the first agent that is listed, of those offered to them.
+    #[test]
+    fn the_agent_of_a_command_is_one_the_user_is_offered_and_none_begins_with_one_that_is_not_listed() {
+        let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf><llm-facade/></moqui-conf>");
+        let facade = moqui_core::testing::open();
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        let agent = |fields: &[(&str, &str)]| {
+            let mut row = facade.make_value("moqui.agent.AgentDefinition").unwrap();
+            row.set("surfaces", Value::string("chat"));
+            for (name, value) in fields {
+                row.set(*name, Value::string(*value));
+            }
+            row.create(&facade).unwrap();
+        };
+        let found = || agent_for(&facade, "ann").unwrap().map(|agent| agent.agent_id);
+        agent(&[("agentId", "a-hidden"), ("isListed", "N")]);
+        assert_eq!(found(), None);
+        agent(&[("agentId", "b-open")]);
+        assert_eq!(found().as_deref(), Some("b-open"));
+        agent(&[("agentId", "assist"), ("usePermissionId", "TestOffer")]);
+        assert_eq!(found().as_deref(), Some("b-open"));
+        crate::run::test_support::grant(&facade, "ann", "TestOffer");
+        assert_eq!(found().as_deref(), Some("assist"));
+    }
+}

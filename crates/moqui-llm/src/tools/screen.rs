@@ -1023,6 +1023,32 @@ mod tests {
         assert_eq!(command_of(&json!({})).unwrap(), ScreenCommand::default());
     }
 
+    /// What an agent with `screenPaths` may be told of: a screen under one of them with nothing of another over it.
+    #[test]
+    fn an_answer_is_shown_only_from_the_screens_the_agent_may_be_at() {
+        let agent = AgentDef {
+            screen_paths: vec!["/apps/Warehouse".to_string(), "/apps/Shipping".to_string()],
+            ..AgentDef::default()
+        };
+        let at = |path: &str, over: bool| ScreenAnswer {
+            path: path.to_string(),
+            over,
+            ..ScreenAnswer::default()
+        };
+        assert!(is_shown(&agent, &at("/qapps/Warehouse/Home", false)));
+        assert!(!is_shown(&agent, &at("/apps/Warehouse/Home", true)), "the palette");
+        assert!(!is_shown(&agent, &at("/apps/Accounting", false)));
+        assert!(
+            !is_shown(&agent, &ScreenAnswer::default()),
+            "an answer that names no path"
+        );
+        assert!(is_shown(&AgentDef::default(), &at("/apps/Accounting", true)));
+        let ToolOutcome::Failed(text) = elsewhere(&agent) else {
+            panic!("not a failure");
+        };
+        assert!(text.contains("/apps/Warehouse, /apps/Shipping"), "{text}");
+    }
+
     /// A filter in one call (set and do Find) that failed on a field out of reach is run again with the find open; any
     /// other failure, or a call that does not press Find, is answered as it is.
     #[test]
