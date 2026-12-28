@@ -101,6 +101,7 @@ pub mod secret_access;
 mod security_checks;
 pub(crate) mod semaphore;
 pub mod shell;
+mod sends;
 mod sign_in_policy;
 mod sip_credential;
 pub mod speech;
