@@ -29,6 +29,9 @@
 //! the screen, the user's own save is. When the user's page follows (the drawer's `screen.follow`), the session's
 //! follow events are stored events of the run. The session's state is kept on the conversation after each call, so a
 //! later run or another node opens where this one stood.
+//!
+//! An agent with `screenPaths` is kept to those screens ([`AgentDef::may_be_at`]): a `go` elsewhere runs nothing, and
+//! what a press, a key or the user's own page led to elsewhere is not told, kept or followed.
 
 use std::sync::Arc;
 
@@ -39,7 +42,7 @@ use super::screen_tool::{ScreenBinding, HIDDEN, VALUE_CHARS};
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind};
 use crate::assist::FollowStamp;
-use crate::run::context::{ScreenHandle, TurnContext};
+use crate::run::context::{AgentDef, ScreenHandle, TurnContext};
 use crate::run::screen_note;
 use crate::screen::{
     self, ApprovalGrant, OpenSpec, PendingWrite, PostedOrigin, PostedValue, ScreenAnswer, ScreenCommand, ScreenError,
@@ -118,17 +121,22 @@ impl AgentTool for ScreenTool {
             Ok(command) => command,
             Err(problem) => return ToolOutcome::Failed(problem),
         };
+        // judged before the path is looked up, so that nothing is said of what is there
+        if command.go.as_deref().is_some_and(|path| !ctx.agent.may_be_at(path)) {
+            return elsewhere(ctx.agent);
+        }
         command.agent_id.clone_from(&ctx.agent.agent_id);
         command.run_id = ctx.run.map(|run| run.run_id.clone());
         // a go that is not a screen the user may open runs nothing: the screen as it is, and why, with the nearest
         // screens of the user's menus when the path names none (as the data tool's no_screen does)
         let refused = command.go.as_deref().and_then(|path| {
             screen::refused_screen_path(&factory, path).err().map(|refused| {
-                let near = if refused.missing {
+                let mut near = if refused.missing {
                     super::apps::nearest_screens(ctx, path, 3)
                 } else {
                     Vec::new()
                 };
+                near.retain(|path| ctx.agent.may_be_at(path));
                 if near.is_empty() {
                     refused.message
                 } else {
@@ -163,6 +171,9 @@ impl AgentTool for ScreenTool {
             Ok(answer) => answer,
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
+        if !is_shown(ctx.agent, &answer) {
+            return elsewhere(ctx.agent);
+        }
         // a filter in one call (`set` its find fields, `do` Find): the set ran before the list's find was open and
         // named a field out of reach, so the find opens first and the set and the press run again, the description's
         // steps (do Find, set its fields, do Find)
@@ -175,12 +186,18 @@ impl AgentTool for ScreenTool {
                 ..ScreenCommand::default()
             };
             let opened = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &open);
+            if opened.as_ref().is_ok_and(|opened| !is_shown(ctx.agent, opened)) {
+                return elsewhere(ctx.agent);
+            }
             if let Some(opened) = opened.ok().filter(|opened| opened.ok && opened.held.is_none()) {
                 let again = ScreenCommand {
                     go: None,
                     ..command.clone()
                 };
                 let retried = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &again);
+                if retried.as_ref().is_ok_and(|retried| !is_shown(ctx.agent, retried)) {
+                    return elsewhere(ctx.agent);
+                }
                 let mut events = std::mem::take(&mut answer.follow);
                 events.extend(opened.follow.iter().cloned());
                 // the session now has the find open: an answer that is not the retried one is the opened one, with why
@@ -278,6 +295,22 @@ impl AgentTool for ScreenTool {
             Err(error) => ToolOutcome::Failed(format!("the approval could not be read: {error}")),
         }
     }
+}
+
+/// Whether the agent may be told of `answer`: the session stands on one of its screens, with nothing of another over
+/// it.
+fn is_shown(agent: &AgentDef, answer: &ScreenAnswer) -> bool {
+    agent.screen_paths.is_empty() || (agent.may_be_at(&answer.path) && !answer.over)
+}
+
+/// The answer of a call that asked for, or came to, a screen the agent may not be at: where it may be, and nothing
+/// else. The session stays where it is, and a `go` to one of those takes it from there.
+fn elsewhere(agent: &AgentDef) -> ToolOutcome {
+    ToolOutcome::Failed(format!(
+        "This agent works only in the screens under {}. This is not one of them, so nothing of it is told: go to one of \
+         those.",
+        agent.screen_paths.join(", ")
+    ))
 }
 
 /// The tools of the page an answer came to, by a `go` or by a press that led there.
@@ -690,6 +723,14 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             let llm = crate::facade(factory);
             answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
             answer.text = crate::prompt::elide_markers(&answer.text);
+            if !is_shown(ctx.agent, &answer) {
+                // where the save led is a screen the agent may not be at: it is told how the save came out, no more
+                answer = ScreenAnswer {
+                    ok: answer.ok,
+                    text: answer.text.rsplit('\n').next().unwrap_or_default().to_string(),
+                    ..ScreenAnswer::default()
+                };
+            }
             approval::finish(
                 ctx,
                 &grant.approval_id,
@@ -772,6 +813,7 @@ fn refresh(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, write: 
         ..ScreenCommand::default()
     };
     match sessions.command(&session_id, &ctx.user.user_id, &command) {
+        Ok(answer) if !is_shown(ctx.agent, &answer) => {}
         Ok(answer) => {
             if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
                 keep_state(ctx, factory, &conversation_id, &answer.state);
@@ -846,7 +888,7 @@ fn run_command(
     sessions: &dyn ScreenSessions,
     handle: &mut ScreenHandle,
     user: &crate::run::context::UserRef,
-    agent: &crate::run::context::AgentDef,
+    agent: &AgentDef,
     follow: bool,
     command: &ScreenCommand,
 ) -> Result<ScreenAnswer, ScreenError> {
@@ -869,7 +911,7 @@ fn open_spec(
     factory: &ExecutionContextFactory,
     handle: &ScreenHandle,
     user: &crate::run::context::UserRef,
-    agent: &crate::run::context::AgentDef,
+    agent: &AgentDef,
     follow: bool,
     command: &ScreenCommand,
 ) -> OpenSpec {
@@ -895,6 +937,7 @@ fn open_spec(
             .start_path
             .clone()
             .filter(|path| screen::path_problem(path).is_none())
+            .or_else(|| agent.screen_paths.first().cloned())
             .unwrap_or_else(|| screen::DEFAULT_START_PATH.to_string()),
         columns: handle.size.map_or(screen::DEFAULT_COLUMNS, |(columns, _)| columns),
         rows: command

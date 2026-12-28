@@ -1035,6 +1035,16 @@ impl Session {
         &self.overlays
     }
 
+    /// Whether something that is not of the screen at [`Self::path`] is open over it: the palette, whose rows are of
+    /// all the user's apps, the messages of the screens before, the tray, or a form of the Create menu.
+    pub fn shows_other_screens(&self) -> bool {
+        self.overlays.iter().any(|overlay| match overlay {
+            Overlay::Palette(_) | Overlay::Messages => true,
+            Overlay::Dialog(id) => id == shell::TRAY || id == shell::QUICK,
+            _ => false,
+        })
+    }
+
     pub fn top_overlay(&self) -> Option<&Overlay> {
         self.overlays.last()
     }
