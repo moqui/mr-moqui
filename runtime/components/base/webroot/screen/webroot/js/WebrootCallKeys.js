@@ -28,6 +28,11 @@
  *   own, made and sent to the others on each rotation (its KID its leg's key index and its own epoch), and
  *   hands each to deliver({kid, key, useAfterMs}) after the others have it (the first at once, a later one to use a
  *   second on). dropSender(legId) ends it. This page's own device is never sent a key of its own legs.
+ * - **Tabs of one browser.** Two tabs of the user in the call share the browser's device, so no Olm event goes from one to
+ *   the other. While the roster has a leg of another tab on this device, each new key goes to that too, over the tabs'
+ *   channel in the browser (moqui.crypto.tellTabs), never to the server. It is taken by the same rules: the leg on the
+ *   roster is this user's, on this device, and the KID has its key index. Nothing is stored: a tab has the keys while it is
+ *   in the call.
  *
  * The API: supported(), elsewhere() (an app window of the desktop client, whose shell holds the device and so takes the
  * encrypted calls), prepare() (Promise<{cryptoDeviceId, scriptTransform: true}>, or a rejection with reasonCode and
@@ -214,6 +219,7 @@
                     state.error = t("The call's keys could not be sent") + ": " + ((err && (err.errors || err.message)) || err);
                 }
             }
+            await tellOwnTabs(me, content);
             base.fill(0);
             if (worker !== activeWorker || state.legId !== legId) return;
             state.epoch = epoch;
@@ -252,6 +258,17 @@
         return Array.from(others.entries()).map(([userId, deviceIds]) => ({ userId, deviceIds }));
     }
 
+    /** A key for the user's other tabs in the call in this browser: legs on this page's own device that are not this page's. */
+    async function tellOwnTabs(me, content) {
+        const others = Array.from(roster.values()).filter((r) => r.legId !== me.legId && !senders.has(r.legId) && r.userId === me.userId && r.deviceId === me.deviceId);
+        if (!others.length || !moqui.crypto.tellTabs) return;
+        try {
+            await moqui.crypto.tellTabs(EVENT, content);
+        } catch (err) {
+            state.error = t("The call's keys could not be sent") + ": " + ((err && (err.errors || err.message)) || err);
+        }
+    }
+
     /** A new key of another sender of this page (on the roster, under this page's device), sent to the others first. */
     async function rotateSender(legId, s, me) {
         const r = roster.get(legId);
@@ -262,9 +279,11 @@
         const key = toBase64(base);
         base.fill(0);
         const targets = targetsBut(me);
+        const content = { callSessionId: state.callSessionId, callLegId: legId, kid, epoch, suite: 4, key };
+        await tellOwnTabs(me, content);
         if (targets.length) {
             try {
-                await moqui.crypto.sendToDevices(targets, EVENT, { callSessionId: state.callSessionId, callLegId: legId, kid, epoch, suite: 4, key });
+                await moqui.crypto.sendToDevices(targets, EVENT, content);
             } catch (err) {
                 state.error = t("The call's keys could not be sent") + ": " + ((err && (err.errors || err.message)) || err);
                 return;
@@ -323,7 +342,7 @@
         const c = event.content || {};
         const leg = roster.get(c.callLegId);
         const kid = Number(c.kid);
-        if (!leg || c.callLegId === state.legId) return false;
+        if (!leg || c.callLegId === state.legId || senders.has(c.callLegId)) return false;
         if (leg.userId !== event.senderUserId || leg.deviceId !== event.senderDeviceId) return false;
         if (!Number.isSafeInteger(kid) || Math.floor(kid / KID_SPAN) !== leg.keyIndex || Number(c.suite || 4) !== 4) return false;
         for (const r of roster.values()) if (r.legId !== leg.legId && r.keyIndex === leg.keyIndex) return false;

@@ -99,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/AnswerQueues#amybr" pin="5729436a"/>
             <link type="designs" ref="framework:story/CallRouting#aqmgd" pin="38939c69"/>
         </element>
-        <element id="en6bc" kind="button" label="Move to this device, Leave, End for everyone">
+        <element id="en6bc" kind="button" label="Move to this device, Join here too, Leave, End for everyone">
             <response>a call moved goes on here and ends on the other device; a call that is ended is over for
                 all</response>
             <link type="designs" ref="story/MeetInCalls#a5cpt" pin="cf8d9acb"/>

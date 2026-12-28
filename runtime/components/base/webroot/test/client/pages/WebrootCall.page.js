@@ -182,6 +182,249 @@ test("Move to this device: offered for a call the user is in on another device; 
     assert.deepEqual(state.movedAway, { callSessionId: "C1" });
 });
 
+// Two tabs of one person are two in a call (join#Call tab), told apart by four digits
+const tabs = (id, extra) => view(id, Object.assign({ kind: "group", myLegId: "L7", participants: [
+    { userId: "ann", displayName: "Ann", inCall: true, legs: [{ callLegId: "L1", status: "answered", type: "web", live: true, tab: "a3f2" },
+        { callLegId: "L7", status: "answered", type: "web", live: true, tab: "9b7e" }] },
+    { userId: "bob", displayName: "Bob", inCall: true, legs: [{ callLegId: "L2", status: "answered", type: "web", live: true, tab: "c1d2" },
+        { callLegId: "L3", status: "answered", type: "web", live: true, tab: "d4e5" },
+        { callLegId: "S3", status: "answered", type: "screen", screenOfLegId: "L3" }] }] }, extra || {}));
+
+test("a person in a call with two tabs has the tab with their name; the user's own other is told as theirs and not heard until asked", () => {
+    reset();
+    const dock = moqui.qvtComponents["m-call"], tile = (legId) => dock.computed.tiles.call({ call: state, remotes: Object.values(state.remotes), phoneLegs: new Set() }).find((one) => one.legId === legId);
+    Object.assign(state, { current: "T1", legId: "L1", phase: "connected", calls: { T1: view("T1") } });
+    try {
+        call.remote("L2");
+        assert.equal(tile("L2").name, "Bob");
+        call.remember(tabs("T1"));
+        for (const id of ["L3", "L7"]) call.remote(id);
+        assert.deepEqual(["L2", "L3", "L7", "S3"].map((id) => call.nameOf(id)), ["Bob · c1d2", "Bob · d4e5", "Your tab 9b7e", "Bob · d4e5"]);
+        assert.equal(tile("L2").name, "Bob · c1d2", "who was there by one name has the other now");
+        // the sound of the own other tab, and of nobody else, is off until it is turned on; each tab has a volume of its own
+        assert.deepEqual(["L2", "L3", "L7"].map((id) => call.volumeOf(id)), [1, 1, 0]);
+        assert.deepEqual([tile("L7").own, tile("L7").heard, tile("L3").own], [true, false, false]);
+        dock.methods.hearTab(tile("L7"));
+        call.setVolume("L3", 0.3);
+        assert.deepEqual(["L2", "L3", "L7"].map((id) => call.volumeOf(id)), [1, 0.3, 1]);
+        // one tab of Bob's gone: what was set for it holds for the one there
+        const one = tabs("T1");
+        one.participants[1].legs = [{ callLegId: "L3", status: "left", type: "web" }, { callLegId: "L4", status: "answered", type: "web" }];
+        call.remember(one);
+        assert.deepEqual([call.nameOf("L4"), call.volumeOf("L4")], ["Bob", 0.3]);
+        // what is said in a tab is captioned with it
+        call.remember(tabs("T1"));
+        call.onCaption({ rtc: "caption", leg: "L2", seq: 1, name: "Bob", text: "Hello" });
+        call.onCaption({ rtc: "caption", leg: "L7", seq: 1, name: "Ann", text: "Me" });
+        assert.deepEqual(state.captions.lines.slice(-2).map((line) => line.name), ["Bob · c1d2", "Your tab 9b7e"]);
+        // the people: a row for each tab, with its own hand
+        state.remotes.L3.hand = true;
+        const list = Object.assign({ call: state }, dock.methods), rows = list.peopleRows(state.calls.T1);
+        assert.deepEqual(rows.map((row) => [row.name, row.first, list.handOf(row)]), [["Ann · this tab", true, false], ["Your tab 9b7e", false, false],
+            ["Bob · c1d2", true, false], ["Bob · d4e5", false, true]]);
+        // a guest's page has no user: nobody is its own
+        call.me = undefined;
+        const guest = tabs("T1");
+        guest.participants.forEach((p) => delete p.userId);
+        state.calls.T1 = guest;
+        assert.equal(call.isOwnLeg("L7"), false);
+    } finally {
+        call.me = "ann";
+        state.captions.lines = [];
+        state.volumes = {};
+        reset();
+    }
+});
+
+test("a call of two is of two people with a page each: not one with two tabs, of the user's or of the other", () => {
+    reset();
+    Object.assign(state, { current: "T2", legId: "L1", phase: "connected", calls: { T2: view("T2") } });
+    call.remote("L2");
+    assert.equal(call.oneToOne(), true);
+    const alone = tabs("T2");
+    alone.participants.pop();
+    state.calls.T2 = alone;
+    state.remotes = {};
+    call.remote("L7");
+    assert.equal(call.oneToOne(), false, "the user with their own other tab");
+    state.calls.T2 = tabs("T2");
+    state.remotes = {};
+    for (const id of ["L2", "L3"]) call.remote(id);
+    assert.equal(call.oneToOne(), false);
+    reset();
+});
+
+test("a tab beside another: it asks with its own id in the body, joins to listen, moves from the tab it names, and its own leg is no other's", async () => {
+    reset();
+    const prior = { request: moqui.request, connect: call.connect, prepareKeys: call.prepareKeys, tab: moqui.tab };
+    const asked = [];
+    moqui.tab = { id: "0f1e2d3c4b5a", label: "0f1e" };
+    moqui.request = async (url, options) => {
+        asked.push([url.split("/").pop(), Object.assign({}, options.params)]);
+        assert.ok(!url.includes(moqui.tab.id));
+        if (options.method === "GET") assert.ok(!JSON.stringify(options.params).includes(moqui.tab.id), "an address is logged");
+        return { json: { callLegId: "N1", call: tabs("T3") } };
+    };
+    Object.assign(call, { connect: () => call.fetchIceServers(state.current), prepareKeys: () => Promise.resolve(null) });
+    const opened = navigator.mediaDevices.getUserMedia;
+    let devices = 0;
+    navigator.mediaDevices.getUserMedia = async () => { devices += 1; return stream("audio", "video"); };
+    try {
+        assert.deepEqual(call.legsElsewhere(tabs("T3")).map((leg) => leg.callLegId), ["L1", "L7"]);
+        await call.joinHereToo("T3", { through: "/apps/hall/R1" });
+        assert.deepEqual(asked[0], ["joinCall", { callSessionId: "T3", tab: moqui.tab.id }]);
+        assert.deepEqual(asked.find(([name]) => name === "iceServers")[1], { callSessionId: "T3", callLegId: "N1" });
+        assert.deepEqual([state.current, state.legId, state.listenOnly, state.muted, devices], ["T3", "N1", true, true, 0]);
+        call.hangUp("left");
+        asked.length = 0;
+        await call.moveHere("T3", { fromLegId: "L7", listenOnly: true, through: "/apps/hall/R1" });
+        assert.deepEqual(asked[0], ["moveCall", { callSessionId: "T3", tab: moqui.tab.id, fromLegId: "L7" }]);
+        call.hangUp("left");
+        // loaded again: the view has this tab's leg, which is joined again and not moved, and is the one that leaves
+        moqui.tab = { id: "9b7e2d3c4b5a", label: "9b7e" };
+        assert.equal(call.legElsewhere(tabs("T3")), false);
+        asked.length = 0;
+        await call.leaveElsewhere(tabs("T3"));
+        assert.deepEqual(asked.map(([name, params]) => [name, params.callLegId]), [["leaveCall", "L7"]]);
+        // a page of neither tab leaves the call with both
+        moqui.tab = { id: "ffff2d3c4b5a", label: "ffff" };
+        asked.length = 0;
+        await call.leaveElsewhere(tabs("T3"));
+        assert.deepEqual(asked.map(([name, params]) => [name, params.callLegId]), [["leaveCall", "L1"], ["leaveCall", "L7"]]);
+        // another tab's leg on hold is not this page's to resume; its own is
+        const held = tabs("T3");
+        Object.assign(held.participants[0].legs[1], { held: true, live: false });
+        call.remember(held);
+        assert.equal(state.held, null);
+        moqui.tab = { id: "9b7e2d3c4b5a", label: "9b7e" };
+        call.remember(held);
+        assert.equal(state.held && state.held.legId, "L7");
+    } finally {
+        call.hangUp("ended");
+        moqui.request = prior.request;
+        moqui.tab = prior.tab;
+        navigator.mediaDevices.getUserMedia = opened;
+        sessionStorage.removeItem(moqui.scopedKey("moqui.call.paths"));
+        Object.assign(call, { connect: prior.connect, prepareKeys: prior.prepareKeys, paths: {} });
+        reset();
+    }
+});
+
+test("a join or a start given up leaves the leg it is given, and neither enters the call nor takes the place of the one this page is in", async () => {
+    reset();
+    const prior = { request: moqui.request, connect: call.connect, prepareKeys: call.prepareKeys, send: call.send };
+    const asked = [];
+    let answer = null, connected = null;
+    moqui.request = (url, options) => {
+        asked.push([url.split("/").pop(), options.params.callSessionId, options.params.callLegId]);
+        if (!/(join|start)Call$/.test(url)) return Promise.resolve({ json: {} });
+        return new Promise((resolve) => { answer = () => resolve({ json: { callSessionId: "G2", callLegId: "N2" } }); });
+    };
+    Object.assign(call, { connect: () => new Promise((resolve) => { connected = resolve; }), prepareKeys: () => Promise.resolve(null), send: () => {} });
+    const left = () => asked.filter(([name]) => name === "leaveCall");
+    const own = stream("audio");
+    let stopped = 0;
+    own.getTracks()[0].stop = () => { stopped += 1; };
+    try {
+        for (const ask of [(options) => call.joinCall("G2", options), (options) => call.startCall({ chatRoomId: "R2", quiet: true }, options)]) {
+            asked.length = 0;
+            Object.assign(state, { current: "G1", legId: "L1", phase: "connected", calls: { G1: view("G1") } });
+            const giving = new AbortController(), joining = ask({ listenOnly: true, stream: own, signal: giving.signal, through: "/apps/hall/R2" });
+            giving.abort();
+            answer();
+            assert.deepEqual(await joining, { reasonCode: "aborted" });
+            assert.deepEqual([state.current, state.legId, left()], ["G1", "L1", [["leaveCall", "G2", "N2"]]]);
+            asked.length = 0;
+            assert.equal((await ask({ listenOnly: true, signal: giving.signal })).reasonCode, "aborted");
+            assert.deepEqual(asked, [], "given up before it was asked: nothing is");
+        }
+        assert.equal(stopped, 2, "the lobby's devices go off");
+        // given up as its media is on its way: out again; once it is in, a late abort is nothing
+        reset();
+        asked.length = 0;
+        const giving = new AbortController(), joining = call.joinCall("G2", { listenOnly: true, signal: giving.signal, through: "/apps/hall/R2" });
+        answer();
+        while (!connected) await new Promise((resolve) => setTimeout(resolve, 5));
+        assert.equal(state.current, "G2");
+        giving.abort();
+        assert.deepEqual([state.current, left()], [null, [["leaveCall", "G2", "N2"]]]);
+        connected();
+        assert.equal((await joining).reasonCode, "aborted");
+        connected = null;
+        const late = new AbortController(), entered = call.joinCall("G2", { listenOnly: true, signal: late.signal, through: "/apps/hall/R2" });
+        answer();
+        while (!connected) await new Promise((resolve) => setTimeout(resolve, 5));
+        connected();
+        await entered;
+        late.abort();
+        assert.equal(state.current, "G2");
+    } finally {
+        call.hangUp("ended");
+        moqui.request = prior.request;
+        sessionStorage.removeItem(moqui.scopedKey("moqui.call.paths"));
+        Object.assign(call, { connect: prior.connect, prepareKeys: prior.prepareKeys, send: prior.send, paths: {} });
+        reset();
+    }
+});
+
+test("a call window that closed before the call's state came turns no camera or microphone on", async () => {
+    reset();
+    const lobby = moqui.qvtComponents["m-call"], prior = { request: call.request, media: call.getMedia };
+    let answer = null, devices = 0;
+    call.request = () => new Promise((resolve) => { answer = () => resolve({ call: view("W1", { myLegStatus: null }) }); });
+    call.getMedia = async () => { devices += 1; return stream("audio"); };
+    const windowOf = () => Object.assign({ callSessionId: "W1", call: state, view: null, loading: false, preview: null, previewAsking: null, video: false,
+        inThis: false, keysInShell: false, listenOnly: false, startMeter() {}, listDevices() {} }, lobby.methods, { startMeter() {}, listDevices() {} });
+    try {
+        for (const [closes, wanted] of [[false, 1], [true, 1]]) {
+            const page = windowOf();
+            page.load();
+            if (closes) lobby.beforeUnmount.call(page);
+            answer();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            assert.equal(devices, wanted, closes ? "closed: nothing more is turned on" : "open: its preview");
+        }
+    } finally {
+        call.request = prior.request;
+        call.getMedia = prior.media;
+        reset();
+    }
+});
+
+test("two tabs of one browser in an encrypted call give each other their keys in the browser, by the roster's rules", async () => {
+    const keys = moqui.callKeys, prior = moqui.crypto, told = [], sent = [];
+    let hear = null;
+    moqui.crypto = { onToDevice: (fn) => { hear = fn; return () => {}; }, devicesOf: async () => [], tellTabs: async (type, content) => { told.push(Object.assign({ type }, content)); },
+        sendToDevices: async (targets) => { sent.push(targets); return { sent: 1, devices: targets }; } };
+    const leg = (callLegId, deviceId, keyIndex) => ({ callLegId, status: "answered", type: "web", deviceId, keyIndex, keyGeneration: 1 });
+    const roster = (...own) => ({ callSessionId: "EK", status: "active", participants: [{ userId: "ann", legs: [leg("ME", "DA", 1)].concat(own) },
+        { userId: "bob", legs: [leg("BOB", "DB", 2)] }] });
+    const event = (more, content) => Object.assign({ type: "io.moqui.call.key", senderUserId: "ann", senderDeviceId: "DA",
+        content: Object.assign({ callSessionId: "EK", callLegId: "ME2", kid: 3 * 65536 + 1, suite: 4, key: "AAAAAAAAAAAAAAAAAAAAAA==" }, content) }, more);
+    try {
+        keys.begin("EK", "ME");
+        keys.onView(roster(leg("PHONE", "DP", 4)));
+        await keys.rotate();
+        assert.deepEqual(told, [], "no other tab of this browser is in the call");
+        keys.onView(roster(leg("ME2", "DA", 3)));
+        await keys.rotate();
+        assert.equal(told.length, 1);
+        assert.deepEqual([told[0].callSessionId, told[0].callLegId, Math.floor(told[0].kid / 65536)], ["EK", "ME", 1]);
+        assert.ok(sent.every((targets) => targets.every((one) => one.userId !== "ann" || !one.deviceIds.includes("DA"))), "nothing of it to the server");
+        for (const [why, wrong] of [["another user", event({ senderUserId: "eve" })], ["another device", event({ senderDeviceId: "DP" })],
+            ["another leg's key index", event({}, { kid: 2 * 65536 + 1 })], ["another call", event({}, { callSessionId: "EX" })], ["this page's own leg", event({}, { callLegId: "ME", kid: 65537 })]]) {
+            hear(wrong);
+            assert.equal(keys.legState("ME2"), "waiting", why);
+            assert.equal(keys.legState("ME"), "waiting", why);
+        }
+        hear(event());
+        assert.equal(keys.legState("ME2"), "keys");
+    } finally {
+        keys.end();
+        moqui.crypto = prior;
+    }
+});
+
 test("a declined call's quick text goes to the caller's direct room, sealed in an encrypted room", async () => {
     reset();
     const posted = [];
@@ -1624,7 +1867,7 @@ test("each person is heard as loud as the page says, on their next device too, f
         call.setVolume("L2", 0.4);
         assert.deepEqual([heard(state.remotes.L2.stream), heard(state.remotes.L2.screen)], [0.4, 0.4], "their voice and what they share");
         // Bob moves the call to his phone: the same person
-        state.calls.V1.participants[1].legs.push({ callLegId: "L9", status: "answered" });
+        state.calls.V1.participants[1].legs.push({ callLegId: "L9", status: "answered", movedFromLegId: "L2" });
         call.remote("L9").stream = stream("audio");
         assert.equal(heard(state.remotes.L9.stream), 0.4);
         call.setVolume("L9", 7);

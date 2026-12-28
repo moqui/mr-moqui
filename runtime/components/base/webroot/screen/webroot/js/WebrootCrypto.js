@@ -587,6 +587,21 @@
         });
     }
 
+    /**
+     * An event for the user's other tabs in this browser, which share its device and so are sent nothing by sendToDevices: it
+     * goes over the tabs' own channel and comes to their onToDevice listeners as from this device. Nothing of it goes to the
+     * server or is kept. The channel's name has the tag of the store's key, which the server gives to this user alone: a
+     * page of another account in the same browser profile does not know it.
+     */
+    async function tellTabs(eventType, content) {
+        await ensureDevice();
+        post({ op: "tabs", type: eventType, content });
+    }
+    const fromTab = (msg) => {
+        if (typeof msg.type !== "string" || !msg.content || typeof msg.content !== "object") return;
+        deliver({ type: msg.type, content: msg.content, senderUserId: me, senderDeviceId: state.deviceId, verified: true });
+    };
+
     function onToDevice(fn) {
         if (typeof fn !== "function") return () => null;
         listeners.add(fn);
@@ -724,6 +739,7 @@
     function lead(user, pointer) {
         role = "leader";
         openChannel(user, pointer.deviceId, (msg) => {
+            if (msg.op === "tabs") { fromTab(msg); return; }
             if (msg.op !== "call" || typeof msg.name !== "string" || typeof relayed[msg.name] !== "function" || typeof msg.id !== "string"
                 || typeof msg.tab !== "string" || (msg.args != null && !Array.isArray(msg.args))) return;
             Promise.resolve().then(() => relayed[msg.name].apply(null, msg.args || [])).then(
@@ -756,6 +772,7 @@
                 // a new leader: what waited is asked again
                 for (const [id, item] of pending) post({ op: "call", id, tab: tabId, name: item.name, args: item.args });
             } else if (msg.op === "toDevice") deliver(msg.event);
+            else if (msg.op === "tabs") fromTab(msg);
             else if (msg.op === "roomKeys") noticeRoomKeys(msg.sessions || []);
             else if (msg.op === "trust") noticeTrust(msg.userIds || []);
             else if (msg.op === "verifications") state.verifications = msg.list || [];
@@ -1686,7 +1703,7 @@
     listenForWakes();
 
     moqui.crypto = { state, ensureDevice, elsewhere, onToDevice, close, thisDeviceId, listenForWakes, sealLocal, openLocal, matrixId, userIdOf, onRoomKeys, encryptFile, decryptFile,
-        sendToDevices: api("sendToDevices", sendToDevicesNow), devicesOf: api("devicesOf", devicesOfNow), sync: relayOnly("sync", sync),
+        sendToDevices: api("sendToDevices", sendToDevicesNow), tellTabs, devicesOf: api("devicesOf", devicesOfNow), sync: relayOnly("sync", sync),
         forget: relayOnly("forget", forgetNow), startOver: startOverNow, settingsChanged: relayOnly("settingsChanged", settingsChanged),
         encryptRoom: api("encryptRoom", encryptRoomNow), decryptRoom: api("decryptRoom", decryptRoomNow), rotateRoom: api("rotateRoom", rotateRoomNow),
         roomTrust: api("roomTrust", roomTrustNow), leftOut: relayOnly("leftOut", leftOutNow), acceptProblems: acceptProblemsNow, problemsOf, readAllowed, onTrust,

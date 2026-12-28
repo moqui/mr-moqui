@@ -348,7 +348,11 @@
         remember(view) {
             if (!view || !view.callSessionId) return;
             state.calls[view.callSessionId] = view;
-            if (view.callSessionId === state.current) call.stageFrame(view);
+            if (view.callSessionId === state.current) {
+                call.stageFrame(view);
+                // who came with a second tab, or is there with one again, is told by another name
+                for (const remote of Object.values(state.remotes)) remote.name = call.nameOf(remote.legId);
+            }
             // W8: an encrypted call's roster, for its keys
             if (moqui.callKeys && moqui.callKeys.state.active && moqui.callKeys.state.callSessionId === view.callSessionId) moqui.callKeys.onView(view);
             // a ring whose time ran out rings no more, though the call goes on for the others (the server ends the offer later)
@@ -393,10 +397,14 @@
             }
             if (held || view.status === "ended" || view.callSessionId === state.current || view.myLegStatus !== "answered") return;
             const mine = (view.participants || []).filter((p) => p.userId === call.me);
-            const leg = mine.flatMap((p) => p.legs || []).find((l) => l.callLegId === view.myLegId);
+            // this tab's leg, where the view tells the tabs apart: another tab's is not resumed here
+            const legs = mine.flatMap((p) => p.legs || []);
+            const leg = legs.some((l) => l.tab) ? call.legHere(view) : legs.find((l) => l.callLegId === view.myLegId);
             if (!leg || !leg.held || leg.live) return;
             const name = (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).join(", ");
             state.held = { callSessionId: view.callSessionId, legId: leg.callLegId, video: false, name };
+            // whose page is gone, that of another tab of theirs as may be: it is taken over with a leg of this tab's
+            if (moqui.tab && !leg.tab) state.held.found = true;
         },
 
         // ---- the store: started once the shell is mounted ----
@@ -509,6 +517,25 @@
             if (moqui.notifyMessages) moqui.notifyMessages([], notice.message);
             return { reasonCode: notice.reasonCode, errors: notice.message };
         },
+        // the tab this page is in, for the requests that give its user a leg; none on a page without moqui.tab
+        tabOf() {
+            return moqui.tab ? { tab: moqui.tab.id } : {};
+        },
+        // what an AbortSignal of the caller's (options.signal) stopped
+        aborted(options) {
+            return !!(options && options.signal && options.signal.aborted);
+        },
+        // A start or a join given up while it was asked: the leg it was given leaves at once, without a word, and the call
+        // this page is in stays. The leg this page is in the call with is no leg of the ask's, nor is one of another page's
+        // that the server answered with (it does for a page that says no tab).
+        giveUp(json, callSessionId, options) {
+            call.stopStream(options && options.stream);
+            const legId = json.callLegId;
+            if (legId && !(state.current === callSessionId && state.legId === legId) && !(json.repeated && !moqui.tab)) {
+                call.request("leaveCall", { callSessionId, callLegId: legId }, "POST", true, options && options.through).catch(() => null);
+            }
+            return { reasonCode: "aborted" };
+        },
         // a request that an encrypted call takes only with the browser's device: with it when the call is known to be one,
         // and again with it when the server says so (a call this page did not know yet)
         // options: as of the join that follows (through; the rest for the main window)
@@ -532,16 +559,19 @@
                 return json;
             });
         },
-        // options (through, listenOnly, stream), as join takes them
+        // options (through, listenOnly, stream), as join takes them, and signal, an AbortSignal: aborted before the call is
+        // joined, its leg leaves and the answer is reasonCode aborted
         startCall(params, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
+            if (call.aborted(options)) return Promise.resolve(call.giveUp({}, null, options));
             const through = options && options.through;
             const encrypted = !!(params && params.requireE2ee);
-            return call.requestWithDevice("startCall", Object.assign({ idempotencyKey: "c" + Date.now() + Math.random().toString(36).slice(2) }, params,
+            return call.requestWithDevice("startCall", Object.assign({ idempotencyKey: "c" + Date.now() + Math.random().toString(36).slice(2) }, call.tabOf(), params,
                 encrypted ? { requireE2ee: "true" } : {}), encrypted, null, options).then((json) => {
+                if (call.aborted(options)) return call.giveUp(json, json.callSessionId, options);
                 // its media here, or from an app window of the desktop client in the main window, which joins it with this leg
                 if (json.callSessionId && json.callLegId) {
-                    return call.take(json.callSessionId, json.callLegId, Object.assign({ video: !params || params.video !== false }, options)).then(() => json);
+                    return call.take(json.callSessionId, json.callLegId, Object.assign({ video: !params || params.video !== false }, options)).then(() => call.joined(json, options));
                 }
                 if (json.reasonCode === "callActive" && json.callSessionId && !through) call.show(json.callSessionId);
                 // a room whose calls are end-to-end encrypted, from an app window of the desktop client: the room in its main
@@ -558,7 +588,7 @@
             const view = state.calls[callSessionId];
             // an app window of the desktop client: the call is answered in its main window's Calls (no answer here)
             if (call.inAppWindow()) return call.toShell(callSessionId, Object.assign({ video }, options));
-            return call.requestWithDevice("answerCall", { callSessionId }, !!(view && view.e2ee), callSessionId).then((json) => {
+            return call.requestWithDevice("answerCall", Object.assign({ callSessionId }, call.tabOf()), !!(view && view.e2ee), callSessionId).then((json) => {
                 if (!json.callLegId) return json;
                 call.show(callSessionId);
                 return call.join(callSessionId, json.callLegId, Object.assign({ video: video !== false }, options)).then(() => json);
@@ -568,14 +598,25 @@
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
             return call.request("declineCall", { callSessionId });
         },
+        // options, as join takes them, and signal as startCall's. The tab's own leg is answered again (a reload); in the call
+        // with another tab, this one is a leg beside it
         joinCall(callSessionId, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
+            if (call.aborted(options)) return Promise.resolve(call.giveUp({}, callSessionId, options));
             if (call.takenInShell(options)) return call.toShell(callSessionId, options);
             const view = state.calls[callSessionId];
-            return call.requestWithDevice("joinCall", { callSessionId }, !!(view && view.e2ee), callSessionId, options).then((json) => {
-                if (json.callLegId) return call.join(callSessionId, json.callLegId, options || {}).then(() => json);
+            return call.requestWithDevice("joinCall", Object.assign({ callSessionId }, call.tabOf()), !!(view && view.e2ee), callSessionId, options).then((json) => {
+                if (call.aborted(options)) return call.giveUp(json, callSessionId, options);
+                if (json.callLegId) return call.join(callSessionId, json.callLegId, options || {}).then(() => call.joined(json, options));
                 return json;
             });
+        },
+        joined(json, options) {
+            return call.aborted(options) && state.legId !== json.callLegId ? { reasonCode: "aborted" } : json;
+        },
+        // Join here too: a leg of this tab's beside the user's others in the call, with the microphone and the camera off
+        joinHereToo(callSessionId, options) {
+            return call.joinCall(callSessionId, Object.assign({}, options, { listenOnly: true, video: false, stream: null }));
         },
         leave() {
             const id = state.current;
@@ -809,11 +850,12 @@
             else if (!shown && mine) state.videoPrompt = { legId, name: remote.name, on: false };
             else if (state.videoPrompt && state.videoPrompt.legId === legId) state.videoPrompt = null;
         },
-        // a call of two: one other leg here, one other person in it
+        // a call of two: one other leg here, one other person in it, and neither of them there with two tabs
         oneToOne() {
             const view = state.calls[state.current];
             const others = view ? (view.participants || []).filter((p) => p.userId !== call.me && p.inCall).length : 1;
-            return Object.keys(state.remotes).length === 1 && others <= 1;
+            const legs = Object.keys(state.remotes);
+            return legs.length === 1 && others <= 1 && !call.isOwnLeg(legs[0]);
         },
         legHeld(legId) {
             const view = state.calls[state.current];
@@ -873,15 +915,27 @@
         },
 
         // ---- Move to this device (item 6) ----
-        // the user's leg in a call answered on another device or tab, with its socket open there (live)
-        legElsewhere(view) {
-            if (!view || view.status === "ended" || view.myLegStatus !== "answered" || view.callSessionId === state.current) return false;
+        // the user's legs in a call answered on other devices or tabs, with their sockets open there (live)
+        legsElsewhere(view) {
+            if (!view || view.status === "ended" || view.myLegStatus !== "answered" || view.callSessionId === state.current) return [];
             // the call this page holds (call waiting) is resumed, not moved
-            if (state.held && state.held.callSessionId === view.callSessionId) return false;
+            if (state.held && state.held.callSessionId === view.callSessionId) return [];
+            // nor is one that this tab has a leg in: it was loaded again, and joins with that
+            if (call.legHere(view)) return [];
             const legs = (view.participants || []).flatMap((p) => (p.userId === call.me ? p.legs || [] : []));
-            return legs.some((leg) => leg.status === "answered" && leg.live);
+            return legs.filter((leg) => leg.status === "answered" && leg.live && leg.type !== "screen" && leg.type !== "browser");
         },
-        // A new leg here (move#Call); the other device's leaves once this one's media is connected, so the other side
+        legElsewhere(view) {
+            return call.legsElsewhere(view).length > 0;
+        },
+        // the leg this page has in the call, or had before it was loaded again; that is known only where the view tells the
+        // user's tabs apart
+        legHere(view) {
+            const legs = ((view && view.participants) || []).flatMap((p) => (call.me && p.userId === call.me ? p.legs || [] : [])).filter((leg) => leg.status === "answered");
+            if (view && view.callSessionId === state.current) return legs.find((leg) => leg.callLegId === state.legId) || null;
+            return (moqui.tab && legs.find((leg) => leg.tab === moqui.tab.label)) || null;
+        },
+        // A new leg here (move#Call; options as join's, and fromLegId: which of the user's it moves from); the other device's leaves once this one's media is connected, so the other side
         // hears no gap. A call on the direct path stays on it: this page connects to the other person's page, which keeps
         // its connection to the old leg until this one's media is connected (directMoveTo); if they do not connect, the
         // call goes to the media server (toRelay).
@@ -891,7 +945,7 @@
             const view = state.calls[callSessionId];
             const video = options && options.video != null ? options.video : !!(view && view.video);
             state.movedAway = null;
-            return call.requestWithDevice("moveCall", { callSessionId }, !!(view && view.e2ee), callSessionId, options).then((json) => {
+            return call.requestWithDevice("moveCall", Object.assign({ callSessionId }, call.tabOf(), options && options.fromLegId ? { fromLegId: options.fromLegId } : {}), !!(view && view.e2ee), callSessionId, options).then((json) => {
                 if (!json.callLegId) return json;
                 return call.take(callSessionId, json.callLegId, Object.assign({}, options, { video })).then(() => json);
             });
@@ -906,6 +960,16 @@
             if (!mine && !last && !held) return;
             if (mine) call.hangUp("moved");
             state.movedAway = { callSessionId };
+        },
+
+        // Leave from a page that is not in the call: with this tab's leg, else with all of the user's
+        leaveElsewhere(view) {
+            const here = call.legHere(view);
+            const mine = (view.participants || []).flatMap((p) => (p.userId === call.me ? p.legs || [] : []))
+                .filter((leg) => leg.status === "answered" && leg.type !== "screen" && leg.type !== "browser");
+            const legs = here ? [here] : mine;
+            if (legs.length < 2 && !here) return call.request("leaveCall", { callSessionId: view.callSessionId });
+            return legs.reduce((after, leg) => after.then(() => call.request("leaveCall", { callSessionId: view.callSessionId, callLegId: leg.callLegId })), Promise.resolve());
         },
 
         // ---- call waiting (item 7): hold and answer, end and answer, decline with a quick text ----
@@ -970,6 +1034,7 @@
                 return swap.then((ok) => {
                     if (!ok) return null;
                     if (state.held === held) state.held = null;
+                    if (held.found) return call.moveHere(held.callSessionId, { video: held.video, fromLegId: held.legId, through: call.paths[held.callSessionId] });
                     return call.take(held.callSessionId, held.legId, { video: held.video, listenOnly: held.listenOnly, muted: held.muted,
                         through: call.paths[held.callSessionId] });
                 });
@@ -1263,7 +1328,8 @@
         // Joins the media of a call with the user's leg in it: the camera and microphone, the offer, and the socket's frames.
         // options: video (false: no camera), stream (one already open, a lobby's), muted (the microphone starts off), through
         // (the base path of the transitions that every request about this call takes until it ends, in place of the Comms
-        // app's), and listenOnly: no device is asked for and none is missed, until the user turns one on (addAudio, addVideo).
+        // app's), signal (an AbortSignal: aborted before its media is connected, this page leaves), and listenOnly: no device is
+        // asked for and none is missed, until the user turns one on (addAudio, addVideo).
         join(callSessionId, legId, options) {
             const through = call.pathOf(options.through);
             // another call this page is in (not one on hold): left, so its leg does not stay in it
@@ -1298,6 +1364,9 @@
             // the call may be over, or joined again, while the keys, the person's permission or the camera are waited for
             const attempt = (call.joinAttempt = (call.joinAttempt || 0) + 1);
             const over = () => state.current !== callSessionId || attempt !== call.joinAttempt;
+            // given up while it is on its way: out of the call again
+            const stop = () => { if (!over() && state.legId === legId) call.leave(); };
+            if (options.signal) options.signal.addEventListener("abort", stop, { once: true });
             return call.prepareKeys(callSessionId, legId).then(() => {
                 if (over()) return call.stopStream(keep);
                 const media = keep ? Promise.resolve(keep) : publishOnly || listenOnly ? Promise.resolve(null) : call.getMedia(video);
@@ -1332,7 +1401,7 @@
                 state.error = String((err && err.message) || err);
                 state.phase = "idle";
                 call.hostCallState(callSessionId, "left");
-            });
+            }).finally(() => { if (options.signal) options.signal.removeEventListener("abort", stop); });
         },
         // W8: an encrypted call's keys before its media: this browser's device, named on the leg when it is not yet, and the
         // key protocol started with the call's roster; nothing for another call
@@ -1368,7 +1437,7 @@
         // the ICE servers of this page's leg (the embedded TURN, or coturn), with a short-lived credential; none is no TURN
         fetchIceServers(callSessionId) {
             const asked = call.guest && call.guest.iceServers ? call.guest.iceServers()
-                : call.request("iceServers", { callSessionId }, "GET");
+                : call.request("iceServers", { callSessionId, callLegId: state.legId }, "GET");
             return Promise.resolve(asked).then((json) => (json && Array.isArray(json.iceServers) ? json.iceServers : []), () => []);
         },
         connect(stream) {
@@ -1657,10 +1726,26 @@
             remote.reaction = String(emoji || "").slice(0, 8);
             setTimeout(() => { if (remote.reaction === emoji) remote.reaction = null; }, 3000);
         },
-        nameOf(legId) {
+        // the person of a leg and the leg itself, of a screen share that of the page which shares
+        legAndPerson(legId) {
             const view = state.calls[state.current];
-            const person = view && (view.participants || []).find((p) => (p.legs || []).some((leg) => leg.callLegId === legId));
-            return person ? person.displayName : t("Someone");
+            for (const person of (view && view.participants) || []) {
+                const leg = (person.legs || []).find((one) => one.callLegId === legId);
+                if (leg) return { person, leg: (leg.screenOfLegId && person.legs.find((one) => one.callLegId === leg.screenOfLegId)) || leg };
+            }
+            return {};
+        },
+        // who a leg is: with the tab where somebody is in the call with two ("John Doe · a3f2"), and the user's own others
+        nameOf(legId) {
+            const { person, leg } = call.legAndPerson(legId);
+            if (!person) return t("Someone");
+            if (call.isOwnLeg(legId)) return leg.tab ? t("Your tab {tab}").replace("{tab}", leg.tab) : t("Your other tab");
+            return leg.tab ? person.displayName + " · " + leg.tab : person.displayName;
+        },
+        // whether a leg is the user's own in another tab, or on another device
+        isOwnLeg(legId) {
+            const { person, leg } = call.legAndPerson(legId);
+            return !!person && !!call.me && person.userId === call.me && leg.callLegId !== state.legId;
         },
         onTrack(event) {
             const stream = event.streams && event.streams[0];
@@ -1766,12 +1851,13 @@
         },
 
         // ---- how loud each person is heard ----
-        // setVolume(legId, 0 to 1): of all audio of that person, for the call's length, on another device of theirs too. It is
-        // the audio element's volume, or, where a page cannot set that (an iPhone), a gain between the stream and the speakers.
-        legsWith(legId) {
-            const view = state.calls[state.current];
-            const person = view && (view.participants || []).find((p) => (p.legs || []).some((leg) => leg.callLegId === legId));
-            return person ? person.legs.map((leg) => leg.callLegId) : [legId];
+        // setVolume(legId, 0 to 1): of all audio of that person, for the call's length. It holds for the leg it was set for,
+        // and once that is gone for the person's others (they moved to another device, or joined again); while two of theirs
+        // are there each has its own. The user's own other tabs are not heard until they are turned up. It is the audio element's volume, or, where a page cannot set that (an iPhone), a gain between the stream and the speakers.
+        legsBefore(legId) {
+            const { person, leg: mine } = call.legAndPerson(legId);
+            const gone = (leg) => leg.status !== "answered" || leg.callLegId === mine.movedFromLegId;
+            return person ? person.legs.filter((leg) => leg.callLegId !== legId && gone(leg)).map((leg) => leg.callLegId).reverse() : [];
         },
         setVolume(legId, volume) {
             const wanted = Number(volume);
@@ -1780,13 +1866,13 @@
             if (call.volumeOf(legId) === value) return;
             if (!state.volumes[state.current]) state.volumes[state.current] = {};
             const volumes = state.volumes[state.current];
-            call.legsWith(legId).forEach((id) => { if (id !== legId) delete volumes[id]; });
+            call.legsBefore(legId).forEach((id) => { delete volumes[id]; });
             volumes[legId] = value;
         },
         volumeOf(legId) {
             const volumes = state.volumes[state.current] || {};
-            const set = [legId].concat(call.legsWith(legId)).find((id) => id in volumes);
-            return set ? volumes[set] : 1;
+            const set = [legId].concat(call.legsBefore(legId)).find((id) => id in volumes);
+            return set ? volumes[set] : call.isOwnLeg(legId) ? 0 : 1;
         },
         legOfStream(stream) {
             const remote = stream && Object.values(state.remotes).find((r) => r.stream === stream || r.screen === stream);
@@ -3155,7 +3241,8 @@
             }
             c.on = true;
             if (!frame.gap) c.unavailable = null;
-            const name = frame.leg === state.legId ? t("You") : frame.name || call.nameOf(frame.leg);
+            const name = frame.leg === state.legId ? t("You")
+                : (call.legAndPerson(frame.leg).leg || {}).tab || call.isOwnLeg(frame.leg) || !frame.name ? call.nameOf(frame.leg) : frame.name;
             c.lines.push({ key: frame.leg + ":" + frame.seq, leg: frame.leg, name, text: frame.gap ? "…" : String(frame.text || ""), gap: !!frame.gap, at: Date.now() });
             if (c.lines.length > 4) c.lines.splice(0, c.lines.length - 4);
         },
@@ -4217,6 +4304,11 @@
         return m >= 60 ? Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + ":" + s : m + ":" + s;
     }
 
+    // The buttons of who is in a call with another tab or device: the one that moves it from there names which, where there
+    // are two, and the words say what each does
+    const moveLabel = (legs, i) => (legs.length > 1 && legs[i].tab ? t("Move here from tab {tab}").replace("{tab}", legs[i].tab) : t("Move to this device"));
+    const hereTooText = () => t("Moving takes the call here, and the other tab or device leaves it. Joining here too keeps both in it: this tab starts with its microphone and camera off.");
+
     // The shell's part of calls: the ring bar, the LiveCall window off the call's own screen, and the call's audio.
     components["m-call-dock"] = {
         name: "mCallDock",
@@ -4279,6 +4371,7 @@
                 return this.now && elapsedText(this.call.startedAt);
             },
             quickTexts() { return moqui.call.quickTexts(); },
+            hereTooText() { return hereTooText(); },
             canPip() { return !!root.documentPictureInPicture; },
             hasVideo() { return !!(this.call.localStream && this.call.localStream.getVideoTracks().length) && !this.call.cameraOff; }
         },
@@ -4334,10 +4427,13 @@
             back() { if (this.call.current) moqui.call.show(this.call.current); },
             // a call the user is in on another device (its socket open there) moves here; one whose page is gone joins again
             elsewhereLive(view) { return moqui.call.legElsewhere(view); },
+            elsewhereLegs(view) { return moqui.call.legsElsewhere(view); },
+            moveLabel,
+            joinHereToo(view) { moqui.call.joinHereToo(view.callSessionId); },
             returnTo(view) { moqui.call.open(view.callSessionId); },
-            moveHere(view) { moqui.call.moveHere(view.callSessionId); },
+            moveHere(view, leg) { moqui.call.moveHere(view.callSessionId, leg ? { fromLegId: leg.callLegId } : null); },
             openLobby() { const id = this.call.lobbyNotice && this.call.lobbyNotice.callSessionId; this.call.lobbyNotice = null; if (id) moqui.call.open(id); },
-            leaveElsewhere(view) { moqui.call.request("leaveCall", { callSessionId: view.callSessionId }); },
+            leaveElsewhere(view) { moqui.call.leaveElsewhere(view); },
             leave() { moqui.call.leave(); },
             // the call's window: its kind once, and the window open while the call floats, ended when it does not
             syncFloat(on) {
@@ -4419,7 +4515,9 @@
             '<q-banner v-for="view in elsewhere" :key="\'e\' + view.callSessionId" dense rounded class="m-tonal q-mb-sm m-call-elsewhere">' +
             '<template v-slot:avatar><q-icon name="sym_o_call"></q-icon></template>' +
             '{{call.movedAway && call.movedAway.callSessionId === view.callSessionId ? t(\'The call moved to your other device\') : t(\'You are in a call\')}}: {{fromName(view)}}' +
-            '<template v-slot:action><q-btn v-if="elsewhereLive(view)" flat no-caps color="primary" icon="sym_o_devices" :label="t(\'Move to this device\')" @click="moveHere(view)"></q-btn>' +
+            '<div v-if="elsewhereLive(view)" class="text-caption m-muted">{{hereTooText}}</div>' +
+            '<template v-slot:action><q-btn v-for="(leg, i) in elsewhereLegs(view)" :key="leg.callLegId" flat no-caps color="primary" icon="sym_o_devices" :label="moveLabel(elsewhereLegs(view), i)" @click="moveHere(view, leg)"></q-btn>' +
+            '<q-btn v-if="elsewhereLive(view)" flat no-caps color="primary" icon="sym_o_add_call" class="m-call-here-too" :label="t(\'Join here too\')" @click="joinHereToo(view)"></q-btn>' +
             '<q-btn v-else flat no-caps :label="t(\'Return to the call\')" @click="returnTo(view)"></q-btn>' +
             '<q-btn v-if="canLeaveElsewhere()" flat no-caps color="negative" :label="t(\'Leave\')" @click="leaveElsewhere(view)"></q-btn></template></q-banner></q-page-sticky>' +
             '<q-page-sticky v-if="call.lobbyNotice && !onCallScreen && !ringingCalls.length" position="top" :offset="[0, 8]" style="z-index:2060">' +
@@ -4452,6 +4550,8 @@
     };
     components["m-call-dock"].methods.moquiCall = () => moqui.call;
 
+    // the control on the tile of the user's own other tab: its sound, off at first
+    const HEAR = '<q-btn v-if="tile.own" flat dense no-caps size="sm" text-color="white" class="absolute-bottom-right q-ma-xs m-call-hear-tab" :icon="tile.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'" :aria-pressed="tile.heard ? \'true\' : \'false\'" :label="tile.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')" @click="hearTab(tile)"></q-btn>';
     // Whether a Call screen's address asks to join its call to listen (listenOnly=true: moqui.call.toShell)
     const listensTo = (query, callSessionId) => String(query.listenOnly) === "true" && String(query.callSessionId) === String(callSessionId);
     // The lobby and the call view of one call: what a Call screen shows.
@@ -4479,7 +4579,9 @@
             // the call's E2EE label (moqui.chat.e2eeLabel's call states, Comms-Messaging §6.2)
             label() { return callLabel(this.known); },
             // the user is in this call on another device (its socket open there): Move to this device, not Join
-            elsewhereLive() { return moqui.call.legElsewhere(this.known); },
+            elsewhereLive() { return this.elsewhereLegs.length > 0; },
+            elsewhereLegs() { return moqui.call.legsElsewhere(this.known); },
+            hereTooText() { return hereTooText(); },
             hasVideo() { return !!(this.call.localStream && this.call.localStream.getVideoTracks().length) && !this.call.cameraOff; },
             // the others who put the call on hold (call waiting on their side)
             heldBy() {
@@ -4524,7 +4626,7 @@
                 const list = [{ key: "me", name: t("You"), stream: me && me.getVideoTracks().length && !this.call.cameraOff ? me : null, mirror: true,
                     muted: this.call.muted, hand: this.call.hand, reaction: this.call.myReaction, isMe: true }];
                 for (const r of this.remotes) {
-                    list.push({ key: r.legId, legId: r.legId, name: r.name, stream: r.stream && r.stream.getVideoTracks().length && !r.cameraOff ? r.stream : null,
+                    list.push({ key: r.legId, legId: r.legId, name: r.name, own: call.isOwnLeg(r.legId), heard: call.volumeOf(r.legId) > 0, stream: r.stream && r.stream.getVideoTracks().length && !r.cameraOff ? r.stream : null,
                         muted: r.muted, hand: r.hand, reaction: r.reaction, audioOnly: r.audioOnly && !this.phoneLegs.has(r.legId),
                         phone: this.phoneLegs.has(r.legId), speaking: this.call.speaker === r.legId, agent: moqui.call.isAgentLeg(r.legId) });
                 }
@@ -4532,7 +4634,7 @@
             },
             mainTile() {
                 if (this.call.layout !== "speaker") return null;
-                return this.tiles.find((tile) => tile.screen) || this.tiles.find((tile) => tile.speaking) || this.tiles.find((tile) => !tile.isMe) || this.tiles[0];
+                return this.tiles.find((tile) => tile.screen) || this.tiles.find((tile) => tile.speaking) || this.tiles.find((tile) => !tile.isMe && !tile.own) || this.tiles.find((tile) => !tile.isMe) || this.tiles[0];
             },
             stripTiles() { return this.mainTile ? this.tiles.filter((tile) => tile !== this.mainTile) : this.tiles; },
             gridStyle() {
@@ -4596,6 +4698,8 @@
         },
         beforeUnmount() {
             if (this.callSessionId) moqui.call.hostCallState(this.callSessionId, "offScreen", this.screenToken);
+            // an answer that comes later turns no camera or microphone on
+            this.isGone = true;
             clearInterval(this.timer);
             this.stopPreview();
         },
@@ -4608,7 +4712,7 @@
                 const asked = this.callSessionId;
                 this.loading = true;
                 moqui.call.request("callState", { callSessionId: asked }, "GET").then((json) => {
-                    if (this.callSessionId !== asked) return;
+                    if (this.callSessionId !== asked || this.isGone) return;
                     this.view = json.call || null;
                     this.loading = false;
                     // answered on the mobile app's call screen (answer=true, and the host's one answer for it): answered and
@@ -4700,12 +4804,31 @@
             join() {
                 const v = this.known, options = this.joinOptions();
                 const start = v && v.myLegStatus === "offered" ? moqui.call.answer(this.callSessionId, this.video, options)
-                    : v && v.myLegStatus === "answered" && v.myLegId ? moqui.call.join(this.callSessionId, v.myLegId, options)
+                    // a page that says no tab joins with the user's leg; for one that does the server knows which is its own
+                    : v && v.myLegStatus === "answered" && v.myLegId && !moqui.tab ? moqui.call.join(this.callSessionId, v.myLegId, options)
                     : moqui.call.joinCall(this.callSessionId, options);
                 start.then(() => this.load());
             },
             leave() { moqui.call.leave().then(() => this.load()); },
-            moveHere() { moqui.call.moveHere(this.callSessionId, this.joinOptions()).then(() => this.load()); },
+            moveLabel,
+            moveHere(leg) {
+                moqui.call.moveHere(this.callSessionId, Object.assign(this.joinOptions(), leg ? { fromLegId: leg.callLegId } : {})).then(() => this.load());
+            },
+            joinHereToo() {
+                this.stopPreview();
+                moqui.call.joinHereToo(this.callSessionId).then(() => this.load());
+            },
+            // the sound of the user's own other tab, on and off
+            hearTab(tile) { moqui.call.setVolume(tile.legId, tile.heard ? 0 : 1); },
+            // the rows of the people: one a person, or one for each tab of who is in the call with two
+            peopleRows(view) {
+                return (view.participants || []).flatMap((p) => {
+                    const legs = (p.legs || []).filter((leg) => leg.status === "answered" && leg.type === "web");
+                    if (legs.length < 2) return [{ key: p.callParticipantId, p, leg: legs[0] || null, first: true, name: p.displayName }];
+                    return legs.map((leg, i) => ({ key: leg.callLegId, p, leg, first: i === 0,
+                        name: leg.callLegId === this.call.legId ? p.displayName + " · " + t("this tab") : moqui.call.nameOf(leg.callLegId) }));
+                });
+            },
             openInShell() { moqui.call.openInShell(moqui.call.callUrl(this.callSessionId)); },
             recAction(name) { moqui.call.recordingAction(this.callSessionId, name); },
             // the save dialog's requests go to the call screen's transitions (transcriptOptions, saveTranscript)
@@ -4733,10 +4856,9 @@
                 moqui.call.setAssistDirector(this.callSessionId, p.callParticipantId, !p.assistDirector).then(() => this.load());
             },
             // W8: a participant's key state on the roster: this page's own key, or whether their keys came and decrypt
-            keyText(p) {
+            keyText({ p, leg }) {
                 if (!this.e2ee || !p.inCall || !this.inThis || !moqui.callKeys) return "";
-                if (p.userId === moqui.call.me) return this.callKeys.kid != null ? t("your key") + " " + (this.callKeys.epoch || 0) : t("making your key");
-                const leg = (p.legs || []).find((l) => l.status === "answered" && l.type === "web");
+                if (leg ? leg.callLegId === this.call.legId : p.userId === moqui.call.me) return this.callKeys.kid != null ? t("your key") + " " + (this.callKeys.epoch || 0) : t("making your key");
                 if (!leg) return "";
                 if (!leg.deviceId) return t("no encryption device");
                 const st = moqui.callKeys.legState(leg.callLegId);
@@ -4744,7 +4866,10 @@
                 const verified = k && k.verified ? t("verified device") : t("unverified device");
                 return st === "keys" ? t("keys received") + " · " + verified : st === "failing" ? t("frames do not decrypt") : t("waiting for keys");
             },
-            handOf(p) {
+            handOf({ p, leg }) {
+                if (leg && (p.legs || []).filter((l) => l.status === "answered" && l.type === "web").length > 1) {
+                    return leg.callLegId === this.call.legId ? this.call.hand : !!(this.call.remotes[leg.callLegId] && this.call.remotes[leg.callLegId].hand);
+                }
                 if (p.userId === moqui.call.me) return this.call.hand;
                 return (p.legs || []).some((leg) => this.call.remotes[leg.callLegId] && this.call.remotes[leg.callLegId].hand);
             }
@@ -4803,8 +4928,9 @@
             '<q-select dense outlined emit-value map-options :label="t(\'Microphone\')" :options="audioInputs.map(d => ({value: d.deviceId, label: d.label || t(\'Microphone\')}))" :model-value="call.settings.audioIn" @update:model-value="v => pick({audioIn: v})"></q-select>' +
             '<q-select dense outlined emit-value map-options :label="t(\'Camera\')" :options="videoInputs.map(d => ({value: d.deviceId, label: d.label || t(\'Camera\')}))" :model-value="call.settings.videoIn" @update:model-value="v => pick({videoIn: v})"></q-select>' +
             '<q-toggle v-model="video" :label="t(\'Join with video\')" @update:model-value="pick({})"></q-toggle>' +
-            '<q-btn v-if="elsewhereLive" unelevated color="primary" icon="sym_o_devices" class="m-call-move" :disable="e2eeUnsupported || offline" :label="t(\'Move to this device\')" @click="moveHere"></q-btn>' +
-            '<div v-if="elsewhereLive" class="text-caption m-muted">{{t(\'You are in this call on another device. Moving it here keeps it going: the other device leaves once this one is connected.\')}}</div>' +
+            '<q-btn v-for="(leg, i) in elsewhereLegs" :key="leg.callLegId" unelevated color="primary" icon="sym_o_devices" class="m-call-move" :disable="e2eeUnsupported || offline" :label="moveLabel(elsewhereLegs, i)" @click="moveHere(leg)"></q-btn>' +
+            '<q-btn v-if="elsewhereLive" outline color="primary" icon="sym_o_add_call" class="m-call-here-too" :disable="e2eeUnsupported || offline" :label="t(\'Join here too\')" @click="joinHereToo"></q-btn>' +
+            '<div v-if="elsewhereLive" class="text-caption m-muted">{{t(\'You are in this call in another tab or on another device.\')}} {{hereTooText}}</div>' +
             '<q-btn v-else unelevated color="primary" icon="sym_o_call" :disable="e2eeUnsupported || offline" :label="known.myLegStatus === \'offered\' ? t(\'Answer\') : t(\'Join\')" @click="join"></q-btn></div></div>' +
             '<m-call-presentation v-if="inThis && !compactLayout" :view="known"></m-call-presentation>' +
             '<m-call-presenter v-if="inThis && known" :view="known"></m-call-presenter>' +
@@ -4818,6 +4944,7 @@
             '<div v-else class="fit flex flex-center text-white text-subtitle1"><q-icon v-if="tile.phone" name="sym_o_call" class="q-mr-xs"></q-icon>{{tile.name}}</div>' +
             '<div v-if="tile.reaction" class="absolute-center text-h3">{{tile.reaction}}</div>' +
             '<q-chip v-if="tile.audioOnly" dense square class="absolute-top-right q-ma-xs" color="grey-9" text-color="white" icon="sym_o_signal_cellular_alt_1_bar">{{t(\'Audio only: low bandwidth\')}}</q-chip>' +
+            HEAR +
             '<div class="absolute-bottom-left q-pa-xs text-white text-caption">{{tile.name}}<q-icon v-if="tile.muted" name="sym_o_mic_off" class="q-ml-xs"></q-icon>' +
             '<q-icon v-if="tile.hand" name="sym_o_back_hand" color="warning" class="q-ml-xs"></q-icon></div></div>' + '</div></div>' +
             '<div v-if="inThis && !compactLayout" :style="gridStyle">' +
@@ -4827,6 +4954,7 @@
             '<div v-else class="fit flex flex-center text-white text-subtitle1"><q-icon v-if="tile.phone" name="sym_o_call" class="q-mr-xs"></q-icon>{{tile.name}}</div>' +
             '<div v-if="tile.reaction" class="absolute-center text-h3">{{tile.reaction}}</div>' +
             '<q-chip v-if="tile.audioOnly" dense square class="absolute-top-right q-ma-xs" color="grey-9" text-color="white" icon="sym_o_signal_cellular_alt_1_bar">{{t(\'Audio only: low bandwidth\')}}</q-chip>' +
+            HEAR +
             '<div class="absolute-bottom-left q-pa-xs text-white text-caption">{{tile.name}}<q-icon v-if="tile.muted" name="sym_o_mic_off" class="q-ml-xs"></q-icon>' +
             '<q-icon v-if="tile.hand" name="sym_o_back_hand" color="warning" class="q-ml-xs"></q-icon></div></div>' + '</div></div>' +
             '<div v-if="inThis && !compactLayout && !remotes.length" class="m-muted">{{call.phase === \'connected\' ? t(\'Waiting for the others\') : t(\'Connecting\')}}</div>' +
@@ -4865,12 +4993,12 @@
             '<m-ext-actions v-if="known" slot="call-actions" :item="{callSessionId: callSessionId}"></m-ext-actions></div>' +
             // the participants: who is in it, who is ringing, raised hands
             '<q-list v-if="inThis && !compactLayout && call.participantsOpen && known" bordered separator dense class="rounded-borders q-mt-sm">' +
-            '<q-item v-for="p in known.participants || []" :key="p.callParticipantId"><q-item-section avatar><m-avatar :name="p.displayName" :user-id="p.userId || undefined" size="28px"></m-avatar></q-item-section>' +
-            '<q-item-section><q-item-label>{{p.displayName}}<span v-if="p.role === \'host\'" class="text-caption m-muted"> · {{t(\'host\')}}</span></q-item-label>' +
-            '<q-item-label caption>{{p.inCall ? t(\'In the call\') : p.ringing ? t(\'Ringing\') : t(\'Not in the call\')}}<span v-if="keyText(p)" class="m-call-key-state"> · <q-icon name="sym_o_key" size="14px"></q-icon> {{keyText(p)}}</span></q-item-label></q-item-section>' +
-            '<q-item-section side class="row no-wrap items-center"><q-icon v-if="handOf(p)" name="sym_o_back_hand" color="warning"></q-icon>' +
-            '<q-btn v-if="canDirectAssist(p)" flat dense round size="sm" icon="sym_o_record_voice_over" :color="p.assistDirector ? \'primary\' : \'grey-6\'" :aria-pressed="p.assistDirector ? \'true\' : \'false\'" :aria-label="t(\'May ask Assist\')" @click="toggleDirector(p)"><q-tooltip>{{p.assistDirector ? t(\'May ask Assist: click to stop\') : t(\'Let them ask Assist\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="isHost && p.userId !== moquiCallMe() && p.admission === \'admitted\'" flat dense round size="sm" icon="sym_o_person_remove" :aria-label="t(\'Remove from the call\')" @click="remove(p)"><q-tooltip>{{t(\'Remove from the call\')}}</q-tooltip></q-btn>' +
+            '<q-item v-for="{p, name, first, key, leg} in peopleRows(known)" :key="key"><q-item-section avatar><m-avatar :name="p.displayName" :user-id="p.userId || undefined" size="28px"></m-avatar></q-item-section>' +
+            '<q-item-section><q-item-label>{{name}}<span v-if="p.role === \'host\'" class="text-caption m-muted"> · {{t(\'host\')}}</span></q-item-label>' +
+            '<q-item-label caption>{{p.inCall ? t(\'In the call\') : p.ringing ? t(\'Ringing\') : t(\'Not in the call\')}}<span v-if="keyText({p, leg})" class="m-call-key-state"> · <q-icon name="sym_o_key" size="14px"></q-icon> {{keyText({p, leg})}}</span></q-item-label></q-item-section>' +
+            '<q-item-section side class="row no-wrap items-center"><q-icon v-if="handOf({p, leg})" name="sym_o_back_hand" color="warning"></q-icon>' +
+            '<q-btn v-if="first && canDirectAssist(p)" flat dense round size="sm" icon="sym_o_record_voice_over" :color="p.assistDirector ? \'primary\' : \'grey-6\'" :aria-pressed="p.assistDirector ? \'true\' : \'false\'" :aria-label="t(\'May ask Assist\')" @click="toggleDirector(p)"><q-tooltip>{{p.assistDirector ? t(\'May ask Assist: click to stop\') : t(\'Let them ask Assist\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="first && isHost && p.userId !== moquiCallMe() && p.admission === \'admitted\'" flat dense round size="sm" icon="sym_o_person_remove" :aria-label="t(\'Remove from the call\')" @click="remove(p)"><q-tooltip>{{t(\'Remove from the call\')}}</q-tooltip></q-btn>' +
             '</q-item-section></q-item></q-list>' +
             "</div>"
     };

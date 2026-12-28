@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "a3cca2fb", make: function (Vue) {
+        "m-call": { hash: "22f957fa", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -529,23 +529,35 @@
                           "onUpdate:modelValue": [$event => ((_ctx.video) = $event), $event => (_ctx.pick({}))],
                           label: _ctx.t('Join with video')
                         }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.elsewhereLegs, (leg, i) => {
+                          return (_openBlock(), _createBlock(_component_q_btn, {
+                            key: leg.callLegId,
+                            unelevated: "",
+                            color: "primary",
+                            icon: "sym_o_devices",
+                            class: "m-call-move",
+                            disable: _ctx.e2eeUnsupported || _ctx.offline,
+                            label: _ctx.moveLabel(_ctx.elsewhereLegs, i),
+                            onClick: $event => (_ctx.moveHere(leg))
+                          }, null, 8, ["disable", "label", "onClick"]))
+                        }), 128)),
                         (_ctx.elsewhereLive)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
                               key: 0,
-                              unelevated: "",
+                              outline: "",
                               color: "primary",
-                              icon: "sym_o_devices",
-                              class: "m-call-move",
+                              icon: "sym_o_add_call",
+                              class: "m-call-here-too",
                               disable: _ctx.e2eeUnsupported || _ctx.offline,
-                              label: _ctx.t('Move to this device'),
-                              onClick: _ctx.moveHere
+                              label: _ctx.t('Join here too'),
+                              onClick: _ctx.joinHereToo
                             }, null, 8, ["disable", "label", "onClick"]))
                           : _createCommentVNode("", true),
                         (_ctx.elsewhereLive)
                           ? (_openBlock(), _createElementBlock("div", {
                               key: 1,
                               class: "text-caption m-muted"
-                            }, _toDisplayString(_ctx.t('You are in this call on another device. Moving it here keeps it going: the other device leaves once this one is connected.')), 1))
+                            }, _toDisplayString(_ctx.t('You are in this call in another tab or on another device.')) + " " + _toDisplayString(_ctx.hereTooText), 1))
                           : (_openBlock(), _createBlock(_component_q_btn, {
                               key: 2,
                               unelevated: "",
@@ -645,6 +657,21 @@
                                   _: 1
                                 }))
                               : _createCommentVNode("", true),
+                            (tile.own)
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 5,
+                                  flat: "",
+                                  dense: "",
+                                  "no-caps": "",
+                                  size: "sm",
+                                  "text-color": "white",
+                                  class: "absolute-bottom-right q-ma-xs m-call-hear-tab",
+                                  icon: tile.heard ? 'sym_o_volume_up' : 'sym_o_volume_off',
+                                  "aria-pressed": tile.heard ? 'true' : 'false',
+                                  label: tile.heard ? _ctx.t('Stop hearing this tab') : _ctx.t('Hear this tab'),
+                                  onClick: $event => (_ctx.hearTab(tile))
+                                }, null, 8, ["icon", "aria-pressed", "label", "onClick"]))
+                              : _createCommentVNode("", true),
                             _createElementVNode("div", { class: "absolute-bottom-left q-pa-xs text-white text-caption" }, [
                               _createTextVNode(_toDisplayString(tile.name), 1),
                               (tile.muted)
@@ -731,6 +758,21 @@
                                   ]),
                                   _: 1
                                 }))
+                              : _createCommentVNode("", true),
+                            (tile.own)
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 5,
+                                  flat: "",
+                                  dense: "",
+                                  "no-caps": "",
+                                  size: "sm",
+                                  "text-color": "white",
+                                  class: "absolute-bottom-right q-ma-xs m-call-hear-tab",
+                                  icon: tile.heard ? 'sym_o_volume_up' : 'sym_o_volume_off',
+                                  "aria-pressed": tile.heard ? 'true' : 'false',
+                                  label: tile.heard ? _ctx.t('Stop hearing this tab') : _ctx.t('Hear this tab'),
+                                  onClick: $event => (_ctx.hearTab(tile))
+                                }, null, 8, ["icon", "aria-pressed", "label", "onClick"]))
                               : _createCommentVNode("", true),
                             _createElementVNode("div", { class: "absolute-bottom-left q-pa-xs text-white text-caption" }, [
                               _createTextVNode(_toDisplayString(tile.name), 1),
@@ -1301,10 +1343,8 @@
                       class: "rounded-borders q-mt-sm"
                     }, {
                       default: _withCtx(() => [
-                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.known.participants || [], (p) => {
-                          return (_openBlock(), _createBlock(_component_q_item, {
-                            key: p.callParticipantId
-                          }, {
+                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.peopleRows(_ctx.known), ({p, name, first, key, leg}) => {
+                          return (_openBlock(), _createBlock(_component_q_item, { key: key }, {
                             default: _withCtx(() => [
                               _createVNode(_component_q_item_section, { avatar: "" }, {
                                 default: _withCtx(() => [
@@ -1320,7 +1360,7 @@
                                 default: _withCtx(() => [
                                   _createVNode(_component_q_item_label, null, {
                                     default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(p.displayName), 1),
+                                      _createTextVNode(_toDisplayString(name), 1),
                                       (p.role === 'host')
                                         ? (_openBlock(), _createElementBlock("span", {
                                             key: 0,
@@ -1333,7 +1373,7 @@
                                   _createVNode(_component_q_item_label, { caption: "" }, {
                                     default: _withCtx(() => [
                                       _createTextVNode(_toDisplayString(p.inCall ? _ctx.t('In the call') : p.ringing ? _ctx.t('Ringing') : _ctx.t('Not in the call')), 1),
-                                      (_ctx.keyText(p))
+                                      (_ctx.keyText({p, leg}))
                                         ? (_openBlock(), _createElementBlock("span", {
                                             key: 0,
                                             class: "m-call-key-state"
@@ -1343,7 +1383,7 @@
                                               name: "sym_o_key",
                                               size: "14px"
                                             }),
-                                            _createTextVNode(" " + _toDisplayString(_ctx.keyText(p)), 1)
+                                            _createTextVNode(" " + _toDisplayString(_ctx.keyText({p, leg})), 1)
                                           ]))
                                         : _createCommentVNode("", true)
                                     ]),
@@ -1357,14 +1397,14 @@
                                 class: "row no-wrap items-center"
                               }, {
                                 default: _withCtx(() => [
-                                  (_ctx.handOf(p))
+                                  (_ctx.handOf({p, leg}))
                                     ? (_openBlock(), _createBlock(_component_q_icon, {
                                         key: 0,
                                         name: "sym_o_back_hand",
                                         color: "warning"
                                       }))
                                     : _createCommentVNode("", true),
-                                  (_ctx.canDirectAssist(p))
+                                  (first && _ctx.canDirectAssist(p))
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 1,
                                         flat: "",
@@ -1388,7 +1428,7 @@
                                         _: 2
                                       }, 1032, ["color", "aria-pressed", "aria-label", "onClick"]))
                                     : _createCommentVNode("", true),
-                                  (_ctx.isHost && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
+                                  (first && _ctx.isHost && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 2,
                                         flat: "",
@@ -2614,7 +2654,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-call-dock": { hash: "95bf224b", make: function (Vue) {
+        "m-call-dock": { hash: "37c96646", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, Teleport: _Teleport, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withKeys: _withKeys, normalizeClass: _normalizeClass, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
@@ -3010,15 +3050,27 @@
                               _createVNode(_component_q_icon, { name: "sym_o_call" })
                             ]),
                             action: _withCtx(() => [
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.elsewhereLegs(view), (leg, i) => {
+                                return (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: leg.callLegId,
+                                  flat: "",
+                                  "no-caps": "",
+                                  color: "primary",
+                                  icon: "sym_o_devices",
+                                  label: _ctx.moveLabel(_ctx.elsewhereLegs(view), i),
+                                  onClick: $event => (_ctx.moveHere(view, leg))
+                                }, null, 8, ["label", "onClick"]))
+                              }), 128)),
                               (_ctx.elsewhereLive(view))
                                 ? (_openBlock(), _createBlock(_component_q_btn, {
                                     key: 0,
                                     flat: "",
                                     "no-caps": "",
                                     color: "primary",
-                                    icon: "sym_o_devices",
-                                    label: _ctx.t('Move to this device'),
-                                    onClick: $event => (_ctx.moveHere(view))
+                                    icon: "sym_o_add_call",
+                                    class: "m-call-here-too",
+                                    label: _ctx.t('Join here too'),
+                                    onClick: $event => (_ctx.joinHereToo(view))
                                   }, null, 8, ["label", "onClick"]))
                                 : (_openBlock(), _createBlock(_component_q_btn, {
                                     key: 1,
@@ -3039,7 +3091,13 @@
                                 : _createCommentVNode("", true)
                             ]),
                             default: _withCtx(() => [
-                              _createTextVNode(_toDisplayString(_ctx.call.movedAway && _ctx.call.movedAway.callSessionId === view.callSessionId ? _ctx.t('The call moved to your other device') : _ctx.t('You are in a call')) + ": " + _toDisplayString(_ctx.fromName(view)), 1)
+                              _createTextVNode(_toDisplayString(_ctx.call.movedAway && _ctx.call.movedAway.callSessionId === view.callSessionId ? _ctx.t('The call moved to your other device') : _ctx.t('You are in a call')) + ": " + _toDisplayString(_ctx.fromName(view)), 1),
+                              (_ctx.elsewhereLive(view))
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 0,
+                                    class: "text-caption m-muted"
+                                  }, _toDisplayString(_ctx.hereTooText), 1))
+                                : _createCommentVNode("", true)
                             ]),
                             _: 2
                           }, 1024))
