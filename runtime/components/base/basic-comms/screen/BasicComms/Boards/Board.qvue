@@ -1,4 +1,22 @@
 <template><div class="q-pa-md">
+    <!-- a file to add ("Add to a board" of the menus of files): to the board shown, or to one chosen from the list; it is added on the
+        press of Add alone -->
+    <q-banner v-if="source" id="BoardAddFile" dense rounded class="q-mb-md m-tonal">
+        <template #avatar><q-icon name="sym_o_note_add"/></template>
+        <div v-if="fileText" :role="file && file.message ? 'alert' : null">{{fileText}}</div>
+        <q-input v-if="canAdd && file.kind === 'pdf'" outlined dense v-model="pages" class="q-mt-sm" style="max-width:20rem" :label="t('Pages##Pdf')"
+            :hint="t('Such as 1-3, 5. At most ${most} pages.').replace('${most}', pagesMost)" :disable="adding" @keyup.enter="add"/>
+        <div v-if="adding" role="status" class="q-mt-sm">{{step}}</div>
+        <p v-if="addError" role="alert" class="text-negative q-mt-sm q-mb-none">{{addError}}</p>
+        <template #action>
+            <q-btn v-if="adding && !stopping" flat :label="t('Stop')" @click="stopping=true"/>
+            <template v-if="!adding">
+                <q-btn flat :label="t('Cancel')" @click="leaveFile"/>
+                <q-btn v-if="pageId && file && file.kind" flat :label="t('Choose another board')" @click="open('')"/>
+            </template>
+            <q-btn v-if="canAdd" unelevated color="primary" :loading="adding" :label="t('Add##Calc')" @click="add"/>
+        </template>
+    </q-banner>
     <template v-if="!pageId">
         <h1 class="text-h5 q-mt-none">{{ t('My boards') }}</h1>
         <form class="row items-center q-gutter-sm q-mb-md" @submit.prevent="create">
@@ -9,6 +27,13 @@
             <q-item-section avatar><q-icon name="sym_o_draw"/></q-item-section>
             <q-item-section>{{item.title}}</q-item-section>
         </q-item></q-list>
+        <template v-if="changed.length">
+            <h2 class="text-subtitle1 q-mt-md q-mb-none">{{ t('Other boards you changed lately') }}</h2>
+            <q-list separator><q-item v-for="item in changed" :key="item.wikiPageId" clickable @click="open(item.wikiPageId)">
+                <q-item-section avatar><q-icon name="sym_o_draw"/></q-item-section>
+                <q-item-section>{{item.title}}</q-item-section>
+            </q-item></q-list>
+        </template>
     </template>
     <template v-else-if="board">
         <m-screen-context record-entity="moqui.resource.wiki.WikiPage" :record-id="pageId" :title="board.title"></m-screen-context>
@@ -53,8 +78,23 @@
 module.exports = {
     name:'CommsBoard',
     inject:{mScreen:{default:null}},
-    data() { return {board:null,boards:[],name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0}; },
+    // the file of the link goes from its parameters once it is added: the board stays open as it is
+    mqFollowsParameters:true,
+    // file: the name and kind of the file to add, or the message why it cannot be; adding, stopping, step: while it is added
+    data() { return {board:null,boards:[],changed:[],name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
+        file:null,pages:'1',pagesMost:20,adding:false,stopping:false,step:'',addError:''}; },
     computed:{
+        // the file to add, by its typed keys as the link has them
+        source() { return this.pageId === null ? '' : String((this.mScreen?.parameters || this.$root.currentParameters || {}).fileSource || ''); },
+        canAdd() { return !!(this.pageId && this.file && !this.file.message && this.board && this.board.canEdit && !this.version && this.parsedScene !== false); },
+        fileText() {
+            const file=this.file;
+            if (!file) return '';
+            if (file.message) return (file.name ? file.name + ': ' : '') + file.message;
+            const text = !this.pageId ? 'Choose a board for ${name}, or create one' : this.version ? 'Return to the current board to add ${name}' :
+                !this.board || this.canAdd ? 'Add ${name} to this board' : 'You may not change this board. Choose another for ${name}';
+            return this.t(text).replace('${name}', () => file.name);
+        },
         canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         pageId() {
             if (this.mScreen?.path && !this.mScreen.path.endsWith('/Boards/Board')) return null;
@@ -76,9 +116,16 @@ module.exports = {
     beforeCreate() { this.watched=() => { if (this.board && !this.version) this.refreshHistory().catch(() => {}); }; },
     // followed before the first load, which is watched then
     created() {
-        if (moqui.watch) moqui.watch.follow(this,this.base,this.watched);
-        this.$watch('pageId',(id) => { this.version=''; this.board=null; if(id===null)++this.requestNumber;else this.load(); },{immediate:true});
+        if (moqui.watch) moqui.watch.follow(this,this.base,this.watched,['board','notesBoards']);
+        this.$watch('source',() => this.askFile(),{immediate:true});
+        this.$watch('pageId',(id) => {
+            this.version=''; this.board=null; this.stopping=true; this.addError='';
+            // the page stays when the user goes back to the list: they have the board open no more
+            if (moqui.watch) moqui.watch.unshown(this,[id ? 'notesBoards' : 'board']);
+            if (id === null) ++this.requestNumber; else this.load();
+        },{immediate:true});
     },
+    beforeUnmount() { this.closed=true; this.stopping=true; },
     methods:{
         askBoard() { moqui.assist.addDocument({kind:'board', wikiPageId:this.pageId}, this.board.title); },
         t(text) { return moqui.l10n.localize(text); },
@@ -91,7 +138,11 @@ module.exports = {
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         },
-        open(id) { this.$root.setUrl(this.base + '?wikiPageId=' + encodeURIComponent(id)); },
+        // a board, or with no id the list; the file to add goes along
+        open(id) {
+            const query=[id ? 'wikiPageId=' + encodeURIComponent(id) : '', this.source ? 'fileSource=' + encodeURIComponent(this.source) : ''].filter(Boolean).join('&');
+            this.$root.setUrl(this.base + (query ? '?' + query : ''));
+        },
         async request(name,params,method) {
             const result=await moqui.request(this.url(name),{params,method:method || 'GET'});
             return result.json;
@@ -100,10 +151,10 @@ module.exports = {
             const serial=++this.requestNumber;
             this.error='';
             try {
-                const data=await (this.pageId ? this.request('board',{wikiPageId:this.pageId,versionName:this.version}) : this.request('notesBoards',{}));
+                const data=await (this.pageId ? this.request('board',{wikiPageId:this.pageId,versionName:this.version}) : this.request('notesBoards',this.source ? {withChanged:true} : {}));
                 if (serial !== this.requestNumber) return;
                 if (this.pageId && moqui.watch) moqui.watch.titles.set('moqui.resource.wiki.WikiPage ' + this.pageId,data.title || '');
-                if (this.pageId) this.board=data; else this.boards=data.boards || [];
+                if (this.pageId) this.board=data; else { this.boards=data.boards || []; this.changed=data.changed || []; }
             } catch(e) { if (serial === this.requestNumber) this.error=e.message || this.t('Could not open boards'); }
         },
         async create() {
@@ -111,6 +162,67 @@ module.exports = {
             try { const out=await this.request('createBoard',{pageName:this.name.trim()},'POST'); this.open(out.wikiPageId); }
             catch(e) { this.error=e.message || this.t('Could not create board'); }
             finally { this.busy=false; }
+        },
+        // ----- a file to add -----
+        async askFile() {
+            const source=this.source;
+            this.file=null; this.addError=''; this.pages='1'; this.stopping=true;
+            if (!source) return;
+            const file=await this.request('boardFile',{fileSource:source,info:true}).catch(() => null);
+            if (source === this.source) this.file=file || {message:this.t('This file could not be read')};
+        },
+        // the link names the file no more, so a reload does not offer it again
+        leaveFile() { this.$root.setParameters({fileSource:null}); },
+        // Reads the file and puts it on the board as what is drawn or pasted there: its pictures are uploaded first, when the board has
+        // room for them, so that a failure, a refusal or Stop leaves the board as it was; those uploaded by then are removed.
+        async add() {
+            const editor=this.$refs.editor, source=this.source, file=this.file;
+            if (this.adding || !this.canAdd || !editor) return;
+            this.addError='';
+            if (!editor.takes()) { this.addError=this.t('The board is not connected yet. Try again in a moment.'); return; }
+            const pages=file.kind === 'pdf' ? moqui.whiteboard.pages(this.pages,this.pagesMost) : [1];
+            if (!pages) { this.addError=this.t('Give at most ${most} pages, such as 1-3, 5').replace('${most}',this.pagesMost); return; }
+            this.adding=true; this.stopping=false; this.step=this.t('Reading the file');
+            const stopped=() => this.stopping || this.closed || this.source !== source;
+            const wikiPageId=this.pageId, removeUrl=this.url('removeImages');
+            const options={stopped,room:() => this.request('imageRoom',{wikiPageId}),
+                unused:(names) => moqui.request(removeUrl,{method:'POST',params:{wikiPageId,names:names.join(',')}})};
+            const told=(text) => (n,of) => { this.step=this.t(text).replace('${n}',n).replace('${of}',of); };
+            try {
+                const parts=[];
+                for (const page of pages) {
+                    if (pages.length > 1) told('Reading page ${n} of ${of}')(parts.length + 1,pages.length);
+                    const part=await this.request('boardFile',{fileSource:source,page});
+                    if (stopped()) return;
+                    // a page that is not there is known with the first one read
+                    const none=part.pages ? pages.find((n) => n > part.pages) : null;
+                    if (part.message || none) throw Error(part.message || this.t('This file has no page ${page}. Its last page is ${pages}.')
+                        .replace('${page}',none).replace('${pages}',part.pages));
+                    parts.push(part);
+                }
+                if (file.kind === 'diagram') {
+                    // the user looks at it first, and may close the dialog with nothing added
+                    this.adding=false;
+                    if (await editor.openMermaid(parts[0].text) && !this.closed) this.added(source);
+                    return;
+                }
+                let added=false, left=null;
+                if (file.kind === 'drawing') {
+                    let scene;
+                    try { scene=JSON.parse(parts[0].text); } catch (e) { throw Error(this.t('This is not a drawing the board can read')); }
+                    left=await editor.addScene(scene,{...options,progress:told('Adding picture ${n} of ${of}')});
+                    added=!!left;
+                } else added=await editor.addPictures(parts,file.kind === 'pdf' ? file.name : '',{...options,progress:told('Adding picture ${n} of ${of}')});
+                if (added && !this.closed) this.added(source,left);
+            } catch(e) { if (!this.closed && this.source === source) this.addError=e.message || this.t('This file could not be added'); }
+            finally { this.adding=false; this.step=''; }
+        },
+        added(source,left) {
+            const names={pages:'embedded pages',links:'links',pictures:'pictures',others:'other parts'};
+            const out=Object.entries(left || {}).filter(([,count]) => count).map(([key,count]) => this.t(names[key]) + ' (' + count + ')');
+            moqui.notifyMessages([out.length ? {type:'warning',message:this.t('Added to the board, but not what it cannot take: ${parts}').replace('${parts}',out.join(', '))} :
+                {type:'success',message:this.t('Added to the board')}],null);
+            if (this.source === source) this.leaveFile();
         },
         async selectVersion(version) { this.history=false; this.board=null; this.version=version; await this.load(); },
         async save() {

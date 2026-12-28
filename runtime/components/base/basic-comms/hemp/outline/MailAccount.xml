@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <description>One account's settings. Who may only read or send with a shared account sees its state and can
         leave it.</description>
     <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Import.xml"/>
     <section id="sbhjw" title="Connection">
         <element id="ewi24" kind="form" label="Password, Sign in again">
             <shows>whether the sign-in works, and what the server said if it does not</shows>
@@ -56,10 +57,13 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountQuotaEdit"/>
         </element>
         <element id="ear6i" kind="form" label="Import mail">
-            <interaction>a file of old mail and a folder chosen</interaction>
+            <interaction>a file of old mail and a folder chosen; for a file in Files, a message or a page, by its menu, with the
+                folders of every account the user may send from</interaction>
             <response>its messages are added to the folder here, except those already in it</response>
             <link type="designs" ref="story/MailAccounts#ajwpc" pin="b4d96f90"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#ImportMail"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Import.xml#ImportFile"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Import.xml#importFile:post"/>
         </element>
     </section>
     <section id="sapg8" title="People">

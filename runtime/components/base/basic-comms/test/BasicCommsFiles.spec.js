@@ -96,6 +96,9 @@ function makeUser(userId, username) {
         member.create()
     })
 }
+// where a screen has the attachment for its user (DocumentSources.js fileFor)
+const mailFile = () => sys(() => ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+    .fileFor({kind: "mail", store: "email", attachmentId: ATTACHMENT}))
 const names = list => (list || []).map(row => row.name)
 
 spec({
@@ -325,6 +328,7 @@ feature("Save to Files copies a mail attachment into a folder, renamed the secon
             ec.entity.find("moqui.basic.email.EmailMessageAttachment").condition("emailMessageAttachmentId", ATTACHMENT).one()
         )
         const screen = render("Inbox/Mail/saveFiles", parameters, "post")
+        const placed = mailFile()
         // the same attachment into a drive the user may not write
         const intoOther = Object.assign({}, parameters, {driveId: otherDriveId, path: ""})
         const refusedDrive = attempt("org.moqui.comms.InboxServices.save#MessageFiles", intoOther)
@@ -333,14 +337,17 @@ feature("Save to Files copies a mail attachment into a folder, renamed the secon
         const otherFiles = picker("list#PickerFolder", {driveId: otherDriveId, path: ""}).fileList
         const refused = attempt("org.moqui.comms.InboxServices.save#MessageFiles", parameters)
         const screenRefused = render("Inbox/Mail/saveFiles", parameters, "post")
+        const notPlaced = mailFile()
         const refusedWhole = attempt("org.moqui.comms.InboxServices.save#MessageFiles", {
             emailMessageId: MESSAGE,
             driveId: personalDriveId,
             path: "Reports"
         })
-        return {saved, again, whole, none, text, kept, screen, refusedDrive, screenRefusedDrive, otherFiles, refused, refusedWhole, screenRefused}
+        return {saved, again, whole, none, text, kept, screen, refusedDrive, screenRefusedDrive, otherFiles, refused, refusedWhole, screenRefused, placed, notPlaced}
     },
-    then({saved, again, whole, none, text, kept, screen, refusedDrive, screenRefusedDrive, otherFiles, refused, refusedWhole, screenRefused}) {
+    then({saved, again, whole, none, text, kept, screen, refusedDrive, screenRefusedDrive, otherFiles, refused, refusedWhole, screenRefused, placed, notPlaced}) {
+        placed == {fileName: "figures.txt", contentType: "text/plain", versionName: null, size: 23, location: kept.attachmentLocation}
+        notPlaced == {reasonCode: "unavailable", message: "This file is not there, or you may not open it."}
         saved.errors == ""
         saved.result.savedList == [{name: "figures.txt", path: "Reports/figures.txt", outcome: "created"}]
         saved.result.failedList.length == 0

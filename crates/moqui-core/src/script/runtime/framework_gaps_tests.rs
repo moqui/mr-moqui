@@ -423,6 +423,19 @@ fn resource_streams_and_text_filenames() {
     holds(
         r#"ec.resource.isTextFilename("a.txt") && ResourceReference.isTextFilename("A.JSON") && !ResourceReference.isTextFilename("a.png") && !ec.resource.isTextFilename("noext")"#,
     );
+    // what may be edited as text is more, and its text is extracted; a name of no known kind still gives none
+    holds(
+        r#"ec.resource.isEditableTextFilename("a.SQL") && !ec.resource.isTextFilename("a.SQL") && !ec.resource.isEditableTextFilename("a.docx") && !ec.resource.isEditableTextFilename(null)"#,
+    );
+    std::fs::write(dir.join("query.sql"), "select 1").unwrap();
+    std::fs::write(dir.join("query.unknown"), "select 1").unwrap();
+    holds(
+        r#"(function () {
+            const key = "gaps-" + Date.now();
+            return ec.resource.extractText(dir + "/query.sql", key, 100, false) === "select 1"
+                && ec.resource.extractText(dir + "/query.unknown", key + "-u", 100, false) === "";
+        })()"#,
+    );
     holds(
         r#"(function () {
             const source = ec.resource.getLocationReference(dir + "/source.txt");

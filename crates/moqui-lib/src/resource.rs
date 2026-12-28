@@ -321,6 +321,72 @@ pub fn is_text_content_type(content_type: &str) -> bool {
         || content_type.ends_with("+yaml")
 }
 
+/// The extensions of text files with no content type of their own in [`content_type_for_name`], beside those that have one:
+/// source code, configuration, data and exchange formats. What a person may edit as text, and what the document readers
+/// read as it. `eml` and `mbox` are left out, as an edit breaks a message's signature. Whether the bytes are text is told
+/// by who reads them: a `.ts` may be a video.
+pub const TEXT_EXTENSIONS: &[&str] = &[
+    "md",
+    "markdown",
+    "txt",
+    "log",
+    "csv",
+    "tsv",
+    "json",
+    "jsonl",
+    "ndjson",
+    "xml",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "conf",
+    "properties",
+    "sql",
+    "html",
+    "htm",
+    "css",
+    "js",
+    "mjs",
+    "ts",
+    "vue",
+    "qvue",
+    "rs",
+    "py",
+    "java",
+    "sh",
+    "groovy",
+    "gradle",
+    "adoc",
+    "rst",
+    "ics",
+    "vcf",
+    "edi",
+    "x12",
+    "edifact",
+    "itrade",
+    "geojson",
+    "gpx",
+    "kml",
+    "mmd",
+    "mermaid",
+    "srt",
+    "vtt",
+    "diff",
+    "patch",
+];
+
+/// Whether a file of this name is one to edit as text: its content type is text, or its extension is in
+/// [`TEXT_EXTENSIONS`]. Wider than [`is_text_content_type`] of [`content_type_for_name`], which serving, indexing and where
+/// a record's file is kept go by.
+#[must_use]
+pub fn is_editable_text_name(filename: &str) -> bool {
+    content_type_for_name(filename).is_some_and(is_text_content_type)
+        || filename
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| TEXT_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+}
+
 pub fn is_binary_content_type(content_type: &str) -> bool {
     !content_type.is_empty() && !is_text_content_type(content_type)
 }

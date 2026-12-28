@@ -19,6 +19,7 @@ use super::Document;
 use serde_json::{json, Value};
 
 mod archive;
+pub(super) mod markup;
 mod office;
 mod personal;
 mod rtf;
@@ -27,11 +28,17 @@ type Result<T = ()> = std::result::Result<T, &'static str>;
 const EXPANDED: usize = 64 * 1024 * 1024;
 const MEMBER_BYTES: usize = 16 * 1024 * 1024;
 const MEMBERS: usize = 1_000;
+/// The name of a file that was compressed alone without saying its name.
+pub(super) const UNNAMED: &str = "content.txt";
 
 /// Apply the same container checks before delegating to the workbook reader.
 #[cfg(feature = "xlsx")]
 pub(super) fn check_package(bytes: &[u8], doc: &mut Document) -> Result {
     let mut zip = archive::open(bytes, doc)?;
+    // a list of parts that does not read is no reason to refuse a workbook that does
+    if doc.format == "ods" && office::check_manifest(&mut zip, doc) == Err("encrypted") {
+        return Err("encrypted");
+    }
     // The streaming spreadsheet reader skips an empty cell, including a formula without
     // a saved result. Notice these before making claims about a search across sheets.
     if !doc.info && matches!(doc.format.as_str(), "xlsx" | "xlsm") {

@@ -678,6 +678,22 @@ depreciation of the machine or its rent, and the energy. Nothing takes that apar
 Revisit each format only with a bounded reader or isolated converter and representative fidelity tests.
 The [legacy review](archive/Document-Legacy-Review.md) records the measurements and missing evidence.
 
+## Files opened and imported
+
+From [File-Opening](archive/File-Opening.md), 2026-12-28.
+
+- **Office documents edited in place.** A document becomes a page and is not written back; WOPI with an outside editor remains the route.
+- **PDF:** notes on a page and filling a form. Today its pages can be put on a board as pictures.
+- **Archives and SQLite:** taking one file out of an archive, and SQL on a SQLite file. Both are lists only.
+- **More places for the openers:** record files, chat and hosted git. `New > Spreadsheet` in Files, and a CalcGrid document that remembers its file.
+- **Bank and EDI files** into their importers from Files.
+- **A book's links** between its chapters are kept as words; they could lead to the pages made of the chapters.
+- **CalcGrid:** the same content saved again over a file is told as a conflict, and the terminal saves copies only. A board of over
+  about 5,000 shapes cannot be saved as a version, and a downloaded `.excalidraw` does not hold its pictures.
+- **Errors in the viewer's language:** CalcGrid's Rust errors that hold a value, and the terminal client's own texts.
+- **Two saves of one file at the same moment:** the second is refused with the database's message (`dbresource.rs`, `write_bytes`); it should
+  be told as the conflict it is.
+
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities

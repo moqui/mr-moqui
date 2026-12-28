@@ -28,6 +28,7 @@ fn room() -> Room {
     };
     let mut room = Room::build(Opening {
         user_id: "ana".to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,

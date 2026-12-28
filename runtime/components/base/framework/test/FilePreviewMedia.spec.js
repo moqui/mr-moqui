@@ -20,6 +20,8 @@ const GRANTED = [
     "org.moqui.media.MediaServices.get#CachedProbes"
 ]
 const NO_HELPER = "/nonexistent/spec-fpmedia/moqui-gpl-helper"
+// a/b.txt of three bytes
+const ZIP = "UEsDBBQAAAAAAAAAIQDwFdaIAwAAAAMAAAAHAAAAYS9iLnR4dGhleVBLAQIUAxQAAAAAAAAAIQDwFdaIAwAAAAMAAAAHAAAAAAAAAAAAAACAAQAAAABhL2IudHh0UEsFBgAAAAABAAEANQAAACgAAAAAAA=="
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
@@ -48,6 +50,9 @@ function invoke(name, parameters = {}) {
         return {error: String(e.message || e)}
     }
 }
+// a text of a preview, and what it is in Spanish
+const NO_SUBJECT = {original: "(no subject)", locale: "es"}
+const madeRows = []
 const noHelper = action => withConf("media@helper-command", NO_HELPER, action)
 
 spec({
@@ -85,11 +90,20 @@ spec({
         ec.resource.getLocationReference(root + "/clip.webm").putText("not really a video")
         ec.resource.getLocationReference(root + "/song.mp3").putText("not really audio")
         ec.resource.getLocationReference(root + "/notes.txt").putText("text")
+        ec.resource.getLocationReference(root + "/note.eml").putText(
+            "From: a@example.com\r\nSubject: Budget\r\nContent-Type: text/html\r\n\r\n<p>Net 30</p>\r\n")
+        ec.resource.getLocationReference(root + "/box.mbox").putText("From a@example.com Thu Jan  1 00:00:00 2026\nFrom: a@example.com\n\nHi\n")
+        if (!one("moqui.basic.LocalizedMessage", NO_SUBJECT)) {
+            make("moqui.basic.LocalizedMessage", Object.assign({localized: "(sin asunto)"}, NO_SUBJECT))
+            madeRows.push(["moqui.basic.LocalizedMessage", NO_SUBJECT])
+        }
+        ec.resource.getLocationReference(root + "/logs.tar").putText("no archive")
+        ec.resource.getLocationReference(root + "/one.zip").putBytes(StringUtilities.base64Decode(ZIP))
     },
     cleanupSpec() {
         ec.artifactExecution.disableAuthz()
         ec.factory.waitWorkerPoolEmpty(50)
-        for (const name of ["clip.webm", "song.mp3", "notes.txt", "upload.mkv"]) {
+        for (const name of ["clip.webm", "song.mp3", "notes.txt", "note.eml", "box.mbox", "logs.tar", "one.zip", "upload.mkv"]) {
             try {
                 const ref = ec.resource.getLocationReference(root + "/" + name)
                 if (ref.exists) ref.delete()
@@ -98,6 +112,7 @@ spec({
             }
         }
         for (const [entityName, conditions] of [
+            ...madeRows,
             ["moqui.resource.ResourceRecent", {driveId}],
             ["moqui.resource.ResourceDrive", {driveId}],
             ["moqui.security.ArtifactAuthz", {artifactAuthzId: P + "SERVICES"}],
@@ -144,14 +159,34 @@ feature("a file the caller cannot view is not found, and the probe cache answers
         const sources = [{location: root + "/clip.webm"}]
         return {
             preview: as(otherId, () => invoke(F + "get#Preview", {driveId, path: "clip.webm"})),
+            // the reader behind it is no way round it
+            mail: as(ownerId, () => invoke(F + "get#Preview", {driveId, path: "note.eml"})),
+            mailOther: as(otherId, () => invoke(F + "get#Preview", {driveId, path: "note.eml"})),
+            mailRead: as(ownerId, () => invoke("org.moqui.resource.DocumentServices.preview#Document",
+                {location: root + "/note.eml", fileName: "note.eml"})),
+            // made, and as it is kept
+            zips: as(ownerId, () => [1, 2].map(() => invoke(F + "get#Preview", {driveId, path: "one.zip"}))),
+            // each in the language of who asks, whoever asked first
+            boxes: as(ownerId, () => ["es", "en_US", null].map(locale => {
+                ec.user.setLocale(locale)
+                return [invoke(F + "get#Preview", {driveId, path: "box.mbox"}).text, "1. " + ec.l10n.localize(NO_SUBJECT.original)]
+            })),
+            damaged: as(ownerId, () => invoke(F + "get#Preview", {driveId, path: "logs.tar"})),
             play: as(otherId, () => invoke(F + "get#PlaybackVariant", {driveId, path: "clip.webm"})),
             climb: as(ownerId, () => invoke(F + "get#PlaybackVariant", {driveId, path: "../" + driveId + "/clip.webm"})),
             probesOn: as(ownerId, () => invoke("org.moqui.media.MediaServices.get#CachedProbes", {sourceList: sources})),
             probesOff: invoke("org.moqui.media.MediaServices.get#CachedProbes", {sourceList: sources})
         }
     },
-    then({preview, play, climb, probesOn, probesOff}) {
+    then({preview, mail, mailOther, mailRead, zips, boxes, damaged, play, climb, probesOn, probesOff}) {
         preview.error.includes("File not found") && preview.kind != "video"
+        mail.error == "" && mail.kind == "text" && !mail.truncated && !mail.reasonCode
+        mail.text == "From: a@example.com\nTo: \nDate: \nSubject: Budget\n\nNet 30"
+        mailOther.error.includes("File not found") && mailOther.text == null
+        mailRead.error != "" && mailRead.text == null
+        zips.every((zip) => zip.kind == "archive" && JSON.stringify(zip.rows) == '[["a/b.txt",3]]' && !zip.truncated)
+        boxes.every(([text, line]) => text.endsWith(line)) && boxes[0][1] != boxes[1][1]
+        damaged.error == "" && damaged.kind == "none" && damaged.reasonCode == "malformed"
         play.error.includes("File not found") && play.variantLocation == null
         climb.error.includes("File not found")
         probesOn.error.includes("authorization disabled") && probesOn.probeList == null

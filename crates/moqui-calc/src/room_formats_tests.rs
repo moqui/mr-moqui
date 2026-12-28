@@ -39,6 +39,7 @@ fn room(rooms: &Rooms, user: &str, count: usize) -> SharedRoom {
     rooms
         .open(Opening {
             user_id: user.to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -808,6 +809,7 @@ fn opened(rooms: &Rooms, base: moqui_core::workbook::ironcalc::base::Model<'stat
     rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -915,6 +917,7 @@ fn a_column_named_with_brackets_is_read_by_its_escaped_reference() {
     let room = rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -1177,6 +1180,7 @@ fn an_insertion_is_held_to_the_rules_bounds_and_a_data_sheets_rules_are_left_out
     let data = rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,

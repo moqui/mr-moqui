@@ -147,6 +147,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `runtime/components/base/framework/service/org/moqui/chat/ChatKeyServices.xml` | encrypt | Names the browser's Olm machine in a description; the server opens nothing |
 | `runtime/components/base/framework/service/org/moqui/chat/XmppFederation.js` | mac, hash | The token of an XMPP download address |
 | `runtime/components/base/framework/service/org/moqui/impl/FactorRecovery.js` | derive, hash, random | The one-time code of a second factor's recovery, stored as a hash |
+| `runtime/components/base/framework/service/org/moqui/impl/SignInCode.js` | derive, random | The sign-in code of a user with no mailbox, stored as a password hash |
 | `runtime/components/base/framework/service/org/moqui/impl/UserServices.xml` | derive, hash, random | Password hashes and one-time codes, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/public/Account.js` | derive, hash, random | The codes and passwords of the public account pages, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/resource/FileServices.xml` | sign, derive, hash, random | The password of a shared link, and the grant it gives |
@@ -258,14 +259,14 @@ tokens, nonces), by directory.
 - `crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer`: `SimInCallService.kt` random
 - `crates/tauri-plugin-sim-sms/android/src/main/java/org/moqui/simsms`: `SimNotifications.kt` random
 - `crates/tauri-plugin-sim-sms/src`: `entry.rs` random; `keys.rs` hash; `share.rs` random; `state.rs` random
-- `runtime/components/base/basic-comms/service/org/moqui/comms`: `ChatScreenServices.xml` hash
+- `runtime/components/base/basic-comms/service/org/moqui/comms`: `BoardFile.js` random; `ChatScreenServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui`: `OperationReceipt.js` hash
 - `runtime/components/base/framework/service/org/moqui/admin`: `Access.js` hash; `ConfigurationConnections.js` hash; `ConfigurationProviders.js` hash; `DataTransferBatch.js` random; `DataTransferExports.js` random; `DataTransferLib.js` hash
 - `runtime/components/base/framework/service/org/moqui/call`: `CallRecordings.js` hash; `Calls.js` hash, random; `MeetingBoardAccess.js` hash
 - `runtime/components/base/framework/service/org/moqui/chat`: `ChatBlocks.js` hash; `ChatInvites.js` hash, random; `ChatKeys.js` random; `ChatServices.xml` hash; `ChatSticker.js` hash; `IMessage.js` random; `Mesh.js` hash, random; `Sim.js` hash; `XmppServices.xml` hash, random
 - `runtime/components/base/framework/service/org/moqui/impl`: `AccountNotice.js` hash
 - `runtime/components/base/framework/service/org/moqui/maps`: `LocationShares.js` hash, random; `MapGeocoders.js` hash; `MapOgc.js` hash; `MapOverlays.js` hash; `MapPackages.js` hash, random; `MapProviders.js` hash; `MapSources.js` hash
-- `runtime/components/base/framework/service/org/moqui/resource`: `WikiServices.xml` hash
+- `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `WikiImport.js` random; `WikiServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui/ui`: `UnitPolicy.js` hash
 - `runtime/components/base/framework/template/screen`: `ScreenTui.js` random
 - `runtime/components/base/tools/screen/Maps`: `Browse.qvue` hash
@@ -274,9 +275,10 @@ tokens, nonces), by directory.
 - `runtime/components/base/tools/screen/System/Operations`: `Health.xml` random
 - `runtime/components/base/tools/screen/System/Vaults`: `Lease.xml` hash; `TakeIn.xml` hash
 - `runtime/components/base/tools/screen/Tools/Data`: `Load.xml` random
+- `runtime/components/base/tools/template`: `CalcGrid.js` hash
 - `runtime/components/base/webroot/build`: `add-library.mjs` hash, random; `component-libs.mjs` hash; `js-kit.mjs` hash; `library-changes.mjs` hash, random
 - `runtime/components/base/webroot/build/whiteboard`: `build.mjs` hash
-- `runtime/components/base/webroot/screen/webroot/js`: `WebrootAssistCanvas.js` random; `WebrootCall.js` random; `WebrootCallKeys.js` random; `WebrootInk.js` random; `WebrootLayouts.js` random; `WebrootRum.js` random; `WebrootVue.qvt.js` random; `WebrootWatch.js` random; `WebrootWhiteboard.js` random; `moqui-html.js` random
+- `runtime/components/base/webroot/screen/webroot/js`: `WebrootAssistCanvas.js` random; `WebrootCall.js` random; `WebrootCallKeys.js` random; `WebrootInk.js` random; `WebrootLayouts.js` random; `WebrootRum.js` random; `WebrootVue.qvt.js` random; `WebrootWatch.js` random; `moqui-html.js` random
 - `runtime/components/base/webroot/screen/webroot/js/vault`: `VaultWorker.js` random
 - `runtime/components/dev/dev-aide/service/org/moqui/devaide`: `Boards.js` hash
 - `runtime/components/dev/dev-aide/src`: `buffers.rs` hash; `changeset.rs` hash; `coedit.rs` hash; `data_load.rs` hash; `dbform.rs` hash; `eca_specs.rs` hash; `local_run.rs` hash; `replace.rs` hash; `repo.rs` hash; `screens.rs` hash; `services.rs` hash; `types.rs` hash; `workspace.rs` hash

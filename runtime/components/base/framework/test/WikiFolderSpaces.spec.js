@@ -151,6 +151,52 @@ feature("saving a folder page writes its README.md, a new page under it goes in 
     }
 })
 
+// the transaction does not take back a file on the disk (WikiImport.js removeFiles)
+feature("a document made a page goes beside what the folder has, and one that fails leaves no file there", {
+    when() {
+        const page = {wikiSpaceId: SPACE, parentPath: "archive", pageText: "# Old", fileList: [{filename: "a.txt", content: "A"}]}
+        const kept = ["Old", "ReadMe"].map(pageName => invokeAs("keep#ImportedPage", {...page, pageName}))
+        // the service that writes the files does, and then fails
+        const failing = () => {
+            const asked = ec.service.sync()
+            let name = ""
+            const stub = {
+                name(value) { asked.name(name = value); return stub },
+                parameters(values) { asked.parameters(values); return stub },
+                call() {
+                    const out = asked.call()
+                    if (name.endsWith("save#PageFiles")) { written = textAt("archive/Lost/_attachments/a.txt"); ec.message.addError("No room") }
+                    return out
+                }
+            }
+            return stub
+        }
+        let written = null
+        const stubbed = {service: {sync: failing}}
+        for (const name of ["resource", "entity", "user", "message", "logger", "l10n"]) stubbed[name] = ec[name]
+        const {keepPage} = runInContext(ec.resource.getLocationText("component://framework/service/org/moqui/resource/WikiImport.js"), {ec: stubbed})
+        let error = ""
+        try {
+            asSystem(() => ec.transaction.runRequireNew(60, "spec", () => {
+                keepPage({...page, pageName: "Lost"})
+                error = ec.message.getErrorsString()
+                ec.message.clearErrors()
+                throw new Error("back")
+            }))
+        } catch (e) { /* taken back */ }
+        return {kept, texts: ["Old (2).md", "Old (2)/_attachments/a.txt", "Old.md"].map(path => textAt("archive/" + path)), error, written,
+            left: ["Lost.md", "Lost"].filter(path => asSystem(() => ec.resource.getLocationReference(`${DIR}/archive/${path}`).exists)),
+            pages: children(SPACE, "archive")}
+    },
+    then({kept, texts, error, written, left, pages}) {
+        kept.map(page => page.error) == ["", ""]
+        kept.map(page => page.pagePath) == ["archive/Old (2)", "archive/ReadMe (2)"]
+        texts == ["# Old", "A", "# Old\n"]
+        written == "A" && error.includes("No room")
+        left == [] && !pages.includes("Lost")
+    }
+})
+
 feature("a space whose root is a file lists its files only: a folder with no page file of its name is no page", {
     when() {
         return {top: children(FILES, "")}

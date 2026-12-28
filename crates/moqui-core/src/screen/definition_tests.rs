@@ -199,6 +199,8 @@ fn shell_providers_merge_by_element_and_key() {
                 <keymap scope="app"><key keys="g i" label="Inbox" screen="Inbox"/></keymap>
                 <inbox-source name="framework.email" service="a.find#EmailThreads"/>
                 <page-action label="Customize" agent="dev"/>
+                <file-opener name="page" label="Make a page" screen="PageImport" extensions="docx"/>
+                <file-opener name="map" label="Open in Maps" screen="maps/Browse" extensions="gpx"/>
             </shell-providers></screen>"#,
     )
     .unwrap();
@@ -210,6 +212,7 @@ fn shell_providers_merge_by_element_and_key() {
                 <inbox-source name="boss.internal" service="b.find#InboxThreads" sequence="10"/>
                 <quick-create kind="task" label="Task" screen="Tasks/New"/>
                 <page-action label="Customize again" agent="dev"/>
+                <file-opener name="page" label="Import" screen="Other" extensions="docx,odt"/>
             </shell-providers></screen-extend>"#,
     )
     .unwrap();
@@ -254,6 +257,19 @@ fn shell_providers_merge_by_element_and_key() {
         "a page-action is keyed by screen and agent, not its label"
     );
     assert_eq!(providers.page_actions[0].label, "Customize again");
+    let openers: Vec<(&str, &str, &[String])> = providers
+        .file_openers
+        .iter()
+        .map(|link| (link.kind.as_str(), link.screen.as_str(), link.extensions.as_slice()))
+        .collect();
+    let extensions = ["docx".to_string(), "odt".to_string()];
+    assert_eq!(
+        openers,
+        [
+            ("page", "Other", &extensions[..]),
+            ("map", "maps/Browse", &["gpx".to_string()][..])
+        ]
+    );
 }
 
 /// The suite and the context service a screen-extend says are the screen's, and its `shell-suite` replaces the screen's whole; one that

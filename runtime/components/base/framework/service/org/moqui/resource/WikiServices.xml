@@ -625,8 +625,8 @@ along with this software (see the LICENSE.md file). If not, see
             sets, Wiki.eecas.xml), else it is shown as text; a
             txt page and a page of any other type are shown as text, escaped. An old version (versionName) is rendered
             the same way. pageText is the page's own text, for a terminal or an editor, never HTML to write as it is.
-            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html or under
-            v-pre, so a {{ }} in it is not an expression.</description>
+            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html, never as
+            part of the template under v-pre: a &lt;/div&gt; of the page would end that, and a {{ }} after it be an expression.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="pagePath"/>
@@ -686,8 +686,11 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             } else if (wikiType === 'md' || wikiType === 'markdown') {
                 renderedAs = 'markdown'
-                const source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
+                let source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
                     .expandBoards(text, info.wikiPageId) : text
+                // nothing cleans the page after this in a space of any HTML: where a board's link would end a quoted value or a
+                // comment, what the text held there would be HTML, so its boards are shown as they are written
+                if (anyHtml && source !== text && StringUtilities.cleanMarkdown(source) !== source) source = text
                 const html = ec.resource.markdownHtml(source, base)
                 pageHtml = anyHtml ? html : StringUtilities.cleanHtml(html)
             } else if (wikiType === 'html') {
@@ -1535,7 +1538,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .answers(given, 'an image of a page kept in the wiki')
                 found.forEach(({written, filename}, index) => {
                     if (answers[index].message) return
-                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes: given[index].content})
+                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, content: given[index].content})
                     markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
                 })
             ]]></script>
@@ -1554,7 +1557,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="parentPath"/>
             <parameter name="pageName"/>
             <parameter name="markdown" required="true" allow-html="any"/>
-            <parameter name="keptImages" type="List"><description>Of {filename, bytes}</description></parameter>
+            <parameter name="keptImages" type="List"><description>Of {filename, content}</description></parameter>
             <parameter name="sourceUrl"/>
             <parameter name="sourceTitle" allow-html="any"/>
         </in-parameters>
@@ -1585,7 +1588,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const title = plain(sourceTitle).slice(0, 300) || ec.l10n.localize('Captured')
                 const url = /^https?:\/\//i.test(String(sourceUrl || '')) && !/[\s<>()]/.test(String(sourceUrl)) ? String(sourceUrl).slice(0, 2048) : ''
                 const when = ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm')
-                section = '### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' + String(markdown).trim() + '\n'
+                // cleaned as it is kept: without the spaces of its first line, or the address of an image, a text is read otherwise
+                section = StringUtilities.cleanMarkdown('### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' +
+                    String(markdown).replace(/^\s*\n/, '').trimEnd() + '\n')
                 if (!pagePath && pageName) pagePath = parentPath ? parentPath + '/' + pageName : pageName
                 // the version's note: the source's title or link as plain words
                 note = ec.l10n.localize('Captured') + ': ' + String(sourceTitle || sourceUrl || '')
@@ -1595,23 +1600,42 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <if condition="info.wikiPage">
+                <!-- its Markdown is neither the text of a script page, which runs on the server, nor HTML -->
+                <if condition="/(^|\.)fancy$/i.test(info.wikiType || '')"><return error="true" message="No such page to keep it in"/></if>
+                <if condition="info.wikiType == 'html'"><script>section = StringUtilities.cleanHtml(ec.resource.markdownHtml(section))</script></if>
                 <set field="wikiPageId" from="info.wikiPage.wikiPageId"/>
                 <set field="wikiSpaceId" from="info.wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="info.wikiPage.pagePath"/>
                 <!-- open in the co-editor here: through its document, so the next save does not write over it -->
-                <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
-                        in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
+                <service-call name="org.moqui.resource.WikiServices.save#PageFiles" out-map="savedImages"
+                        in-map="{wikiPageId:wikiPageId, fileList:keptImages, versionNote:ec.l10n.localize('Captured')}"/>
                 <if condition="ec.message.hasError()"><return/></if>
-                <set field="imagesKept" from="savedImages.imagesKept"/>
+                <set field="imagesKept" from="savedImages.filesKept"/>
                 <service-call name="org.moqui.resource.CollabServices.append#CollabMarkdown" out-map="appended"
                         in-map="{documentKey:'WikiPage:' + wikiPageId, markdown:section}"/>
                 <if condition="appended?.appended"><set field="coEdited" from="true"/><return/></if>
                 <if condition="ec.message.hasError()"><return/></if>
-                <set field="current" from="info.pageReference?.getText() ?? ''"/>
+                <script><![CDATA[
+                    let current = info.pageReference?.getText() ?? ''
+                    current = current.trim() ? current.replace(/\s+$/, '') + '\n\n' : ''
+                    // A space of any HTML does not clean the page, so the page and the section must read together as each does alone. A
+                    // block of code that the page leaves open is ended first. After a comment left open, or where one has a link
+                    // definition ([a]: /b) that the other uses, the section has no tag, and no definition that changes the page.
+                    if (info.wikiSpace?.allowAnyHtml === 'Y' && /^(md|markdown)$/.test(info.wikiType)) {
+                        const html = text => ec.resource.markdownHtml(text)
+                        const before = html(current)
+                        const both = before + html(section)
+                        const end = ['', '```\n\n', '~~~\n\n'].find(end => html(current + end + section) === both)
+                        if (end != null) current += end
+                        else {
+                            section = section.replace(/</g, '&lt;')
+                            if (!html(current + section).startsWith(before)) section = section.replace(/\[/g, '&#91;')
+                        }
+                    }
+                    newText = current + section
+                ]]></script>
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="updated"
-                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName,
-                            pageText:(current.trim() ? current.replace(/\s+$/, '') + '\n\n' : '') + section,
-                            versionNote:note}"/>
+                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName, pageText:newText, versionNote:note}"/>
                 <set field="versionName" from="updated.versionName"/>
                 <return/>
             </if>
@@ -1625,39 +1649,127 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="pagePath" from="made.pagePath"/>
             <set field="versionName" from="made.versionName"/>
             <set field="createdRecord" from="made.createdRecord"/>
-            <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
-                    in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
-            <set field="imagesKept" from="savedImages.imagesKept"/>
+            <service-call name="org.moqui.resource.WikiServices.save#PageFiles" out-map="savedImages"
+                    in-map="{wikiPageId:wikiPageId, fileList:keptImages, versionNote:ec.l10n.localize('Captured')}"/>
+            <set field="imagesKept" from="savedImages.filesKept"/>
         </actions>
     </service>
-    <service verb="save" noun="CaptureImages" allow-remote="false">
-        <description>Internal (capture#WikiPage): the images of a capture written as the page's files, for a user who may
-            change the page; one that will not write is logged and the others go on.</description>
+    <service verb="save" noun="PageFiles" allow-remote="false">
+        <description>Internal (keep#WikiPageCapture, keep#ImportedPage): files that come with a page's text written as the
+            page's files, for a user who may change the page, one commit on a git space; one that will not write is logged and
+            named, and the others go on. The caller has them past the malware scan (MalwareScan.js).</description>
         <in-parameters>
             <parameter name="wikiPageId" required="true"/>
-            <parameter name="keptImages" type="List"><description>Of {filename, bytes}</description></parameter>
+            <parameter name="fileList" type="List" allow-html="any"><description>Of {filename, content}, content bytes, a stream or
+                an uploaded file</description></parameter>
+            <parameter name="versionNote"/>
         </in-parameters>
-        <out-parameters><parameter name="imagesKept" type="Integer"/></out-parameters>
+        <out-parameters>
+            <parameter name="filesKept" type="Integer"/>
+            <parameter name="failedList" type="List"><description>The names of those that were not written</description></parameter>
+        </out-parameters>
         <actions>
-            <set field="imagesKept" from="0"/>
-            <if condition="!keptImages"><return/></if>
+            <set field="filesKept" from="0"/>
+            <set field="failedList" from="[]"/>
+            <if condition="!fileList?.length"><return/></if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="access" in-map="{wikiPageId:wikiPageId}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <if condition="access.readOnly || !access.canUpdate"><return error="true" message="You may not change the files of this page"/></if>
+            <service-call name="org.moqui.resource.WikiServices.get#WikiPageReference" out-map="refOut" in-map="{wikiPageId:wikiPageId}"/>
+            <if condition="ec.message.hasError()"><return/></if>
             <script><![CDATA[
-                for (const image of Array.from(keptImages)) {
-                    try {
-                        const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageAttachment')
-                            .parameters({wikiPageId, filename: image.filename}).call()
-                        if (ec.message.hasError() || !out.attachmentReference) { ec.message.clearErrors(); continue }
-                        out.attachmentReference.putBytes(image.bytes, ec.l10n.localize('Captured'))
-                        imagesKept++
-                    } catch (err) {
-                        ec.logger.error(`An image of a capture was not kept as ${image.filename} of page ${wikiPageId}: ${err}`)
-                    }
+                const failed = (name, why) => {
+                    ec.logger.error(`A file of page ${wikiPageId} was not kept as ${name}: ${why}`)
+                    failedList.push(name)
+                }
+                const changes = ec.resource.makeChangeSet(refOut.pageReference.getChild('_attachments').location)
+                const given = new Set()
+                for (const {filename, content} of Array.from(fileList)) {
+                    const name = String(filename || '')
+                    // a name and no path, and never a script page (check#WikiPageType)
+                    if (!name || name.startsWith('.') || /[\/\\#\x00-\x1f]|\.fancy$/i.test(name)) { failed(name, 'not a name for a file of a page'); continue }
+                    if (given.has(name)) continue
+                    given.add(name)
+                    changes.write(name, content)
+                }
+                if (!given.size) return
+                try {
+                    for (const {path, error} of Array.from(changes.commit(versionNote || null).failures || [])) { failed(path, error); given.delete(path) }
+                    filesKept = given.size
+                } catch (err) {
+                    for (const name of given) failed(name, err)
                 }
             ]]></script>
         </actions>
+    </service>
+
+    <!-- ========== A document made a page ========== -->
+
+    <service verb="import" noun="WikiPage" transaction="ignore" allow-remote="false">
+        <description>A document made a page of a wiki space, with its pictures as files of the page (docs/data/Revision-Management.md,
+            A document made a page; what is kept of each format is convert#Document's). The document is an upload (file) or one the
+            user has here (fileSource, resolved as the user by DocumentSources.js fileFor); it is read and converted only once the
+            user may add the page. The text is cleaned of raw HTML whatever the space allows, the pictures pass the malware
+            scan, and one that is refused leaves its alternative text. The page takes the name given, else the document's
+            title, else the file's name, as far as a page may have it, and a number when a page has that name: nothing is ever written
+            over. The original is kept with the page unless keepOriginal is false, by default but for md, markdown and txt. With split an
+            EPUB becomes a page with the list of its chapters and a page under it for each, at most 200, each made in a
+            transaction of its own: a chapter that fails is logged and named in failedPaths, and the others are kept. In a notes space
+            a document is always one page. A document that is not made a page is an error that says why, and leaves nothing. Call it with
+            no transaction in place, as reading and scanning take time.</description>
+        <in-parameters>
+            <parameter name="fileSource" type="Object" allow-html="any"><description>The file's typed keys, a map or its JSON</description></parameter>
+            <parameter name="file" type="FileItem"><description>An uploaded file, in place of fileSource</description></parameter>
+            <parameter name="wikiSpaceId"><description>Default the user's own notes space, made on first use</description></parameter>
+            <parameter name="parentPath"><description>The path of the page it goes under; empty for the top level, and in a notes space
+                not used</description></parameter>
+            <parameter name="pageName" allow-html="any"/>
+            <parameter name="split" type="Boolean" default="false"/>
+            <parameter name="keepOriginal" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"><description>The page, or a book's first page</description></parameter>
+            <parameter name="pagePath"/>
+            <parameter name="pageCount" type="Integer"/>
+            <parameter name="imagesKept" type="Integer"/>
+            <parameter name="warningList" type="List"><description>What the page does not have as the file has it, as localized
+                texts</description></parameter>
+            <parameter name="failedPaths" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const {importPage} = ec.resource.script('component://framework/service/org/moqui/resource/WikiImport.js')
+            const made = importPage({fileSource, file, wikiSpaceId, parentPath, pageName, split, keepOriginal})
+            wikiSpaceId = null
+            ec.context.putAll(made)
+        ]]></script></actions>
+    </service>
+    <service verb="keep" noun="ImportedPage" allow-remote="false" transaction-timeout="600">
+        <description>Internal, for import#WikiPage, which has the rules: one page and its files in one transaction, all or nothing,
+            under the first free name like pageName. A picture that will not write leaves its alternative text and is named in
+            failedList.</description>
+        <in-parameters>
+            <parameter name="wikiSpaceId" required="true"/>
+            <parameter name="parentPath"/>
+            <parameter name="pageName" required="true"/>
+            <parameter name="pageText" allow-html="any"/>
+            <parameter name="contents" type="Map" allow-html="any"><description>In place of pageText, a book's {title, chapters}:
+                the list of its chapters, each {title, name}</description></parameter>
+            <parameter name="sequenceNum" type="Integer"/>
+            <parameter name="versionNote"/>
+            <parameter name="fileList" type="List" allow-html="any"><description>As save#PageFiles takes it</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="versionName"/>
+            <parameter name="filesKept" type="Integer"/>
+            <parameter name="failedList" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const {keepPage} = ec.resource.script('component://framework/service/org/moqui/resource/WikiImport.js')
+            ec.context.putAll(keepPage({wikiSpaceId, parentPath, pageName, pageText, contents, sequenceNum, versionNote, fileList}))
+        ]]></script></actions>
     </service>
     <service verb="clone" noun="WikiSpace" transaction-timeout="1800">
         <description>A new space with the pages of another, on the storage chosen as for create#WikiSpace (repositoryKind db
@@ -2426,7 +2538,8 @@ along with this software (see the LICENSE.md file). If not, see
                         const heading = text.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m)
                         item.title = heading ? heading[1] : (item.path ? item.name : (wikiSpace.description || wikiSpaceId))
                         const body = heading ? text.slice(text.indexOf(heading[0]) + heading[0].length) : text
-                        item.snippet = body.replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
+                        // a picture's words, without its address
+                        item.snippet = body.slice(0, 20000).replace(/!\[([^\[\]\n]{0,300})\]\([^()\n]{0,2000}\)/g, ' $1 ').replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
                         const members = page ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageCategoryMember')
                                 .condition('wikiPageId', page.wikiPageId).condition(dateFilter).list()) : []
                         item.categoryIdList = members.map((member) => member.wikiPageCategoryId)

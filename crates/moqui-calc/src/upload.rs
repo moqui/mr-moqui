@@ -43,6 +43,7 @@ use moqui_core::workbook::ironcalc::base::{
     Model, COLUMN_WIDTH_FACTOR, DEFAULT_COLUMN_WIDTH, DEFAULT_ROW_HEIGHT, ROW_HEIGHT_FACTOR,
 };
 
+use crate::book::Opened;
 use crate::fill::{self, SheetRows};
 use crate::service::{MAX_OVERLAY_BYTES, MAX_WORKBOOK_BYTES};
 
@@ -336,17 +337,12 @@ pub fn workbook_name(given: &str) -> String {
 /// An uploaded workbook as a model, at most [`MAX_WORKBOOK_BYTES`] and read as a workbook file is
 /// (`book::workbook_model`: inflated within 64 MiB first), refused when it names a data sheet's
 /// ([`overlay_refusal`]), with its title: `title`, else its file name without the extension. A sheet that could not be
-/// read is named to the opener as a warning.
+/// read is named to the opener as a warning ([`tell_left_out`]).
 ///
 /// # Errors
 ///
 /// The size, the reader's error, or the refusal.
-pub fn open(
-    bytes: &[u8],
-    file_name: &str,
-    title: &str,
-    data_sheets: &[String],
-) -> Result<(Model<'static>, String), Error> {
+pub fn open(bytes: &[u8], file_name: &str, title: &str, data_sheets: &[String]) -> Result<(Opened, String), Error> {
     if bytes.len() > MAX_WORKBOOK_BYTES {
         return Err(Error::new(format!(
             "A workbook to open has at most {} MB",
@@ -354,19 +350,25 @@ pub fn open(
         )));
     }
     let name = workbook_name(file_name);
-    let (model, left_out) = crate::book::workbook_model(bytes, &name)?;
-    if !left_out.is_empty() {
-        let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));
-        moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
-    }
-    if let Some(refused) = overlay_refusal(&model, data_sheets) {
+    let opened = crate::book::workbook_model(bytes, &name)?;
+    tell_left_out(&opened);
+    if let Some(refused) = overlay_refusal(&opened.model, data_sheets) {
         return Err(Error::new(refused));
     }
     let title = Some(title.trim())
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem))
         .to_string();
-    Ok((model, title))
+    Ok((opened, title))
+}
+
+/// Tell the opener, as a warning, which sheets of the file are not in the workbook.
+pub(crate) fn tell_left_out(opened: &Opened) {
+    if opened.left_out.is_empty() {
+        return;
+    }
+    let message = format!("Not opened, as they could not be read: {}", opened.left_out.join(", "));
+    moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
 }
 
 /// An uploaded workbook over the data sheets whose rows are `rows`, as a room opens it: [`prepare`]d, and held to

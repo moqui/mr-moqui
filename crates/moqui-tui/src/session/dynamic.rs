@@ -124,14 +124,16 @@ impl Session {
     }
 
     /// Whether `nodes`, as the body `id`, would have no field any more for a text that is typed in one which is merged as it is
-    /// saved, in the body or in a dialog of it.
+    /// saved, or in a code editor, in the body or in a dialog of it.
     pub(super) fn loses_typed(&self, id: &str, nodes: &[Node]) -> bool {
         let within = |key: &str, id: &str| key.strip_prefix(id).is_some_and(|rest| rest.starts_with('/'));
         let is_merged = |key: &str| self.index.fields.get(key).is_some_and(crate::forms::is_merged);
+        let editors = self.index.components.values();
+        let edited: Vec<String> = editors.filter_map(|info| self.editor_field(info)).collect();
         let typed: Vec<&String> = self
             .edits
             .dirty_keys()
-            .filter(|key| within(key, id) && is_merged(key))
+            .filter(|key| within(key, id) && (is_merged(key) || edited.contains(key)))
             .collect();
         if typed.is_empty() {
             return false;

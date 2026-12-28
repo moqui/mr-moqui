@@ -25569,6 +25569,8 @@ module.exports = {
         };
     },
     computed: {
+        // what the app that mounts the Inbox leaves out of it
+        hide() { return this.data.hide || {}; },
         canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         inboxState() {
             // Clear the previous thread while loading. A truncated key could name a different thread.
@@ -27397,6 +27399,7 @@ module.exports = {
                   const _component_q_skeleton = _resolveComponent("q-skeleton")
                   const _component_m_ext_actions = _resolveComponent("m-ext-actions")
                   const _component_m_html_view = _resolveComponent("m-html-view")
+                  const _component_m_file_openers = _resolveComponent("m-file-openers")
                   const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
                   const _component_m_dialog = _resolveComponent("m-dialog")
                   const _component_q_spinner = _resolveComponent("q-spinner")
@@ -29813,7 +29816,7 @@ module.exports = {
                                                             [_directive_close_popup]
                                                           ])
                                                         : _createCommentVNode("", true),
-                                                      (_ctx.data.recordsAvailable)
+                                                      (_ctx.data.recordsAvailable && !_ctx.hide.mailRequests)
                                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                             key: 5,
                                                             clickable: "",
@@ -30385,7 +30388,7 @@ module.exports = {
                                                                                 [_directive_close_popup]
                                                                               ])
                                                                             : _createCommentVNode("", true),
-                                                                          (_ctx.data.recordsAvailable)
+                                                                          (_ctx.data.recordsAvailable && !_ctx.hide.mailRequests)
                                                                             ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                                                 key: 6,
                                                                                 clickable: "",
@@ -30880,7 +30883,13 @@ module.exports = {
                                                                         ]),
                                                                         _: 1
                                                                       }, 8, ["aria-label", "onClick"]))
-                                                                    : _createCommentVNode("", true)
+                                                                    : _createCommentVNode("", true),
+                                                                  _createVNode(_component_m_file_openers, {
+                                                                    source: { kind: 'mail', store: item.message.store, attachmentId: String(file.id) },
+                                                                    name: file.name,
+                                                                    round: "",
+                                                                    size: "sm"
+                                                                  }, null, 8, ["source", "name"])
                                                                 ]))
                                                               }), 128))
                                                             ]))
@@ -32959,7 +32968,7 @@ module.exports = {
     data() {
         composeCount += 1;
         return {
-            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], me: {}, undoSeconds: 10, kind: 'new',
+            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], mailboxesHidden: false, me: {}, undoSeconds: 10, kind: 'new',
             adding: { to: null, cc: null, bcc: null }, showCc: false, showBcc: false, showQuote: false, dragOver: false, uploading: false, picked: null,
             sending: false, sent: false, savedAt: null, saving: false, saveError: null, dirty: false, saveTimer: null, scheduleOpen: false, scheduleCustom: '',
             blocksOpen: false, blocks: [], blocksState: '', blockRequest: 0, blockSearch: '', blockInserted: false, slashPending: false, slashAt: null, signature: null, signaturePlacement: 'above', belowSignature: null,
@@ -33010,7 +33019,7 @@ module.exports = {
             return list.map((item) => ({ value: item.value, label: item.label }));
         },
         recipientFields() {
-            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? t('People or mailboxes') : t('Recipients') }];
+            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? (this.mailboxesHidden ? t('People') : t('People or mailboxes')) : t('Recipients') }];
             if (this.showCc || this.draft.cc.length) fields.push({ name: 'cc', label: t('Cc'), placeholder: '' });
             if ((this.showBcc || this.draft.bcc.length) && this.mode === 'email') fields.push({ name: 'bcc', label: t('Bcc'), placeholder: '' });
             return fields;
@@ -33195,6 +33204,8 @@ module.exports = {
         },
         apply(compose) {
             this.identities = compose.identityList || [];
+            // the app that mounts the composer has no mailboxes
+            if (compose.mailboxesHidden) this.mailboxesHidden = true;
             this.me = compose.me || {};
             this.undoSeconds = compose.undoSeconds != null ? Number(compose.undoSeconds) : 10;
             this.signaturePlacement = compose.signaturePlacement === 'below' ? 'below' : 'above';

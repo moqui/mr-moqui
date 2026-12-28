@@ -620,9 +620,21 @@ feature("the transcript is saved to Knowledge and to Files, private to the host;
             .parameters({wikiSpaceId: page.saved.wikiSpaceId, pagePath: page.saved.pagePath}).call()?.pageReference?.getText() || "")
         const fileText = sys(() => ec.resource.getLocationReference(driveRoot(file.saved.driveId) + "/" + file.saved.path).getText())
         const bAccess = as(B, "org.moqui.resource.FileServices.get#DriveAccess", {driveId: file.saved.driveId, path: file.saved.path})
-        return {options, page, file, second, space, pageText, fileText, bAccess}
+        // what was said is not the text of a writer of the space, which may allow any HTML
+        const turn = sys(() => ec.entity.find("moqui.call.CallTranscript").condition({callRecordingId: REC, segment: 1}).one())
+        const said = turn.text
+        const setText = text => sys(() => { turn.set("text", text); turn.update() })
+        ec.user.internalLoginUser("john.doe")
+        sys(() => call("org.moqui.resource.WikiServices.create#WikiSpace", {wikiSpaceId: "CTSANY", description: "Spec any HTML", allowAnyHtml: "Y"}))
+        setText("Hi <img src=x onerror=x()>")
+        const anyHtml = transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "CTSANY"})
+        setText(said)
+        const anyText = sys(() => ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageReference")
+            .parameters({wikiPageId: anyHtml.saved?.wikiPageId}).call()?.pageReference?.getText() || "")
+        return {options, page, file, second, space, pageText, fileText, bAccess, anyText}
     },
-    then({options, page, file, second, space, pageText, fileText, bAccess}) {
+    then({options, page, file, second, space, pageText, fileText, bAccess, anyText}) {
+        anyText.includes('Hi <img src="x">') && !anyText.includes("onerror")
         options.options.kind == "recording"
         options.options.outlivesSource == true
         options.options.filePath.startsWith("Calls/")

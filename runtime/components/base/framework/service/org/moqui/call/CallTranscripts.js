@@ -905,8 +905,9 @@ function save(p) {
       if (ec.message.hasError() || !wikiSpaceId) return {}
     }
     const pageName = freePageName(wikiSpaceId, cleanName(p.pageName || doc.baseName))
+    // what was said is anybody's text: no raw HTML, also in a space that allows any
     const out = ec.service.sync().name('org.moqui.resource.WikiServices.update#WikiPage').parameters({ wikiSpaceId, pageName,
-      pageText: text, wikiType: 'md', versionNote }).call() || {}
+      pageText: StringUtilities.cleanMarkdown(text), wikiType: 'md', versionNote }).call() || {}
     if (ec.message.hasError()) return {}
     savedFileJob(fileJobId)
     return { saved: { target, wikiSpaceId, wikiPageId: out.wikiPageId || null, pagePath: out.pagePath || pageName,

@@ -199,6 +199,27 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
     );
     assert!(read(true, 1, 2)[0].2);
     assert_eq!(read(false, 3, 1)[0].0, 3);
+    // one page alone as a picture, as ec.resource.makePdfPreview asks for it
+    let alone = |page: u32| {
+        let range = moqui_core::screen::PdfPageRange {
+            from: page,
+            to: page,
+            images: 1,
+            draw_all: true,
+        };
+        let read = engine.preview(&moqui_core::screen::PdfPreviewRequest {
+            pdf: &pages,
+            image: false,
+            text_pages: 0,
+            max_chars: 1,
+            range: Some(range),
+            ..request
+        });
+        read.expect("a page")
+    };
+    let third = image::load_from_memory(&alone(3).list[0].png).expect("a PNG");
+    assert_eq!(third.height().max(third.width()), 400);
+    assert_eq!((alone(4).list.len(), alone(4).pages), (0, 3));
 
     // A JPEG 2000 and a JBIG2 scan are drawn by the vendored decoders; a broken one, or one with no decoder, says so.
     let scan = |pdf: &[u8], library: &moqui_core::screen::PdfLibrary| {

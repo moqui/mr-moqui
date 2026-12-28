@@ -112,6 +112,10 @@ along with this software (see the LICENSE.md file). If not, see
                     : (detail.statusId === 'ES_DRAFT' ? 'grey-7' : 'primary')))
             statusHtml = WebUtilities.encodeHtml((detail && detail.statusText) || '')
             fileList = detail ? detail.attachmentList : []
+            // the screens a file may be opened with, beside it; not on paper
+            const {openersFor} = ec.resource.script('component://framework/service/org/moqui/resource/FileOpeners.js')
+            openerList = sri.getRenderMode() === 'html-print' ? [] : Array.from(fileList || []).flatMap((file) => openersFor({kind: 'mail', store: file.store, attachmentId: String(file.id)}, file.name)
+                    .map((opener) => ({url: opener.url, icon: opener.icon, text: opener.label + ': ' + file.name})))
             commEventList = detail ? detail.commEventList : []
             linkList = detail ? detail.linkList : []
             // linking to a record is an app's (its inbox-source provider answers search#LinkRecords and link#ThreadRecord); a
@@ -187,6 +191,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <section-iterate name="FileList" list="fileList" entry="file"><widgets>
                     <link url="attachment" text="${file.name}" icon="sym_o_attach_file" link-type="anchor" target-window="_blank"
                             parameter-map="{store:file.store, id:file.id, inline:'true'}"/>
+                </widgets></section-iterate>
+                <section-iterate name="OpenerList" list="openerList" entry="opener"><widgets>
+                    <link url="${opener.url}" url-type="plain" text="${opener.text}" icon="${opener.icon || 'sym_o_file_open'}" link-type="anchor"/>
                 </widgets></section-iterate>
             </box-body></container-box>
 

@@ -5672,14 +5672,15 @@
     // A text area. editor-type html is the Quasar editor (QEditor); md is a text area with a preview drawn by Marked (and
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
-    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it (also when a text area becomes one, as the name of a new
+    // file changes); until it loads, and when it cannot, a text area. Its language is `language`, else that of `file-name`.
     // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
-            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, required: Boolean,
+            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, fileName: String, required: Boolean,
             requiredMessage: { type: String, default: "Required" } },
         emits: ["update:modelValue"],
         data() {
@@ -5692,7 +5693,7 @@
                 ' :rows="rows" :mention-url="mentionUrl" :mention-parameters="mentionParameters" :record-url="recordUrl" :record-parameters="recordParameters"></m-rich-text>' +
             '<div v-else-if="editorType === \'code\' && codeReady" class="m-text-area-editor">' +
                 '<div v-if="label" class="text-caption text-grey-7">{{label}}</div>' +
-                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :read-only="readonly || disable" :name="name"' +
+                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :file-name="fileName" :read-only="readonly || disable" :name="name"' +
                     ' :form="form" :aria-label="label || undefined" min-height="8rem" max-height="32rem"></m-code-editor>' +
             '</div>' +
             '<div v-else-if="editorType === \'html\'" class="m-text-area-editor">' +
@@ -5717,12 +5718,14 @@
                 return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
             }
         },
-        created() {
-            if (this.editorType !== "code" || this.codeReady) return;
-            moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
-                .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
-        },
+        watch: { editorType() { this.loadCode(); } },
+        created() { this.loadCode(); },
         methods: {
+            loadCode() {
+                if (this.editorType !== "code" || this.codeReady) return;
+                moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
+                    .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
+            },
             takeDefault(text, others) {
                 if (others) { this.givenText = text; return; }
                 if (this.local && this.local !== this.givenText) return;
@@ -6410,6 +6413,21 @@
         }
     };
 
+    // imageSource(src) answers the address an image is shown by, or null for its own: a page's picture is _attachments/<name> in
+    // its text, which is no address here. A node view, as what an editor renders is also what it copies and saves: the
+    // document, its HTML and a copied piece keep the src they have.
+    const richTextImage = (T, vm) => !vm.imageSource ? T.Image : T.Image.extend({
+        addNodeView() {
+            return ({ node }) => {
+                const dom = root.document.createElement("img");
+                Object.entries(node.attrs).forEach(([name, value]) => { if (value != null && name !== "src") dom.setAttribute(name, value); });
+                const src = node.attrs.src || "";
+                dom.setAttribute("src", vm.imageSource(src) || src);
+                return { dom };
+            };
+        }
+    });
+
     // The editor's extensions: StarterKit (paragraphs, headings 1 to 3, bold, italic, strike, underline, code, code blocks,
     // quotes, lists, rules, breaks, history), Link (no target, class or rel of its own: the safe cleaning adds rel), Image by
     // URL (no data: URLs), the placeholder, a table (full editor only), the mention when the editor has a mention URL, the
@@ -6423,7 +6441,7 @@
             T.StarterKit.configure(starter),
             T.Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https",
                 HTMLAttributes: { target: null, rel: null, class: null } }),
-            T.Image.configure({ inline: false, allowBase64: false }),
+            richTextImage(T, vm).configure({ inline: false, allowBase64: false }),
             T.Placeholder.configure({ placeholder: () => vm.placeholder || "" }),
             T.Extension.create({
                 name: "mRichTextKeys",
@@ -6550,7 +6568,7 @@
         props: { modelValue: String, name: String, id: String, label: String, form: String, disable: Boolean, readonly: Boolean, tooltip: String,
             light: Boolean, placeholder: String, rows: [String, Number], enter: { type: String, default: "newline" }, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, plain: Boolean, plainToggle: { type: Boolean, default: true }, autofocus: Boolean,
-            collab: Object, aiOptOut: Boolean },
+            collab: Object, imageSource: Function, aiOptOut: Boolean },
         emits: ["update:modelValue", "update:plain", "submit", "mention", "failed"],
         data() {
             richTextCount += 1;
@@ -12601,6 +12619,12 @@
         slug(text) {
             return mdDecode(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").substring(0, 60) || "section";
         },
+        // the name of the page's file that a link or picture of its text names (_attachments/<name>), or null
+        attachmentName(src) {
+            const found = /^(?:\.\/)?_attachments\/([^/?#]+)$/.exec(String(src || "").trim());
+            if (!found) return null;
+            try { return decodeURIComponent(found[1]); } catch (err) { return found[1]; }
+        },
         // what a link is: anchor (#id), mail (mailto:, tel:), wiki (wiki:), external (another scheme or host), path (/...), relative, or none
         linkKind(href) {
             const text = String(href || "").trim();
@@ -15876,8 +15900,8 @@
             // once when the page starts and again after a re-login; the keys of the providers are registered from it.
             loadShellData() {
                 // asked for what the page was opened for. Before the first answer its names are not known, so the address says all it
-                // has; the server takes those a root declares
-                const asked = Object.assign({}, moqui.pageParameters);
+                // has; the server takes those a root declares. Raw, as the answer is told by the very object: one of data is a proxy
+                const asked = markRaw(Object.assign({}, moqui.pageParameters));
                 if (!this.shellData) Object.entries(moqui.searchToObj(this.currentSearch || "")).forEach(([name, value]) => {
                     if (moqui.isString(value) && value && value.length <= 100 && asked[name] === undefined) asked[name] = value;
                 });

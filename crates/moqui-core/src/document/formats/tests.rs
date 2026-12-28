@@ -97,6 +97,15 @@ fn slide_order_hidden_and_notes() {
     let doc = read("odp", &odp, json!({})).unwrap();
     assert_eq!(doc.parts.len(), 1);
     assert_eq!(doc.parts[0]["text"], "First");
+    // LibreOffice hides a slide by its style
+    let odp = package(&[(
+        "content.xml",
+        r#"<office:document-content><office:automatic-styles><style:style style:name="dp1"><style:drawing-page-properties/></style:style><style:style style:name="dp2"><style:drawing-page-properties presentation:visibility="hidden"/></style:style></office:automatic-styles><office:body><draw:page draw:style-name="dp2"><text:p>secret</text:p></draw:page><draw:page draw:style-name="dp1"><text:p>Second</text:p></draw:page></office:body></office:document-content>"#,
+    )]);
+    let doc = read("odp", &odp, json!({})).unwrap();
+    assert_eq!(doc.parts.len(), 1);
+    assert_eq!(doc.parts[0]["text"], "Second");
+    assert_eq!(doc.parts[0]["at"]["slides"], json!([2, 2]));
 }
 
 #[test]
@@ -235,6 +244,215 @@ fn directly_hidden_runs_and_sections_are_not_indexed() {
         assert_eq!(doc.parts.len(), 1);
         assert_eq!(doc.parts[0]["text"].as_str().unwrap().trim(), "shown");
         assert!(!doc.warnings.is_empty());
+    }
+}
+
+/// A book of one chapter, its manifest and its chapter with the document types given, and the parts given besides.
+fn book(types: [&str; 2], body: &str, more: &[(&str, &str)]) -> Vec<u8> {
+    let [of_manifest, of_chapter] = types;
+    let manifest = format!(
+        r#"{of_manifest}<package><manifest><item id="x" media-type="application/xhtml+xml" href="c.xhtml"/></manifest>
+        <spine><itemref idref="x"/></spine></package>"#
+    );
+    let chapter = format!("<?xml version=\"1.0\"?>\n{of_chapter}<html><head/><body>{body}</body></html>");
+    let mut parts = vec![
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="Book/m.opf"/></container>"#,
+        ),
+        ("Book/m.opf", &manifest),
+        ("Book/c.xhtml", &chapter),
+    ];
+    parts.extend(more);
+    package(&parts)
+}
+
+fn texts(doc: &Document) -> Vec<&str> {
+    doc.parts.iter().map(|part| part["text"].as_str().unwrap()).collect()
+}
+
+/// A chapter is XHTML, which names its document type: the type is never fetched, and its entities are HTML's own. A
+/// type that declares anything itself is refused.
+#[test]
+fn a_book_names_its_document_types_and_declares_nothing_in_them() {
+    let body = r#"<p title="caf&eacute;">a&nbsp;b&mdash;c &#233; &amp;</p><p>an <s>old</s> price</p>"#;
+    for doctype in [
+        "",
+        "<!DOCTYPE html>",
+        r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">"#,
+    ] {
+        let doc = read("epub", &book([doctype, doctype], body, &[]), json!({})).unwrap();
+        assert_eq!(texts(&doc), ["a\u{a0}b\u{2014}c é &", "an old price"], "{doctype}");
+    }
+    for doctype in [
+        r#"<!DOCTYPE html [<!ENTITY x "y">]>"#,
+        r#"<!DOCTYPE html [<!ENTITY x SYSTEM "file:///etc/passwd">]>"#,
+        r#"<!DOCTYPE html SYSTEM "a.dtd" [ ]>"#,
+    ] {
+        let of_manifest = book([doctype, ""], "<p>a</p>", &[]);
+        assert_eq!(
+            read("epub", &of_manifest, json!({})).err(),
+            Some("malformed"),
+            "{doctype}"
+        );
+        // a chapter's own fault leaves out the chapter
+        let doc = read("epub", &book(["", doctype], "<p>&x;</p>", &[]), json!({})).unwrap();
+        assert!(doc.parts.is_empty(), "{doctype}: {:?}", doc.parts);
+        assert_eq!(doc.warnings, ["Part 1 could not be read"], "{doctype}");
+    }
+    for body in ["<p>&unheard;</p>", "<!DOCTYPE html><p>late</p>"] {
+        let doc = read("epub", &book(["", ""], body, &[]), json!({})).unwrap();
+        assert!(doc.parts.is_empty(), "{body}: {:?}", doc.parts);
+    }
+    // an Office part names none
+    for doctype in ["<!DOCTYPE x>", r#"<!DOCTYPE x [<!ENTITY y "z">]>"#] {
+        let text = format!("{doctype}<w:document><w:body><w:p><w:t>a</w:t></w:p></w:body></w:document>");
+        let word = package(&[("word/document.xml", text.as_str())]);
+        assert_eq!(read("docx", &word, json!({})).err(), Some("malformed"), "{doctype}");
+    }
+}
+
+/// `encryption.xml` also lists the fonts that a book only obscures. Any other algorithm, or none named, is a protected book.
+#[test]
+fn a_book_with_obscured_fonts_is_no_protected_one() {
+    let read_with = |methods: &str| {
+        let list = format!("<encryption>{methods}</encryption>");
+        read(
+            "epub",
+            &book(["", ""], "<p>hello</p>", &[("META-INF/encryption.xml", list.as_str())]),
+            json!({}),
+        )
+        .map(|doc| texts(&doc).join("|"))
+    };
+    let data = |algorithm: &str| {
+        format!(
+            r#"<enc:EncryptedData><enc:EncryptionMethod Algorithm="{algorithm}"/><enc:CipherData>
+            <enc:CipherReference URI="Book/f.otf"/></enc:CipherData></enc:EncryptedData>"#
+        )
+    };
+    let font = data("http://www.idpf.org/2008/embedding");
+    let adobe = data("http://ns.adobe.com/pdf/enc#RC");
+    let aes = data("http://www.w3.org/2001/04/xmlenc#aes256-cbc");
+    assert_eq!(read_with(&format!("{font}{adobe}")), Ok("hello".to_string()));
+    for protected in [
+        format!("{font}{aes}"),
+        format!("{font}<enc:EncryptedData><enc:CipherData/></enc:EncryptedData>"),
+        "<enc:EncryptedKey><enc:EncryptionMethod Algorithm=\"rsa\"/></enc:EncryptedKey>".to_string(),
+    ] {
+        assert_eq!(read_with(&protected), Err("encrypted"), "{protected}");
+    }
+}
+
+/// RTF writes the usual quotes and the bullet as words, and has a page's header, footer and notes within its body.
+#[test]
+fn rtf_quotes_are_text_and_headers_and_notes_are_not() {
+    let doc = read(
+        "rtf",
+        br"{\rtf1\ansi{\header Confidential\par}{\headerf First}{\footerr Page 1\par}
+\ldblquote It\rquote s\rdblquote  \lquote so\rquote{\super\chftn}{\footnote\pard{\super\chftn} See B.\par}.\par
+\bullet\tab one\emdash two\par}",
+        json!({}),
+    )
+    .unwrap();
+    assert_eq!(texts(&doc), ["“It’s” ‘so’.", "•\tone—two"]);
+    assert_eq!(doc.warnings, ["Headers, footers and note parts were omitted"]);
+}
+
+/// Text that ends a paragraph, is hidden, or is written in a way of its own, as other programs have it.
+#[test]
+fn rtf_of_other_programs_is_read_whole() {
+    let doc = read(
+        "rtf",
+        b"{\\rtf1\\ansi{\\fonttbl\\f0\\fcharset204 Arial;\\f1\\fcharset2 Symbol;}\\f0 \\'cf\\'f0\\f1 \\'b7\\u-3913?\\
+\\plain{\\v no}\\v no\\plain yes{\\deleted gone}{\\xe {\\v term}}\\
+A{\\shp{\\*\\shpinst{\\sp{\\sn a}{\\sv 1}}{\\shptxt in a box\\par}}{\\shprslt again}}\\
+\\intbl b\\nestcell{\\*\\nesttableprops\\nestrow}{\\nonesttables\\par}c\\cell\\row}\0",
+        json!({}),
+    )
+    .unwrap();
+    assert_eq!(texts(&doc), ["Пр••", "yes", "in a box", "A", "b\t\nc\t\n"]);
+    assert_eq!(doc.warnings, [""; 0]);
+    let doc = read("rtf", br"{\rtf1\ansicpg437 \'81}", json!({})).unwrap();
+    assert_eq!(doc.warnings, ["Unsupported code page read as Windows-1252"]);
+}
+
+/// A list of tab stops holds no tab, and a run of spaces in ODF is an element with their count.
+#[test]
+fn tab_stops_are_no_tabs_and_counted_spaces_are_spaces() {
+    let word = package(&[(
+        "word/document.xml",
+        r#"<w:document><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="9000"/>
+        </w:tabs></w:pPr><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p></w:body></w:document>"#,
+    )]);
+    assert_eq!(texts(&read("docx", &word, json!({})).unwrap()), ["a\tb"]);
+    let slides = package(&[
+        (
+            "ppt/presentation.xml",
+            r#"<p:presentation><p:sldId r:id="x"/></p:presentation>"#,
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships><Relationship Id="x" Type="test/slide" Target="slides/slide1.xml"/></Relationships>"#,
+        ),
+        (
+            "ppt/slides/slide1.xml",
+            r#"<p:sld><a:p><a:pPr><a:tabLst><a:tab pos="1"/><a:tab pos="2"/></a:tabLst></a:pPr>
+            <a:r><a:t>a	b</a:t></a:r></a:p></p:sld>"#,
+        ),
+    ]);
+    assert_eq!(texts(&read("pptx", &slides, json!({})).unwrap()), ["a\tb"]);
+    for (count, spaces) in [
+        ("", 1),
+        (r#" text:c="3""#, 3),
+        (r#" text:c="0""#, 0),
+        (r#" text:c="x""#, 1),
+    ] {
+        let content = format!(
+            "<office:document-content><office:body><text:p>a<text:s{count}/>b</text:p></office:body></office:document-content>"
+        );
+        let doc = read("odt", &package(&[("content.xml", content.as_str())]), json!({})).unwrap();
+        assert_eq!(texts(&doc), [format!("a{}b", " ".repeat(spaces))], "{count}");
+    }
+    // a count that no person typed makes no text of its size
+    let content = "<office:document-content><office:body><text:p>a<text:s text:c=\"4000000000\"/>b</text:p></office:body></office:document-content>";
+    let doc = read("odt", &package(&[("content.xml", content)]), json!({})).unwrap();
+    assert!(texts(&doc)[0].len() < 2_000);
+}
+
+/// A protected Office file is an OLE file that holds the package encrypted, and says so whatever process reads it.
+#[test]
+fn a_protected_file_is_said_to_be_one() {
+    let entry = |name: &str| {
+        let mut entry: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        entry.resize(128, 0);
+        entry
+    };
+    let ole = |names: &[&str]| {
+        let mut file = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".to_vec();
+        file.resize(512, 0);
+        file.extend(names.iter().flat_map(|name| entry(name)));
+        file
+    };
+    let wrapped = ole(&["Root Entry", "EncryptionInfo", "EncryptedPackage"]);
+    let old = ole(&["Root Entry", "WordDocument"]);
+    let open = package(&[
+        ("META-INF/manifest.xml", "<manifest><encryption-data/></manifest>"),
+        ("content.xml", "<x/>"),
+    ]);
+    for (name, bytes, reason) in [
+        ("a.docx", &wrapped, "encrypted"),
+        ("a.xlsx", &wrapped, "encrypted"),
+        ("a.pptx", &wrapped, "encrypted"),
+        ("a.docx", &old, "unsupportedFormat"),
+        ("a.doc", &wrapped, "unsupportedFormat"),
+        ("a.odt", &open, "encrypted"),
+        #[cfg(feature = "xlsx")]
+        ("a.ods", &open, "encrypted"),
+    ] {
+        // below the places for readers, which the tests beside this one take
+        let read = || crate::document::decode(name, "", bytes, &json!({}), std::sync::Arc::new(|| false)).err();
+        assert_eq!(read(), Some(reason), "{name}");
+        assert_eq!(crate::apart::tests::apart(read), Some(reason), "{name} apart");
     }
 }
 

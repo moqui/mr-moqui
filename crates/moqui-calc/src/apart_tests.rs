@@ -23,6 +23,7 @@ use crate::room::Opening;
 fn request(value: &str) -> Request {
     let mut room = Room::build(Opening {
         user_id: "ana".to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,
@@ -232,6 +233,7 @@ fn beside_rows(formula: &str) -> Request {
     use crate::fill::{CellData, SheetRows};
     let room = Room::build(Opening {
         user_id: "ana".to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,

@@ -238,8 +238,8 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-form-list` | a list drawn by the client from rows it fetches, with sort, pages, selection (the `m-sel` column) and sub rows (see below); the page buttons are written again under a list of more than one page, after the table |
 | `m-form-paginate`, `m-form-go-page`, `m-form-column-config` | page buttons, jump to a page, the column picker |
 | `m-scope`, `m-static-form-list` | written by `ScreenQvtStatic.js` only: a scope over a form-single's map, and the form-list of a server-static screen (see Server-static screens) |
-| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`). Both take `required`, refused at the field while it is empty (a text area with `editor-type` `html`, `rich`, `rich-light` or `code` does not: the server refuses it). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
-| `m-rich-text` | the Tiptap editor (see Rich text below): the `m-*` model contract (`v-model` or `model-value`, `name`, the change tint and field errors in an `m-form`, a hidden input), `light`, `placeholder`, `rows`, `enter` (`newline`, or `submit`: Enter submits the form and emits `submit`, Shift+Enter is a line break; Ctrl+Enter always submits), `mention-url`, `mention-parameters`, `record-url`, `record-parameters`, `plain` (`v-model:plain`, the plain-text toggle), `plain-toggle`, `autofocus`, `disable`, `readonly`, `ai-opt-out` (no Assist text actions; also inside any `[data-ai-opt-out]`, [Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); emits `mention` with the `{id, label}` picked |
+| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`), and `code` is the CodeMirror editor of `js/WebrootCode.js`, a text area until it loads, in the `language` given or that of `file-name`. Both take `required`, refused at the field while it is empty (a text area with `editor-type` `html`, `rich`, `rich-light` or `code` does not: the server refuses it). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
+| `m-rich-text` | the Tiptap editor (see Rich text below): the `m-*` model contract (`v-model` or `model-value`, `name`, the change tint and field errors in an `m-form`, a hidden input), `light`, `placeholder`, `rows`, `enter` (`newline`, or `submit`: Enter submits the form and emits `submit`, Shift+Enter is a line break; Ctrl+Enter always submits), `mention-url`, `mention-parameters`, `record-url`, `record-parameters`, `plain` (`v-model:plain`, the plain-text toggle), `plain-toggle`, `autofocus`, `disable`, `readonly`, `image-source` (the address an image is shown by, see Images below), `ai-opt-out` (no Assist text actions; also inside any `[data-ai-opt-out]`, [Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); emits `mention` with the `{id, label}` picked |
 | `m-coedit` | `m-rich-text` on a shared Yjs document (see Collaborative editing below): `doc-key` (required, `WikiPage:100023`), `placeholder`, `rows`, `light`, `readonly`, `user-name` (the page's `userFullName`), `user-color` (`#rrggbb`, else one of the user id); other attributes go to the editor. Emits `status`, `saved` and `fallback`; `html()` is the editor's HTML |
 | `m-scan-input` | the `scan-input` element (see Scan input below): `resolve-url` (the screen's `scanResolve`), `resolve-parameters`, `depends-on`, `allowed-types`, `scan-id-field`, `auto-submit`, `confirm`, `placeholder`; in an `m-form` it fills `name`, `name_type`, `name_scanText` and the scan id field; emits `update:modelValue` and `resolved` (`{match, parsed, scanId, scanText}`) |
 | `m-drop-down` | `options`, `options-url`, `options-parameters`, `options-method` (`get` for a transition declared `method="get"`, which the renderers pass: the parameters then go in the query; else a POST), `depends-on`, `server-search` (from `server-min-length` letters, 0 unset; its answer chooses nothing on its own, but the one row for no term), `multiple`, `allow-empty`, `combo`, `submit-on-select`, `options-load-init` |
@@ -501,7 +501,8 @@ once per page load:
               paletteSources:   [ { group, label, icon, prefix, idPattern, sequence } ],   // no service name
               notificationTopics: [ topic ],
               keymaps:          [ { scope, keys: [ { keys, label, url, action } ] } ],
-              accountMenuItems: [ { label, icon, url, sequence } ] },
+              accountMenuItems: [ { label, icon, url, sequence } ],
+              fileOpeners:      [ { name, label, icon, url, extensions: [ ext ], dialog, sequence } ] },
             pageParameters: [ name ],                                 // the root's page parameters, when it declares any (below)
             followsPage: true,                                        // when which kinds it offers follows their values
             recordScreens: { chatter: { url, renderModes } | null,     // the theme's record panels this app root mounts (R5)
@@ -527,9 +528,10 @@ once per page load:
   and a failure is logged with the app, kind and service. It runs on each `getShellData`, and `getShellProviders` keeps its answer as
   it keeps the rest (below). Where the root also has a `context-service` and page parameters, the answer is for what the page was opened
   for: the entry says `followsPage`, and the client, which sends the values of its address with the first ask, asks again when the page has others.
+  A `file-opener` may have one too, asked with its `name` as `kind`.
   `action` of a key is a client action of the shell (`palette`, `quickCreate`) for a key with no `url`.
 - Another component adds to an app root's providers with a `screen-extend` of it: each child merges by its element and key (a
-  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a provider hook by `name`; the XSD's
+  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a file opener and a provider hook by `name`; the XSD's
   `screen-extend` lists them). An equal key is replaced where it was, a new one is added at the end, and labels never key.
 - The provider hooks (`inbox-source`, `record-link` and the others of plans/archive/Comms-Framework.md §3.3) are not in the shell data: the
   server calls them through `org.moqui.ui.ShellServices.call#Providers`, each as the app that declares it, and combines what they
@@ -555,7 +557,7 @@ once per page load:
 **`sri.getShellProviders(kind, everySuite)`**, for a screen that only reads the providers (the tray's Today panel reads `todaySources`, the
 Notifications panel `notificationTopics`): `{apps: [{name, title, image, imageType, path, providers}]}`, the apps and providers of
 `getShellData` without the menus, record screens, theme values and counts; with `kind` (`quickCreate`, `todaySources`,
-`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`) each app's `providers` holds
+`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`, `fileOpeners`) each app's `providers` holds
 that list alone, and another kind is an error. With `everySuite` true it has the apps of every [suite](#suites), for a choice among all of the user's
 apps (the one to start in). It is kept per session (visit), user, locale and theme, and by the page parameters where an app `followsPage`, while the app root screens are
 current (a screen file changed in development, an app added) for up to ten minutes, and dropped on a login or logout in the session;
@@ -685,7 +687,7 @@ caller's word, and [chooses only among what the user has](../security/Attack-Sur
 
 **In the client.** `pageSuite` is the suite of the page: the current app's, else the one this tab was last in (`sessionStorage`; a new tab the browser's
 last), else the user's only one. The tray, the header's buttons and `shellCounts` are those of `shellSuite` (the suite when it has its own shell); the
-`+` and account menus, the go-to keys, the notification topics and the palette take the providers of `suiteApps`. A tray tab open while the suite
+`+` and account menus, the go-to keys, the notification topics, the openers of a file and the palette take the providers of `suiteApps`. A tray tab open while the suite
 changes shows the other suite's screen, and so does a tab in a window of its own. What was opened in the tray of the suite left stays mounted, out of sight, and the
 windows of tabs the other has not are hidden (`trayScreens`, `changeTrayShell`): back there each is where it was, with what was typed in it, and is
 refreshed. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
@@ -1286,7 +1288,14 @@ kept as uploaded), records its uploader and size, and returns `/richTextImage/<i
 A signed-in `GET /richTextImage/<id>` sends the file, whatever the user's rights. An svg, a file that does not decode, a file
 over 8 MiB, and an image past the user's `resource-facade/rich-text-images` limits (1000 images and 200 MiB by default) are
 refused; the editor then says the image was not saved and inserts nothing.
-The address field stays for an `http`, `https` or path `src`.
+The address field stays for an `http`, `https` or path `src`. An `src` that is no address here, as the `_attachments/<name>` of a
+page's own files, is shown with `:image-source`, a function `(src)` that answers the address to show it by, or null for the `src`
+itself. Only what is drawn changes: the value, the shared document and a copied piece keep the `src` they have.
+`moqui.markdown.attachmentName(src)` is the file's name in an `_attachments/<name>`, or null:
+
+```js
+imageSource(src) { const name = moqui.markdown.attachmentName(src); return name ? this.fileUrl(name) : null }
+```
 
 **The plain-text toggle** shows `moqui.richText.toPlain` in the textarea (blocks apart by a blank line, list items with `- ` or
 their number, quotes with `> `, a link as its text and address, a table as `cell | cell` with a line of dashes under a header
@@ -2113,6 +2122,35 @@ mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message 
 
 `app-root` ([above](#declared-actions-and-panels)) is for what an app adds to another's screen, `mountPolicy` for what is in the screen.
 
+## Openers of a file
+
+A screen that opens or imports a file the user has on the server is declared in its app root's `<shell-providers>`, and is
+then in the menu of every file with one of its extensions, wherever that file is shown:
+
+```xml
+<file-opener name="page" label="Make a page" icon="sym_o_article" screen="Commons/PageImport" extensions="docx,odt" dialog="true"/>
+```
+
+`name` is its key in a `screen-extend` and what it is offered once by when two apps have it. `dialog` opens it in the shell's
+dialog, else it is the page. `condition-service` asks beyond the grant of its screen
+([Shell data and providers](#shell-data-and-providers)). The menus are in the Files rows and preview, a mail message's files
+and a page's files.
+
+- **The screen** takes the parameter `fileSource`, the file's typed keys as JSON (`{"kind": "drive", "driveId", "path"}`,
+  `{"kind": "mail", "store", "attachmentId"}`, `{"kind": "wiki", "wikiPageId", "attachment"}`), and resolves it as the user
+  with `fileFor` ([JS-Framework-Services](../dev/JS-Framework-Services.md#documentservices)). A link reaches it as well as the
+  menu, so the menu grants nothing: opening the screen writes nothing, and it checks its user again. It works as a dialog and
+  as a page, and in the terminal.
+- **`<m-file-openers :source="source" :name="file.name">`** is a button with the menu, and with `as="items"` the menu's items
+  for a `q-list`. It draws nothing when no opener takes the file. Attributes such as `label` or `round` go to the button. It
+  emits `open` before the screen opens, so a host in a dialog closes that one first (no dialog opens over another).
+- **`moqui.files`**: `openers(source, fileName)` lists those that take the file, one for a name, the current app's first, in
+  `sequence` order; `opener(name)` is one by its name whatever it takes, or null, to open with no file (for a file, find it in
+  `openers`); `open(opener, source, params)` opens it, with no `fileSource` when the source is null (a screen that asks for the
+  file itself).
+- **A server screen** (the terminal's) lists them as links with `openersFor(fileSource, fileName)` of
+  `component://framework/service/org/moqui/resource/FileOpeners.js`: `[{name, label, icon, url}]`.
+
 ## Install and Web Push
 
 `/qapps` is an installable web app (a PWA): `Header.html.fancy` links `/manifest.webmanifest` (start `/qapps`, scope `/`,
@@ -2424,7 +2462,8 @@ changes, and kept by the push `{type: "roomCall", chatRoomId, callSessionId, inC
 the Yjs `Y.XmlFragment` `default` (y-prosemirror's encoding, Tiptap's node names) of `Tiptap.Collaboration`, the history is Yjs's
 (undo and redo of this editor's own changes; StarterKit's history and trailing paragraph are off), and the others' carets and
 selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `__label`, `.ProseMirror-yjs-selection`). The server
-seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
+seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content; the pictures of the page's files
+are shown by the host's `image-source`. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
 answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
 their first change, which `wrote` tells of: a room with only such users has its version saved and stays open. With `readOnly`
@@ -2473,6 +2512,8 @@ and the Y doc.
 
 In file mode supply `scene` (an object or JSON text) and a `save-url` that accepts a POST with the scene, note and SVG preview. `files-url` and `upload-url` locate image attachments. `preview-url` supplies the fallback image. `read-only` disables editing. `skeleton` supplies initial shapes, `libraries` supplies shape library URLs, and `link-schemes` declares application links returned to the host via `open-link`. Other events include `editors`, `saved` and `error`.
 
+A host adds files to an editable board through its ref. `addPictures([{mimeType, base64}], title, {progress(n, of), stopped(), room(), unused(names)})` uploads the pictures, then places them right of the drawing, in a frame named `title` when it is given; it answers false when `stopped()` said so, with nothing on the board or in its document. `room()` answers what the server takes more, `{images, bytes, imageBytes}`, and is asked before the first upload; `unused(names)` gets the files uploaded for an add that was stopped or refused, for the host to remove, as they count against the board's limits until a version is saved. `addScene(scene, options)` adds an Excalidraw scene as new elements and answers what it left out (`{pages, links, pictures, others}`). `openMermaid(source)` opens the Mermaid dialog with a source and answers, once it is closed, whether the diagram was inserted. The first two throw an `Error` whose message is for the user. `moqui.whiteboard.pages("1-3, 5", most)` reads a list of pages, or answers null.
+
 **A board's picture on another page.** `moqui.board.paint(address, canvas, {width})` draws a board once onto a canvas, as
 wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`
 (`title` is `""` for a board read by its call: the call's `meetingBoards` transition lists it in `shown`).
@@ -2485,7 +2526,7 @@ picture down. A watch writes nothing and shows nobody's pointer, its own user's 
 see who looks on. The drawing bundle (`libs/excalidraw/editor.js`, 4.9 MB, 1.6 MB compressed) is loaded for the first
 of these calls and not before.
 
-`m-ink-layer` displays normalized strokes over the shared image and captures strokes while active. `m-image-markup` takes `src`, `name` and `busy`, and emits `save` with a flattened PNG or `close`. Chat sends the PNG as a separate attachment.
+`m-ink-layer` displays normalized strokes over the shared image and captures strokes while active. `m-image-markup` takes `src`, `name` and `busy`, and emits `save` with a flattened PNG or `close`; it covers the page, so a host opens it once its own dialogs are closed. A picture that does not load says so and is not saved. Chat sends the PNG as a separate attachment, and BOSS Files keeps it beside the picture.
 
 ## CalcGrid rooms
 

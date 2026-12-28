@@ -6,5 +6,10 @@
         never sets a mount's links, policy, fixed variables, hidden components or editor types here -->
     <always-actions><script>reportLinks=null;reportPolicy=null;reportFixedVariables=null;reportHiddenComponents=null;reportDefinitionTypes=null</script></always-actions>
     <subscreens default-item="Home"/>
+    <!-- a spreadsheet of the user's files in CalcGrid (docs/ui/Qvt-Client.md, Openers of a file) -->
+    <shell-providers>
+        <file-opener name="calcgrid" label="Open in CalcGrid" icon="sym_o_grid_on" screen="dashboards/CalcGrid" extensions="xlsx,xlsm,xlsb,ods,csv,tsv"
+                condition-service="org.moqui.calc.CalcServices.offer#FileOpener" sequence="10"/>
+    </shell-providers>
     <widgets><subscreens-panel id="dashboards-panel" type="popup"/></widgets>
 </screen>

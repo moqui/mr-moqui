@@ -42,7 +42,8 @@ feature("a page keeps what it was opened for in what it asks, sends and links to
     expect() {
         shows(page, "#PlaceAsked", "PLACE_B") == true
         sends(page) == "PLACE_B,PLACE_B,leak.txt"
-        page.evaluate(() => moqui.webrootVue.shellApps.some(app => app.name === "pageParameterTest")) == true
+        // the shell's data may come after the page's own
+        page.waitFor(() => moqui.webrootVue.shellApps.some(app => app.name === "pageParameterTest")) == true
     }
 })
 

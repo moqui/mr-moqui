@@ -6,14 +6,16 @@
     of formulas and the charts its author put beside them. The screen lists the documents the viewer reads, opens one (its
     data read as the viewer), refreshes and exports it, and for an author makes one over an entity (from a workbook of
     theirs, calcUpload, or none), saves it, shares it
-    with a group of their own and deletes it. CalcGrid.qvue draws it (the sheet is moqui.calc.sheet, js/WebrootCalc.js);
+    with a group of their own and deletes it. A file of the viewer's in a drive, a mail message or a page opens too
+    (fileSource, the file-opener calcgrid of an app root), and any open sheet is saved as an xlsx to Files. CalcGrid.qvue draws it (the sheet is moqui.calc.sheet, js/WebrootCalc.js);
     what the transitions answer is template/CalcGrid.js, over org.moqui.calc.CalcServices as the viewer.
 
     What a viewer may read is not the document's: it is the access profile the call is made under, an artifact group whose
     grant carries entity filter sets (crates/moqui-calc/src/profile.rs). The viewer chooses among the profiles they hold,
     and a holder of the Tools app may use its own access (every source, no filter). Another app shows this screen under
     its own root: its reportPolicy.calcProfile names the profile, and its root sets what the profile's filters read (an
-    organization scope); with no mount the always-actions below ask Mantle's, where Mantle is there. -->
+    organization scope), and with calcDocuments false it keeps no documents, only files (BOSS Commons, over the profile
+    files, which offers no data). With no mount the always-actions below ask Mantle's, where Mantle is there. -->
 <!-- hemp: tools:outline/CalcDocuments -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="CalcGrid" default-menu-index="12" menu-image="sym_o_grid_on" menu-image-type="icon"
@@ -68,11 +70,22 @@
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').open())</script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a new document from an uploaded workbook (file, multipart, at most 32 MB) over an entity (entityName): the workbook its
-        formulas and sheets, the entity its data sheet read as the viewer; under a profile an author's only, and the
-        workbook's sheets, tables and names may not be the data sheet's (open#CalcDocument workbookBytes) -->
+    <!-- a new document from an uploaded workbook (file, multipart, at most 32 MB), alone or over an entity (entityName): the
+        workbook its formulas and sheets, the entity its data sheet read as the viewer; under a profile an author's only,
+        and the workbook's sheets, tables and names may not be the data sheet's (open#CalcDocument workbookBytes) -->
     <transition name="calcUpload" method="post" begin-transaction="false">
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').upload())</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- a new document from a file the viewer has in a drive, a mail message or a page (fileSource: the file-opener calcgrid),
+        resolved as the viewer; nothing is written. And the sheet as an xlsx in Files: a copy, or a new version of that file
+        when it is still as it was read (expectedDigest) -->
+    <transition name="calcOpenFile" method="post" begin-transaction="false">
+        <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').openFile())</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="calcSaveFile" method="post" begin-transaction="false">
+        <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').saveFile())</script></actions>
         <default-response type="none"/>
     </transition>
     <!-- a rectangle of a sheet's cells: the engine's block, sent as the JSON text the service gives -->
@@ -200,39 +213,58 @@
     <widgets>
         <render-mode>
             <text type="qvue" location="component://tools/screen/Dashboards/CalcGrid.qvue" template="false"/>
-            <!-- the terminal: the documents the viewer reads; a sheet is drawn in a browser -->
             <!-- the terminal: the documents the viewer reads, each a link to its sheet (the calcgrid component of moqui-tui,
                 over this screen's transitions), opened here as the viewer under their current access -->
             <text type="tui"><![CDATA[${JSON.stringify((() => {
                 const lib = ec.resource.script('component://tools/template/CalcGrid.js')
+                const L = (text) => ec.l10n.localize(text)
+                const told = (text, values) => ec.resource.expand(text, '', values)
                 const access = lib.access()
                 if (access.errors) return [{t: 'text', id: 'CalcGridError', style: 'error', text: access.errors}]
                 if (!context.profileId && access.current) ec.context.put('profileId', access.current)
                 const here = sri.buildUrl('.').path
-                const choices = [{id: '', label: 'Tools access', offered: access.tools}].concat(access.profiles.map(profile =>
-                    ({id: profile.profileId, label: profile.description || profile.profileId, offered: true}))).filter(choice => choice.offered)
-                const current = choices.find(choice => choice.id === (access.current || '')) || {label: 'none'}
-                const accessLine = [{t: 'text', id: 'CalcGridAccess', style: 'caption', text: 'Reading as: ' + current.label}]
+                // with a file to open, the access one opens under
+                const fileSource = context.fileSource ? String(context.fileSource) : ''
+                const reading = fileSource && access.fileAccess != null ? access.fileAccess : access.current || ''
+                const choices = [{id: '', label: L('Tools access'), offered: access.tools}].concat(access.profiles.map(profile =>
+                    ({id: profile.profileId, label: L(profile.description || profile.profileId), offered: true}))).filter(choice => choice.offered)
+                const current = choices.find(choice => choice.id === reading) || {label: L('none')}
+                const accessLine = [{t: 'text', id: 'CalcGridAccess', style: 'caption', text: told('Reading as: ${access}', {access: current.label})}]
                     .concat(access.fixedProfile ? [] : choices.filter(choice => choice !== current).map((choice, index) => ({t: 'link', id: 'CalcGridUse' + index,
-                        text: 'Read as ' + choice.label, url: 'calcProfile?profileId=' + encodeURIComponent(choice.id || 'tools'), method: 'post', kind: 'hidden-form-link'})))
+                        text: told('Read as ${access}', {access: choice.label}), url: 'calcProfile?profileId=' + encodeURIComponent(choice.id || 'tools'), method: 'post', kind: 'hidden-form-link'})))
+                const sheet = (room, props) => ({t: 'component', id: 'CalcGridSheet', name: 'calcgrid', props: Object.assign({room, profileId: reading,
+                    documents: access.canSave, saveToFiles: true, editable: (access.profiles.find(profile => profile.profileId === reading) || {canAuthor: access.tools}).canAuthor}, props)})
+                const back = {t: 'link', id: 'CalcGridBack', text: access.documents ? L('All documents') : L('Close the file'), url: here}
+                if (fileSource) {
+                    ec.context.put('profileId', reading)
+                    const room = lib.openFile()
+                    if (room.errors || !room.roomId) return [{t: 'text', id: 'CalcGridError', style: 'error', text: room.errors || L('The file did not open')}, back]
+                    const file = room.file
+                    const left = [...file.leftOut, ...file.lost, ...(file.asValues ? [L('Styles')] : [])]
+                    return [{t: 'text', id: 'CalcGridTitle', style: 'h5', text: file.name}, back].concat(
+                        left.length ? [{t: 'text', id: 'CalcGridFileLost', style: 'caption', text: told('Not in this sheet: ${list}', {list: left.join(', ')})}] : [],
+                        [{t: 'text', id: 'CalcGridFileNote', style: 'caption', text: L('Changes stay here until you choose Save to Files, last in the menu (m)')}],
+                        [sheet(room, {fileSource: file.fileSource, fileName: file.name})])
+                }
                 const definitionId = context.definitionId ? String(context.definitionId) : ''
                 if (definitionId) {
                     const room = lib.open()
-                    if (room.errors || !room.roomId) return [{t: 'text', id: 'CalcGridError', style: 'error', text: room.errors || 'The document did not open'},
-                        {t: 'link', id: 'CalcGridBack', text: 'All documents', url: here}]
+                    if (room.errors || !room.roomId) return [{t: 'text', id: 'CalcGridError', style: 'error', text: room.errors || L('The document did not open')},
+                        back]
                     // its schedule, on the schedules screen here, which preselects it (to one who may schedule for themselves)
-                    const schedule = access.schedulesPath ? [{t: 'link', id: 'CalcGridSchedule', text: 'Schedule',
+                    const schedule = access.schedulesPath ? [{t: 'link', id: 'CalcGridSchedule', text: L('Schedule'),
                         url: access.schedulesPath + '?definitionId=' + encodeURIComponent(definitionId), kind: 'anchor'}] : []
                     return [{t: 'text', id: 'CalcGridTitle', style: 'h5', text: room.title || definitionId},
-                        {t: 'link', id: 'CalcGridBack', text: 'All documents', url: here}].concat(schedule).concat(accessLine).concat([
-                        {t: 'component', id: 'CalcGridSheet', name: 'calcgrid',
-                            props: {room, editable: access.canAuthor, profileId: access.current || ''}}])
+                        back].concat(schedule).concat(accessLine).concat([sheet(room)])
                 }
+                if (!access.documents) return [{t: 'text', id: 'CalcGridTitle', style: 'h5', text: 'CalcGrid'},
+                    {t: 'text', id: 'CalcGridNote', text: access.fileAccess == null ? L('CalcGrid is not set up for you: no access profile is granted to a group of yours.')
+                        : L('Open a spreadsheet from Files, a mail message or a page: Open in CalcGrid.')}]
                 const found = lib.documents()
                 if (found.errors) return [{t: 'text', id: 'CalcGridError', style: 'error', text: found.errors}]
                 return [{t: 'text', id: 'CalcGridTitle', style: 'h5', text: 'CalcGrid'}].concat(accessLine).concat([
-                    {t: 'text', id: 'CalcGridNote', text: 'The documents you read; a new one is made in a browser.'},
-                    {t: 'formList', id: 'CalcGridDocuments', name: 'CalcGridDocuments', columns: [{title: 'Document'}, {title: 'Owner'}],
+                    {t: 'text', id: 'CalcGridNote', text: L('The documents you read; a new one is made in a browser.')},
+                    {t: 'formList', id: 'CalcGridDocuments', name: 'CalcGridDocuments', columns: [{title: L('Document')}, {title: L('Owner')}],
                         rows: found.documents.map((doc, index) => ({id: String(index), cells: [
                             {t: 'link', id: 'CalcGridDoc' + index, text: doc.title || doc.definitionId, url: here + '?definitionId=' + encodeURIComponent(doc.definitionId), kind: 'anchor'},
                             doc.ownerId || '']}))}])

@@ -434,6 +434,7 @@ const UNIT_TOOLS: &[&str] = &[
     "markdownHtml",
     "cronDescription",
     "isTextFilename",
+    "isEditableTextFilename",
     "getRuntimePath",
     "getInstanceId",
     "convertValidateCleanParameters",
@@ -480,7 +481,7 @@ pub(crate) fn unit_allowed(path: &str, first: Option<&str>) -> bool {
         ),
         "ec.screen" => matches!(
             name,
-            "isRenderModeValid" | "getMimeTypeByMode" | "isRenderModeText" | "isRenderModeBinary"
+            "isRenderModeValid" | "getMimeTypeByMode" | "isRenderModeText" | "isRenderModeBinary" | "isAgentRender"
         ),
         "ec.user" => matches!(
             name,

@@ -54,6 +54,40 @@ const apps = [
           accountMenuItems: [{ label: "Preferences again", url: "/qapps/Hub/Settings/Preferences" }],
           keymaps: [{ scope: "gallery", keys: [{ keys: "g w", label: "Go to the widgets", url: "/qapps/gallery/Widgets" }] }] } }];
 
+test("the openers of a file are those for its extension, one for a name, the current app's first, in sequence order", async () => {
+    const before = moqui.webrootVue;
+    const opener = (name, label, extensions, more) => Object.assign({ name, label, icon: null, url: "/qapps/" + label, extensions, dialog: false, sequence: null }, more);
+    const went = [];
+    const vm = moqui.webrootVue = { currentAppName: "Insights", basePath: "/apps", linkBasePath: "/qapps", setUrl: (url) => went.push(url),
+        shellData: { apps: [
+            { name: "Hub", providers: { fileOpeners: [opener("page", "Page", ["docx", "csv"], { sequence: 20 }), opener("sheet", "Hub/Sheet", ["csv"], { sequence: 5 })] } },
+            { name: "Old", providers: {} }, { name: "None" },
+            { name: "Insights", providers: { fileOpeners: [opener("sheet", "Insights/Sheet?profileId=P", ["csv", "xlsx"], { sequence: 10 })] } }] } };
+    try {
+        const source = { kind: "drive", driveId: "D1", path: "a b/rates.csv" };
+        const labels = (from, name) => moqui.files.openers(from, name).map((item) => item.label);
+        assert.deepEqual(labels(source, "Rates.CSV"), ["Insights/Sheet?profileId=P", "Page"]);
+        assert.deepEqual(labels(source, "a.csv/plan.docx"), ["Page"]);
+        ["rates", "rates.", "rates.zip", "", null, "csv"].forEach((name) => assert.deepEqual(labels(source, name), []));
+        assert.deepEqual(labels(null, "rates.csv"), []);
+        assert.equal(moqui.files.opener("page").label, "Page");
+        assert.equal(moqui.files.opener("map"), null);
+        await moqui.files.open(moqui.files.opener("sheet"), source, { view: "new" });
+        await moqui.files.open(moqui.files.opener("page"), null);
+        assert.deepEqual(went, ["/qapps/Insights/Sheet?profileId=P&view=new&fileSource=" + encodeURIComponent(JSON.stringify(source)), "/qapps/Page"]);
+        vm.currentAppName = "Hub";
+        assert.deepEqual(labels(source, "rates.csv"), ["Hub/Sheet", "Page"]);
+        // the current app's does not take it, another app's of the same name does
+        assert.deepEqual(labels(source, "rates.xlsx"), ["Insights/Sheet?profileId=P"]);
+        // the shell's list for the page leaves out another suite's
+        vm.suiteApps = vm.shellData.apps.slice(0, 3);
+        assert.deepEqual(labels(source, "rates.xlsx"), []);
+        delete vm.suiteApps;
+        delete vm.shellData;
+        assert.deepEqual(labels(source, "rates.csv"), []);
+    } finally { moqui.webrootVue = before; }
+});
+
 test("the Screens rows are the app roots and their menus with the app and the parent as the subtitle", () => {
     const rows = palette.screens(apps);
     assert.deepEqual(rows.map((row) => row.title), ["Hub", "Home", "Contacts", "Duplicates", "Tasks", "Gallery", "Widgets"]);

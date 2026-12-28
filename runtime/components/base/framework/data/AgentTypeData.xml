@@ -358,6 +358,8 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.resource.DocumentSourceServices.open#DocumentSource"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AgentDocuments" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
             artifactName="org.moqui.resource.DocumentSourceServices.find#DocumentFiles"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AgentDocuments" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.resource.DocumentSourceServices.check#AssistFile"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AgentDocuments" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
             artifactName="org\.moqui\.resource\.DocumentServices\.(get#DocumentInfo|read#Document|search#Document)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AgentDocumentsALL" userGroupId="ALL_USERS" artifactGroupId="AgentDocuments"

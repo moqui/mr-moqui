@@ -196,6 +196,8 @@ impl Session {
             }
             _ => {}
         }
+        // the text of a field that was kept, taken or given up is the editor's too
+        self.follow_editors();
     }
 
     pub(super) fn run_then(&mut self, then: Then) {

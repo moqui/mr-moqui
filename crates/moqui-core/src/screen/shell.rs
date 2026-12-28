@@ -75,10 +75,10 @@ const RECORD_SCREENS: [(&str, &str); 2] = [
 
 // ---- the element ----
 
-/// A provider that opens a screen: a `quick-create` kind, a `palette-action`, an `account-menu-item`.
+/// A provider that opens a screen: a `quick-create` kind, a `palette-action`, an `account-menu-item`, a `file-opener`.
 #[derive(Clone, Debug, Default)]
 pub struct ShellLink {
-    /// The `kind` of a `quick-create`.
+    /// The `kind` of a `quick-create`, the `name` of a `file-opener`.
     pub kind: String,
     pub label: String,
     pub icon: String,
@@ -90,9 +90,14 @@ pub struct ShellLink {
     pub sequence: Option<i64>,
     /// `requires-record` of a quick-create kind: offered only while a record is in the screen context.
     pub requires_record: bool,
-    /// `condition-service` of a quick-create kind: a service asked, as the app root that declares the kind, whether to
-    /// offer it to the current user (its `offer` out-parameter); empty for a kind offered by its screen's grant alone.
+    /// `condition-service` of a quick-create kind or a file-opener: a service asked, as the app root that declares it,
+    /// whether to offer it to the current user (its `offer` out-parameter); empty for one offered by its screen's grant
+    /// alone.
     pub condition_service: String,
+    /// `extensions` of a file-opener: those of the file names it is offered for, in lower case without the dot.
+    pub extensions: Vec<String>,
+    /// `dialog` of a file-opener: its screen opens in the shell's dialog and not as the page.
+    pub dialog: bool,
 }
 
 /// A `today-source`: a service the Today panel calls.
@@ -279,6 +284,7 @@ pub struct ShellProviders {
     pub assist_prompts: Vec<AssistPrompt>,
     pub response_actions: Vec<ResponseAction>,
     pub page_actions: Vec<PageAction>,
+    pub file_openers: Vec<ShellLink>,
     /// The providers of [`PROVIDER_HOOKS`], in `sequence` order.
     pub providers: Vec<ProviderDecl>,
 }
@@ -300,7 +306,14 @@ fn by_sequence<T>(list: &mut [T], sequence: impl Fn(&T) -> Option<i64>) {
 impl ShellLink {
     fn of(node: &MNode) -> Self {
         Self {
-            kind: attr(node, "kind"),
+            kind: attr(
+                node,
+                if &*node.name_rc() == "file-opener" {
+                    "name"
+                } else {
+                    "kind"
+                },
+            ),
             label: attr(node, "label"),
             icon: attr(node, "icon"),
             screen: attr(node, "screen"),
@@ -313,6 +326,12 @@ impl ShellLink {
             sequence: sequence_of(node),
             requires_record: attr(node, "requires-record") == "true",
             condition_service: attr(node, "condition-service"),
+            extensions: attr(node, "extensions")
+                .split(',')
+                .map(|name| name.trim().trim_start_matches('.').to_lowercase())
+                .filter(|name| !name.is_empty())
+                .collect(),
+            dialog: attr(node, "dialog") == "true",
         }
     }
 }
@@ -428,6 +447,20 @@ impl ShellProviders {
                         out.page_actions.push(action);
                     }
                 }
+                "file-opener" => {
+                    let opener = ShellLink::of(&child);
+                    if opener.kind.is_empty()
+                        || opener.label.is_empty()
+                        || opener.screen.is_empty()
+                        || opener.extensions.is_empty()
+                    {
+                        tracing::error!(
+                            "{location}: a file-opener needs a name, a label, a screen and extensions; skipped"
+                        );
+                    } else {
+                        out.file_openers.push(opener);
+                    }
+                }
                 hook if PROVIDER_HOOKS.contains(&hook) => {
                     let guarded = GUARDED_HOOKS.contains(&hook);
                     let provider = ProviderDecl {
@@ -458,6 +491,7 @@ impl ShellProviders {
         by_sequence(&mut out.assist_prompts, |prompt| prompt.sequence);
         by_sequence(&mut out.response_actions, |action| action.sequence);
         by_sequence(&mut out.page_actions, |action| action.sequence);
+        by_sequence(&mut out.file_openers, |opener| opener.sequence);
         by_sequence(&mut out.providers, |provider| provider.sequence);
         Some(out)
     }
@@ -578,6 +612,7 @@ fn provider_key(child: &MNode) -> Option<String> {
             attr(child, "entity"),
             attr(child, "text")
         ),
+        "file-opener" => attr(child, "name"),
         hook if PROVIDER_HOOKS.contains(&hook) => attr(child, "name"),
         _ => return None,
     };
@@ -881,14 +916,15 @@ impl App {
         &self.item.name
     }
 
-    /// Whether which of its quick-create kinds are offered follows the page parameters of the page: a kind has a condition, which is
-    /// asked with what the root's context service sets by them.
+    /// Whether which of its quick-create kinds and file openers are offered follows the page parameters of the page: one has a
+    /// condition, which is asked with what the root's context service sets by them.
     fn follows_page(&self) -> bool {
         self.def.shell_providers.as_ref().is_some_and(|providers| {
             !providers.context_service.is_empty()
                 && providers
                     .quick_create
                     .iter()
+                    .chain(&providers.file_openers)
                     .any(|link| !link.condition_service.is_empty())
         }) && super::root_parameters::declared_by(&self.def).next().is_some()
     }
@@ -1270,28 +1306,35 @@ impl<'a> Shell<'a> {
         let Some(url) = url else {
             return Ok(None);
         };
-        if what == "quick-create" && !link.condition_service.is_empty() && !self.offered(app, link) {
+        if !link.condition_service.is_empty() && !self.offered(app, what, link) {
             return Ok(None);
         }
         let mut out = Item::default();
         if what == "quick-create" {
             out.insert("kind".to_string(), text_or_null(&link.kind));
+        } else if what == "file-opener" {
+            out.insert("name".to_string(), Value::string(&link.kind));
         }
         out.insert("label".to_string(), Value::string(l10n::localize(&link.label)?));
         out.insert("icon".to_string(), text_or_null(&link.icon));
         out.insert("url".to_string(), Value::String(url));
         if what == "quick-create" {
             out.insert("requiresRecord".to_string(), Value::Bool(link.requires_record));
+        } else if what == "file-opener" {
+            let extensions = link.extensions.iter().map(Value::string).collect();
+            out.insert("extensions".to_string(), Value::List(extensions));
+            out.insert("dialog".to_string(), Value::Bool(link.dialog));
         }
         out.insert("sequence".to_string(), number_or_null(link.sequence));
         Ok(Some(out))
     }
 
-    /// Whether a quick-create kind with a `condition-service` is offered to the current user: the service, called in a
-    /// transaction of its own as the app root that declares the kind (its authorization and entity filters) with `kind`,
-    /// answers `offer` true. False, no answer, or a service that fails or is missing leaves out this kind alone; a failure
-    /// is logged with the app, the kind and the service (AGENTS.md failure tolerance).
-    fn offered(&self, app: &App, link: &ShellLink) -> bool {
+    /// Whether a quick-create kind or a file-opener (`what`) with a `condition-service` is offered to the current user:
+    /// the service, called in a transaction of its own as the app root that declares it (its authorization and entity
+    /// filters) with `kind`, its kind or name, answers `offer` true. False, no answer, or a service that fails or is
+    /// missing leaves out this one alone; a failure is logged with the app, the kind and the service (AGENTS.md failure
+    /// tolerance).
+    fn offered(&self, app: &App, what: &str, link: &ShellLink) -> bool {
         let parameters = BTreeMap::from([("kind".to_string(), Value::string(&link.kind))]);
         let options = crate::service::call::CallOptions {
             require_new_transaction: Some(true),
@@ -1307,7 +1350,7 @@ impl<'a> Shell<'a> {
                 .is_some_and(|offer| matches!(offer, Value::Bool(true)) || to_plain_string(offer) == "true"),
             Err(err) => {
                 tracing::error!(
-                    "App {}: the condition service {} of quick-create {} failed; the kind is left out: {err}",
+                    "App {}: the condition service {} of {what} {} failed; it is left out: {err}",
                     app.item.name,
                     link.condition_service,
                     link.kind
@@ -1461,6 +1504,10 @@ impl<'a> Shell<'a> {
             page_actions.push(Value::Map(entry));
         }
         out.insert("pageActions".to_string(), Value::List(page_actions));
+        out.insert(
+            "fileOpeners".to_string(),
+            self.link_list(app, "file-opener", &providers.file_openers, None)?,
+        );
         Ok(Value::Map(out))
     }
 }
@@ -1684,7 +1731,7 @@ fn flag_preference(key: &str) -> Value {
 }
 
 /// The provider kinds of [`shell_providers`]: the keys of an app's `providers` in the shell data.
-pub const PROVIDER_KINDS: [&str; 11] = [
+pub const PROVIDER_KINDS: [&str; 12] = [
     "quickCreate",
     "todaySources",
     "paletteActions",
@@ -1696,6 +1743,7 @@ pub const PROVIDER_KINDS: [&str; 11] = [
     "assistPrompts",
     "responseActions",
     "pageActions",
+    "fileOpeners",
 ];
 
 /// `sri.getShellProviders(kind, everySuite)`: the providers of the apps the user may open, as `getShellData` gives them but without

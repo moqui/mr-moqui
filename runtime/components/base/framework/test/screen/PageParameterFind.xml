@@ -3,7 +3,7 @@
 <!-- The forms of the page parameter test app (PageParameterApp.xml). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Places">
-    <transition name="save"><actions><script>ec.message.addMessage('Saved in ' + testPlaceId + ': ' + (note || ''))</script></actions>
+    <transition name="save" method="post"><actions><script>ec.message.addMessage('Saved in ' + testPlaceId + ': ' + (note || ''))</script></actions>
         <default-response url="."/></transition>
     <actions><script>placeRows = [{note: 'One of ' + testPlaceId}]</script></actions>
     <widgets>
