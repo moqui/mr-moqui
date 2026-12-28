@@ -236,6 +236,8 @@ pub const ATTEMPT_INPUTS: &str = "moqui.attempt.inputs";
 const COST_BOUNDS: &[f64] = &[
     100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10_000.0, 30_000.0, 60_000.0, 120_000.0, 300_000.0,
 ];
+/// The tasks of one period's rollup with a series of their own, the most frequent; the attempts at others are `other`.
+const MAX_TASKS: usize = 500;
 const INPUT_BOUNDS: &[f64] = &[0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
 
 /// Roll the completed hours since the last client rollup (at most the last 24) up from `otel_logs` events and
@@ -260,23 +262,23 @@ fn rollup_client(facade: &SearchFacade, now: i64) -> Result<i64, Error> {
     // the last hour done is done again, for the records that came after it
     let mut cursor = last.unwrap_or(end - 24 * HOUR).max(end - 24 * HOUR);
     let mut written = 0;
+    // most servers collect none (level off): two searches then, and not two for each hour
+    if !any_since(facade, crate::search::telemetry::LOGS, client_logs(cursor, end))?
+        && !any_since(facade, crate::search::telemetry::SPANS, client_attempts(cursor, end))?
+    {
+        return Ok(0);
+    }
     while cursor < end {
         let logs = scan(
             facade,
             crate::search::telemetry::LOGS,
-            Query::all(vec![
-                Query::exists("event_name"),
-                Query::range("timestamp", Some(Value::I64(cursor)), Some(Value::I64(cursor + HOUR))),
-            ]),
+            client_logs(cursor, cursor + HOUR),
             "timestamp",
         )?;
         let spans = scan(
             facade,
             crate::search::telemetry::SPANS,
-            Query::all(vec![
-                Query::eq("name", Value::string(super::client::ATTEMPT)),
-                Query::range("start", Some(Value::I64(cursor)), Some(Value::I64(cursor + HOUR))),
-            ]),
+            client_attempts(cursor, cursor + HOUR),
             "start",
         )?;
         let documents = client_rollups(&logs, &spans, cursor, HOUR);
@@ -286,6 +288,30 @@ fn rollup_client(facade: &SearchFacade, now: i64) -> Result<i64, Error> {
         cursor += HOUR;
     }
     Ok(written)
+}
+
+/// The client events of a period.
+fn client_logs(from: i64, thru: i64) -> Query {
+    Query::all(vec![
+        Query::exists("event_name"),
+        Query::range("timestamp", Some(Value::I64(from)), Some(Value::I64(thru))),
+    ])
+}
+
+/// The attempts that began in a period.
+fn client_attempts(from: i64, thru: i64) -> Query {
+    Query::all(vec![
+        Query::eq("name", Value::string(super::client::ATTEMPT)),
+        Query::range("start", Some(Value::I64(from)), Some(Value::I64(thru))),
+    ])
+}
+
+/// Whether `index` has a record that matches `filter`.
+fn any_since(facade: &SearchFacade, index: &str, filter: Query) -> Result<bool, Error> {
+    let mut request = SearchRequest::new(filter);
+    request.limit = 1;
+    request.skip_total = true;
+    Ok(!facade.search(&Target::Index(index.into()), &request)?.hits.is_empty())
 }
 
 /// Every record of `index` that matches `filter`, in pages by `time` (at most 200,000).
@@ -368,11 +394,21 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
             1.0,
         );
     }
+    let mut tasks: BTreeMap<String, usize> = BTreeMap::new();
     for span in spans {
+        *tasks.entry(text(span, "moqui.attempt.task")).or_default() += 1;
+    }
+    let mut tasks: Vec<(String, usize)> = tasks.into_iter().collect();
+    // the name decides between tasks of the same count, so the hour done again has the same series
+    tasks.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let kept: HashSet<String> = tasks.into_iter().take(MAX_TASKS).map(|(task, _)| task).collect();
+    for span in spans {
+        let task = text(span, "moqui.attempt.task");
+        let task = if kept.contains(&task) { task } else { "other".into() };
         let dimensions = vec![
             ("service.name", text(span, "service.name")),
             ("service.version", text(span, "service.version")),
-            ("moqui.attempt.task", text(span, "moqui.attempt.task")),
+            ("moqui.attempt.task", task),
             ("moqui.attempt.outcome", text(span, "moqui.attempt.outcome")),
             ("moqui.attempt.reason", text(span, "moqui.attempt.reason")),
         ];
@@ -455,8 +491,16 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
         .collect()
 }
 
+/// The newest or oldest period of the server's own metrics. The client rollups' are left out: they are written for the hours
+/// up to now whether or not the server's were, so they do not say how far those are done.
 fn boundary(facade: &SearchFacade, granularity: &str, descending: bool) -> Result<Option<i64>, Error> {
-    let mut query = SearchRequest::new(Query::eq("granularity", Value::string(granularity)));
+    let client = [CLIENT_EVENTS, ATTEMPT_COUNT, ATTEMPT_COST, ATTEMPT_INPUTS]
+        .map(Value::string)
+        .to_vec();
+    let mut query = SearchRequest::new(Query::all(vec![
+        Query::eq("granularity", Value::string(granularity)),
+        Query::exclude(Query::is_in("name", client)),
+    ]));
     query.limit = 1;
     query.skip_total = true;
     query.sort.push(SortField {

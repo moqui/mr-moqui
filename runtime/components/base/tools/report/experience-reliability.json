@@ -4,7 +4,7 @@
   "title": "Client crashes and hangs",
   "body": {
     "folder": "Monitor",
-    "description": "Crashes (app.crash, with exception.type), hangs (device.anr) and slow frames (app.jank) by version. Groups of fewer than 5 events are suppressed and the events are not listed.",
+    "description": "Crashes (app.crash, with exception.type), hangs (device.anr) and slow frames (app.jank) by version. Groups of fewer events than telemetry/client@small-group are suppressed and the events are not listed.",
     "indexName": "otel_logs",
     "timeField": "timestamp",
     "rowFilter": {
@@ -18,6 +18,6 @@
         ]
       }
     },
-    "minGroupCount": 5
+    "minGroupCount": "telemetry/client@small-group"
   }
 }

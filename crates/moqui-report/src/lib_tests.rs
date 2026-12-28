@@ -320,9 +320,15 @@ fn groups_below_min_group_count_are_suppressed() {
 }
 
 #[test]
-fn min_group_count_is_a_whole_number() {
-    assert_eq!(min_group_count(&json!({})).unwrap(), 0);
-    assert_eq!(min_group_count(&json!({"minGroupCount": 5})).unwrap(), 5);
-    assert!(min_group_count(&json!({"minGroupCount": "five"})).is_err());
-    assert!(min_group_count(&json!({"minGroupCount": -1})).is_err());
+fn min_group_count_is_a_whole_number_or_the_client_setting() {
+    let read = |body: serde_json::Value, setting: u64| min_group_count(&body, &|| setting);
+    assert_eq!(read(json!({}), 20).unwrap(), 0);
+    assert_eq!(read(json!({"minGroupCount": 5}), 20).unwrap(), 5);
+    assert_eq!(
+        read(json!({"minGroupCount": SMALL_GROUP}), 20).unwrap(),
+        20,
+        "the conf's"
+    );
+    assert!(read(json!({"minGroupCount": "five"}), 20).is_err());
+    assert!(read(json!({"minGroupCount": -1}), 20).is_err());
 }

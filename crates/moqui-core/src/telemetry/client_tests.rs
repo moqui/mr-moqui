@@ -210,6 +210,89 @@ fn an_event_above_the_level_is_refused_and_off_stores_nothing() {
 }
 
 #[test]
+fn an_event_has_no_body_and_an_attempt_no_span_events() {
+    let mut documents = logs(&[("app.crash", json!([string("exception.type", "Panic")]))]);
+    documents[0].insert("body".into(), Value::string("a note"));
+    let admission = admit_at(Level::Crash, false, &mut documents);
+    assert_eq!(documents[0].get("body"), Some(&Value::Null));
+    assert_eq!(admission.attributes_dropped, 1);
+    let mut span = attempt("ok", &[]);
+    span.insert("events".into(), Value::List(vec![Value::Map(Document::default())]));
+    span.insert("exception.message".into(), Value::string("a note"));
+    let mut spans = vec![span];
+    let sender = Sender {
+        level: Level::Interaction,
+        strict: true,
+        key: "k",
+    };
+    admit_documents(
+        &registry(),
+        crate::search::telemetry::SPANS,
+        &mut spans,
+        &sender,
+        &Rates::default(),
+        &|_| false,
+        0,
+    );
+    assert_eq!(spans[0].get("events"), Some(&Value::List(Vec::new())));
+    assert_eq!(spans[0].get("exception.message"), None);
+}
+
+#[test]
+fn a_task_and_a_control_are_coded_names() {
+    for name in [
+        "FindOrder",
+        "EditOrder.quantity_3",
+        "boss:orders/save",
+        "org.moqui.impl.UserServices.create#UserAccount",
+        "_search",
+        "x-form",
+    ] {
+        assert!(coded_name(name), "{name}");
+    }
+    for text in [
+        "",
+        "9lives",
+        "Order 7",
+        "DEMO_100000",
+        "Q3 plan.pdf",
+        "a4f81c0e52b97d36",
+    ] {
+        assert!(!coded_name(text), "{text}");
+    }
+    let mut documents = logs(&[(
+        "moqui.form.submit",
+        json!([string("moqui.form.name", "a note of mine")]),
+    )]);
+    assert_eq!(
+        admit_at(Level::Interaction, false, &mut documents).attributes_dropped,
+        1
+    );
+}
+
+#[test]
+fn a_browser_session_has_a_few_deletion_requests_a_minute() {
+    let requests: Vec<(&str, serde_json::Value)> = (0..6)
+        .map(|at| {
+            (
+                DELETION_REQUEST,
+                json!([string(DELETION_ID, &format!("deletion-token-{at:04}"))]),
+            )
+        })
+        .collect();
+    let mut documents = logs(&requests);
+    let admission = admit_at(Level::Off, true, &mut documents);
+    assert_eq!((admission.deletions.len(), documents.len()), (4, 4));
+    assert_eq!(admission.refused.get("rate"), Some(&2));
+    let mut documents = logs(&requests);
+    assert_eq!(
+        admit_at(Level::Off, false, &mut documents).deletions.len(),
+        6,
+        "an ingest key is shared by an app's clients"
+    );
+}
+
+#[test]
 fn an_event_over_its_rate_is_refused() {
     let mut documents = logs(&[
         ("moqui.undo", json!([])),
@@ -354,6 +437,7 @@ fn matches(query: &Query, document: &Document) -> bool {
             };
             let positive = match field.op {
                 FieldOp::Eq => value == Some(&field.value),
+                FieldOp::In => value.is_some_and(|value| field.values.contains(value)),
                 FieldOp::Range => {
                     let at = number(value);
                     at.is_some_and(|at| {
@@ -452,14 +536,12 @@ fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_tok
         "the same batch's records go too"
     );
     assert_eq!(batch.len(), 1, "the request itself is kept");
-    for token in &admission.deletions {
-        tokens.deny(token, now + TOKEN_DAYS * DAY);
-        assert_eq!(
-            delete_token(&held, token, now).unwrap(),
-            2,
-            "its log record and its span"
-        );
-    }
+    tokens.deny(TOKEN, now + TOKEN_DAYS * DAY);
+    assert_eq!(
+        delete_tokens(&held, &admission.deletions, now).unwrap(),
+        2,
+        "its log record and its span"
+    );
     lock(&held.0).push((crate::search::telemetry::LOGS.into(), batch.remove(0)));
     assert_eq!(
         lock(&held.0).len(),

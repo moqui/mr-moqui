@@ -372,17 +372,23 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
         filter: Query::all(predicates),
         service: None,
         telemetry,
-        min_group_count: min_group_count(body)?,
+        min_group_count: min_group_count(body, &|| {
+            moqui_core::telemetry::client::registry(ec.factory()).small_group
+        })?,
     })
 }
 
-/// A definition's `minGroupCount`: a whole number of records, 0 when it sets none.
-fn min_group_count(body: &Json) -> Result<u64, Error> {
+/// The `minGroupCount` of a dataset of client records: the conf's `telemetry/client@small-group`.
+const SMALL_GROUP: &str = "telemetry/client@small-group";
+
+/// A definition's `minGroupCount`: a whole number of records, 0 when it sets none, or [`SMALL_GROUP`] for the setting's.
+fn min_group_count(body: &Json, small_group: &dyn Fn() -> u64) -> Result<u64, Error> {
     match body.get("minGroupCount") {
         None | Some(Json::Null) => Ok(0),
+        Some(Json::String(name)) if name == SMALL_GROUP => Ok(small_group()),
         Some(value) => value
             .as_u64()
-            .ok_or_else(|| fail("minGroupCount is a whole number of records")),
+            .ok_or_else(|| fail(format!("minGroupCount is a whole number of records, or {SMALL_GROUP}"))),
     }
 }
 
@@ -1187,7 +1193,9 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
             }
             // A dropped partial bucket is a warning, not missing data: every completed bucket is
             // whole, so alerts and scheduled reports still use the result.
-            notices.push(json!({"level":if partial.spec.drop{"warning"}else{"info"},"code":if partial.spec.drop{"partial_buckets_excluded"}else{"partial_buckets_retained"},"aggregation":partial.spec.id,"observations":count,"ranges":partial.spec.ranges.iter().map(|(from,thru)|json!({"from":from.to_string(),"thru":thru.to_string()})).collect::<Vec<_>>(),"message":if partial.spec.drop{"Observations in partial time buckets were excluded within this bucket's filters"}else{"The first or last time bucket covers only part of its interval"}}));
+            // a small group's number is not told here either
+            let observations = (count >= dataset.min_group_count).then_some(count);
+            notices.push(json!({"level":if partial.spec.drop{"warning"}else{"info"},"code":if partial.spec.drop{"partial_buckets_excluded"}else{"partial_buckets_retained"},"aggregation":partial.spec.id,"observations":observations,"ranges":partial.spec.ranges.iter().map(|(from,thru)|json!({"from":from.to_string(),"thru":thru.to_string()})).collect::<Vec<_>>(),"message":if partial.spec.drop{"Observations in partial time buckets were excluded within this bucket's filters"}else{"The first or last time bucket covers only part of its interval"}}));
         }
     }
     if only_partial {

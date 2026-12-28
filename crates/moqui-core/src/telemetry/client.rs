@@ -4,8 +4,9 @@
 //! decoded records through [`admit`]: an event that is not declared, or whose level is above the sender's, is refused;
 //! an attribute that is not declared for its event, or whose value is not one of its declared values or looks like a
 //! person's data ([`super::rejected_value`]), is dropped; attempt spans (`moqui.attempt`) keep only their declared
-//! attributes. A `moqui.telemetry.deletion_request` event deletes the records that carry its token and refuses later
-//! records that carry it for seven days. The refusals are counted for `/metrics` ([`metrics_text`]).
+//! attributes and no span event. A form, a field, a control and a task are coded names ([`coded_name`]). A
+//! `moqui.telemetry.deletion_request` event deletes the records that carry its token and refuses later records that
+//! carry it for seven days. The refusals are counted for `/metrics` ([`metrics_text`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,6 +36,16 @@ const TOKEN_DAYS: i64 = 7;
 const DAY: i64 = 86_400_000;
 /// The senders and events whose minute counts are held at once.
 const MAX_RATES: usize = 4096;
+/// The deletion requests a minute of one browser session, and of an ingest key, which all of an app's clients share.
+const SESSION_DELETIONS: u64 = 4;
+const KEY_DELETIONS: u64 = 60;
+/// The attributes that name a part of an app: a form, a field, a screen or a task, never what a person wrote.
+const CODED: &[&str] = &[
+    "moqui.ui.control",
+    "moqui.attempt.task",
+    "moqui.form.name",
+    "moqui.form.field",
+];
 /// The deletion tokens held at once.
 const MAX_TOKENS: usize = 100_000;
 
@@ -322,7 +333,7 @@ pub fn server_event(registry: &Registry, level: Level, name: &str, attributes: &
         let passes = event.attributes.contains(*key)
             && match event.enums.get(*key) {
                 Some(values) => value.as_str().is_some_and(|value| values.contains(value)),
-                None => value_passes(value, registry.max_string),
+                None => attribute_passes(key, value, registry.max_string),
             };
         if passes {
             kept.insert((*key).to_string(), value.clone());
@@ -491,6 +502,21 @@ fn value_passes(value: &Value, max_string: usize) -> bool {
     }
 }
 
+/// Whether `text` is shaped as the name of a part of an app: letters, digits and `_ $ # . : / -`, from a letter or `_`, with
+/// fewer than 5 digits in all, so an id, a random token or words that somebody wrote are none.
+fn coded_name(text: &str) -> bool {
+    text.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_$#.:/-".contains(&byte))
+        && text.bytes().filter(u8::is_ascii_digit).count() < 5
+}
+
+/// [`value_passes`] for the attribute `key`, with [`coded_name`] for one that names a part of an app.
+fn attribute_passes(key: &str, value: &Value, max_string: usize) -> bool {
+    value_passes(value, max_string) && (!CODED.contains(&key) || value.as_str().is_some_and(coded_name))
+}
+
 /// Keep the attributes `keep` admits, and drop the root copies of those dropped (flatten_attributes copies a mapped
 /// attribute to the root). Answers the attributes dropped.
 fn filter_attributes(document: &mut Document, keep: impl Fn(&str, &Value) -> Option<bool>) -> u64 {
@@ -539,19 +565,22 @@ pub fn admit_documents(
     let mut admission = Admission::default();
     match index {
         crate::search::telemetry::LOGS => {
-            // the batch's own deletion requests refuse its other records with the same token too
-            for document in documents.iter() {
-                if text_of(document, "event_name") == DELETION_REQUEST {
-                    if let Some(token) = token_of(document) {
-                        if !admission.deletions.contains(&token) {
-                            admission.deletions.push(token);
-                        }
-                    }
+            // the batch's deletion requests first: those taken refuse its other records with the same token too
+            let (mut requests, others): (Vec<_>, Vec<_>) = documents
+                .drain(..)
+                .partition(|document| text_of(document, "event_name") == DELETION_REQUEST);
+            let mut requested = Vec::new();
+            requests.retain_mut(|document| {
+                let token = token_of(document);
+                let taken = admit_log(registry, document, sender, rates, denied, &[], now, &mut admission);
+                if let Some(token) = token.filter(|token| taken && !requested.contains(token)) {
+                    requested.push(token);
                 }
-            }
-            let requested = admission.deletions.clone();
-            let mut kept = Vec::with_capacity(documents.len());
-            for mut document in documents.drain(..) {
+                taken
+            });
+            admission.deletions.clone_from(&requested);
+            let mut kept = requests;
+            for mut document in others {
                 if admit_log(
                     registry,
                     &mut document,
@@ -610,6 +639,14 @@ fn admit_log(
         if token.is_none() {
             return admission.refuse("undeclared");
         }
+        let max = if sender.strict {
+            SESSION_DELETIONS
+        } else {
+            KEY_DELETIONS
+        };
+        if !rates.allow(&format!("{}\n{name}", sender.key), max, now) {
+            return admission.refuse("rate");
+        }
         admission.attributes_dropped += filter_attributes(document, |name, _| {
             if name == "otel.event.name" {
                 None
@@ -647,15 +684,15 @@ fn admit_log(
         if let Some(values) = event.enums.get(key) {
             return Some(value.as_str().is_some_and(|value| values.contains(value)));
         }
-        Some(value_passes(value, registry.max_string))
+        Some(attribute_passes(key, value, registry.max_string))
     });
-    // an event says what it says in its attributes; a body that would carry more is dropped
-    let body_passes = match document.get("body") {
+    // an event says what it says in its attributes: it has no body
+    let bodiless = match document.get("body") {
         None | Some(Value::Null) => true,
-        Some(Value::String(text)) => text.is_empty() || super::rejected_value(text, registry.max_string).is_none(),
+        Some(Value::String(text)) => text.is_empty(),
         Some(_) => false,
     };
-    if !body_passes {
+    if !bodiless {
         document.insert("body".into(), Value::Null);
         admission.attributes_dropped += 1;
     }
@@ -699,8 +736,16 @@ fn admit_attempt(
         } else {
             matches!(value, Value::String(_))
         };
-        Some(typed && value_passes(value, registry.max_string))
+        Some(typed && attribute_passes(key, value, registry.max_string))
     });
+    // an attempt says what it says in its attributes: no span event, no exception and no status text
+    if matches!(document.get("events"), Some(Value::List(events)) if !events.is_empty()) {
+        document.insert("events".into(), Value::List(Vec::new()));
+        admission.attributes_dropped += 1;
+    }
+    for key in ["exception.type", "exception.message", "exception.stacktrace"] {
+        document.shift_remove(key);
+    }
     true
 }
 
@@ -809,9 +854,9 @@ impl Store for Search {
     }
 }
 
-/// Delete what `token` was sent with in the retention window: its log records but the deletion requests themselves,
-/// and its spans. Each index is tried; answers the records deleted.
-pub fn delete_token(store: &dyn Store, token: &str, now: i64) -> Result<u64, Error> {
+/// Delete what the `asked` tokens were sent with in the retention window, in one statement an index: their log records but
+/// the deletion requests themselves, and their spans. Each index is tried; answers the records deleted.
+pub fn delete_tokens(store: &dyn Store, asked: &[String], now: i64) -> Result<u64, Error> {
     let since = now.saturating_sub(TOKEN_DAYS.saturating_mul(DAY));
     let mut deleted = 0;
     let mut failed = None;
@@ -824,7 +869,7 @@ pub fn delete_token(store: &dyn Store, token: &str, now: i64) -> Result<u64, Err
         (crate::search::telemetry::SPANS, "start", Vec::new()),
     ] {
         let mut all = vec![
-            Query::eq(DELETION_ID, Value::string(token)),
+            Query::is_in(DELETION_ID, asked.iter().map(Value::string).collect()),
             Query::range(time, Some(Value::I64(since)), None),
         ];
         all.extend(filters);
@@ -897,10 +942,12 @@ pub fn admit(
     );
     for token in &admission.deletions {
         tokens.deny(token, now.saturating_add(TOKEN_DAYS * DAY));
+    }
+    if !admission.deletions.is_empty() {
         match &store {
             Some(store) => {
                 let _suppressed = super::suppress();
-                if let Err(error) = delete_token(store, token, now) {
+                if let Err(error) = delete_tokens(store, &admission.deletions, now) {
                     tracing::error!("client telemetry deletion request not carried out: {error}");
                 }
             }

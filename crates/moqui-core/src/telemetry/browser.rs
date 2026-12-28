@@ -11,6 +11,8 @@ use super::ingest::Signal;
 /// Who sent the batch, from the session, never from the page.
 pub struct BrowserIdentity<'a> {
     pub service_name: &'a str,
+    /// The server's own `service.version`: a page is of the release that served it.
+    pub service_version: &'a str,
     pub user_id: &'a str,
     pub visit_id: &'a str,
 }
@@ -87,6 +89,9 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
             })
             .unwrap_or_default();
         attributes.push(string_attribute("service.name", identity.service_name));
+        if !identity.service_version.is_empty() {
+            attributes.push(string_attribute("service.version", identity.service_version));
+        }
         attributes.push(string_attribute("moqui.source", "browser"));
         if !identity.user_id.is_empty() {
             attributes.push(string_attribute("user.id", identity.user_id));

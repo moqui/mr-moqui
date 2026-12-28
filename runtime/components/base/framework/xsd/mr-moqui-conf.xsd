@@ -462,13 +462,15 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:annotation></xs:attribute>
             <xs:attribute name="session-id" type="boolean" default="false"><xs:annotation><xs:documentation>Whether a
                 client sends a random session.id, rotated after 30 minutes idle or 4 hours and never kept across
-                restarts, on its attempts. Default false: no attribute links two attempts.</xs:documentation>
+                restarts, on its attempts. Default false: a client sends none. The server writes the user and the visit on
+                what a signed-in browser sends, whatever this says.</xs:documentation>
             </xs:annotation></xs:attribute>
             <xs:attribute name="attempt-timeout-seconds" type="xs:positiveInteger" default="600"><xs:annotation>
                 <xs:documentation>Seconds after which a client ends an open attempt with outcome timeout. Default
                 600.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="small-group" type="xs:positiveInteger" default="5"><xs:annotation><xs:documentation>
-                The fewest distinct senders a client dataset group shows; a smaller group is suppressed. Default 5.
+                The fewest records a group of the shipped client datasets (experience-*) shows; a smaller one is
+                suppressed. It counts records, not people: several may be one person's. Default 5.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-string" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>
                 The longest text attribute value, in characters, a client record keeps. Default 64.

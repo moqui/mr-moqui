@@ -5,6 +5,7 @@ use moqui_lib::object::Value;
 fn identity() -> BrowserIdentity<'static> {
     BrowserIdentity {
         service_name: "moqui-browser",
+        service_version: "0.1.0",
         user_id: "EX_JOHN_DOE",
         visit_id: "VISIT_1",
     }
@@ -15,6 +16,7 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
     let mut request = json!({"resourceSpans":[{"resource":{"attributes":[
         {"key":"service.name","value":{"stringValue":"billing"}},
         {"key":"user.id","value":{"stringValue":"ADMIN"}},
+        {"key":"service.version","value":{"stringValue":"9.9"}},
         {"key":"browser.platform","value":{"stringValue":"Linux"}}
     ]},"scopeSpans":[{"spans":[
         {"traceId":"6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a","spanId":"1111111111111111","name":"documentLoad","kind":1,
@@ -31,6 +33,7 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
     assert_eq!(decoded.documents.len(), 2);
     for document in &decoded.documents {
         assert_eq!(document.get("service.name"), Some(&Value::string("moqui-browser")));
+        assert_eq!(document.get("service.version"), Some(&Value::string("0.1.0")));
         assert_eq!(document.get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
         assert_eq!(document.get("moqui.visit.id"), Some(&Value::string("VISIT_1")));
         assert_ne!(document.get("kind"), Some(&Value::string("SERVER")));

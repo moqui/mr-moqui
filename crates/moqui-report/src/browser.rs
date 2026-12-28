@@ -321,8 +321,13 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     let mut json: Json =
         serde_json::from_str(body).map_err(|error| Error::new(format!("invalid OTLP JSON: {error}")))?;
     let service = service_name(ec);
+    let version = moqui_core::telemetry::for_factory(ec.factory())
+        .resource()
+        .version
+        .clone();
     let identity = BrowserIdentity {
         service_name: &service,
+        service_version: &version,
         user_id: &user,
         visit_id: &visit,
     };

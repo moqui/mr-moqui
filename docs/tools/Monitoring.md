@@ -143,35 +143,48 @@ its own in `MoquiDefaultConf.xml`. A component declares its events in its `Moqui
 | The event's level is above the sender's level | Record refused | `reason="level"` |
 | More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
 | The record carries a deleted token | Record refused | `reason="deleted"` |
+| More than 4 deletion requests a minute from one session, or 60 with one ingest key | Request refused | `reason="rate"` |
+| A declared event with a body, an attempt with events or an `exception.*` attribute | The body, events and attributes dropped, the record kept | `client_attributes_dropped` |
 | An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
 | An enum value that is not in the list | Attribute dropped | `client_attributes_dropped` |
 | A text value that looks like an e-mail address, a phone number, a card number (Luhn), an IBAN, an IPv4 or IPv6 address, or a run of 9 or more digits, or that is longer than `max-string` (64) | Attribute dropped | `client_attributes_dropped` |
 
 An attempt span keeps only `moqui.attempt.task`, `.outcome`, `.reason`, `.steps`, `.backtracks`, `.revision`,
 `moqui.input.count`, `.keys`, `.pointer`, `moqui.wait.ms` and `moqui.active.ms` (`session.id` too with
-`session-id="true"`). The Prometheus form has the names with `moqui_` and `_total`.
+`session-id="true"`). The Prometheus form has the names with `moqui_` and `_total`. The attributes that name a part of an app
+(`moqui.ui.control`, `moqui.attempt.task`, `moqui.form.name`, `moqui.form.field`) keep a value only when it is shaped as a
+name: letters, digits and `_ $ # . : / -`, from a letter or `_`, with fewer than 5 digits.
+
+**What names the sender.** The server writes `user.id` and the visit on a browser's records, as on its spans, and
+its own version as their `service.version`: a page's word for these is left out. An ingest key's records keep the resource
+attributes they are sent with; the key says which source they are of. A key built into an app can be read by whoever has the
+app, so take its records as any client's word: give each app a source of its own, with no other right.
 
 **Deletion.** A client sends a random `moqui.deletion.id` (16 to 64 letters, digits and dashes) with each record
 while it collects. When the user turns collection off, it sends one `moqui.telemetry.deletion_request` event with
 that token, at any level. The server deletes the logs and spans with the token from the last 7 days, and it refuses
 later records with the token for 7 days (`client_deletion_requests` counts the requests). A record still in the
-export queue when the request comes is stored after it.
+export queue when the request comes is stored after it. No shipped client sends a token yet, neither the page nor the
+Android shell: with collection turned off they send nothing more, and what they sent goes with its retention, the log
+records and spans after 7 days. What is made of them stays longer and names no user: the errors' groups (90 days, with a
+sample of the error), the hour rollups (90 days) and the monitor's baselines and regressions.
 
 **Rollups.** `rollup_TelemetryMetrics_hourly` writes hour metrics that outlive the events: `moqui.client.events` by
 `service.name`, `service.version` and `event_name`, and `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of
 the attempt's time) and `moqui.attempt.inputs` (of `moqui.input.count`) by service, version, task, outcome and reason.
 
 **What each emitter sends.** No emitter reads a field's value, a key or a label. A control is named by its form and
-field names, or by a link's last path step.
+field names, or by a link's last path step where that is a screen's name under `/apps` or `/qapps` (any
+other link has no name). In a page, nothing is counted in a password or one-time code field, and a vault's pages do not load the script.
 
 | Emitter | Level | Sends |
 |---|---|---|
 | Web page (`WebrootRum.js`) | `error` | The page's JavaScript errors (`exception.type`, `.message`, `.stacktrace`), and failed and timed-out attempts |
-| | `interaction` | A `moqui.attempt` span from the first input in a form, or a click on a link or button, to the settled answer: no request open and no change to the page for 300 ms. It also ends on `pagehide`, Back or `attempt-timeout-seconds`. The span counts inputs (`input` and `change`), keys (`keydown`, count only), presses (`pointerdown`), requests (steps) and the wait for them. Requests of the attempt carry its `traceparent`, so the server's spans join its trace. Also `browser.user_action.click`, `moqui.user_action.frustration` and `moqui.form.abandon` (a form with input left by a route change, Back or `pagehide` with no submit) |
+| | `interaction` | A `moqui.attempt` span from the first input in a form, or a click on a link or button, to the settled answer: no request open and no change to the page for 300 ms. A click that changes nothing and asks nothing is no attempt. It also ends on `pagehide`, Back or `attempt-timeout-seconds`. The span counts inputs (`input` and `change`), keys (`keydown`, count only), presses (`pointerdown`), requests (steps) and the wait for them. Requests of the attempt carry its `traceparent`, so the server's spans join its trace. Also `browser.user_action.click`, `moqui.user_action.frustration` and `moqui.form.abandon` (a form with input left by a route change, Back or `pagehide` with no submit) |
 | Server | `interaction` | `moqui.form.validation` for each validation error when its frame ends: the form (or service), the field and the rule (`required`, `type`, `html`, a check's element name such as `text-length`, or `custom`), never the message. `moqui.search` for each search of a signed-in user's work outside the telemetry indexes: the index, the bucket of the result count (`0`, `1`, `2-10`, `11-100`, `>100`) and `moqui.search.partial` (the count is of bounded candidates), never the query; the bucket and `partial` are also on the span. `moqui.export` for each form-list rendered as a csv or xlsx document, with the format and the screen path |
 | Android shell (`Measure.kt`) | `crash` | `app.crash` (`exception.type` is kept) and `device.anr` (opentelemetry-android) |
-| | `error` | `app.jank` (slow frames) and failed attempts |
-| | `interaction` | Attempts, `moqui.undo`, and rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured |
+| | `error` | `app.jank` (slow frames) |
+| | `interaction` | Rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured. `Measure` can send attempts and `moqui.undo` too; no native screen does yet |
 
 A page's level is `clientTelemetry.level` of its config. With the level below `error` and RUM off, `qapps.xml` does
 not load `WebrootRum.js`, so the page creates nothing and sends nothing. With RUM off and the level `error` or above
@@ -184,7 +197,7 @@ client's source: a page's JavaScript errors, `app.crash` by its `exception.type`
 (it has no exception type). Monitor › Errors shows them with the server's.
 
 **Datasets and the dashboard.** Four shipped datasets read the client records, each an alias of a telemetry index with a
-row filter and `minGroupCount` 5 ([Small groups](#small-groups)). The Monitor dashboard `monitor-experience` (Client
+row filter and the instance's `small-group` as its `minGroupCount` ([Small groups](#small-groups)). The Monitor dashboard `monitor-experience` (Client
 experience) shows them: completion and the median time of ok attempts per task, completion by release, the attempts that
 did not end ok by outcome and reason, frustration hotspots, searches with no result by scope, and crashes per release.
 SYSTEM_APP holds their artifacts (`org.moqui.report.dataset.experience-.*`). The files are in
@@ -1009,8 +1022,8 @@ is `framework/test/ReportDrill.spec.js`.
 
 ### Small groups
 
-A dataset definition with `minGroupCount` (a whole number of records) shows groups of at least that many records only
-(PR-8). It is read in `resolve_dataset` (`crates/moqui-report/src/lib.rs`) and holds for every caller of a query:
+A dataset definition with `minGroupCount` (a whole number of records, or `telemetry/client@small-group` for that
+setting's) shows groups of at least that many records only (PR-8). It is read in `resolve_dataset` (`crates/moqui-report/src/lib.rs`) and holds for every caller of a query:
 
 - A bucket of a terms, date, histogram, range or filters aggregation, or a filter aggregation's one group, with fewer
   records is returned with its key, `doc_count` null and `suppressed: true`; nothing under it is returned. The result
@@ -1019,7 +1032,10 @@ A dataset definition with `minGroupCount` (a whole number of records) shows grou
 - Its records are not listed: a `documents` query, `query#Documents`, a top-hits aggregation, a graph and a drill's
   records are refused.
 
-The shipped experience datasets and `cases` set 5, as `telemetry/client@small-group` does for client data.
+The shipped experience datasets take `telemetry/client@small-group` (5), and `cases` sets 5. It is a number of records, not
+of people: five records may be one person's. It also hides one answer's small groups and not what two answers tell
+together: whoever may ask the dataset freely can compare a total with and without a filter. So who may query these
+datasets (`SYSTEM_APP`) is what keeps them, and the small groups keep a dashboard from showing one person's day by accident.
 
 ### Cases
 
