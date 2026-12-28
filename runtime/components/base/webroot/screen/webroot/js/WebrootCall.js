@@ -965,6 +965,11 @@
             state.movedAway = { callSessionId };
         },
 
+        // whether the user is in a call that this page has no media for (after a reload, from another tab or device), nor on hold
+        inWithoutThis(view) {
+            return !!view && view.status !== "ended" && view.myLegStatus === "answered" && view.callSessionId !== state.current &&
+                !(state.held && state.held.callSessionId === view.callSessionId);
+        },
         // Leave from a page that is not in the call: with this tab's leg, else with all of the user's
         leaveElsewhere(view) {
             const here = call.legHere(view);
@@ -4333,12 +4338,16 @@
             ringingCalls() {
                 return this.call.ringing.map((id) => this.call.calls[id]).filter((view) => view);
             },
-            // calls the user is in that this page has no media for (after a reload, from another tab or device), not the one
-            // on hold here
+            // calls the user is in that this page has no media for, but the one whose lobby shows: that says so and has the
+            // same buttons
             elsewhere() {
-                const held = this.call.held && this.call.held.callSessionId;
-                return Object.values(this.call.calls).filter((view) => view.status !== "ended" && view.myLegStatus === "answered" &&
-                    view.callSessionId !== this.call.current && view.callSessionId !== held);
+                return Object.values(this.call.calls).filter((view) => moqui.call.inWithoutThis(view) && !this.lobbies.includes(view.callSessionId));
+            },
+            // the calls whose own screen, or whose panel, is open
+            lobbies() {
+                const params = this.$root.currentParameters || {};
+                const list = this.$root.currentPathList || [];
+                return [list[list.length - 1] === "Call" ? String(params.callSessionId || "") : null, this.panelShown ? this.call.panel : null].filter((id) => id);
             },
             remotes() {
                 return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId));
@@ -4595,6 +4604,8 @@
             // the user is in this call on another device (its socket open there): Move to this device, not Join
             elsewhereLive() { return this.elsewhereLegs.length > 0; },
             elsewhereLegs() { return moqui.call.legsElsewhere(this.known); },
+            // the user is in it without this page (one loaded again too): Leave is here, as the bar of such a call is not
+            canLeave() { return moqui.call.inWithoutThis(this.known); },
             hereTooText() { return hereTooText(); },
             hasVideo() { return !!(this.call.localStream && this.call.localStream.getVideoTracks().length) && !this.call.cameraOff; },
             // the others who put the call on hold (call waiting on their side)
@@ -4824,6 +4835,7 @@
                 start.then(() => this.load());
             },
             leave() { moqui.call.leave().then(() => this.load()); },
+            leaveElsewhere() { moqui.call.leaveElsewhere(this.known).then(() => this.load()); },
             moveLabel,
             moveHere(leg) {
                 moqui.call.moveHere(this.callSessionId, Object.assign(this.joinOptions(), leg ? { fromLegId: leg.callLegId } : {})).then(() => this.load());
@@ -4945,7 +4957,8 @@
             '<q-btn v-for="(leg, i) in elsewhereLegs" :key="leg.callLegId" unelevated color="primary" icon="sym_o_devices" class="m-call-move" :disable="e2eeUnsupported || offline" :label="moveLabel(elsewhereLegs, i)" @click="moveHere(leg)"></q-btn>' +
             '<q-btn v-if="elsewhereLive" outline color="primary" icon="sym_o_add_call" class="m-call-here-too" :disable="e2eeUnsupported || offline" :label="t(\'Join here too\')" @click="joinHereToo"></q-btn>' +
             '<div v-if="elsewhereLive" class="text-caption m-muted">{{t(\'You are in this call in another tab or on another device.\')}} {{hereTooText}}</div>' +
-            '<q-btn v-else unelevated color="primary" icon="sym_o_call" :disable="e2eeUnsupported || offline" :label="known.myLegStatus === \'offered\' ? t(\'Answer\') : t(\'Join\')" @click="join"></q-btn></div></div>' +
+            '<q-btn v-else unelevated color="primary" icon="sym_o_call" :disable="e2eeUnsupported || offline" :label="known.myLegStatus === \'offered\' ? t(\'Answer\') : t(\'Join\')" @click="join"></q-btn>' +
+            '<q-btn v-if="canLeave" flat color="negative" icon="sym_o_call_end" class="m-call-leave-elsewhere" :label="t(\'Leave\')" @click="leaveElsewhere"></q-btn></div></div>' +
             '<m-call-presentation v-if="inThis && !compactLayout" :view="known"></m-call-presentation>' +
             '<m-call-presenter v-if="inThis && known" :view="known"></m-call-presenter>' +
             // in the call, a phone's width or the side panel: the compact call screen

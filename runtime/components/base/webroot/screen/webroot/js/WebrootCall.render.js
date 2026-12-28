@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "22f957fa", make: function (Vue) {
+        "m-call": { hash: "c4b77ed6", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -566,7 +566,18 @@
                               disable: _ctx.e2eeUnsupported || _ctx.offline,
                               label: _ctx.known.myLegStatus === 'offered' ? _ctx.t('Answer') : _ctx.t('Join'),
                               onClick: _ctx.join
-                            }, null, 8, ["disable", "label", "onClick"]))
+                            }, null, 8, ["disable", "label", "onClick"])),
+                        (_ctx.canLeave)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 3,
+                              flat: "",
+                              color: "negative",
+                              icon: "sym_o_call_end",
+                              class: "m-call-leave-elsewhere",
+                              label: _ctx.t('Leave'),
+                              onClick: _ctx.leaveElsewhere
+                            }, null, 8, ["label", "onClick"]))
+                          : _createCommentVNode("", true)
                       ], 2)
                     ]))
                   : _createCommentVNode("", true),

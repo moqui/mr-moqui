@@ -127,7 +127,8 @@ picture and hand. There is still one `CallParticipant` a user.
   At the fifth, legs that lost their socket leave first; if none did it is refused (`tooManyTabs`).
 - **In the page.** In a second tab Join here too stands beside Move to this device. It joins with the microphone and the camera
   off (`joinHereToo`). The user's own other tabs are not heard there until Hear this tab on their tile is pressed, or there
-  would be an echo.
+  would be an echo; a tab that comes after one that was heard is silent again. The bar *You are in a call* has the same choices
+  on every other screen, and is not shown on the call's own, where the lobby has them, Leave too.
 - **What is told.** Where a participant has more than one answered browser leg, each of those in the view has `tab`, the first
   four digits of its id; else none has. The view is one for all of the user's tabs, so a page goes by its own leg and
   its own tab, and `myLegId` is for one that has no tab. People are shown as "John Doe · a3f2" (tiles, the people list,

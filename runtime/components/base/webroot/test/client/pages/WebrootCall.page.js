@@ -394,6 +394,31 @@ test("a join or a start given up leaves the leg it is given, and neither enters 
     }
 });
 
+test("the bar of a call the user is in elsewhere is not shown over that call's own lobby, which has its buttons, Leave too", () => {
+    reset();
+    const dock = moqui.qvtComponents["m-call-dock"], lobby = moqui.qvtComponents["m-call"];
+    const page = (path, id) => {
+        const vm = { call: state, $root: { currentPathList: ["qapps", "BasicComms"].concat(path), currentParameters: { callSessionId: id } } };
+        for (const name of ["panelShown", "lobbies", "elsewhere"]) vm[name] = dock.computed[name].call(vm);
+        return vm.elsewhere.map((one) => one.callSessionId);
+    };
+    const canLeave = (id) => lobby.computed.canLeave.call({ known: state.calls[id] });
+    try {
+        state.calls = { T1: tabs("T1"), T2: tabs("T2"), T3: tabs("T3", { myLegStatus: null }) };
+        assert.deepEqual(page(["Chat"]), ["T1", "T2"]);
+        assert.deepEqual(page(["Calls", "Call"], "T1"), ["T2"], "its screen");
+        state.panel = "T2";
+        assert.deepEqual(page(["Chat"]), ["T1"], "its panel");
+        assert.deepEqual(["T1", "T2", "T3"].map(canLeave), [true, true, false]);
+        state.held = { callSessionId: "T1", legId: "L7" };
+        state.current = "T2";
+        assert.deepEqual([page(["Chat"]), canLeave("T1"), canLeave("T2")], [[], false, false], "on hold here, and in it");
+        for (const word of ["m-call-move", "m-call-here-too", "m-call-leave-elsewhere"]) assert.ok(lobby.template ? lobby.template.includes(word) : String(lobby.render).includes(word), word);
+    } finally {
+        reset();
+    }
+});
+
 test("a call window that closed before the call's state came turns no camera or microphone on", async () => {
     reset();
     const lobby = moqui.qvtComponents["m-call"], prior = { request: call.request, media: call.getMedia };

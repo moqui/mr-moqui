@@ -54,6 +54,8 @@ feature("two tabs of one user are two in a call: a tile, a microphone and a hand
 
         two.goto(CALL + meeting)
         const both = two.waitFor(() => !!document.querySelector(".m-call-move") && !!document.querySelector(".m-call .m-call-here-too"), {timeout: 15})
+        // the lobby says it: no bar of the same call over it
+        const lobby = two.evaluate(() => ({bars: document.querySelectorAll(".m-call-elsewhere").length, leaves: document.querySelectorAll(".m-call-leave-elsewhere").length}))
         two.evaluate(() => {
             const media = navigator.mediaDevices, ask = media.getUserMedia.bind(media)
             window.asked = 0
@@ -103,11 +105,11 @@ feature("two tabs of one user are two in a call: a tile, a microphone and a hand
         })
         host.evaluate(() => moqui.call.endForAll())
         one.waitFor(() => !moqui.call.state.current, {timeout: 15})
-        return {alone, both, first, second, joined, own, unheard, heard, apart, reloaded, after, left, stays}
+        return {alone, both, lobby, first, second, joined, own, unheard, heard, apart, reloaded, after, left, stays}
     },
-    then({alone, both, first, second, joined, own, unheard, heard, apart, reloaded, after, left, stays}) {
+    then({alone, both, lobby, first, second, joined, own, unheard, heard, apart, reloaded, after, left, stays}) {
         alone.tiles.join() === NAME
-        both === true
+        both === true && lobby.bars === 0 && lobby.leaves === 1
         first.legId !== second.legId && first.label !== second.label
         second.listenOnly === true && second.error === "" && own.asked === 0
         joined.tiles.join() === [first, second].map(tab => NAME + " · " + tab.label).sort().join()
