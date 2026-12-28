@@ -24,7 +24,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag};
 
 /// `text` cleaned to the safe set: tags and attributes not on the list removed, script and style content gone with
 /// its element, and links without unsafe URLs. Images of any `http` or `https` address stay: public pages, a shop's
@@ -64,25 +64,82 @@ const MARKDOWN_PASSES: usize = 6;
 /// (plans/archive/Security-Review.md SEC-SCR-81). A source whose rendered HTML holds nothing the safe set takes out comes back
 /// as it was, so a `<details>` block, a table, a link or `<b>` is kept as written; otherwise each piece of raw HTML
 /// that holds something it takes out (a block whole, an inline tag in the context it needs, a table cell's in a
-/// table) is cleaned, until the HTML holds nothing more; raw HTML still changing after a few passes is written as
-/// text (`&lt;`). The links the markdown itself makes are the renderer's (`markdown::to_html_mapped`). A wiki page is
-/// cleaned again when it is rendered (`WikiServices.render#WikiPage`), which is where its viewers are kept safe; this
-/// keeps the stored text so too.
+/// table) is cleaned, until the HTML holds nothing more and no piece ends in a tag or a comment, which what the page has
+/// after it would end. Where the pieces do not show what the whole holds, and for raw HTML still changing after a few
+/// passes, they are written as text (`&lt;`). The links the markdown itself makes are the renderer's
+/// (`markdown::to_html_mapped`). A wiki page is cleaned again when it is rendered (`WikiServices.render#WikiPage`), but in
+/// a space with allowAnyHtml: there this alone keeps the viewers of an imported or captured text safe.
 pub fn clean_markdown(source: &str) -> String {
+    // what is written after a piece that ends in a tag or a comment would end it, and be more of the tag
+    let ended = |piece: &Piece<'_>| {
+        if ends(&piece.html) {
+            piece.raw.to_string()
+        } else {
+            as_text(piece.raw)
+        }
+    };
+    let is_safe = |text: &str| markdown_edits(text, ended).is_none() && !holds_unsafe(&with_plain_marks(text));
     let mut text = source.to_string();
     for _ in 0..MARKDOWN_PASSES {
-        if !holds_unsafe(&crate::markdown::to_html(&text)) {
+        if is_safe(&text) {
             return text;
         }
-        // a block whose last tag has no end holds nothing by itself: what the renderer writes after it ends the tag
-        let ended = |raw: &str, _| if ends(raw) { raw.to_string() } else { as_text(raw) };
-        match markdown_edits(&text, clean_raw_html).or_else(|| markdown_edits(&text, ended)) {
+        // in a quote the lines of the piece have marks, whose `>` ends a tag that goes on in the HTML
+        let as_rendered = |piece: &Piece<'_>| {
+            if holds_unsafe(&piece.html) {
+                as_text(piece.raw)
+            } else {
+                piece.raw.to_string()
+            }
+        };
+        let next = markdown_edits(&text, |piece| clean_raw_html(piece.raw, piece.inline))
+            .or_else(|| markdown_edits(&text, ended))
+            .or_else(|| markdown_edits(&text, as_rendered));
+        match next {
             Some(next) => text = next,
-            // what is left is not raw HTML (a markdown image's `data:` source): the renderer's
-            None => return text,
+            None => break,
         }
     }
-    markdown_edits(&text, |raw, _| as_text(raw)).unwrap_or(text)
+    if is_safe(&text) {
+        return text;
+    }
+    if let Some(next) = markdown_edits(&text, |piece| as_text(piece.raw)) {
+        text = next;
+    }
+    // text that was raw HTML may begin or end a block of code, and so make raw HTML of what was code
+    if is_safe(&text) {
+        text
+    } else {
+        as_text(&text)
+    }
+}
+
+/// The raw HTML of `source` with the elements the markdown makes around it, and nothing else that is in them: text,
+/// addresses, the name of a language and the side a column is on are written by the renderer as such, and some are not in
+/// the safe set.
+fn with_plain_marks(source: &str) -> String {
+    let parser = Parser::new_ext(source, Options::ENABLE_TABLES).map(|event| match event {
+        Event::Text(_) => Event::Text("a".into()),
+        Event::Code(_) => Event::Code("a".into()),
+        Event::Start(Tag::CodeBlock(_)) => Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)),
+        Event::Start(Tag::Table(columns)) => Event::Start(Tag::Table(vec![Alignment::None; columns.len()])),
+        Event::Start(Tag::Link { link_type, .. }) => Event::Start(Tag::Link {
+            link_type,
+            dest_url: "#".into(),
+            title: "".into(),
+            id: "".into(),
+        }),
+        Event::Start(Tag::Image { link_type, .. }) => Event::Start(Tag::Image {
+            link_type,
+            dest_url: "#".into(),
+            title: "".into(),
+            id: "".into(),
+        }),
+        event => event,
+    });
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(&mut out, parser);
+    out
 }
 
 /// Raw HTML as the text it is written with.
@@ -209,7 +266,9 @@ fn keep_all(html: &str) -> Option<String> {
         .generic_attribute_prefixes(prefixes)
         .url_schemes(schemes.iter().map(String::as_str).collect())
         .url_relative(ammonia::UrlRelative::PassThrough)
-        .link_rel(Some("noopener noreferrer"))
+        // the safe set's, once also where the link has one, as in a text cleaned before
+        .link_rel(None)
+        .set_tag_attribute_value("a", "rel", "noopener noreferrer")
         .strip_comments(true);
     Some(builder.clean(html).to_string())
 }
@@ -302,25 +361,38 @@ fn numeric_reference(text: &str) -> Option<(char, &str)> {
     ))
 }
 
-/// `source` with each raw HTML range replaced by `edit(raw, inline)`, or None when no replacement changes anything.
-fn markdown_edits(source: &str, edit: impl Fn(&str, bool) -> String) -> Option<String> {
+/// Raw HTML of a markdown text: a block whole, or an inline tag.
+struct Piece<'a> {
+    /// As the source has it, with the marks of a quote or the indent of a list on its further lines.
+    raw: &'a str,
+    /// As it is rendered.
+    html: String,
+    inline: bool,
+}
+
+/// `source` with each raw HTML range replaced by `edit(piece)`, or None when no replacement changes anything.
+fn markdown_edits(source: &str, edit: impl Fn(&Piece<'_>) -> String) -> Option<String> {
     let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-    let mut block_end = 0;
-    for (event, range) in Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter() {
-        if range.start < block_end {
-            continue;
-        }
-        let inline = match event {
-            Event::Start(Tag::HtmlBlock) => false,
-            Event::Html(_) | Event::InlineHtml(_) => true,
+    let mut events = Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter();
+    while let Some((event, range)) = events.next() {
+        let (html, inline) = match event {
+            Event::Start(Tag::HtmlBlock) => {
+                let mut html = String::new();
+                for (event, _) in events.by_ref().take_while(|(event, _)| !matches!(event, Event::End(_))) {
+                    if let Event::Html(line) | Event::Text(line) = event {
+                        html.push_str(&line);
+                    }
+                }
+                (html, false)
+            }
+            Event::Html(html) | Event::InlineHtml(html) => (html.to_string(), true),
             _ => continue,
         };
         let Some(raw) = source.get(range.clone()) else {
             continue;
         };
-        let mut cleaned = edit(raw, inline);
+        let mut cleaned = edit(&Piece { raw, html, inline });
         if !inline {
-            block_end = range.end;
             // the block keeps its line end, so the markdown after it starts its own line
             if raw.ends_with('\n') && !cleaned.ends_with('\n') {
                 cleaned.push('\n');
@@ -661,6 +733,43 @@ mod tests {
             decode_references("a&#x3A;b&#058c&colon;&#;&#x;&amp;#58;&#99999999999;&"),
             "a:b:c:&#;&#x;&amp;#58;\u{fffd}&"
         );
+    }
+
+    /// A page has HTML after its text, which ends a tag the text leaves open; a quote's marks are in the source and not in the
+    /// HTML; and raw HTML written as text may end a block of code, and so make raw HTML of what was code.
+    #[test]
+    fn what_the_whole_holds_and_no_piece_shows_is_cleaned() {
+        for (source, cleaned) in [
+            ("a\n\n<iframe src=//b ", "a\n\n&lt;iframe src=//b "),
+            ("<div>\n<img src=b onerror=x() ", "&lt;div>\n&lt;img src=b onerror=x() "),
+            (
+                "<div>\n<a title=\"\n\n[b](/onclick=x()//)\n",
+                "&lt;div>\n&lt;a title=\"\n\n[b](/onclick=x()//)\n",
+            ),
+            ("a\n\n<!-- b\n", "a\n\n&lt;!-- b\n"),
+            ("> <div\n> onclick=x()>\n", "> &lt;div\n> onclick=x()>\n"),
+            (
+                "> a <b\n> onclick=x()>c</b>\n\n<i>d</i>\n",
+                "> a &lt;b\n> onclick=x()>c</b>\n\n<i>d</i>\n",
+            ),
+        ] {
+            assert_eq!(clean_markdown(source), cleaned, "{source:?}");
+        }
+        for turns in 1..12 {
+            let source = "<form>\n```\n\n```\n\n".repeat(turns) + "```\n<img src=a onerror=x()>\n```\n";
+            let cleaned = clean_markdown(&source);
+            let html = crate::markdown::to_html(&cleaned);
+            assert!(!holds_unsafe(&html), "{turns}: {html}");
+            assert_eq!(clean_markdown(&cleaned), cleaned);
+        }
+        // what the markdown itself gives is the renderer's, and no reason to change the text
+        for kept in [
+            "```rust,ignore\na < b\n```\n\n![a](data:image/png;base64,AA) <b>c</b>\n\n|a|b|\n|:-:|-:|\n|<i>c</i>|d|\n",
+            "a <a href=\"/b\" rel=\"noopener noreferrer\">c</a>\n",
+            "> <p>\n> a <b\n> title=\"c\">d</b>\n",
+        ] {
+            assert_eq!(clean_markdown(kept), kept);
+        }
     }
 
     /// The HTML the safe set keeps is kept as written: a block split by markdown, a table, a link (which the cleaner
