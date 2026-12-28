@@ -10,10 +10,11 @@
 >   it to the internet. The first security review is finished (every finding fixed, accepted, refuted or carried to
 >   [plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security), 2026-11-27); its register
 >   is [plans/archive/Security-Review.md](plans/archive/Security-Review.md) and its map
->   [docs/security/](docs/security/Attack-Surface.md). Until 0.1.0 findings, open vulnerabilities included, are recorded
->   openly in this repository: with no production systems to protect, the repository is the project's internal
->   disclosure. From 0.1.0 the project follows Moqui Java's policy: a vulnerability is reported
->   privately to the board ([SECURITY.md](SECURITY.md)) and kept in the board's private repository until it is fixed.
+>   [docs/security/](docs/security/Attack-Surface.md). No security review has read mr-home and
+>   mr-three yet. Until 0.1.0 findings, open vulnerabilities included, are recorded openly in this repository: with no
+>   production systems to protect, the repository is the project's internal disclosure. From 0.1.0 the project follows
+>   Moqui Java's policy: a vulnerability is reported privately to the board ([SECURITY.md](SECURITY.md)) and
+>   kept in the board's private repository until it is fixed.
 
 Moqui is a framework for building business applications. An application is a component made of artifacts written in
 XML: entities for the data model, services for the logic, and screens and forms for the user interface, with rules
@@ -37,7 +38,7 @@ are in [Downloads](docs/Downloads.md). To build from source:
 ```sh
 git clone https://github.com/moqui/mr-moqui.git
 cd mr-moqui
-./moq component-get apps   # Optional: the applications (Marble ERP, IronStone BOSS and PASS, with Mantle)
+./moq component-get apps   # Optional: the applications (Marble ERP, IronStone BOSS, PASS, HOME and THREE, with Mantle)
 ./moq build                # Every feature and the dev tools; --lite for a smaller, quicker build
 ./moq load                 # Load all data, including demo; the first run on an empty database loads it too
 ./moq trust-dev-cert       # Trust the localhost development CA for this user (macOS, Linux and Windows; moq.cmd on Windows)
@@ -133,12 +134,12 @@ out under `runtime/components/addon/`. The repository, its directory and its `co
 | [mr-boss](https://github.com/moqui/mr-boss) | IronStone BOSS, the Business OS Suite: sixteen apps in one shell, from Commons and Comms (groupware and communication) through Sales, Warehouse, Accounting and People | Built |
 | [mr-pass](https://github.com/moqui/mr-pass) | IronStone PASS, the Public Application Software Suite: Forum, Shop, Smithy (git hosting), and the customer and supplier pages of the BOSS apps | Built |
 | [mr-marble](https://github.com/moqui/mr-marble) | Marble ERP and the Simple Screens library it is built from, ported from Moqui Java | Ported |
-| [mr-l10n](https://github.com/moqui/mr-l10n) | Language packs: Spanish and Simplified Chinese | Covers the framework, Mantle, Marble, the BOSS apps, and PASS |
-| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | In design, not in the 0.1 releases |
-| [mr-three](https://github.com/moqui/mr-three) | IronStone THREE: 3D in business screens, and a town to walk through to reach them | In design, not in the 0.1 releases |
+| [mr-l10n](https://github.com/moqui/mr-l10n) | Language packs: Spanish and Simplified Chinese | Covers the framework, Mantle, Marble, the BOSS apps, HOME and PASS |
+| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | Being built. Household works: setting one up, its people and what each may use, and invitations. The other apps are designs |
+| [mr-three](https://github.com/moqui/mr-three) | IronStone THREE: 3D in business screens, and a town to walk through to reach them | Being built. Working: viewers of boxes, racks, packing and product sizes in the business screens, the town as a map, a directory and in 3D, and meetings in 3D. Its characters do not talk yet |
 
 ```sh
-./moq component-get apps      # The 'apps' set: mr-marble, mr-boss and mr-pass, and mr-mantle, which they depend on
+./moq component-get apps      # The 'apps' set: mr-marble, mr-boss, mr-pass, mr-home and mr-three, and mr-mantle, which they depend on
 ./moq component-get mr-boss   # One component and what it depends on
 ./moq component-get mr-l10n   # The language packs
 ./moq git-pull                # Pull this repository, each component's and the GPL helper's

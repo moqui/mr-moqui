@@ -38,7 +38,7 @@ of `./moq` (the binary is `target\release\moqui.exe`). The first build that need
 ```sh
 git clone https://github.com/moqui/mr-moqui.git
 cd mr-moqui
-./moq component-get apps   # optional: Marble ERP (mr-marble), IronStone BOSS (mr-boss) and PASS (mr-pass), with Mantle (mr-mantle)
+./moq component-get apps   # optional: mr-marble (Marble ERP), mr-boss, mr-pass, mr-home and mr-three (IronStone), with mr-mantle
 ./moq load                 # builds the Maximal package the first time, then loads every data type, demo included
 ./moq trust-dev-cert       # trust the shared dev CA for this user
 ./moq run                  # serves https://localhost:8443; ctrl-c stops it
@@ -4493,7 +4493,7 @@ with no names) and `default-repository` on its root.
 
 | Task | What it does |
 |---|---|
-| `./moq component-get <name...>` | Get components and the components they depend on (`depends-on` in `component.xml`); a `component-set` name gets the components of the set (`apps`: mr-marble, mr-boss and mr-pass) |
+| `./moq component-get <name...>` | Get components and the components they depend on (`depends-on` in `component.xml`); a `component-set` name gets the components of the set (`apps`: mr-marble, mr-boss, mr-pass, mr-home and mr-three) |
 | `./moq component-depends` | Get missing dependencies of what is in `runtime/components/addon` |
 | `./moq component-create <name>` | Make a component from the component template, `runtime/components/dev/template`: an entity, services, a REST API, screens, data and specs; `--rest` or `--screens` for one part |
 | `./moq component-zip [name...]` | Zip components |
