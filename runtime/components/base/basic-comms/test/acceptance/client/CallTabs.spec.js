@@ -95,7 +95,8 @@ feature("two tabs of one user are two in a call: a tile, a microphone and a hand
 
         // the second leaves by its button; the first goes on, by the plain name
         two.getByRole("button", {name: "Leave", exact: true}).click()
-        host.waitFor(() => Object.keys(moqui.call.state.remotes).length === 1, {timeout: 15})
+        // (the leg goes with the media node's word, the name with the call's view, which comes after it)
+        host.waitFor(() => { const r = Object.values(moqui.call.state.remotes); return r.length === 1 && !r[0].name.includes(" · ") }, {timeout: 15})
         const left = seen()
         const stays = one.evaluate(async () => {
             const read = async () => { let n = 0; (await moqui.call.pc.getStats()).forEach(s => { if (s.type === "inbound-rtp" && s.kind === "audio") n += s.packetsReceived || 0 }); return n }
