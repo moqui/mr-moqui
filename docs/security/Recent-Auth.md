@@ -173,12 +173,14 @@ approves any. The service asks by itself whatever the topic says.
 
 ### A household
 
-mr-mantle asks where these are done, after who may not is told that (`party/Household.js`, `party/HouseholdSignIn.js`):
+mr-mantle asks where these are done, after who may not is told that (`party/Household.js`, `party/HouseholdSignIn.js`,
+`party/HouseholdInvitations.js`):
 
 | Operation | Asked at | Not asked |
 | --- | --- | --- |
 | A [sign-in code](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for a child (`HouseholdServices.issue#SignInCode`) | each | ending one |
 | Making somebody an organizer, or the one who looks after the money (`change#MemberKind`, `store#MemberPermissions`, and a new person or household with such a start) | each | every other capability, an app turned on or off, and taking one away |
+| An invitation to the household, a new link for it, and showing its link (`HouseholdInvitationServices` `invite#Person`, `resend#Invitation`, `reveal#Link`) | each | ending one; accepting one (who invited was asked); agreeing that a child is in another household too (`confirm#Invitation`) |
 
 ### A service of a component
 

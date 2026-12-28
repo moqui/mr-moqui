@@ -76,6 +76,7 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | `/u` | mail token | none | by requester | per mailing | ConsentServices |
 | `/join` | invite token and a signed-in user | the user's own | by requester | per invite | ChatInviteServices |
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
+| `/h` | a household's invitation token, and the signed-in account or a new one, which it signs nobody in to | the account's own at its sign-in | by requester | per invitation | mr-mantle `HouseholdInvitations.js` |
 | Portal links | record token; for a change of an order a mailed code too | none | by requester; a limit on a mailed code's tries | per record | mr-mantle `ExternalAccess.js` |
 | Shop cart | cart token in the site's session | none | by requester | per store | mr-mantle `ShopCart.js` |
 | Theme preview | random preview token on the site's preview host; its maker's rights are asked again | none | none; the token is random | per preview | mr-mantle `ThemeAuthoring.js` |

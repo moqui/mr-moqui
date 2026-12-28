@@ -147,7 +147,7 @@ Other root screens that do not require a user: `Login` (`false`), `ChangePasswor
 
 ### Token routes
 
-Token routes are not framework-default paths. `runtime/components/addon/mr-boss/MoquiConf.xml` adds them on the `webroot` webapp, and `runtime/components/base/basic-comms/MoquiConf.xml` adds `call` and `join`, and `runtime/components/base/tools/MoquiConf.xml` adds `location`. `screen/mod.rs` sends a match to token-route dispatch before the ordinary screen and before the public-site route of the request. A path is under a token route only when the segment after the route's name is 8 to 128 letters, digits, `-` or `_` (with `.qvt`, `.qvue` or `.qjs` allowed after it); any other path falls to the ordinary screens. The token service runs first, with `token` and `routeName`. A token it does not accept, or a service that fails, answers 404 with `Cache-Control: no-store`: a short html page for a browser, `{"errorCode":404,"errors":"This link has expired or was not found."}` otherwise. Nothing of the screen runs. A token the service refuses is counted against the client as a failed sign-in is (`token_route.rs` `check_token` calls `web::note_auth_failure`); a service that fails is not. A `token` or `tokenRoute` request parameter is replaced. A route named `apps`, `qapps`, `rest`, `rpc`, `status`, `error`, `health`, `metrics`, `fop`, `js`, `css`, `libs`, `images`, `Login`, `sso`, `notws` or `Device`, or with a `/` in its name, is left out with an error log. A shared device's request never reaches a token route.
+Token routes are not framework-default paths. `runtime/components/addon/mr-boss/MoquiConf.xml` adds them on the `webroot` webapp, and `runtime/components/base/basic-comms/MoquiConf.xml` adds `call` and `join`, `runtime/components/base/tools/MoquiConf.xml` adds `location`, and `runtime/components/addon/mr-home/MoquiConf.xml` adds `h`. `screen/mod.rs` sends a match to token-route dispatch before the ordinary screen and before the public-site route of the request. A path is under a token route only when the segment after the route's name is 8 to 128 letters, digits, `-` or `_` (with `.qvt`, `.qvue` or `.qjs` allowed after it); any other path falls to the ordinary screens. The token service runs first, with `token` and `routeName`. A token it does not accept, or a service that fails, answers 404 with `Cache-Control: no-store`: a short html page for a browser, `{"errorCode":404,"errors":"This link has expired or was not found."}` otherwise. Nothing of the screen runs. A token the service refuses is counted against the client as a failed sign-in is (`token_route.rs` `check_token` calls `web::note_auth_failure`); a service that fails is not. A `token` or `tokenRoute` request parameter is replaced. A route named `apps`, `qapps`, `rest`, `rpc`, `status`, `error`, `health`, `metrics`, `fop`, `js`, `css`, `libs`, `images`, `Login`, `sso`, `notws` or `Device`, or with a `/` in its name, is left out with an error log. A shared device's request never reaches a token route.
 
 | Name | URL | Token service | Screen |
 | --- | --- | --- | --- |
@@ -158,6 +158,7 @@ Token routes are not framework-default paths. `runtime/components/addon/mr-boss/
 | `call` | `/call/<token>` | `org.moqui.call.CallServices.check#CallLinkToken` | `basic-comms` `CallGuest.xml` |
 | `join` | `/join/<token>` | `org.moqui.chat.ChatInviteServices.check#InviteToken` | `basic-comms` `ChatJoin.xml` (a chat room's invite link; joining needs a signed-in user) |
 | `i` | `/i/<token>` | `mantle.party.IdentityServices.check#InvitationToken` | `mr-boss` `AcceptInvitation.xml` (staff invitation) |
+| `h` | `/h/<token>` | `mantle.party.HouseholdInvitationServices.check#InvitationToken` | `mr-home` `JoinHousehold.xml` (an invitation to a household) |
 | `location` | `/location/<selector>#<secret>` | `org.moqui.maps.LocationServices.check#LinkKey` | `tools` `Maps/SharedLocation.xml` (a location share's guest link; plans/archive/Location-Sharing.md §3.7) |
 
 The `location` route (`tools/MoquiConf.xml`) is the one whose path segment is not the credential: it is the guest link's
@@ -186,10 +187,10 @@ reads again after the wait (`crates/moqui-host/tests/it/web_protection.rs`,
 `a_guest_links_reads_are_limited_per_client_and_read_again_after_the_wait`).
 
 mr-boss also adds per-client rate limits: `request-form` on `POST /r/*/submit`; and
-`invitation-accept` on `POST /i/*/*` (an invitation's account and factor steps).
+`invitation-accept` on `POST /i/*/*` (an invitation's account and factor steps). mr-home adds `household-join` on `POST /h/*/*`.
 basic-comms adds `call-guest` on `POST /call/*/joinGuest`. They apply when per-client web protection is on. A glob
 matches the path as sent and its cleaned-up names, not the path the screens resolve, so an extra name after the
-transition (`/r/<token>/submit/x`, `/i/<token>/<step>/x`, `/call/<token>/joinGuest/x`) runs the same transition and
+transition (`/r/<token>/submit/x`, `/i/<token>/<step>/x`, `/h/<token>/<step>/x`, `/call/<token>/joinGuest/x`) runs the same transition and
 matches none of these limits ([Web protection](Attack-Surface-Web.md#web-protection)).
 
 A route's token is its credential, so it is kept out of what the server records. The request log (each request's SERVER

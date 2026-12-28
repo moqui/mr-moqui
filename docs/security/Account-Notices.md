@@ -80,7 +80,9 @@ Two mails go the way of any notification, to the account's address alone:
 
 - What nobody changed: a hash made again at a sign-in, a code sent or used, a device's key that renews itself, seed data, an
   import, another server's sync.
-- An account that nobody has used yet: its creation, a hiring, a registration, the first sign-in through a provider.
+- An account that nobody has used yet: its creation, a hiring, a registration, the first sign-in through a provider, one made by
+  the invitation to a household.
+- What the account's own user accepted: joining a household by an invitation.
 - A device's own key: its sign-in is the new device's notice. A SIP device or an end-to-end key of a chat signs in to no more
   than calls or a room.
 - The recovery of a lost second factor sends its own notices ([Factor-Recovery](Factor-Recovery.md)).
