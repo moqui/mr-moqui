@@ -813,7 +813,7 @@ along with this software (see the LICENSE.md file). If not, see
                             server, nor beside another live member of a cluster.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="room-voice-people" type="xs:positiveInteger" default="50"><xs:annotation><xs:documentation>
                             /notws: the most pages with a voice line in one space.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="room-voice-lines" type="xs:positiveInteger" default="200"><xs:annotation><xs:documentation>
+                        <xs:attribute name="room-voice-lines" type="xs:positiveInteger" default="100"><xs:annotation><xs:documentation>
                             /notws: the most voice lines of this server. They do not count among its
                             calls.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>

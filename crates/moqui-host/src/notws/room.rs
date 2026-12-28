@@ -414,7 +414,7 @@ impl Limits {
             moves: f64::from(number("room-moves-per-second", 10)),
             voices: matches!(setting("room-voices").as_str(), "" | "true"),
             voice_people: count("room-voice-people", 50),
-            voice_lines: count("room-voice-lines", 200),
+            voice_lines: count("room-voice-lines", 100),
         }
     }
 

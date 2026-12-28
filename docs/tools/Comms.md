@@ -1110,7 +1110,7 @@ There are voices only while [call media](../interfaces/WebRTC.md#turning-it-on) 
 member**, whose people would be seen in the space and not heard. When they go, as with a media server that starts anew, all sound and every line end at once. If they
 are back within a minute, who listened hears again, with the microphone off; else each page that wanted a voice is told `off`, and all are sent `joined` with `voice` false, and
 again as they come back. The settings, of the same `endpoint`: `room-voices` (`true`), `room-voice-people` (50 with a
-line in one space) and `room-voice-lines` (200 on the server; they do not count among its calls).
+line in one space) and `room-voice-lines` (100 on the server; they do not count among its calls).
 
 ### Invite-only rooms
 
