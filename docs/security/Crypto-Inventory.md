@@ -147,6 +147,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `runtime/components/base/framework/service/org/moqui/chat/ChatKeyServices.xml` | encrypt | Names the browser's Olm machine in a description; the server opens nothing |
 | `runtime/components/base/framework/service/org/moqui/chat/XmppFederation.js` | mac, hash | The token of an XMPP download address |
 | `runtime/components/base/framework/service/org/moqui/impl/FactorRecovery.js` | derive, hash, random | The one-time code of a second factor's recovery, stored as a hash |
+| `runtime/components/base/framework/service/org/moqui/impl/SignInCode.js` | derive, random | The sign-in code of a user with no mailbox, stored as a password hash |
 | `runtime/components/base/framework/service/org/moqui/impl/UserServices.xml` | derive, hash, random | Password hashes and one-time codes, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/public/Account.js` | derive, hash, random | The codes and passwords of the public account pages, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/resource/FileServices.xml` | sign, derive, hash, random | The password of a shared link, and the grant it gives |
