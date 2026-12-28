@@ -56,6 +56,8 @@ const COMPUTES = [
     "require#RecentAuth", "setup#UserOrganizationInfo",
     // makes a factor only with no factorId, which its page requires
     "setup#UserAuthcFactorTotp",
+    // whether the menus of files offer CalcGrid to the user: reads the access profiles they hold
+    "offer#FileOpener",
 ]
 feature("v5.0.0-3.5.3 and v5.0.0-4.1.4: each transition of the framework's screens declares its method and a GET writes nothing", {
     when() {
