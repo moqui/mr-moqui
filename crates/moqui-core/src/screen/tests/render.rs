@@ -950,7 +950,9 @@ fn a_screen_of_no_history_is_not_recorded_by_the_shells_page() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root/apps")).unwrap();
     let write = |name: &str, attributes: &str| {
-        let text = format!(r#"<screen require-authentication="false" {attributes}><widgets><subscreens-active/></widgets></screen>"#);
+        let text = format!(
+            r#"<screen require-authentication="false" {attributes}><widgets><subscreens-active/></widgets></screen>"#
+        );
         std::fs::write(dir.join(name), text).unwrap();
     };
     write("Root.xml", "");

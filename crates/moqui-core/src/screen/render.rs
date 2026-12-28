@@ -1312,7 +1312,9 @@ fn record_history(factory: &ExecutionContextFactory, job: &Job<'_>, state: &Rend
     {
         return;
     }
-    if first == "qapps" && ScreenUrlInfo::parse_page(factory, job.root, &path).is_ok_and(|shown| !shown.target_screen.history) {
+    if first == "qapps"
+        && ScreenUrlInfo::parse_page(factory, job.root, &path).is_ok_and(|shown| !shown.target_screen.history)
+    {
         return;
     }
     let query: Vec<(String, String)> = job
