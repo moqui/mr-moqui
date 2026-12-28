@@ -29,6 +29,8 @@
 //! audio off the media thread: the codecs, resampling, the per-leg jitter buffer and the mix-minus mixer.
 //! [`record`] writes a call's tracks and its mixed audio as files (Opus in Ogg, VP8 in WebM), sans-IO.
 //!
+//! The voices of people in a place are no call and no room of the [`Sfu`]: [`voices`] has an engine of its own for them.
+//!
 //! A call may span media nodes (W7): [`Sfu::link`] opens a relay link from a leg node to the call's node, and the two
 //! SFUs' [`RelayMessage`]s, carried by the caller, negotiate it.
 
@@ -38,6 +40,7 @@ pub mod record;
 pub mod sfu;
 pub mod tap;
 pub mod turn;
+pub mod voices;
 
 #[cfg(test)]
 mod voices_tests;
@@ -46,3 +49,4 @@ pub use sfu::{
     Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, SfuStats, Source,
     TapId, Transmit,
 };
+pub use voices::{VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesOutput};

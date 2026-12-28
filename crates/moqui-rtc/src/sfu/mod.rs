@@ -71,14 +71,14 @@ pub enum Proto {
 }
 
 impl Proto {
-    fn from_protocol(p: Protocol) -> Self {
+    pub(crate) fn from_protocol(p: Protocol) -> Self {
         match p {
             Protocol::Udp => Proto::Udp,
             _ => Proto::Tcp,
         }
     }
 
-    fn protocol(self) -> Protocol {
+    pub(crate) fn protocol(self) -> Protocol {
         match self {
             Proto::Udp => Protocol::Udp,
             Proto::Tcp => Protocol::Tcp,
@@ -1346,7 +1346,7 @@ impl Sfu {
 /// Browser host candidates can carry an mDNS name to conceal the local IP. An ICE-lite
 /// server cannot resolve it across the network; the browser checks our public candidate
 /// itself. Keep the numeric, server-reflexive and relay candidates.
-fn mdns_candidate(line: &str) -> bool {
+pub(crate) fn mdns_candidate(line: &str) -> bool {
     let Some(candidate) = line.strip_prefix("candidate:") else {
         return false;
     };
@@ -1361,11 +1361,11 @@ fn mdns_candidate(line: &str) -> bool {
 /// How an SDP line that names a candidate starts.
 const SDP_CANDIDATE: &str = "a=candidate:";
 
-fn sdp_candidates(sdp: &str) -> usize {
+pub(crate) fn sdp_candidates(sdp: &str) -> usize {
     sdp.lines().filter(|line| line.starts_with(SDP_CANDIDATE)).count()
 }
 
-fn browser_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn browser_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {
     if !sdp
         .split_inclusive('\n')
         .any(|line| mdns_candidate(line.strip_prefix("a=").unwrap_or_default()))

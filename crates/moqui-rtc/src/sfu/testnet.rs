@@ -1055,6 +1055,8 @@ pub struct VoicePage {
     pub microphone: Mid,
     pub slots: Vec<Mid>,
     pub connected: bool,
+    /// How loud its frames say they are, in dBov.
+    pub level: i8,
     /// The frames received, in their order, with the slot each came on.
     pub got: Vec<(usize, MediaData)>,
 }
@@ -1077,6 +1079,7 @@ impl VoicePage {
             microphone,
             slots,
             connected: false,
+            level: -30,
             got: Vec::new(),
         };
         (page, pending, offer.to_sdp_string())
@@ -1087,7 +1090,7 @@ impl VoicePage {
         let writer = self.rtc.writer(self.microphone).expect("a line to send on");
         let pt = writer.payload_params().next().expect("Opus").pt();
         writer
-            .audio_level(-30, true)
+            .audio_level(self.level, true)
             .write(
                 pt,
                 now,
