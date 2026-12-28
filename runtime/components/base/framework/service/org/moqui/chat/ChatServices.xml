@@ -484,8 +484,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="push" noun="Signal" type="rust" location="moqui_core::service::chat::push_signal" authenticate="false"
             transaction="ignore">
-        <description>Internal: send message to the users of userIdList on a chat topic (chatRoom:id, chatUser:userId or
-            userStatus) as a NotificationMessage that is not persisted and shows no alert; after the caller's transaction
+        <description>Internal: send message to the users of userIdList on a chat topic (chatRoom:id, chatUser:userId,
+            userStatus, or chatUser alone for the same message to each user on their own chatUser:userId) as a NotificationMessage that is not persisted and shows no alert; after the caller's transaction
             commits (nothing on a rollback), and at once outside one. An external user (EXTERNAL_USER) is left out of the
             pushes of a record room and of the presence of other users on userStatus.</description>
         <in-parameters>

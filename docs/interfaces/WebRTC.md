@@ -85,23 +85,30 @@ are not there see that it goes on. The call is the room's own, with everything a
   going on from its start, and the first one in is its host. The room keeps its line of the call, which counts nobody's
   unread. Where a call goes on in the room already the answer is that one (`callActive`, no leg): join it with `join#Call`.
   The room's row is locked meanwhile, so of two who walk in at once one starts it and the other is told of it. A direct room
-  has no quiet call (`notAllowed`).
+  has no quiet call (`notAllowed`). The last person in it may leave between the two answers: `join#Call` is then refused
+  `callEnded`, and the page starts quietly again.
+- **One call.** Those who walk in, those who join on the call page and the guests of the room's call links are in one call: a
+  link of the room leads into the call that goes on there, whoever began it ([Guests by link](#guests-by-link)).
 - **What does not start by itself.** `CallSession.quiet` stays with the call: a room that keeps transcripts
   (`keepCallTranscript`) keeps none of it until a host asks. Recording and captions start by somebody asking in every call.
-- **What goes on.** `get#RoomCalls` with `chatRoomIdList` (at most 100, else `tooManyRooms`) answers `roomCallList`, each
-  `{chatRoomId, callSessionId, inCount, startedDate, isE2ee}`, for the rooms whose call the user may join; `callSessionId` is
-  null where none goes on, and `isE2ee` says then whether one would be encrypted. Any other room is left out, whether it is
-  there or not. `inCount` counts people, one with two devices once, and no agent.
+- **What goes on.** `get#RoomCalls` with `chatRoomIdList` (at most 100, else `tooManyRooms`) answers `roomCallList`,
+  each `{chatRoomId, callSessionId, inCount, startedDate, isE2ee}`, for the rooms whose call the user may join;
+  `callSessionId` is null where none goes on, and `isE2ee` says then whether one would be encrypted. Any other room is
+  left out, whether it is there or not, and nothing is read of it, so that the time of the answer tells nothing either.
+  `inCount` counts people, one with two devices once, and no agent.
 - **The push.** As a room's call begins or ends, or the number in it changes, those same members get `{type: 'roomCall',
   chatRoomId, callSessionId, inCount}` on `chatUser:<userId>` (it has no `kind`; nobody is named), after the change is
   committed. In a room of more than 30 members the changes of two seconds are one push (`publish#RoomCall`,
   `service/room_call.rs`, which has `send#RoomCall` read the state and send it).
-- **The transitions.** `component://basic-comms/template/CallTransitions.xml` has those a page takes part in a call with, which
-  the Calls screen includes: `startCall`, `joinCall`, `leaveCall`, `callState`, `roomCalls`, `iceServers`, `capabilities`, the
-  call settings, recording, captions, the whiteboards and the rest. A screen of another component includes those it needs by
-  name (`transition-include`). They are then its own, open to whom that screen is open; the services check the user's part in
-  the call, and the screen checks what they cannot know, such as that the room or the call named is the one it is for
-  (`startCall` takes `calleeUserIdList` too). The stage and a raised hand go over the socket.
+- **The transitions.** `component://basic-comms/template/CallTransitions.xml` has all that `moqui.call` and the call
+  window ask about a call, which the Calls screen includes: `startCall`, `joinCall`, `leaveCall`, `callState`,
+  `roomCalls`, `iceServers`, `capabilities`, the call settings, people added (`searchUsers`, `addParticipant`),
+  recording, captions, the transcript, the whiteboards, the presenter and the rest. The call links' own are not among
+  them. A screen of another component includes those it needs by name (`transition-include`). They are then its own,
+  open to whom that screen is open; the services check the user's part in the call, and the screen checks what they
+  cannot know, such as that the room or the call named is the one it is for (`startCall` takes `calleeUserIdList` too,
+  and `addParticipant` and `transferCall` reach people and phone numbers outside the room). `searchUsers` needs a grant
+  that reaches `org.moqui.comms.CommsServices.search#Users`. The stage and a raised hand go over the socket.
 
 ## The call's flow
 
@@ -237,6 +244,10 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
    Turn away); a link set to "straight in" admits them at once, until someone in that meeting removes a guest or turns
    one away: a guest is known only by the name they give, so from then on every new guest of the meeting waits to be let
    in.
+   A link made in a room leads into the call the room has, whoever began it, while the link's owner may post there. In a call
+   the link did not open its guests wait in the lobby, also by a link set to "straight in", unless the link's owner is in the
+   call; those in it let them in, and the link's owner from outside too. Beside a direct call, which is of its two people,
+   and a phone call the link has a meeting of its own.
 2. The guest's page gets a credential that lasts 4 hours. It sends the credential in the first frame of its own socket,
    `/callws`, never in a URL. That socket takes only the rtc frames of the guest's own call and leg: no topics, no
    notifications, nothing of the room or its history.
@@ -246,8 +257,10 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
 A link takes no one, and its guests' credentials do not work, while its owner's account is disabled or past its end date;
 they work again once the account is open, until the link expires.
 
-The link's owner opens its meeting from Calls (Open) as its host. A meeting nobody is in or waiting for ends after two
-minutes.
+The link's owner opens its meeting from Calls (Open) as its host; the call the link's room has already they join as any
+member does, and it keeps its hosts. A link that must be encrypted opens no call that is not (`callNotEncrypted`). When
+the owner leaves the room or is taken out of it, the guests of their links leave the room's call with them; a meeting
+the link opened goes on, no more the room's. A meeting nobody is in or waiting for ends after two minutes.
 
 ## Recording
 
@@ -466,7 +479,8 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   a leg node also asks the origin (`participantQuery`, answered by `participantState`), since a leg that connected
   there before the room was linked was told only to the nodes the room had then. With each leg connected a later one is told
   what that leg last said of itself, its `mute` and its raised hand, and everyone is told again of a leg that comes back;
-  what a leg said is kept until it leaves the call. A node keeps with each leg the node
+  what a leg said is kept until it leaves the call, and on a leg node, of another node's leg, only while it hears of that leg
+  (what changes while the link is down is not told there). A node keeps with each leg the node
   that told of it, and a leg node tells the origin of its own connected legs as their link comes up. Each node works out
   the active speaker itself, since it hears every leg.
 - **Raised hands.** The call's media node numbers the hands in the order they go up (`{rtc: 'hand', from, callLegId, raised,

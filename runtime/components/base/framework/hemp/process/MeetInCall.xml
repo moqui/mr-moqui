@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.call.CallServices.end#Call"/>
     <link type="implements" artifact="service:org.moqui.call.CallServices.expire#Calls"/>
     <trigger>A user calls others, starts a room's call, or walks into a room's meeting.</trigger>
-    <step id="t9a00"><text>Join the call the room already has rather than start a second.</text></step>
+    <step id="t9a00"><text>Join the call the room already has rather than start a second, also by a link of the room.</text></step>
     <step id="tq4vm"><text>Ring nobody and keep no transcript by itself where someone walks into a room's meeting, and tell
         those who may join a room's call that it goes on and how many are in it.</text></step>
     <step id="te2w8"><text>Ring those called on each device, and end the others when one answers.</text></step>

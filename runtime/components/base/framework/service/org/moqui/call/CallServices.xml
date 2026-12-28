@@ -272,7 +272,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="RoomCalls">
         <description>What goes on in the user's rooms, for a page that shows where people meet: of chatRoomIdList (at most 100,
             else tooManyRooms) the rooms whose call the user may join, in that order. A room the user is not a member of,
-            whose call the host removed them from, or that is not there, is left out, and no answer tells one from another.
+            whose call the host removed them from, or that is not there, is left out, and no answer tells one from another,
+            nor does its time.
             A change comes as the push roomCall (send#RoomCall).</description>
         <in-parameters>
             <parameter name="chatRoomIdList" type="List"/>
@@ -480,7 +481,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="open" noun="CallLink">
-        <description>The owner opens a call link's meeting: it starts when none is going, and the owner joins it as its host.
+        <description>The owner opens a call link's meeting: it starts when none is going, and the owner joins it as its host. A
+            call that goes on in the link's room is the meeting: the owner joins it as a member; one that is not encrypted is
+            refused where the link has to be (callNotEncrypted, with its callSessionId).
             An end-to-end encrypted meeting: the browser names its device here or with register#CallDevice.</description>
         <in-parameters>
             <parameter name="callLinkId" required="true"/>
@@ -518,10 +521,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="AsGuest" authenticate="anonymous-all">
-        <description>A guest opens a call link with their name: the link's meeting (started when none is going) gets them as a
-            participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
+        <description>A guest opens a call link with their name: the link's meeting (the call going on in its room, else started when
+            none is going) gets them as a participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
             people in the call and the link's owner hear of it). Once a guest was removed from the meeting or not let in,
-            every guest who joins it later waits in the lobby, whatever the policy. credential is for the guest's page only: it sends it in the
+            every guest who joins it later waits in the lobby, whatever the policy; so does one who joins a call the link did not
+            open while the link's owner is not in it. credential is for the guest's page only: it sends it in the
             first frame of its call socket (/callws), never in a URL; it lasts 4 hours. Refused with callFull while 50 guests
             are waiting or in the call (an open leg), and with tooManyJoins past calls@guest-joins-per-minute joins by the link
             in the last minute.</description>
@@ -592,7 +596,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: framework:process/MeetInCall -->
     <service verb="admit" noun="Guest">
-        <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the link's owner.</description>
+        <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the owner of the guest's link.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callParticipantId" required="true"/>

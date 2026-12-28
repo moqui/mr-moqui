@@ -824,6 +824,46 @@ feature("a room's call is told to those who may join it, asked for and pushed, a
     }
 })
 
+feature("what goes on in rooms is asked by the user's own rows alone: nothing is read of a room that is not theirs, so the time tells nothing", {
+    when() {
+        const chatRoomId = roomOf(A, "Calls spec not theirs", [B, C])
+        const {callSessionId} = as(A, "start#Call", {chatRoomId, quiet: true})
+        // B is a former member, C is in the room, D never was
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId, userId: B}).updateAll({leftDate: ec.user.nowTimestamp}))
+        // how often each statement ran in the service and in what it asks of rooms. The stats keep a statement's first twenty
+        // artifacts, so they start anew here
+        ec.user.internalLoginUser("john.doe")
+        sys(() => ec.entity.clearQueryStats())
+        const ran = () => {
+            const counts = {}
+            for (const row of ec.entity.getQueryStatsList(null, null, null)) {
+                for (const [artifact, count] of Object.entries(row.artifactCounts || {})) {
+                    if (!/get#RoomCalls|get#RoomAccess/.test(artifact)) continue
+                    const key = row.entityName + ": " + row.sql
+                    counts[key] = (counts[key] || 0) + Number(count)
+                }
+            }
+            return counts
+        }
+        const reads = userId => {
+            const before = ran()
+            const told = as(userId, "get#RoomCalls", {chatRoomIdList: [chatRoomId]}).roomCallList.length
+            const after = ran()
+            return {told, statements: Object.keys(after).sort().map(key => [key, after[key] - (before[key] || 0)]).filter(row => row[1] > 0)}
+        }
+        const going = {b: reads(B), c: reads(C), d: reads(D)}
+        as(A, "end#Call", {callSessionId})
+        return {going, none: {b: reads(B), d: reads(D)}}
+    },
+    then({going, none}) {
+        going.c.told == 1 && going.b.told == 0 && going.d.told == 0
+        going.d.statements.length > 0 && going.c.statements.length > going.d.statements.length
+        // the same statements, as many times, with a call going on and without one
+        going.d.statements == none.d.statements
+        going.b.statements == none.b.statements
+    }
+})
+
 feature("a room of more than thirty hears of its call once in two seconds, a smaller one of each change", {
     when() {
         const small = roomOf(A, "Calls spec few", [B]), large = roomOf(A, "Calls spec many", [B])
@@ -1169,6 +1209,102 @@ feature("after a guest was removed the meeting's guests wait to be let in, also 
         second.admission == "waiting"
         state.admission == "admitted"
         next.admission == "admitted"
+    }
+})
+
+feature("a link of a room leads into the call the room has: its guest waits there, the call keeps its host, and who leaves the room takes their guests along", {
+    when() {
+        const chatRoomId = roomOf(A, "Calls spec one call", [B, C])
+        const link = as(B, "create#CallLink", {name: "Room link", policy: "link", chatRoomId})
+        const page = () => anon("check#CallLinkToken", {token: link.token}).routeContext.policy
+        const going = () => sys(() => ec.entity.find(SESSION).condition("chatRoomId", chatRoomId).condition("statusId", "!=", "CssEnded").count())
+        const admission = g => anon("get#GuestState", {credential: g.credential}).admission
+        const out = {idle: page()}
+        const {callSessionId} = as(A, "start#Call", {chatRoomId, quiet: true})
+        // nobody in the call said that it is open to who has the link: the guest waits, whatever the link's policy
+        out.page = page()
+        const first = anon("join#AsGuest", {token: link.token, displayName: "First visitor"})
+        out.first = {same: first.callSessionId === callSessionId, admission: first.admission}
+        out.link = as(B, "find#CallLinks").linkList.find(l => l.callLinkId === link.callLinkId)
+        out.door = as(C, "get#RoomCalls", {chatRoomIdList: [chatRoomId]}).roomCallList.map(r => [r.callSessionId === callSessionId, r.inCount])
+        out.walkedIn = as(C, "start#Call", {chatRoomId, quiet: true}).callSessionId === callSessionId
+        const waiting = as(C, "get#Call", {callSessionId}).call.participants.find(p => p.admission === "waiting").callParticipantId
+        // the link's owner lets their guest in from outside the call, another member only from inside
+        out.outside = as(C, "admit#Guest", {callSessionId, callParticipantId: waiting}).reasonCode
+        as(B, "admit#Guest", {callSessionId, callParticipantId: waiting})
+        out.admitted = admission(first)
+        const opened = as(B, "open#CallLink", {callLinkId: link.callLinkId})
+        out.opened = {same: opened.callSessionId === callSessionId, role: opened.call.participants.find(p => p.userId === B).role}
+        const second = anon("join#AsGuest", {token: link.token, displayName: "Second visitor"})
+        out.second = {admission: second.admission, page: page()}
+        out.going = going()
+        as(B, chatService + "remove#Member", {chatRoomId})
+        // after the removal's commit, on a service worker
+        for (let i = 0; i < 1000 && admission(second) !== "gone"; i++) sleep(5)
+        out.left = {first: admission(first), second: admission(second), status: as(A, "get#Call", {callSessionId}).call.status,
+            inCall: as(A, "get#Call", {callSessionId}).call.participants.filter(p => p.inCall).map(p => p.userId)}
+        // the link is a meeting of its own now
+        const alone = anon("join#AsGuest", {token: link.token, displayName: "Third visitor"})
+        out.alone = {admission: alone.admission, room: session(alone.callSessionId).chatRoomId, same: alone.callSessionId === callSessionId}
+        anon("leave#AsGuest", {credential: alone.credential})
+        as(A, "end#Call", {callSessionId})
+        // a link that has to be encrypted opens no call that is not
+        const sealed = as(A, "create#CallLink", {name: "Sealed", chatRoomId, requireE2ee: true})
+        const plain = as(A, "start#Call", {chatRoomId, quiet: true}).callSessionId
+        out.sealed = as(A, "open#CallLink", {callLinkId: sealed.callLinkId}).reasonCode
+        as(A, "end#Call", {callSessionId: plain})
+        return out
+    },
+    then({idle, page, first, link, door, walkedIn, outside, admitted, opened, second, going, left, alone, sealed}) {
+        idle == "link" && page == "lobby"
+        first == {same: true, admission: "waiting"}
+        link.callSessionId != null && link.waitingCount == 1
+        door == [[true, 1]]
+        walkedIn
+        outside == "notAllowed"
+        admitted == "admitted"
+        opened == {same: true, role: "member"}
+        second == {admission: "admitted", page: "link"}
+        going == 1
+        left == {first: "gone", second: "gone", status: "active", inCall: [A]}
+        alone == {admission: "admitted", room: null, same: false}
+        sealed == "callNotEncrypted"
+    }
+})
+
+feature("a guest by a room's link and one who walks in at once are in one call, and beside a direct call a link has a meeting of its own", {
+    when() {
+        const chatRoomId = roomOf(A, "Calls spec at once", [B])
+        const link = as(A, "create#CallLink", {name: "At once", chatRoomId})
+        const both = Array.from(parallel(2, (n, args) => {
+            if (n) ec.user.internalLoginUser("calls.spec.b")
+            const wasDisabled = ec.artifactExecution.disableAuthz()
+            try {
+                return (ec.service.sync().name("org.moqui.call.CallServices." + (n ? "start#Call" : "join#AsGuest")).requireNewTransaction(true)
+                    .parameters(n ? {chatRoomId: args.chatRoomId, quiet: true} : {token: args.token, displayName: "Visitor"}).call() || {}).callSessionId || null
+            } finally {
+                if (!wasDisabled) ec.artifactExecution.enableAuthz()
+            }
+        }, {chatRoomId, token: link.token}, {transaction: false}))
+        const calls = sys(() => ec.entity.find(SESSION).condition("chatRoomId", chatRoomId).count())
+        sys(() => ec.entity.find(SESSION).condition("chatRoomId", chatRoomId).updateAll({statusId: "CssEnded"}))
+
+        const direct = as(A, chatService + "create#Room", {roomTypeEnumId: "CrtDirect", memberUserIdList: [B]}).chatRoomId
+        const directLink = as(A, "create#CallLink", {name: "Beside", chatRoomId: direct})
+        const {callSessionId} = as(A, "start#Call", {chatRoomId: direct})
+        const guest = anon("join#AsGuest", {token: directLink.token, displayName: "Visitor"})
+        // the two people's own call is what the room has, though the link's meeting began later
+        const told = as(B, "get#RoomCalls", {chatRoomIdList: [direct]}).roomCallList.map(r => r.callSessionId)
+        anon("leave#AsGuest", {credential: guest.credential})
+        as(A, "leave#Call", {callSessionId})
+        sys(() => ec.entity.find(SESSION).condition("callLinkId", directLink.callLinkId).updateAll({statusId: "CssEnded"}))
+        return {both, calls, beside: guest.callSessionId, callSessionId, told}
+    },
+    then({both, calls, beside, callSessionId, told}) {
+        both[0] != null && both[0] == both[1]
+        calls == 1
+        beside != null && beside != callSessionId
+        told == [callSessionId]
     }
 })
 
