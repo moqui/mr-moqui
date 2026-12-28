@@ -273,20 +273,21 @@ pub(super) fn book_slot_within(kind: SlotUse, user: Option<String>, wait: Durati
 /// too many styles, shared strings, sheets, defined names or relationships, or an ods would make more cells or text
 /// than the limits or cannot be read as calamine reads it.
 pub fn check_book(bytes: &[u8], cells: u64) -> Result<(), LibError> {
-    check(bytes, cells, u64::MAX, u64::MAX)
+    check(bytes, cells, u64::MAX, u64::MAX).map(|_| ())
 }
 
 /// [`check_book`] for the IronCalc engine (`workbook::open_xlsx`), which builds a tree of every part: refused past
-/// `cells` cells (`c` elements) in all the sheet parts, or past [`MAX_ENGINE_ELEMENTS`] elements in all.
+/// `cells` cells (`c` elements) in all the sheet parts, or past [`MAX_ENGINE_ELEMENTS`] elements in all. What the book
+/// has that neither reader keeps ([`lost_part`]) is answered, each once.
 ///
 /// # Errors
 ///
 /// As [`check_book`], and when the sheets hold more than `cells` cells or the parts more elements than the cap.
-pub fn check_book_for_engine(bytes: &[u8], cells: u64) -> Result<(), LibError> {
+pub fn check_book_for_engine(bytes: &[u8], cells: u64) -> Result<Vec<&'static str>, LibError> {
     check(bytes, cells, cells, MAX_ENGINE_ELEMENTS)
 }
 
-fn check(bytes: &[u8], cells: u64, engine_cells: u64, engine_elements: u64) -> Result<(), LibError> {
+fn check(bytes: &[u8], cells: u64, engine_cells: u64, engine_elements: u64) -> Result<Vec<&'static str>, LibError> {
     if bytes.starts_with(&COMPOUND_FILE) {
         return Err(LibError::new(
             "An xls spreadsheet (Excel 97-2003) is not read here: save it as xlsx or ods",
@@ -294,15 +295,37 @@ fn check(bytes: &[u8], cells: u64, engine_cells: u64, engine_elements: u64) -> R
     }
     super::check_expanded_size(bytes, super::expanded_limit())?;
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     refuse_twice_named(&archive)?;
     let mut counts = [0_u64; COUNTED.len()];
-    check_parts(&mut archive, &mut counts, engine_cells, engine_elements)?;
-    let Ok(content) = archive.by_name("content.xml") else {
-        return Ok(());
-    };
-    OdsScan::new(cells, MAX_BOOK_TEXT).scan(BufReader::new(content))
+    let lost = check_parts(&mut archive, &mut counts, engine_cells, engine_elements)?;
+    if let Ok(content) = archive.by_name("content.xml") {
+        OdsScan::new(cells, MAX_BOOK_TEXT).scan(BufReader::new(content))?;
+    }
+    Ok(lost)
+}
+
+/// What a part of an Excel book holds that a workbook opened from it does not have, by the part's name ([`normalized`]);
+/// none for any other part. It tells the person who saves over the file, so a name it does not know only goes unsaid.
+fn lost_part(name: &str) -> Option<&'static str> {
+    let file = name.strip_prefix("xl/")?;
+    let of = |folder: &str| file.starts_with(folder);
+    if file == "vbaproject.bin" {
+        Some("Macros")
+    } else if of("pivottables/") || of("pivotcache/") {
+        Some("Pivot tables")
+    } else if of("comments") || of("threadedcomments/") {
+        Some("Cell comments")
+    } else if of("tables/") {
+        Some("Tables (their cells stay)")
+    } else if of("externallinks/") {
+        Some("Links to other workbooks")
+    } else if of("ctrlprops/") || of("activex/") {
+        Some("Form controls")
+    } else {
+        None
+    }
 }
 
 /// Refuse a zip with two entries of one name as calamine looks names up ([`normalized`]): calamine takes the last of
@@ -374,20 +397,25 @@ fn named_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<Vec<Strin
 /// Refuse a book whose XML parts do not read cleanly, or that holds more of what [`COUNTED`] lists than its cap (and,
 /// for the engine, more than `engine_cells` cells or `engine_elements` elements); every XML part is read (every part
 /// ending `.xml` or `.rels`, and the workbook the relationships name), an xlsb's shared-string and workbook parts, and
-/// for the engine every other part outside `media/` and `embeddings/` ([`engine_part`]).
+/// for the engine every other part outside `media/` and `embeddings/` ([`engine_part`]). What the parts' names say the
+/// book loses ([`lost_part`]) is answered.
 fn check_parts(
     archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
     counts: &mut [u64; COUNTED.len()],
     engine_cells: u64,
     engine_elements: u64,
-) -> Result<(), LibError> {
+) -> Result<Vec<&'static str>, LibError> {
     let named = named_parts(archive)?;
+    let mut lost = Vec::new();
     let mut elements = 0_u64;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
         let name = entry.name().map(|name| normalized(&name)).unwrap_or_default();
+        if let Some(what) = lost_part(&name).filter(|what| !lost.contains(what)) {
+            lost.push(what);
+        }
         if name.ends_with(".xml") || name.ends_with(".rels") || named.contains(&name) {
             let mut reader = quick_xml::Reader::from_reader(BufReader::new(&mut entry));
             let config = reader.config_mut();
@@ -433,7 +461,7 @@ fn check_parts(
             engine_part(&mut entry, counts, &mut elements, engine_cells, engine_elements)?;
         }
     }
-    Ok(())
+    Ok(lost)
 }
 
 /// The elements and cells of a part not named as XML, as the engine reads it (quick-xml's defaults, an empty element a
