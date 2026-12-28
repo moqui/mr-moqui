@@ -736,7 +736,9 @@ The `code` component's props:
 - `form` and `field` name a field of the form the component is in, usually a `hidden` one. Each edit sets that field as
   typing in a field does, so the form's own submit posts the text: Ctrl+S or Alt+Enter with the editor focused submits
   the form `form` names. The editor shows what the field holds: after a reload that brings another text, what was typed
-  while it is kept, and the other's once that is taken.
+  while it is kept, and the other's once that is taken. A save that comes back to the same screen leaves the cursor, the
+  scroll and the undo log as they were, also for an editor in a dynamic container. When that container is read again and has no
+  field for the text any more, its old body stays with what was typed, and a message says so.
 - `problems`, `[{line, column, severity, message}]`, 1-based, severity `error`, `warning` or `info`.
 - `check`: a transition posted with `text` and `language` 800 ms after the typing stops. Its answer's `problems`
   take the place of the props'.
