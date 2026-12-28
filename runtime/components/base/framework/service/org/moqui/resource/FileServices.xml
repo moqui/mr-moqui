@@ -3099,7 +3099,9 @@ along with this software (see the LICENSE.md file). If not, see
                 else contentType = fileType
             } else if (['zip', 'tar', 'tgz', 'gz', 'eml', 'mbox', 'sqlite', 'sqlite3', 'db'].includes(ext)) {
                 const limit = ec.factory.getConfValue('resource-facade/document-reader@max-bytes')
-                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`document-v1\n${limit}\n${askedSheet}`)}.json`)
+                // the text of a message or mailbox has words in the language of who asks
+                const language = ['eml', 'mbox'].includes(ext) ? String(ec.user.locale || '') : ''
+                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`document-v1\n${limit}\n${language}\n${askedSheet}`)}.json`)
                 let made = readJson(ref)
                 if (made == null) {
                     // by location, as an internal caller: the right to the file is checked above
