@@ -1713,8 +1713,8 @@ interface MoquiNotificationMessage {
     message(message: MoquiMap | string): MoquiNotificationMessage;
     /** A template expanded with the message map when sent: `${...}` runs as script, so name message values, never concatenate them. */
     title(title: string): MoquiNotificationMessage;
-    /** A URL taken as written, not expanded (the topic's linkTemplate is). */
-    link(link: string): MoquiNotificationMessage;
+    /** A URL taken as written, not expanded (the topic's linkTemplate is); of an array each recipient gets the first they may open. */
+    link(link: string | string[]): MoquiNotificationMessage;
     type(type: "info" | "success" | "warning" | "danger"): MoquiNotificationMessage;
     showAlert(show?: boolean): MoquiNotificationMessage;
     alertNoAutoHide(flag?: boolean): MoquiNotificationMessage;

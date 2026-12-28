@@ -458,7 +458,7 @@ fn a_callers_link_is_not_expanded() {
 }
 
 /// A topic's links are its `linkTemplate` and then those added, by their order, each once and without the empty ones; one
-/// that does not expand is left out alone. A link the message gives is its only one. With one link nobody's groups or
+/// that does not expand is left out alone. The links a message gives are its only ones. With one link nobody's groups or
 /// account are read for it.
 #[test]
 fn a_topics_links_are_its_own_and_then_those_added() {
@@ -496,7 +496,11 @@ fn a_topics_links_are_its_own_and_then_those_added() {
     };
     assert_eq!(of_kind("order"), ["/a/7", "/c/7"]);
     assert_eq!(of_kind("bill"), ["/a/7", "/b/7", "/c/7"]);
-    assert_eq!(given("Many", "/mine"), ["/mine"]);
+    assert_eq!(given("Many", &["/mine"]), ["/mine"]);
+    assert_eq!(
+        given("Many", &["/mine", "file:///x", "/yours", "/mine"]),
+        ["/mine", "/yours"]
+    );
 
     account(&facade, "alice", None, None);
     let before = lock(&tape).len();
