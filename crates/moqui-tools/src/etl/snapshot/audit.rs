@@ -235,7 +235,8 @@ struct Audit<'a> {
     journals: Vec<PathBuf>,
     /// By table, of the sets this target has whole.
     routes: BTreeMap<String, Vec<Route>>,
-    /// The zone of Java's server, in which it printed the first two parts of a key ([`printed`]): the source's.
+    /// The zone of Java's server, in which it printed the first two parts of a key ([`printed`]) and kept a calendar day
+    /// ([`logged_day`]): the source's.
     server: TimeZone,
 }
 
@@ -795,10 +796,17 @@ impl Mapper for Audit<'_> {
             }
         }
         let name = text(&row, "changedEntityName");
-        let secret = self.facade.with_entity(name, |def, _, _| {
-            Ok(def.field(&given[1]).is_some_and(|field| field.encrypt))
+        let kind = self.facade.with_entity(name, |def, _, _| {
+            let of = def.field(&given[1]);
+            Ok(of.map(|field| (field.encrypt, field.field_type == "date")))
         });
-        if secret.unwrap_or(false) {
+        let (secret, day) = kind.ok().flatten().unwrap_or_default();
+        if day && !secret {
+            for column in ["oldValueText", "newValueText"] {
+                logged_day(&mut row, column, &self.server);
+            }
+        }
+        if secret {
             for side in [field_rw::AuditSide::Old, field_rw::AuditSide::New] {
                 if let Err(reason) = self.reseal(&mut row, side) {
                     return Ok(Outcome::Failed(reason));
@@ -806,6 +814,15 @@ impl Mapper for Audit<'_> {
             }
         }
         Ok(Outcome::Write { key: vec![id], row })
+    }
+}
+
+/// The text of a calendar day in the log: Java wrote the start of the day, in its server's zone, in milliseconds, and the
+/// target writes the day (`2024-01-02`). Another text is not one of Java's times and stays.
+fn logged_day(row: &mut ValueMap, column: &str, server: &TimeZone) {
+    let at = field(row, column).and_then(|text| parsed(text, "Timestamp", server));
+    if let Some(Value::Timestamp(at)) = at {
+        row.insert(column.into(), Value::string(server.to_datetime(at).date().to_string()));
     }
 }
 

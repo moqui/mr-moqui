@@ -882,10 +882,11 @@ WHERE pk_primary_value LIKE 'JH%' OR pk_primary_value LIKE 'JM%' GROUP BY 1, 2, 
 
 A verification code is never copied: its rows have `_VALUE_NOT_IMPORTED_` where there was a value. An encrypted field's
 copies are opened with the source's key, which the source settings must give, and sealed for their new row. Java kept the
-first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. The other values are
-Java's text, where a date and time is in epoch milliseconds. The grants' rows are imported by `java-grants`. A shipment
-label imported as a `ShipmentPackageLabel` has no history of its own: Java's history of the label fields stays with the
-package's route segment, which kept its key.
+first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. A value of a field
+that is a calendar day here is its day in the source server's zone. The other values are Java's text, where a date and
+time is in epoch milliseconds. The grants' rows are imported by `java-grants`. A shipment label imported as a
+`ShipmentPackageLabel` has no history of its own: Java's history of the label fields stays with the package's route
+segment, which kept its key.
 
 ### Run the fixture
 

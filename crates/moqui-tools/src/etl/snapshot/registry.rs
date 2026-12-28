@@ -477,7 +477,7 @@ pub static SETS: [SetDef; 45] = [
         options: &[SetOption::KeyMaps],
         ..set(
             "java-audit",
-            "java-audit-2",
+            "java-audit-3",
             "the audit log of every other record, after all the sets above",
             |i| {
                 let key_maps = i

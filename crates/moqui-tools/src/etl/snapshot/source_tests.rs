@@ -51,9 +51,11 @@ impl MemorySource {
         }
     }
 
-    /// The same rows, read in this zone.
+    /// The same rows, of a source whose database and server are in this zone.
     pub fn in_zone(mut self, zone: &str) -> Self {
-        self.zones.database = jiff::tz::TimeZone::get(zone).unwrap();
+        let zone = jiff::tz::TimeZone::get(zone).unwrap();
+        self.zones.database = zone.clone();
+        self.zones.server = zone;
         self
     }
 
