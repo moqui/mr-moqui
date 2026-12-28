@@ -351,7 +351,11 @@ A user adds a geographic file (the formats below) as a personal overlay with Add
 upload, kept as it was sent in `Maps/overlays` of their personal drive ("My files"; a name already there gets "name
 (2).ext"), or a file chosen with the drive picker (basic-comms' `FilePickerServices` through Browse's `pickerData`,
 `pickerFolder` and `pickerSearch`: the drives they may open, their folders, recent files and a search by name, listing only
-files of those formats), which stays where it is (`MapServices.store#Overlay`, `MapOverlays.js`). The file is read before
+files of those formats), which stays where it is (`MapServices.store#Overlay`, `MapOverlays.js`). **Show on a map** in the menu
+of a GeoJSON, TopoJSON, EsriJSON, GPX, KML, GML, WKT or WKB file (in Files, a mail or a page; the `file-opener` of `Maps.xml`)
+opens Browse with `fileSource`, and so Add overlay with that file chosen; it is added when Add overlay is pressed. A drive's file
+is then a pick of that drive; a message's or a page's is read where it is and, once it is found to draw, kept in
+`Maps/overlays` as an upload is. In the terminal Browse says that a file is added in the browser. The file is read before
 anything is kept (`MapSourceServices.convert#Overlay`, in Rust: `moqui-lib` `geo/overlay.rs` and a reader a format in
 `geo/overlay/`), an upload as its bytes, so a binary format arrives whole:
 

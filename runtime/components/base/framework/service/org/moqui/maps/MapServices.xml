@@ -626,7 +626,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Add a geographic file (GeoJSON, TopoJSON, EsriJSON, GPX, KML, GML, WKT, WKB, CSV with a WKT, WKB or
             latitude and longitude column, or a zipped shapefile) as one of the signed-in user's map overlays: an upload (file), kept as it was
             sent in Maps/overlays of their personal drive (a name already there gets "name (2).ext"), or a file of a drive
-            they read (driveId, path), which stays where it is. The file is read first (MapSourceServices.convert#Overlay: at
+            they read (driveId, path), which stays where it is. A file named by fileSource is resolved as the user
+            (DocumentSources.js fileFor, so called with authorization on): one of a drive is such a pick, and one of a message
+            or a page is kept in Maps/overlays as an upload is, once it is found to draw. The file is read first (MapSourceServices.convert#Overlay: at
             most maps@overlay-max-bytes within maps@import-max-bytes, at most maps@max-features features (5000 when that is
             0), WGS84 or a declared EPSG:3857 (another CRS is refused until reprojection is built), at most 4 MiB of
             characters as GeoJSON) and, when it cannot be drawn,
@@ -644,6 +646,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="file" type="Object"><description>An uploaded file</description></parameter>
             <parameter name="driveId"/>
             <parameter name="path"/>
+            <parameter name="fileSource"><description>The typed keys of a file the user has here, as JSON</description></parameter>
             <parameter name="label"/>
             <parameter name="generalize" type="Boolean" default="false"><description>Simplify a file too large to draw whole
                 into vector tiles on the server</description></parameter>

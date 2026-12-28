@@ -3,16 +3,17 @@
 // zipped shapefile) added as a personal overlay, the overlay transition's access check and content, the overlays a user
 // owns or reads through a share, the saved places file, and the editing of one's own overlay (editOverlay, saveEdit).
 //
-// A file is the user's: an upload goes to Maps/overlays in their personal drive (ensure#PersonalDrive) as it was sent, and
-// a file picked from a drive stays where it is. Adding one reads it first (MapSourceServices.convert#Overlay, in Rust:
-// at most maps@overlay-max-bytes within maps@import-max-bytes, at most maps@max-features features (5000 when that is 0),
-// WGS84 or a declared EPSG:3857, each feature's geometry checked by itself, labels and descriptions plain text, no network
-// link, icon or other reference followed, and at most GEOJSON_MAX_CHARS as GeoJSON) and refuses a file that cannot be
-// drawn before anything is written; it records what it found on a moqui.maps.MapOverlay row, one a user for a file. A shared overlay is the file shared through ResourceShare in Files: no other access model. A
-// reader the file is shared with lists the owner's row read-only (find#Overlays), and the overlay transition
-// (get#OverlayContent) checks the reader's access to the file in its drive on every request, writing nothing, and answers
-// it as sanitized GeoJSON, cached by the file's version (a file grown too large is remembered so, a 413). The drive
-// access answers are kept for one call only (levelAt's memo).
+// A file is the user's: an upload goes to Maps/overlays in their personal drive (ensure#PersonalDrive) as it was sent,
+// as a file of a message or a page does (fileSource), and a file picked from a drive stays where it is. Adding one
+// reads it first (MapSourceServices.convert#Overlay, in Rust: at most maps@overlay-max-bytes within
+// maps@import-max-bytes, at most maps@max-features features (5000 when that is 0), WGS84 or a declared EPSG:3857, each
+// feature's geometry checked by itself, labels and descriptions plain text, no network link, icon or other reference
+// followed, and at most GEOJSON_MAX_CHARS as GeoJSON) and refuses a file that cannot be drawn before anything is
+// written; it records what it found on a moqui.maps.MapOverlay row, one a user for a file. A shared overlay is the file
+// shared through ResourceShare in Files: no other access model. A reader the file is shared with lists the owner's row
+// read-only (find#Overlays), and the overlay transition (get#OverlayContent) checks the reader's access to the file in
+// its drive on every request, writing nothing, and answers it as sanitized GeoJSON, cached by the file's version (a
+// file grown too large is remembered so, a 413). The drive access answers are kept for one call only (levelAt's memo).
 //
 // A file too large to draw whole (past GEOJSON_MAX_CHARS as GeoJSON, or past maps@max-features) is refused with
 // canGeneralize; added again with generalize it is kept and simplified on the server (buildTiles, the MapOverlayTiles
@@ -254,15 +255,33 @@ function writeRow(row, create) {
 }
 
 // ===== store#Overlay =====
+// The refusal of one more overlay of the user's, or null
+function overlaysFull(userId) {
+    const count = Number(find(OVERLAY, {ownerUserId: userId}).count())
+    return count >= MAX_OVERLAYS ? refused("TOO_MANY_OVERLAYS", say("You have ${count} overlays: remove one first", {count})) : null
+}
 // An upload (file) to Maps/overlays of the personal drive, or a file of a drive the user reads (driveId, path); read and
-// refused before anything is written when it cannot be drawn.
+// refused before anything is written when it cannot be drawn. fileSource names either: a drive's file as it is now is a
+// pick, and any other (a message's, a page's, an earlier version) is read where it is and then kept as an upload is.
 function storeOverlay(p) {
     if (!text(ec.user.userId)) throw new Error(L("Sign in to add an overlay"))
     const userId = ec.user.userId
     const file = p.file
     let driveId = text(p.driveId)
     let path = cleanPath(p.path)
-    let fileName = file ? text(file.fileName || file.name) : fileNameOf(path)
+    const limit = maxBytes()
+    let found = null
+    if (!file && p.fileSource) {
+        const {fileFor} = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+        found = fileFor(p.fileSource, {maxBytes: limit})
+        if (found.reasonCode) return refused(found.reasonCode === "limit" ? "TOO_LARGE" : "NOT_FOUND", found.message)
+        if (found.driveId && !found.location.includes("#")) {
+            driveId = found.driveId
+            path = cleanPath(found.path)
+            found = null
+        }
+    }
+    let fileName = file ? text(file.fileName || file.name) : found ? found.fileName : fileNameOf(path)
     const format = formatOf(fileName)
     if (!format)
         return refused(
@@ -271,15 +290,16 @@ function storeOverlay(p) {
                 ? L("A GeoPackage is not read here: export its layer as GeoJSON or a zipped shapefile and add that")
                 : say("An overlay is a ${formats} file", {formats: FORMATS_TEXT})
         )
-    const limit = maxBytes()
     let reading
     if (file) {
         if (Number(file.size) > limit)
             return refused("TOO_LARGE", say("The file is larger than the ${limit} bytes an overlay may be", {limit}))
         reading = convert({bytes: file.getInputStream().readAllBytes(), format})
+    } else if (found) {
+        reading = quietly(() => convert({location: found.location, format}))
     } else {
         // a '..' or a '#' would reach another file
-        const unsafe = String(p.path ?? "").includes("..") || path.includes("#")
+        const unsafe = (!p.fileSource && String(p.path ?? "").includes("..")) || path.includes("#")
         if (!driveId || !path || unsafe) return refused("NOT_FOUND", L("Choose a file to add"))
         if (levelAt(driveId, path) < 1) return refused("NOT_FOUND", L("File not found"))
         const root = driveRoot(driveId)
@@ -310,16 +330,19 @@ function storeOverlay(p) {
     if (tiling) {
         const parameters = {summaryOnly: true, maxFeatures: TILE_FEATURES, format}
         if (file) parameters.bytes = file.getInputStream().readAllBytes()
-        else parameters.location = driveRoot(driveId) + "/" + path
+        else parameters.location = found ? found.location : driveRoot(driveId) + "/" + path
         reading = quietly(() => convert(parameters))
         if (!reading.valid)
             return refused(text(reading.reasonCode) || "NOT_READ", text(reading.reason) || L("The file cannot be drawn"))
         // the archive is written beside the file: a picked file the user may not write beside is refused here
         const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
-        if (!file && levelAt(driveId, folder || path) < 2)
+        if (!file && !found && levelAt(driveId, folder || path) < 2)
             return refused("TILES_NOT_WRITABLE", L("The simplified copy is kept beside the file, and you may not add a file to its folder"))
     }
-    if (file) {
+    if (file || found) {
+        // asked before the file is written, which a refusal after it would leave
+        const full = overlaysFull(userId)
+        if (full) return full
         driveId = personalDrive()
         if (!driveId) return refused("NO_DRIVE", L("Your files are not available"))
         const errors = []
@@ -328,7 +351,8 @@ function storeOverlay(p) {
             {
                 driveId,
                 path: OVERLAY_FOLDER,
-                fileList: [file],
+                fileList: [file || ec.resource.getLocationReference(found.location).openStream()],
+                relativePathList: found ? [fileName] : null,
                 conflictPolicy: "keepBoth",
                 versionNote: L("Added as a map overlay")
             },
@@ -347,11 +371,8 @@ function storeOverlay(p) {
     // without saying so is ended here first)
     if (existingTiles && TILES_BUSY.includes(tilesCode(existingTiles)) && !endStale(existingTiles))
         return refused("TILES_RUNNING", L("This file is being simplified: wait for it to end, or stop it under Layers"))
-    if (!existing) {
-        const count = Number(find(OVERLAY, {ownerUserId: userId}).count())
-        if (count >= MAX_OVERLAYS)
-            return refused("TOO_MANY_OVERLAYS", say("You have ${count} overlays: remove one first", {count}))
-    }
+    const full = existing ? null : overlaysFull(userId)
+    if (full) return full
     const row = existing || ec.entity.makeValue(OVERLAY)
     if (!existing) {
         row.setSequencedIdPrimary()

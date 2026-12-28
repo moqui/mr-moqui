@@ -5,7 +5,8 @@
 // fresh page. The view is read once the page settles and Browse has its configuration. On the same render, live location
 // (plans/archive/Location-Sharing.md §3.3): a share started from Browse, sent from the page, drawn on the live layer, shown by the
 // app bar's "Sharing location" chip (a shell indicator, its label text) and stopped; a failed read hides nothing, and the
-// page once closed starts no watch again.
+// page once closed starts no watch again. Before that the page's link names a file of the user's (fileSource): Add overlay
+// opens with it, nothing is added until its button is pressed, and the link then names it no more.
 const RUSSIA = "27.2865,41.1518,-169.8983,77.6975"
 
 /** The MapsBrowse component of the page, found in the shell's tree of components. */
@@ -43,6 +44,34 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
         checked.france == JSON.stringify([-4.5918, 42.3433, 8.0983, 51.148])
         checked.spaced == JSON.stringify([27.2865, 41.1518, -169.8983, 77.6975])
         checked.refused.length == 0
+
+        // a drive's file in the link, its overlay taken off first, so that a press of the button alone adds it
+        const asked = page.evaluate(`(async () => {
+            const vm = (${browse})()
+            const post = (name, params) => vm.request(name, { method: "POST", params })
+            const body = new FormData()
+            body.append("overlayFile", new File(['{"type":"Point","coordinates":[1,2]}'], "spec link.geojson"))
+            const made = await post("addOverlay", body)
+            const own = async () => (await vm.request("getConfig")).layers.filter((layer) => layer.isOwn && layer.path && layer.path.includes("spec link"))
+            const path = (await own())[0].path
+            await post("removeOverlay", { overlayId: made.overlayId })
+            const { personalDriveId } = await vm.request("pickerData")
+            vm.$root.setParameters({ fileSource: JSON.stringify({ kind: "drive", driveId: personalDriveId, path }) })
+            window.specOverlays = own
+            return true
+        })()`)
+        const offered = page.waitFor(`(() => { const chosen = document.getElementById("MapsOverlaySource"); return chosen && chosen.textContent })()`, {timeout: 10})
+        const before = page.evaluate(`window.specOverlays().then((layers) => layers.length)`)
+        page.locator(".q-dialog").getByRole("button", {name: "Add overlay"}).click()
+        page.waitFor(`!document.querySelector(".q-dialog") && !location.search.includes("fileSource")`, {timeout: 10})
+        const added = page.evaluate(`(async () => { const vm = (${browse})()
+            const layers = await window.specOverlays()
+            for (const layer of layers) await vm.request("removeOverlay", { method: "POST", params: { overlayId: layer.overlayId } })
+            return layers.length })()`)
+        asked == true
+        offered.includes("spec link") && offered.includes("36 B")
+        before == 0
+        added == 1
 
         // Live location on the same render (plans/archive/Location-Sharing.md §3.3): the configuration carries the user's shares;
         // Share my location with a guest link starts one, sent from this page (the browser's position stood in for, as
