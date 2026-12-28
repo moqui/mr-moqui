@@ -901,6 +901,7 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.kept = theirs("save#CalcDocument", {roomId: mine.out.roomId, profileId: FILES, definitionId: "spec-calcgrid-alone", title: "Alone"})
         theirs("close#CalcDocument", {roomId: reader.kept.out.roomId})
         const back = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-alone", profileId: FILES})
+        reader.mayChange = [mine.out.canChange, back.out.canChange]
         reader.back = Array.from(back.out.sheets || []).map(sheet => sheet.name).join(",")
         reader.ownChange = theirs("edit#CalcDocument", {roomId: back.out.roomId, profileId: FILES, ops: input("mine")}).errors
         theirs("close#CalcDocument", {roomId: back.out.roomId})
@@ -916,8 +917,8 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         // the documents shared with them open under either profile, and they change them under neither: not the one over data
         // that their own profile does not offer, nor the one over no data, which is another's
         reader.changes = [["upload", PROFILE], ["upload", FILES], ["shared", FILES]].map(([name, profileId]) => {
-            const roomId = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out.roomId
-            const answers = [!!roomId].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
+            const {roomId, canChange, whyReadOnly} = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out
+            const answers = [`${!!roomId} ${canChange} ${whyReadOnly || ""}`].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
                 .map(([verb, more]) => theirs(verb + "#CalcDocument", {roomId, profileId, ...more}).errors))
             theirs("close#CalcDocument", {roomId})
             return answers.join("; ")
@@ -928,9 +929,9 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         ask("close#CalcDocument", {roomId: shared.roomId})
         for (const name of ["upload", "shared"]) ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-" + name}).call()
         ec.message.clearErrors()
-        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty, reader}
+        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}
     },
-    then({expectedRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty, reader}) {
+    then({expectedRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}) {
         !uploaded.errors
         uploaded.title == "Summary book"
         sheetNames.join(",") == "EnumerationType,Summary,Enumeration*"
@@ -953,9 +954,11 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.opened.asValues === false
         reader.opened.lost.length + reader.opened.leftOut.length == 0
         reader.ownChange == ""
-        reader.changes[0] == "true; Not available; Not available; Not available"
-        reader.changes[1].split("only its authors change it").length == 4
-        reader.changes[2].split("belongs to someone else").length == 4
+        // the room says so as it opens, and why to one who authors under that access
+        reader.changes[0] == "true false ; Not available; Not available; Not available"
+        reader.changes[1].startsWith("true false ") && reader.changes[1].split("only its authors change it").length == 5
+        reader.changes[2].startsWith("true false ") && reader.changes[2].split("belongs to someone else").length == 5
+        reader.mayChange.join() == "true,true" && again.out.canChange === true && !again.out.whyReadOnly
         reader.left == "1,000" || reader.left == "1000"
         !!garbage.errors
         !garbage.out.roomId

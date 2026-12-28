@@ -372,7 +372,8 @@ What a person reads there is set in the authorization data, not in a document. A
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
   document they read, with the others who have it open; it is its owner's to save and delete. An author under one
   profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
-  a shared document under another profile gives its reader no edit of it. Whether they may save a document is the report
+  a shared document under another profile gives its reader no edit of it: each state of the room says `canChange`, and
+  `whyReadOnly` to such an author, and the page and the terminal then show the document read only, with that reason. Whether they may save a document is the report
   engine's to say (`calcAccess` `canSave`: whether `save#Definition` is permitted to them on this screen, which its grant opens and an
   app's deny closes): where they may not, the page offers Save to Files alone.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty

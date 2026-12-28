@@ -150,8 +150,8 @@ pub const FUNCTIONS: &[&str] = &[
 ];
 
 /// What a view gets when it opens a room: the room ([`room_out`]) and the function names it completes.
-fn opened_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
-    let mut out = room_out(facade, room, user_id);
+fn opened_out(facade: &EntityFacade, access: &Access, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
+    let mut out = room_out(facade, access, room, user_id);
     out.insert(
         "functions".to_string(),
         Value::List(FUNCTIONS.iter().map(|name| Value::string(*name)).collect()),
@@ -315,21 +315,31 @@ impl Access {
     /// would otherwise edit any document shared with them by opening it under that profile. A sheet that is no document
     /// yet is its one person's.
     fn may_change(&self, facade: &EntityFacade, room: &SharedRoom) -> Result<(), &'static str> {
+        let (sheets, definition_id) = {
+            let room = moqui_lib::sync::lock(room);
+            (room.data_sheets.clone(), room.definition_id.clone())
+        };
+        self.may_change_document(facade, &sheets, definition_id.as_deref())
+    }
+
+    /// [`Access::may_change`] of what is open: its data sheets, and the saved document it is when it is one.
+    fn may_change_document(
+        &self,
+        facade: &EntityFacade,
+        sheets: &[DataSheet],
+        definition_id: Option<&str>,
+    ) -> Result<(), &'static str> {
         let Self::Profile(profile) = self else {
             return Ok(());
         };
         if profile::may_author(None) {
             return Ok(());
         }
-        let (sheets, definition_id) = {
-            let room = moqui_lib::sync::lock(room);
-            (room.data_sheets.clone(), room.definition_id.clone())
-        };
         if !sheets.iter().all(|sheet| offers_sheet(facade, profile, sheet)) {
             return Err(OTHER_ACCESS);
         }
         match definition_id {
-            Some(id) if sheets.is_empty() && !owns_definition(facade, &id) => Err(OTHERS_DOCUMENT),
+            Some(id) if sheets.is_empty() && !owns_definition(facade, id) => Err(OTHERS_DOCUMENT),
             _ => Ok(()),
         }
     }
@@ -911,9 +921,18 @@ fn user_id() -> String {
     moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()
 }
 
-/// What a view gets of an open room, for `user_id`: its sheets and charts, and their own undo and redo.
-fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
+/// What a view gets of an open room, for `user_id` under `access`: its sheets and charts, their own undo and redo, and
+/// whether they may change it (`canChange`), with why not when they author here and still may not change this one
+/// (`whyReadOnly`, [`Access::may_change`]).
+fn room_out(facade: &EntityFacade, access: &Access, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
+    let authors = access.authors();
+    let changes = access.may_change_document(facade, &room.data_sheets, room.definition_id.as_deref());
+    out.insert("canChange".to_string(), Value::Bool(authors && changes.is_ok()));
+    if let (true, Err(refusal)) = (authors, changes) {
+        let told = moqui_core::l10n::localize(refusal).unwrap_or_else(|_| refusal.to_string());
+        out.insert("whyReadOnly".to_string(), Value::String(told));
+    }
     out.insert("roomId".to_string(), Value::string(&room.id));
     out.insert("shared".to_string(), Value::Bool(room.shared));
     out.insert("seq".to_string(), Value::I64(room.seq));
@@ -1126,7 +1145,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         if let Some(room) = rooms.join(&user_id, &id) {
             let caught = together::catch_up(facade, &mut moqui_lib::sync::lock(&room));
             if caught.is_ok() {
-                return Ok(opened_out(facade, &moqui_lib::sync::lock(&room), &user_id));
+                return Ok(opened_out(facade, &access, &moqui_lib::sync::lock(&room), &user_id));
             }
             rooms.drop_room(&id);
         }
@@ -1185,7 +1204,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         rooms.drop_room(&id);
         return refused(err.message());
     }
-    let mut out = opened_out(facade, &held, &user_id);
+    let mut out = opened_out(facade, &access, &held, &user_id);
     out.append(&mut file_out);
     Ok(out)
 }
@@ -1294,7 +1313,7 @@ fn refresh_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFa
             if let Some(definition_id) = room.definition_id.as_deref().filter(|_| room.shared) {
                 crate::log::announce(facade, definition_id, room.seq, &user, "refresh");
             }
-            Ok(room_out(facade, &room, &user))
+            Ok(room_out(facade, &access, &room, &user))
         }
         Err(err) => refused(err.message()),
     }
@@ -1489,7 +1508,7 @@ fn get_calc_state(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
         return Ok(BTreeMap::new());
     };
     let held = moqui_lib::sync::lock(&room);
-    Ok(room_out(facade, &held, &user_id()))
+    Ok(room_out(facade, &access, &held, &user_id()))
 }
 
 /// `revert#CalcDocument`: discard the edits of a saved document since it was saved, everyone's: its log begins again
@@ -1777,7 +1796,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         );
         ExecutionContext::with_current(|ec| ec.message().add_message(message));
     }
-    let mut out = room_out(facade, &held, &user);
+    let mut out = room_out(facade, &access, &held, &user);
     out.insert(
         "rulesPassed".to_string(),
         Value::I64(i64::try_from(passed).unwrap_or(0)),

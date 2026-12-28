@@ -38,7 +38,7 @@
             <q-btn v-if="room && room.definitionId && ownsRoom" flat dense no-caps icon="delete" label="Delete" @click="deleteDocument"></q-btn>
             <q-btn v-if="room" :flat="!filesFirst" :unelevated="filesFirst" :color="filesFirst ? 'primary' : undefined" dense no-caps
                     icon="sym_o_drive_file_move" label="Save to Files" :disable="busy" @click="openSaveFile"><q-tooltip>Save the sheet as an XLSX file</q-tooltip></q-btn>
-            <q-btn v-if="access.canSave && canAuthor && room && (!room.definitionId || ownsRoom)" unelevated dense no-caps color="primary" icon="save" label="Save document"
+            <q-btn v-if="access.canSave && canEdit && (!room.definitionId || ownsRoom)" unelevated dense no-caps color="primary" icon="save" label="Save document"
                     :disable="busy" @click="openSave"></q-btn>
         </div>
     </div>
@@ -48,6 +48,8 @@
     <div v-if="room && room.truncated && room.truncated.length" class="text-caption q-mb-xs text-warning">
         {{room.truncated.join(', ')}}: only the first {{Number(room.maxDataRows).toLocaleString()}} rows are in the sheet.</div>
     <div v-if="room && lossText" class="text-caption q-mb-xs text-warning m-calc-loss">Not in this sheet: {{lossText}}</div>
+    <div v-if="room && canAuthor && room.whyReadOnly" class="text-caption q-mb-xs m-calc-read-only" :class="mutedClass">
+        <q-icon name="sym_o_lock" size="xs"></q-icon> {{room.whyReadOnly}}</div>
     <component v-if="room && calcSheet" ref="sheet" :is="calcSheet" :room="room" :cells-url="url('calcCells')" :params="requestParams"
             :edit-url="canEdit ? url('calcEdit') : ''" :content-url="url('calcContent')" :state-url="url('calcState')" :revert-url="canEdit ? url('calcRevert') : ''"
             @gone="reopen" @changed="changed" @selection="selected = $event"></component>
@@ -195,8 +197,9 @@ module.exports = {
         // what the file has that the sheet does not
         lossText() { return this.file ? [...this.file.leftOut, ...this.file.lost, ...(this.file.asValues ? ['Styles'] : [])].join(', ') : ''; },
         dataNames() { return ((this.room && this.room.sheets) || []).filter((sheet) => sheet.data).map((sheet) => sheet.name).join(', '); },
-        // an author edits a document they read with the others who have it open; its owner saves it
-        canEdit() { return this.canAuthor && !!this.room; },
+        // an author edits a document they read with the others who have it open, where the server says that they may change
+        // this one (one who authors under this access alone may not change every document); its owner saves it
+        canEdit() { return this.canAuthor && !!this.room && this.room.canChange !== false; },
         // Save to Files is the way to save where no document may be
         filesFirst() { return this.canAuthor && !this.access.canSave; },
         // the last calculation was over the server's calc@slow-ms: an author is warned, with the time

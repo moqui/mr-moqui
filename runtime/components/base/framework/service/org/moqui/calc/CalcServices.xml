@@ -67,6 +67,10 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="canChange" type="Boolean"><description>Whether the caller may change the document, under the access
+                it is open under: else a view shows it read only.</description></parameter>
+            <parameter name="whyReadOnly"><description>Why not, for one who authors under this access and still may not change this
+                document (get#CalcProfiles canAuthor).</description></parameter>
             <parameter name="functions" type="List"><description>The function names a formula being typed completes to.</description></parameter>
             <parameter name="keptFromAgents" type="Boolean"><description>The sheet is of a file that Assist may not open: each of
                 these services refuses it to an agent, and the page tells Assist nothing of it.</description></parameter>
@@ -123,6 +127,8 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="canChange" type="Boolean"/>
+            <parameter name="whyReadOnly"/>
             <parameter name="keptFromAgents" type="Boolean"/>
         </out-parameters>
     </service>
@@ -265,6 +271,8 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="canChange" type="Boolean"/>
+            <parameter name="whyReadOnly"/>
             <parameter name="keptFromAgents" type="Boolean"/>
             <parameter name="changed" type="List"><description>When the edits changed values only (input, paste, clear,
                 fill), the areas they and the evaluation changed, each a map of sheet, row, column, width and height: a
@@ -374,6 +382,8 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="canChange" type="Boolean"/>
+            <parameter name="whyReadOnly"/>
             <parameter name="keptFromAgents" type="Boolean"/>
             <parameter name="functions" type="List"/>
         </out-parameters>
@@ -400,6 +410,8 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="canChange" type="Boolean"/>
+            <parameter name="whyReadOnly"/>
             <parameter name="keptFromAgents" type="Boolean"/>
         </out-parameters>
     </service>
